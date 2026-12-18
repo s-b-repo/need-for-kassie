@@ -1,0 +1,687 @@
+// Highveld sky, light and weather for the free-roam world. One unit is one metre,
+// X is east, Z is south (north is -Z) and Y is up. Everything here is generated in shaders.
+//
+// Renderer settings applied by createWeather (restored by dispose):
+//   toneMapping = ACESFilmicToneMapping, outputColorSpace = SRGBColorSpace,
+//   toneMappingExposure = 1.2 by day rising to 1.3 at night (about 8 % lower under storm cloud),
+//   shadowMap.enabled = true, shadowMap.type = PCFSoftShadowMap.
+// Draw calls: sky dome 1, rain 1 while raining, snow 1 while snowing. The sun adds one shadow pass.
+import * as THREE from './three.module.min.js'
+
+export const kinds = ['clear', 'cloudy', 'rain', 'storm', 'snow']
+
+// cover: cloud cover, dark: cloud base darkness, fog: FogExp2 density, wind in m/s,
+// sun: share of direct light that gets through, bolt: lightning.
+const presets = {
+  clear: { cover: 0.22, dark: 0, rain: 0, snow: 0, fog: 0.00016, wind: 2, sun: 1, bolt: 0 },
+  cloudy: { cover: 0.74, dark: 0.28, rain: 0, snow: 0, fog: 0.00034, wind: 4, sun: 0.4, bolt: 0 },
+  rain: { cover: 0.97, dark: 0.58, rain: 0.55, snow: 0, fog: 0.0013, wind: 6, sun: 0.15, bolt: 0 },
+  storm: { cover: 1, dark: 0.92, rain: 1, snow: 0, fog: 0.0021, wind: 13, sun: 0.06, bolt: 1 },
+  snow: { cover: 1, dark: 0.3, rain: 0, snow: 1, fog: 0.0026, wind: 2.5, sun: 0.2, bolt: 0 },
+}
+const fields = Object.keys(presets.clear)
+const LATITUDE = (-26.2 * Math.PI) / 180
+const RAIN_MAX = 14000
+const SNOW_MAX = 7000
+const RAIN_BOX = [38, 26, 38]
+const SNOW_BOX = [30, 20, 30]
+// Sun shadows: a square of ground around the focus. wide: 280 m across at 6.8 cm a texel.
+const SHADOWS = { near: { half: 90, map: 2048, distance: 220 }, wide: { half: 140, map: 4096, distance: 340 } }
+
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x))
+const smooth = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+const mix = (a, b, t) => a + (b - a) * t
+
+/** Unit vector towards the sun at a local solar hour. North is -Z, east is +X. */
+export function sunVector(hours, target = new THREE.Vector3(), declination = -10) {
+  const h = ((hours - 12) * 15 * Math.PI) / 180
+  const d = (declination * Math.PI) / 180
+  const east = -Math.cos(d) * Math.sin(h)
+  const north = Math.cos(LATITUDE) * Math.sin(d) - Math.sin(LATITUDE) * Math.cos(d) * Math.cos(h)
+  const up = Math.sin(LATITUDE) * Math.sin(d) + Math.cos(LATITUDE) * Math.cos(d) * Math.cos(h)
+  return target.set(east, up, -north)
+}
+
+const noise = /* glsl */ `
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float hash3(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float value(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float fbm(vec2 p) {
+  float a = 0.5, s = 0.0;
+  for (int i = 0; i < 5; i++) {
+    s += a * value(p);
+    p = p * 2.03 + vec2(17.0, 9.0);
+    a *= 0.5;
+  }
+  return s;
+}`
+
+const skyVertex = /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = position;
+  vec4 p = projectionMatrix * vec4(mat3(viewMatrix) * position, 1.0);
+  gl_Position = p.xyww;
+}`
+
+const skyFragment = /* glsl */ `
+uniform vec3 uZenith, uHorizon, uFog, uSunDir, uSunCol, uGlow, uMoonDir, uCloudLit, uCloudShade, uFlashDir;
+uniform float uNight, uCover, uTime, uFlash, uBolt, uSunVis, uMoonVis;
+uniform vec2 uScroll;
+varying vec3 vDir;
+${noise}
+void main() {
+  vec3 d = normalize(vDir);
+  float h = max(d.y, 0.0);
+  float g = pow(1.0 - h, 3.2);
+  vec3 col = mix(uZenith, uHorizon, g);
+  float sd = max(dot(d, uSunDir), 0.0);
+  // Warm scattering around a low sun.
+  col += uGlow * (pow(sd, 5.0) * 0.55 + pow(sd, 40.0) * 0.9) * (0.25 + 0.75 * g);
+  if (uNight > 0.02) {
+    vec3 p = d * 190.0;
+    vec3 f = fract(p) - 0.5;
+    float r = hash3(floor(p));
+    float star = step(0.9962, r) * pow(smoothstep(0.34, 0.0, length(f)), 2.0);
+    star *= 0.55 + 0.45 * sin(uTime * 2.6 + r * 97.0);
+    col += vec3(0.9, 0.95, 1.0) * star * uNight * uNight * smoothstep(0.02, 0.3, d.y) * (0.6 + 2.4 * fract(r * 211.0));
+  }
+  col += uSunCol * (smoothstep(0.99982, 0.99993, sd) * 26.0 + pow(sd, 1400.0) * 5.0 + pow(sd, 120.0) * 0.45) * uSunVis;
+  float md = max(dot(d, uMoonDir), 0.0);
+  float moon = smoothstep(0.99986, 0.99992, md);
+  col += vec3(0.86, 0.92, 1.0) * (moon * (1.5 + 0.8 * value(d.xy * 260.0)) + pow(md, 500.0) * 0.12) * uMoonVis;
+  float dens = 0.0;
+  if (d.y > -0.03) {
+    vec2 uv = d.xz / (d.y + 0.17) * 1.05 + uScroll;
+    float f = fbm(uv) * 0.74 + fbm(uv * 2.9 + 31.0) * 0.26;
+    float edge = mix(0.74, 0.13, uCover);
+    dens = smoothstep(edge, edge + 0.27, f) * smoothstep(-0.01, 0.13, d.y);
+    // Brighter on the side facing the light, darker in thick cores.
+    vec2 toSun = normalize(uSunDir.xz + vec2(1e-4));
+    float lit = clamp(0.5 + (f - fbm(uv + toSun * 0.13)) * 3.2, 0.0, 1.0) * (1.0 - 0.45 * smoothstep(edge + 0.1, edge + 0.5, f));
+    vec3 cloud = mix(uCloudShade, uCloudLit, lit);
+    cloud += uFlash * vec3(0.75, 0.82, 1.0) * (0.45 + 2.2 * pow(max(dot(d, uFlashDir), 0.0), 3.0));
+    col = mix(col, cloud, dens);
+  }
+  if (uBolt > 0.0) {
+    // A forked stroke between the cloud base and the horizon.
+    float a = atan(d.x, -d.z) - atan(uFlashDir.x, -uFlashDir.z);
+    a = mod(a + 3.14159265, 6.2831853) - 3.14159265;
+    float y = clamp(d.y, 0.0, 1.0);
+    float path = (value(vec2(y * 26.0, uTime)) - 0.5) * 0.16 + (value(vec2(y * 90.0, 3.0)) - 0.5) * 0.03;
+    float w = 0.0022 + 0.004 * y;
+    float stroke = smoothstep(w, 0.0, abs(a - path * (1.2 - y))) * smoothstep(0.46, 0.38, y) * step(0.0, d.y);
+    col += vec3(0.85, 0.9, 1.0) * stroke * uBolt * 22.0;
+  }
+  // Fade into the fog colour so distant geometry meets the sky without a seam.
+  col = mix(col, uFog, smoothstep(0.11, -0.01, d.y) * (0.82 + 0.18 * uCover));
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`
+
+const rainVertex = /* glsl */ `
+attribute vec3 aSeed;
+attribute float aRand;
+uniform vec3 uBox, uOffsetA, uOffsetB, uStreak;
+uniform float uWidth;
+varying vec2 vUv;
+varying float vFade;
+void main() {
+  vec3 forward = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+  vec3 c = cameraPosition + forward * uBox.x * 0.27;
+  c.y = cameraPosition.y + uBox.y * 0.18;
+  float slow = step(0.5, aRand);
+  vec3 p = aSeed * uBox + mix(uOffsetA, uOffsetB, slow);
+  p = mod(p - c, uBox) - 0.5 * uBox + c;
+  vec3 toCamera = p - cameraPosition;
+  float dist = length(toCamera);
+  vec3 axis = uStreak * (1.0 - 0.2 * slow) * (0.8 + 0.4 * fract(aRand * 7.0));
+  float len = length(axis);
+  vec3 along = axis / max(len, 1e-4);
+  vec3 side = normalize(cross(along, toCamera));
+  float w = max(uWidth, dist * 0.00085);
+  vec3 world = p - along * position.y * len + side * position.x * w;
+  vUv = uv;
+  vFade = smoothstep(0.9, 3.6, dist) * (1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, dist));
+  gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+}`
+const rainFragment = /* glsl */ `
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vFade;
+void main() {
+  float across = 1.0 - abs(vUv.x - 0.5) * 2.0;
+  float along = smoothstep(0.0, 0.12, vUv.y) * smoothstep(1.0, 0.45, vUv.y);
+  gl_FragColor = vec4(uColor, uOpacity * vFade * across * along);
+}`
+
+const snowVertex = /* glsl */ `
+attribute vec3 aSeed;
+attribute float aRand;
+uniform vec3 uBox, uOffsetA, uOffsetB;
+uniform float uSize, uTime;
+varying vec2 vUv;
+varying float vFade;
+void main() {
+  vec3 forward = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vec3 c = cameraPosition + forward * uBox.x * 0.26;
+  c.y = cameraPosition.y + uBox.y * 0.12;
+  vec3 p = aSeed * uBox + mix(uOffsetA, uOffsetB, step(0.5, aRand));
+  p.x += sin(uTime * (0.5 + aRand) + aSeed.z * 40.0) * 0.42;
+  p.z += cos(uTime * (0.4 + aRand * 0.8) + aSeed.x * 40.0) * 0.42;
+  p = mod(p - c, uBox) - 0.5 * uBox + c;
+  float dist = length(p - cameraPosition);
+  float s = max(uSize * (0.55 + 0.9 * fract(aRand * 13.0)), dist * 0.0017);
+  vec3 world = p + (right * position.x + up * (position.y - 0.5)) * s;
+  vUv = uv;
+  vFade = smoothstep(0.35, 1.6, dist) * (1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, dist));
+  gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
+}`
+const snowFragment = /* glsl */ `
+uniform vec3 uColor;
+uniform float uOpacity;
+varying vec2 vUv;
+varying float vFade;
+void main() {
+  float d = length(vUv - 0.5) * 2.0;
+  gl_FragColor = vec4(uColor, uOpacity * vFade * smoothstep(1.0, 0.25, d));
+}`
+
+function particles(count, box, vertexShader, fragmentShader, uniforms, seed) {
+  const geometry = new THREE.InstancedBufferGeometry()
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, -0.5, 1, 0, 0.5, 1, 0], 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 1, 1], 2))
+  geometry.setIndex([0, 1, 2, 2, 1, 3])
+  const seeds = new Float32Array(count * 3),
+    rand = new Float32Array(count)
+  let s = seed
+  const random = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296)
+  for (let i = 0; i < count; i++) {
+    seeds[i * 3] = random()
+    seeds[i * 3 + 1] = random()
+    seeds[i * 3 + 2] = random()
+    rand[i] = random()
+  }
+  geometry.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 3))
+  geometry.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 1))
+  geometry.instanceCount = 0
+  const material = new THREE.ShaderMaterial({
+    vertexShader,
+    fragmentShader,
+    uniforms: {
+      uBox: { value: new THREE.Vector3(...box) },
+      uOffsetA: { value: new THREE.Vector3() },
+      uOffsetB: { value: new THREE.Vector3() },
+      uColor: { value: new THREE.Color() },
+      uOpacity: { value: 0 },
+      ...uniforms,
+    },
+    transparent: true,
+    depthWrite: false,
+    fog: false,
+    toneMapped: false,
+    side: THREE.DoubleSide,
+  })
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.frustumCulled = false
+  mesh.visible = false
+  mesh.renderOrder = 900
+  mesh.castShadow = mesh.receiveShadow = false
+  return mesh
+}
+
+export function createWeather({ scene, renderer, camera, seed = 20261216, declination = -10, shadows = 'near' } = {}) {
+  const { half: SHADOW_HALF, map: SHADOW_MAP, distance: SHADOW_DISTANCE } = SHADOWS[shadows] ?? SHADOWS.near
+  const previous = {
+    fog: scene.fog,
+    toneMapping: renderer?.toneMapping,
+    exposure: renderer?.toneMappingExposure,
+    colorSpace: renderer?.outputColorSpace,
+    shadows: renderer?.shadowMap?.enabled,
+    shadowType: renderer?.shadowMap?.type,
+  }
+  if (renderer) {
+    renderer.toneMapping = THREE.ACESFilmicToneMapping
+    renderer.outputColorSpace = THREE.SRGBColorSpace
+    if (renderer.shadowMap) {
+      renderer.shadowMap.enabled = true
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap
+    }
+  }
+  let rngState = seed >>> 0
+  const random = () => {
+    rngState = (rngState + 0x6d2b79f5) | 0
+    let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+
+  const fog = new THREE.FogExp2(0x9fb4cf, presets.clear.fog)
+  scene.fog = fog
+  const ambient = new THREE.HemisphereLight(0xffffff, 0x6b5c47, 1)
+  ambient.name = 'weather-ambient'
+  const sun = new THREE.DirectionalLight(0xffffff, 3)
+  sun.name = 'weather-sun'
+  sun.castShadow = true
+  sun.shadow.mapSize.set(SHADOW_MAP, SHADOW_MAP)
+  const lens = sun.shadow.camera
+  lens.left = lens.bottom = -SHADOW_HALF
+  lens.right = lens.top = SHADOW_HALF
+  lens.near = 1
+  lens.far = SHADOW_DISTANCE * 2
+  lens.updateProjectionMatrix?.()
+  sun.shadow.bias = -0.0004
+  sun.shadow.normalBias = SHADOW_HALF > 100 ? 0.11 : 0.09
+
+  const skyUniforms = {
+    uZenith: { value: new THREE.Color() },
+    uHorizon: { value: new THREE.Color() },
+    uFog: { value: new THREE.Color() },
+    uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+    uSunCol: { value: new THREE.Color() },
+    uGlow: { value: new THREE.Color() },
+    uMoonDir: { value: new THREE.Vector3(0, 1, 0) },
+    uCloudLit: { value: new THREE.Color() },
+    uCloudShade: { value: new THREE.Color() },
+    uFlashDir: { value: new THREE.Vector3(1, 0.25, 0).normalize() },
+    uNight: { value: 0 },
+    uCover: { value: 0 },
+    uTime: { value: 0 },
+    uFlash: { value: 0 },
+    uBolt: { value: 0 },
+    uSunVis: { value: 1 },
+    uMoonVis: { value: 0 },
+    uScroll: { value: new THREE.Vector2() },
+  }
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 32, 16),
+    new THREE.ShaderMaterial({
+      vertexShader: skyVertex,
+      fragmentShader: skyFragment,
+      uniforms: skyUniforms,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    }),
+  )
+  sky.name = 'weather-sky'
+  sky.frustumCulled = false
+  sky.renderOrder = 1000
+  sky.matrixAutoUpdate = false
+  const rain = particles(RAIN_MAX, RAIN_BOX, rainVertex, rainFragment, { uStreak: { value: new THREE.Vector3(0, -0.4, 0) }, uWidth: { value: 0.014 } }, 9157)
+  rain.name = 'weather-rain'
+  const snowfall = particles(SNOW_MAX, SNOW_BOX, snowVertex, snowFragment, { uSize: { value: 0.045 }, uTime: { value: 0 } }, 4421)
+  snowfall.name = 'weather-snow'
+  const added = [ambient, sun, sun.target, sky, rain, snowfall]
+  scene.add(...added)
+
+  // State. cur eases towards the preset of the chosen kind.
+  const cur = { ...presets.clear }
+  let kind = 'clear',
+    hours = 13,
+    clock = 0,
+    wetness = 0,
+    snow = 0,
+    night = 0,
+    flash = 0,
+    daylight = 1,
+    nextStrike = 3,
+    strikeAge = Infinity,
+    strikeStrength = 0,
+    disposed = false
+  const pulseAt = new Float32Array(4),
+    pulseAmp = new Float32Array(4)
+  const sunDir = new THREE.Vector3(),
+    moonDir = new THREE.Vector3(),
+    lightDir = new THREE.Vector3(0, 1, 0),
+    wind = new THREE.Vector3(),
+    eye = new THREE.Vector3(),
+    lastEye = new THREE.Vector3(),
+    eyeVelocity = new THREE.Vector3(),
+    right = new THREE.Vector3(),
+    up = new THREE.Vector3(),
+    tmp = new THREE.Vector3(),
+    origin = new THREE.Vector3(),
+    rainTravel = new THREE.Vector3(),
+    Y = new THREE.Vector3(0, 1, 0),
+    X = new THREE.Vector3(1, 0, 0)
+  let hasEye = false
+  const c = {
+    zenith: new THREE.Color(),
+    horizon: new THREE.Color(),
+    cloud: new THREE.Color(),
+    a: new THREE.Color(),
+    b: new THREE.Color(),
+  }
+  const palette = {
+    zenithDay: new THREE.Color(0.085, 0.24, 0.7),
+    horizonDay: new THREE.Color(0.5, 0.67, 0.93),
+    zenithDusk: new THREE.Color(0.09, 0.11, 0.3),
+    horizonDusk: new THREE.Color(0.95, 0.44, 0.17),
+    zenithNight: new THREE.Color(0.0045, 0.0075, 0.02),
+    horizonNight: new THREE.Color(0.036, 0.026, 0.02), // sodium glow of the city
+    sunHigh: new THREE.Color(1, 0.96, 0.88),
+    sunLow: new THREE.Color(1, 0.5, 0.2),
+    moon: new THREE.Color(0.6, 0.72, 1),
+    overcast: new THREE.Color(0.62, 0.66, 0.72),
+    stormBase: new THREE.Color(0.1, 0.115, 0.15),
+    cloudNight: new THREE.Color(0.05, 0.04, 0.034),
+    skyLightDay: new THREE.Color(0.62, 0.78, 1),
+    skyLightNight: new THREE.Color(0.22, 0.28, 0.48),
+    groundDay: new THREE.Color(0.42, 0.36, 0.28),
+    groundNight: new THREE.Color(0.24, 0.17, 0.1),
+    flash: new THREE.Color(0.78, 0.85, 1),
+    white: new THREE.Color(1, 1, 1),
+  }
+
+  function strike() {
+    const km = 0.3 + random() ** 1.5 * 6
+    strikeStrength = clamp(1.12 - km / 6.5, 0.25, 1)
+    strikeAge = 0
+    pulseAt[0] = 0
+    pulseAmp[0] = 1
+    pulseAt[1] = 0.06 + random() * 0.06
+    pulseAmp[1] = 0.5 + random() * 0.5
+    pulseAt[2] = 0.17 + random() * 0.12
+    pulseAmp[2] = random() < 0.6 ? 0.35 + random() * 0.5 : 0
+    pulseAt[3] = 0.33 + random() * 0.1
+    pulseAmp[3] = random() < 0.3 ? 0.4 : 0
+    const azimuth = random() * Math.PI * 2
+    skyUniforms.uFlashDir.value.set(Math.sin(azimuth), 0.22, -Math.cos(azimuth)).normalize()
+    api.onThunder?.((km * 1000) / 343, strikeStrength)
+  }
+
+  function follow(focus) {
+    // Snap the shadow box to whole texels in light space so edges do not crawl as the car moves.
+    right.crossVectors(Y, lightDir)
+    if (right.lengthSq() < 1e-6) right.copy(X)
+    right.normalize()
+    up.crossVectors(lightDir, right)
+    const texel = (SHADOW_HALF * 2) / SHADOW_MAP
+    const sx = Math.round(focus.dot(right) / texel) * texel,
+      sy = Math.round(focus.dot(up) / texel) * texel
+    tmp.copy(right).multiplyScalar(sx).addScaledVector(up, sy).addScaledVector(lightDir, focus.dot(lightDir))
+    sun.target.position.copy(tmp)
+    sun.position.copy(tmp).addScaledVector(lightDir, SHADOW_DISTANCE)
+    sun.target.updateMatrixWorld()
+  }
+
+  function settle() {
+    wetness = kind === 'rain' || kind === 'storm' ? 1 : kind === 'snow' ? 0.3 : 0
+    snow = kind === 'snow' ? 1 : 0
+  }
+
+  function update(dt = 0, focus = origin) {
+    if (disposed) return
+    dt = clamp(Number(dt) || 0, 0, 0.25)
+    clock += dt
+    if (api.rate) hours = (((hours + api.rate * dt) % 24) + 24) % 24
+    const target = presets[kind],
+      ease = 1 - Math.exp(-dt / 2.4)
+    for (const k of fields) cur[k] += (target[k] - cur[k]) * ease
+
+    // Sun, moon and the three blend factors everything else hangs on.
+    sunVector(hours, sunDir, declination)
+    sunVector(hours + 12, moonDir, 14)
+    const alt = sunDir.y
+    night = 1 - smooth(-0.12, 0.06, alt)
+    const day = smooth(-0.03, 0.22, alt)
+    const high = smooth(0, 0.32, alt)
+    const dark = 1 - smooth(-0.2, 0.05, alt)
+    const direct = day * cur.sun
+    daylight = smooth(-0.14, 0.2, alt)
+
+    // Road state.
+    if (cur.rain > 0.02) wetness += dt * cur.rain * 0.075
+    else if (cur.snow > 0.05) wetness += (0.3 - wetness) * (1 - Math.exp(-dt / 30))
+    else wetness -= (dt / 100) * (1 + 1.5 * direct)
+    if (cur.snow > 0.05) snow += (dt * cur.snow) / 75
+    else if (snow > 0) {
+      const melt = Math.min(snow, (dt / 140) * (1 + 2 * direct + 3 * cur.rain))
+      snow -= melt
+      wetness += melt * 0.8
+    }
+    wetness = clamp(wetness, 0, 1)
+    snow = clamp(snow, 0, 1)
+
+    // Lightning.
+    if (cur.bolt > 0.5 && kind === 'storm') {
+      nextStrike -= dt
+      if (nextStrike <= 0) {
+        strike()
+        nextStrike = 4 + random() * 11
+      }
+    } else nextStrike = Math.min(nextStrike, 1.5 + random() * 2.5)
+    flash = 0
+    let bolt = 0
+    if (strikeAge < 0.8) {
+      for (let i = 0; i < 4; i++) {
+        const age = strikeAge - pulseAt[i]
+        if (age >= 0) flash = Math.max(flash, pulseAmp[i] * Math.exp(-age / 0.055))
+      }
+      bolt = strikeAge < 0.16 ? strikeStrength * Math.exp(-strikeAge / 0.07) : 0
+      flash = flash * strikeStrength < 0.004 ? 0 : clamp(flash * strikeStrength, 0, 1)
+      strikeAge += dt
+    }
+
+    // Sky colours.
+    c.zenith.copy(palette.zenithDusk).lerp(palette.zenithDay, high).lerp(palette.zenithNight, dark)
+    c.horizon.copy(palette.horizonDusk).lerp(palette.horizonDay, high).lerp(palette.horizonNight, dark)
+    const ambientLevel = mix(0.07, 1, daylight)
+    c.cloud.copy(palette.overcast).lerp(palette.stormBase, cur.dark).multiplyScalar(ambientLevel)
+    c.cloud.lerp(palette.cloudNight, dark * 0.85)
+    const grey = cur.cover * cur.cover
+    c.zenith.lerp(c.cloud, grey * 0.8)
+    c.horizon.lerp(c.cloud, grey * 0.85)
+    const sunColour = c.a.copy(palette.sunLow).lerp(palette.sunHigh, smooth(0.02, 0.4, alt))
+    skyUniforms.uZenith.value.copy(c.zenith)
+    skyUniforms.uHorizon.value.copy(c.horizon)
+    skyUniforms.uSunDir.value.copy(sunDir)
+    skyUniforms.uMoonDir.value.copy(moonDir)
+    skyUniforms.uSunCol.value.copy(sunColour)
+    skyUniforms.uSunVis.value = smooth(-0.05, 0.02, alt)
+    skyUniforms.uMoonVis.value = night * smooth(-0.02, 0.1, moonDir.y)
+    const golden = (1 - high) * (1 - dark) * (1 - 0.7 * grey)
+    skyUniforms.uGlow.value.copy(palette.sunLow).multiplyScalar(golden * 1.5)
+    skyUniforms.uCloudShade.value.copy(c.cloud)
+    // Lit cloud tops take the sun colour by day and the city glow at night.
+    c.b.copy(sunColour).multiplyScalar(mix(0.06, 1.25, day) * (1 - 0.86 * cur.dark))
+    skyUniforms.uCloudLit.value.copy(c.cloud).lerp(c.b, 0.85 * (1 - 0.5 * dark)).lerp(palette.cloudNight, dark * 0.8)
+    if (dark > 0) skyUniforms.uCloudLit.value.multiplyScalar(1 + 0.8 * dark)
+    skyUniforms.uNight.value = night * (1 - grey)
+    skyUniforms.uCover.value = cur.cover
+    skyUniforms.uTime.value = clock % 3600
+    skyUniforms.uFlash.value = flash
+    skyUniforms.uBolt.value = bolt
+
+    // Wind and cloud drift.
+    const gust = 1 + (cur.wind > 8 ? 0.3 * Math.sin(clock * 0.37) + 0.18 * Math.sin(clock * 1.31) : 0.1 * Math.sin(clock * 0.21))
+    wind.set(0.82 * cur.wind * gust, 0, 0.57 * cur.wind * gust)
+    skyUniforms.uScroll.value.x += wind.x * dt * 0.0016
+    skyUniforms.uScroll.value.y += wind.z * dt * 0.0016
+
+    // Fog and lights.
+    fog.density = cur.fog * (1 + 0.25 * night)
+    fog.color.copy(c.horizon).lerp(c.cloud, cur.cover * 0.55)
+    if (flash) fog.color.lerp(palette.flash, flash * 0.35)
+    skyUniforms.uFog.value.copy(fog.color)
+    ambient.color.copy(palette.skyLightNight).lerp(palette.skyLightDay, daylight).lerp(palette.overcast, grey * daylight * 0.8)
+    ambient.groundColor.copy(palette.groundNight).lerp(palette.groundDay, daylight)
+    // Clear Highveld days are hard light: a strong sun and deep shade. Cloud fills the shade in.
+    ambient.intensity = mix(0.17, mix(0.52, 1.4, smooth(0.15, 0.85, cur.cover)) * (1 - 0.55 * cur.dark), daylight) + flash * 2.6
+    if (flash) ambient.color.lerp(palette.flash, Math.min(1, flash))
+    if (alt > -0.04) {
+      lightDir.copy(sunDir)
+      sun.color.copy(sunColour)
+      sun.intensity = 3.9 * direct
+    } else {
+      lightDir.copy(moonDir)
+      sun.color.copy(palette.moon)
+      sun.intensity = 0.26 * night * smooth(-0.04, -0.14, alt) * (0.3 + 0.7 * (1 - grey)) * smooth(0, 0.12, moonDir.y)
+    }
+    follow(focus)
+    if (renderer) renderer.toneMappingExposure = mix(1.2, 1.3, night) * (1 - 0.08 * cur.dark * daylight)
+
+    // Precipitation rides in a box around the camera and wraps in the shader.
+    if (camera?.getWorldPosition) camera.getWorldPosition(eye)
+    else eye.copy(focus)
+    if (hasEye && dt > 0) {
+      tmp.copy(eye).sub(lastEye).divideScalar(dt)
+      if (tmp.lengthSq() > 70 * 70) tmp.set(0, 0, 0) // teleport
+      eyeVelocity.lerp(tmp, 1 - Math.exp(-dt * 6))
+    }
+    lastEye.copy(eye)
+    hasEye = true
+    const particleLight = mix(0.26, 1, daylight * (1 - 0.45 * cur.dark)) + flash * 0.8
+    const rainAmount = clamp(cur.rain, 0, 1),
+      rainCount = rainAmount > 0.02 ? Math.floor(RAIN_MAX * rainAmount ** 0.8) : 0
+    rain.visible = rainCount > 0
+    rain.geometry.instanceCount = rainCount
+    if (rainCount) {
+      const u = rain.material.uniforms,
+        fall = 9 + 2.5 * rainAmount
+      rainTravel.set(wind.x * 0.9, -fall, wind.z * 0.9)
+      advance(u.uOffsetA.value, rainTravel, dt, RAIN_BOX)
+      advance(u.uOffsetB.value, rainTravel, dt * 0.8, RAIN_BOX)
+      // The streak is the drop's motion relative to the moving camera over one exposure.
+      tmp.copy(rainTravel).addScaledVector(eyeVelocity, -0.85).multiplyScalar(0.045)
+      const len = tmp.length()
+      tmp.multiplyScalar(clamp(len, 0.3, 2.2) / (len || 1))
+      u.uStreak.value.copy(tmp)
+      u.uColor.value.setRGB(0.72, 0.78, 0.87).multiplyScalar(particleLight)
+      u.uOpacity.value = 0.3 + 0.16 * rainAmount
+    }
+    const snowAmount = clamp(cur.snow, 0, 1),
+      snowCount = snowAmount > 0.02 ? Math.floor(SNOW_MAX * snowAmount) : 0
+    snowfall.visible = snowCount > 0
+    snowfall.geometry.instanceCount = snowCount
+    if (snowCount) {
+      const u = snowfall.material.uniforms
+      rainTravel.set(wind.x * 0.5, -1.25, wind.z * 0.5)
+      advance(u.uOffsetA.value, rainTravel, dt, SNOW_BOX)
+      advance(u.uOffsetB.value, rainTravel, dt * 0.65, SNOW_BOX)
+      u.uTime.value = clock % 3600
+      u.uColor.value.setRGB(0.95, 0.97, 1).multiplyScalar(Math.min(1, particleLight + 0.08))
+      u.uOpacity.value = 0.85
+    }
+  }
+  function advance(offset, velocity, dt, box) {
+    offset.x = (offset.x + velocity.x * dt) % box[0]
+    offset.y = (offset.y + velocity.y * dt) % box[1]
+    offset.z = (offset.z + velocity.z * dt) % box[2]
+  }
+
+  const api = {
+    set(next, instant = false) {
+      if (!presets[next]) next = 'clear'
+      kind = next
+      if (instant) {
+        Object.assign(cur, presets[kind])
+        settle()
+        strikeAge = Infinity
+        flash = 0
+        nextStrike = 1.5 + random() * 2.5
+        update(0, sun.target.position)
+      }
+      return kind
+    },
+    setTime(value) {
+      hours = (((Number(value) || 0) % 24) + 24) % 24
+      return hours
+    },
+    update,
+    onThunder: null,
+    /** Game hours that pass per real second. 0 keeps the clock where setTime put it. */
+    rate: 0,
+    sun,
+    ambient,
+    sky,
+    fog,
+    /** Direction towards the sun by day or the moon at night (what `sun` shines from). */
+    lightDirection: lightDir,
+    sunDirection: sunDir,
+    /** Wind velocity in m/s. */
+    wind,
+    get kind() {
+      return kind
+    },
+    get time() {
+      return hours
+    },
+    set time(value) {
+      api.setTime(value)
+    },
+    get grip() {
+      return mix(mix(1, 0.72, wetness), 0.45, snow)
+    },
+    get wetness() {
+      return wetness
+    },
+    get snow() {
+      return snow
+    },
+    get night() {
+      return night
+    },
+    /** 1 in full daylight, 0 at night. Eases slightly later than `night`, for ambient-driven tints. */
+    get daylight() {
+      return daylight
+    },
+    get flash() {
+      return flash
+    },
+    /** Current eased cloud cover and precipitation rates, 0..1. */
+    get cover() {
+      return cur.cover
+    },
+    get rain() {
+      return cur.rain
+    },
+    get snowfall() {
+      return cur.snow
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      scene.remove(...added)
+      scene.fog = previous.fog ?? null
+      for (const mesh of [sky, rain, snowfall]) {
+        mesh.geometry.dispose()
+        mesh.material.dispose()
+      }
+      sun.shadow.dispose?.()
+      sun.dispose?.()
+      ambient.dispose?.()
+      if (renderer) {
+        renderer.toneMapping = previous.toneMapping
+        renderer.toneMappingExposure = previous.exposure
+        if (previous.colorSpace !== undefined) renderer.outputColorSpace = previous.colorSpace
+        if (renderer.shadowMap) {
+          renderer.shadowMap.enabled = previous.shadows
+          renderer.shadowMap.type = previous.shadowType
+        }
+      }
+    },
+  }
+  update(0, origin)
+  return api
+}

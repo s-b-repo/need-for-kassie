@@ -1,0 +1,694 @@
+@font-face {
+  font-family: Barlow;
+  font-weight: 800;
+  font-style: italic;
+  src: url(barlow-condensed-latin-800-italic.woff2);
+}
+@font-face {
+  font-family: Barlow;
+  font-weight: 600;
+  src: url(barlow-condensed-latin-600-normal.woff2);
+}
+@font-face {
+  font-family: Space;
+  src: url(space-grotesk-latin-500-normal.woff2);
+}
+@font-face {
+  font-family: Space;
+  font-weight: bold;
+  src: url(space-grotesk-latin-700-normal.woff2);
+}
+* {
+  box-sizing: border-box;
+}
+:root {
+  --accent: #ffce38;
+  --line: #ffffff21;
+  --dim: #a8b2bf;
+  font-size: min(1vw, 1.77778vh);
+  color: #f4f6fa;
+  background: #04060a;
+  font-family: Space, sans-serif;
+}
+body {
+  margin: 0;
+  display: grid;
+  place-items: center;
+  height: 100vh;
+  overflow: hidden;
+}
+main {
+  width: 100rem;
+  height: 56.25rem;
+  position: relative;
+  font-size: 1.08rem;
+  overflow: hidden;
+  user-select: none;
+}
+[hidden] {
+  display: none !important;
+}
+section,
+#bay,
+#view {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+}
+button {
+  cursor: pointer;
+  font-weight: bold;
+  padding: 0;
+  transition:
+    color 0.15s,
+    background 0.15s;
+}
+button:hover {
+  color: var(--accent);
+  background: #ffffff09;
+}
+button:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+header,
+footer,
+.brand,
+nav,
+.tools,
+nav button,
+.tabs,
+.row,
+.save,
+.modes,
+#course,
+#race,
+.modes button,
+.swatch,
+.stat,
+.pair {
+  display: flex;
+  align-items: center;
+}
+header,
+footer {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  padding: 0 3.4rem;
+  justify-content: space-between;
+  background: #080e17e8;
+}
+header {
+  height: 5.35rem;
+  border-bottom: 1px solid var(--line);
+}
+.brand,
+#race,
+h1,
+h2,
+strong {
+  font: italic 800 2.2rem/1 Barlow;
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+}
+.brand span {
+  color: var(--accent);
+}
+i {
+  width: 1.55rem;
+  height: 1.48rem;
+  transform: skewX(-26deg);
+  display: inline-block;
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0 19%,
+    transparent 19% 32%,
+    var(--accent) 32% 57%,
+    transparent 57% 70%,
+    var(--accent) 70%
+  );
+  margin: 0 0.85rem 0 0.34rem;
+}
+nav {
+  height: 100%;
+  gap: 2.6rem;
+  margin-right: 1rem;
+}
+nav button,
+.tabs button {
+  height: 100%;
+  position: relative;
+  color: var(--dim);
+  justify-content: center;
+}
+.active {
+  color: var(--accent) !important;
+}
+.active:after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  border-bottom: 0.22rem solid var(--accent);
+}
+.tools {
+  gap: 1rem;
+}
+.tools button {
+  width: 2.7rem;
+  height: 2.7rem;
+  background: #18212d;
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  border-radius: 0.45rem;
+}
+button svg {
+  width: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#title {
+  position: absolute;
+  top: 7rem;
+  left: 3.5rem;
+  text-shadow: 0 0.2rem 1rem #020710;
+}
+label {
+  font: bold 0.85rem Space;
+  text-transform: uppercase;
+  letter-spacing: 0.15em;
+  color: var(--accent);
+}
+em {
+  display: inline-block;
+  width: 1.9rem;
+  border-top: 0.2rem solid;
+  vertical-align: middle;
+  margin-right: 0.5rem;
+}
+h1 {
+  font-size: 4.9rem;
+  line-height: 0.96;
+  margin: 0.5rem 0 1.1rem -0.12rem;
+}
+#spec {
+  display: flex;
+  gap: 1.6rem;
+}
+#spec div {
+  font: 600 1.45rem Barlow;
+}
+small {
+  font: normal 0.91rem Space;
+  color: #b9c4d2;
+}
+#spec div + div {
+  border-left: 1px solid #ffffff44;
+  padding-left: 1.6rem;
+}
+#coupe {
+  position: absolute;
+  left: 3.2rem;
+  top: 14rem;
+  width: 62rem;
+}
+#coupe svg {
+  overflow: visible;
+  width: 100%;
+  filter: drop-shadow(0 0.45rem 0.23rem #0006);
+}
+aside {
+  width: 29.4rem;
+  height: 38rem;
+  position: absolute;
+  right: 3.4rem;
+  top: 7.45rem;
+  background: linear-gradient(120deg, #151e2bf7, #0b111bf7);
+  border: 1px solid #ffffff27;
+  border-radius: 1rem;
+  box-shadow: 0 1.6rem 4rem #0006;
+  overflow: hidden;
+}
+.tabs {
+  height: 4.25rem;
+  border-bottom: 1px solid var(--line);
+  background: #0a111ac2;
+}
+.tabs button {
+  flex: 1;
+}
+.tabs .active {
+  background: #ffce3808;
+}
+#parts {
+  padding: 1.36rem 1.8rem 0;
+  /* Appearance carries every part, so the list scrolls rather than runs under the edge. */
+  height: calc(38rem - 4.25rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.row,
+.save,
+.swatch,
+.stat {
+  justify-content: space-between;
+}
+.row {
+  height: 3.3rem;
+  border-top: 1px solid var(--line);
+  color: #c4cdd8;
+  font-size: 1rem;
+}
+.row button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 12.6rem;
+  color: white;
+}
+.row button:hover {
+  color: var(--accent);
+}
+.row b,
+#course b,
+.choice b {
+  font: normal 1.9rem/1 Space;
+  color: var(--dim);
+}
+.row button b {
+  padding: 0.2rem 0.6rem;
+}
+/* The crew part a row is waiting on, and the heading over the looks-only parts. */
+.row small {
+  font-size: 0.74rem;
+  color: #7f8ea3;
+  margin-left: 0.45rem;
+}
+#parts .head {
+  display: block;
+  margin: 1.1rem 0 0.1rem;
+  color: #8fa0b5;
+  font-size: 0.76rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.swatch {
+  margin: 0.78rem 0 1.26rem;
+}
+.swatch button {
+  height: 2.4rem;
+  width: 2.4rem;
+  border-radius: 0.43rem;
+  border: 1px solid #ffffff29;
+  box-shadow: inset 0 -0.3rem 0.3rem #0002;
+  font-size: 1.45rem;
+}
+.swatch .chosen {
+  outline: 0.17rem solid #fff;
+  outline-offset: 0.21rem;
+}
+.color {
+  display: flex;
+  justify-content: space-between;
+  font-weight: bold;
+}
+.save {
+  position: absolute;
+  bottom: 0;
+  border-top: 1px solid var(--line);
+  width: 100%;
+  height: 3.65rem;
+  padding: 0 1.8rem;
+  color: var(--dim);
+  font-size: 0.92rem;
+}
+#save {
+  color: #83dcb4;
+}
+.stat {
+  margin-top: 1.15rem;
+  font-size: 0.96rem;
+}
+.meter {
+  height: 0.4rem;
+  background: #313b4b;
+  margin-top: 0.5rem;
+  transform: skew(-20deg);
+}
+.meter div {
+  height: 100%;
+  background: var(--accent);
+}
+footer {
+  bottom: 0;
+  height: 8.7rem;
+  border-top: 1px solid var(--line);
+}
+#course,
+.modes,
+#race {
+  height: 5rem;
+  border-radius: 0.62rem;
+  overflow: hidden;
+}
+#course,
+.modes {
+  background: #121c28;
+  border: 1px solid #ffffff25;
+}
+#course {
+  width: 29.6rem;
+  text-align: left;
+  gap: 1.1rem;
+}
+#preview {
+  height: 100%;
+  width: 9rem;
+}
+#course label {
+  font-size: 0.77rem;
+  color: #aab7c8;
+  display: block;
+  margin-bottom: 0.15rem;
+}
+#course strong {
+  font-size: 1.96rem;
+}
+#course b {
+  margin-left: auto;
+  padding-right: 1.2rem;
+  color: white;
+}
+#course:hover {
+  border-color: #aaa;
+}
+.modes {
+  width: 31.6rem;
+  padding: 0.42rem;
+}
+.modes button {
+  flex: 1;
+  height: 100%;
+  justify-content: center;
+  gap: 0.55rem;
+  color: var(--dim);
+  border-radius: 0.34rem;
+  font-size: 1rem;
+}
+.modes .selected {
+  background: #2a3544;
+  color: white;
+}
+.selected svg {
+  color: var(--accent);
+}
+#race,
+.action {
+  background: var(--accent);
+  color: #101607;
+}
+#race {
+  width: 29.4rem;
+  justify-content: space-between;
+  padding: 0 2.1rem;
+  font-size: 2.15rem;
+  white-space: nowrap;
+}
+#race i {
+  --accent: #101607;
+  margin: 0;
+}
+#race:hover,
+.action:hover {
+  background: #ffdf78;
+  color: #101607;
+}
+#overlay {
+  background: #030810b3;
+  display: grid;
+  place-items: center;
+  backdrop-filter: blur(0.6rem);
+}
+article {
+  width: 40rem;
+  padding: 2.5rem;
+  background: linear-gradient(120deg, #1b2533, #0d131e);
+  border-radius: 1rem;
+  border: 1px solid var(--line);
+  box-shadow: 0 2rem 4rem #0008;
+  position: relative;
+}
+#close {
+  position: absolute;
+  right: 1.8rem;
+  top: 1.25rem;
+  font-size: 2rem;
+}
+h2 {
+  font-size: 3.45rem;
+  margin: 0.65rem 0 1.6rem;
+}
+article .row {
+  font-size: 1.14rem;
+}
+article .row b {
+  font: 700 1.03rem Space;
+  color: white;
+}
+.action,
+.choice,
+select,
+textarea {
+  border-radius: 0.42rem;
+  padding: 1.1rem;
+  width: 100%;
+  margin-top: 0.8rem;
+}
+.choice,
+select,
+textarea {
+  background: #0b121d;
+  border: 1px solid #ffffff29;
+}
+.choice {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  justify-content: space-between;
+}
+.choice:hover {
+  border-color: var(--accent);
+}
+textarea {
+  resize: none;
+  user-select: text;
+  font: 1rem monospace;
+  height: 7rem;
+}
+p {
+  color: #c1cbdb;
+  line-height: 1.55;
+}
+.pair {
+  gap: 1rem;
+}
+.brand img {
+  width: 3.1rem;
+  margin-right: 0.8rem;
+}
+.brand span {
+  margin-left: 0.35rem;
+}
+#music[aria-pressed='true'] {
+  color: var(--accent);
+}
+#title {
+  z-index: 1;
+  pointer-events: none;
+}
+#fleet {
+  display: flex;
+  flex-wrap: wrap; /* nine cars and the KSS button: two rows, clear of the parts panel */
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  left: 2.6rem;
+  top: 40.3rem;
+  width: 63rem;
+  gap: 0.42rem 0.58rem;
+}
+#fleet button {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  justify-content: center;
+  border: 1px solid #fff3;
+  border-radius: 0.48rem;
+  padding: 0 0.8rem;
+  height: 2.75rem;
+  font-size: 0.93rem;
+  background: #0c1624df;
+  color: #d2d8e3;
+  white-space: nowrap;
+}
+#fleet button svg {
+  width: 2.3rem;
+  fill: currentColor;
+  stroke: none;
+  overflow: visible;
+}
+#fleet span {
+  display: grid;
+  text-align: left;
+  line-height: 1.15;
+}
+#fleet small {
+  font-size: 0.76rem;
+  color: var(--accent);
+}
+#fleet .locked {
+  color: #96a2b3;
+  border-style: dashed;
+}
+#fleet #kss {
+  color: #9fd2ff;
+  border-color: #58a6e880;
+}
+#fleet #kss[aria-pressed='true'] {
+  background: #0c1624df;
+  color: #fff;
+}
+#fleet button[aria-pressed='true'] {
+  background: #251f13eb;
+  color: var(--accent);
+  border-color: var(--accent);
+}
+#fleet button:hover {
+  color: #fff;
+  border-color: white;
+}
+#feedback {
+  position: absolute;
+  left: 25rem;
+  right: 25rem;
+  bottom: 3rem;
+  pointer-events: none;
+  text-align: center;
+  font: italic 800 2rem Barlow;
+  text-shadow: 0 0.2rem 0.2rem #080c1a;
+  color: #ffce38;
+}
+#coupe.switch {
+  animation: arrival 0.24s ease-out;
+}
+@keyframes arrival {
+  from {
+    opacity: 0.5;
+    transform: translateX(-1.3rem);
+  }
+}
+.trackName {
+  display: grid;
+  gap: 0.4rem;
+}
+.choice .trackName small {
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.choice .trackName strong {
+  font-size: 1.8rem;
+}
+#cash {
+  width: auto;
+  padding: 0 1rem;
+  font: italic 800 1.5rem Barlow;
+  color: var(--accent);
+  letter-spacing: 0.02em;
+}
+#owner {
+  color: #9fd2ff;
+  white-space: pre;
+}
+.unit {
+  margin: 0 0 0.6rem;
+  font-size: 0.98rem;
+}
+.keys .row {
+  height: 2.55rem;
+  font-size: 1rem;
+}
+article p {
+  margin: 0.9rem 0 0;
+  font-size: 0.97rem;
+}
+article p b {
+  color: var(--accent);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.86rem;
+}
+.credit {
+  color: #93a0b3;
+  font-size: 0.86rem;
+}
+#heat[aria-pressed='true'] {
+  border-color: #58a6e8;
+  color: #9fd2ff;
+}
+#pay {
+  color: #83dcb4;
+}
+
+#now-playing {
+  position: fixed;
+  left: 50%;
+  top: 6.2rem;
+  transform: translateX(-50%);
+  z-index: 100;
+  padding: .6rem 1.15rem;
+  background: #080f1df2;
+  border-left: .24rem solid #50ffcb;
+  color: #eafff9;
+  font: 600 1.02rem Barlow, sans-serif;
+  letter-spacing: .075em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* The station talking between songs: a sentence or two, so it wraps and keeps its case. */
+#now-playing.talk {
+  white-space: normal;
+  width: max-content;
+  max-width: min(40rem, 86vw);
+  text-transform: none;
+  letter-spacing: .02em;
+  line-height: 1.35;
+}
+/* A garage row with crew small print (a part a crew unlocks) puts that line under the label and
+   button instead of squeezing all three onto one line. */
+.row:has(small) {
+  flex-wrap: wrap;
+  height: auto;
+  padding: 0.55rem 0 0.35rem;
+}
+.row:has(small) small {
+  order: 3;
+  flex-basis: 100%;
+  margin: -0.15rem 0 0;
+}

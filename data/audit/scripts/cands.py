@@ -1,0 +1,32 @@
+WD='https://www.wikidata.org/wiki/'; WP='https://en.wikipedia.org/wiki/'
+LIST=WP+'List_of_tallest_buildings_in_South_Africa'
+# name, lat, lon, height_m, height_kind, source, url, note
+C=[
+('Hillbrow Tower',-26.186944,28.049167,269,'tip','Wikidata Q1563940 (CC0); Wikipedia infobox: antenna spire 269 m, top floor 204 m',WD+'Q1563940',''),
+('Sentech Tower (Brixton Tower)',-26.1925,28.006667,237,'tip','Wikidata Q1364681 (CC0); Wikipedia infobox height 237 m',WD+'Q1364681',''),
+('The Leonardo',-26.104222,28.055544,227,'architectural','Wikidata Q25212569 (CC0), which cites CTBUH Skyscraper Center; Wikipedia lists 234 m','http://www.skyscrapercenter.com/building/the-leonardo/22606','Wikipedia list gives 234 m; 227 m is the figure Wikidata attributes to CTBUH'),
+('Carlton Centre',-26.205556,28.046667,222.5,'architectural','Wikidata Q976172 (CC0), which cites CTBUH Skyscraper Center; Wikipedia lists 223 m','http://www.skyscrapercenter.com/building/carlton-centre/1218',''),
+('Ponte City Apartments',-26.190556,28.057083,172.8,'roof','Wikidata Q1812844 (CC0); Wikipedia lists 173 m',WD+'Q1812844',''),
+('Marble Towers',-26.201827,28.047495,152,'architectural','Wikidata Q6755229 (CC0); Wikipedia list 152 m',WD+'Q6755229',''),
+('Radiopark (SABC Towers)',-26.186641,28.010821,150.9,'roof','Wikipedia infobox: roof 150.9 m, antenna spire 166.4 m (list entry marked citation needed)',WP+'Radiopark','antenna tip 166.4 m'),
+('Sandton City Office Tower',-26.10843,28.05396,141,'architectural','Wikipedia, List of tallest buildings in South Africa: 141 m',LIST,''),
+('Michelangelo Towers',-26.106367,28.054276,140,'architectural','Wikidata Q6836671 (CC0); Wikipedia list 140 m',WD+'Q6836671',''),
+('Absa Tower (Johannesburg)',-26.20535,28.0498,140,'roof','Wikipedia infobox: roof/architectural 140 m (list entry marked citation needed)',WP+'Absa_Tower',''),
+('KwaDukuza eGoli Hotel',-26.20183,28.04666,140,'architectural','Wikidata Q6449868 (CC0); Wikipedia list 140 m',WD+'Q6449868',''),
+('Trust Bank Building',-26.206111,28.044722,140,'architectural','Wikidata Q512913 (CC0); Wikipedia list 140 m',WD+'Q512913',''),
+('Standard Bank Centre',-26.206594,28.039383,139,'roof','Wikidata Q7598177 (CC0); Wikipedia infobox roof 139 m',WD+'Q7598177',''),
+('Southern Life Centre',-26.2058,28.0366,138,'architectural','Wikidata Q7570086 (CC0); Wikipedia list 138 m',WD+'Q7570086',''),
+('UCS Building',-26.194548,28.039773,128,'architectural','Wikidata Q7864129 (CC0); Wikipedia list 128 m',WD+'Q7864129',''),
+('Kine Centre',-26.20458,28.0463,123,'architectural','Wikidata Q6410662 (CC0); Wikipedia list 123 m',WD+'Q6410662',''),
+('Schlesinger Building',-26.194934,28.041079,110,'architectural','Wikidata Q7431694 (CC0); Wikipedia list 110 m',WD+'Q7431694',''),
+('Highpoint Hillbrow',-26.189411,28.048604,105,'architectural','Wikidata Q16916277 (CC0); Wikipedia list 105 m',WD+'Q16916277',''),
+('PwC Tower',-26.01716,28.10656,106,'architectural','Wikipedia, List of tallest buildings in South Africa: 106 m, 26 floors',LIST,''),
+('11 Diagonal Street',-26.204167,28.035833,75,'roof','Wikipedia infobox: roof 75 m, antenna spire 80 m',WP+'11_Diagonal_Street','spire 80 m'),
+('South African Reserve Bank Building',-25.745307,28.196007,148,'architectural','Wikipedia: 148 m over 38 floors; Wikidata Q59159622 gives 150 m',WP+'South_African_Reserve_Bank_Building','Wikidata gives 150 m'),
+('Lukasrand Tower',-25.76621,28.20568,198,'tip','Wikipedia infobox: antenna spire 198 m; Wikidata Q1702028',WP+'Lukasrand_Tower',''),
+('ABSA Tower Pretoria',-25.747281,28.19354,132,'architectural','Wikidata Q96912085 (CC0); Wikipedia list 132 m',WD+'Q96912085',''),
+('Civitas Building',-25.74117,28.18961,112,'architectural','Wikipedia, List of tallest buildings in South Africa: 112 m, 31 floors',LIST,''),
+('Voortrekker Monument',-25.776389,28.175833,40,'roof','Wikidata Q963472 (CC0); Wikipedia infobox height 40 m',WD+'Q963472',''),
+('Nizamiye Mosque',-26.01417,28.12917,32,'roof','Wikipedia infobox: maximum height 32 m (dome), minarets 55 m',WP+'Nizamiye_Mosque','four minarets 55 m'),
+('Carlton Hotel',-26.2052,28.0478,119,'architectural','Wikipedia, List of tallest buildings in South Africa: 119 m, 30 floors',LIST,'position approximate, needs matching'),
+]

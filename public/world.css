@@ -1,0 +1,768 @@
+/* The 3D canvas and these instruments share the garage's 16:9 design grid. */
+#roam-world {
+  --mint: #45ffd0;
+  --ink: #070f1b;
+  background: var(--ink);
+  isolation: isolate;
+  font-variant-numeric: tabular-nums;
+}
+#rw-view,
+#roam-world::before,
+#rw-flash,
+#rw-cam {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#rw-view {
+  z-index: -2;
+}
+#roam-world::before {
+  content: '';
+  z-index: -1;
+  background: linear-gradient(#041027b0, transparent 25%, transparent 66%, #030814b5);
+}
+#rw-flash {
+  background: #ffa783;
+  opacity: 0;
+  pointer-events: none;
+}
+#rw-top {
+  position: absolute;
+  inset: 2.1rem 2.6rem auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  align-items: start;
+  color: white;
+  text-shadow: 0 0.1rem 0.4rem #02061299;
+}
+#rw-street,
+#rw-status,
+#rw-goal {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.76rem 1.35rem;
+  border-left: 0.28rem solid var(--accent);
+  background: linear-gradient(108deg, #07101bf2, #07101bb0);
+}
+#rw-suburb,
+#rw-goal-title,
+#rw-clock,
+#rw-speed small,
+#rw-cash,
+#rw-bars label {
+  display: block;
+  color: var(--accent);
+  font: bold 0.91rem/1.35 Space;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+#rw-street strong,
+#rw-goal strong {
+  display: block;
+  line-height: 1.12;
+  font-size: 2rem;
+  overflow-wrap: anywhere;
+}
+#rw-status {
+  grid-column: 3;
+  justify-self: end;
+  text-align: right;
+  border-left: none;
+  border-right: 0.28rem solid var(--mint);
+}
+#rw-clock {
+  color: white;
+}
+#rw-heat {
+  color: #f0f5ff9e;
+  font: 1.3rem/1.2 sans-serif;
+  letter-spacing: 0.08em;
+}
+#rw-heat.on {
+  color: #ff7261;
+}
+/* Six stars and up: the army can be called in. */
+#rw-heat.high {
+  color: #ff3b2f;
+  text-shadow: 0 0 0.4em #ff3b2f88;
+}
+/* The next star, filling as the pursuit's meter climbs (left to right). */
+#rw-heat .next {
+  background: linear-gradient(90deg, #ff7261 var(--m), #f0f5ff40 var(--m));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+}
+#rw-heat.high .next {
+  background-image: linear-gradient(90deg, #ff3b2f var(--m), #f0f5ff40 var(--m));
+}
+#rw-cash {
+  color: var(--mint);
+}
+#rw-goal {
+  text-align: center;
+  justify-self: center;
+  border: 0;
+  border-top: 0.23rem solid var(--accent);
+  padding: 0.55rem 1.5rem 0.65rem;
+}
+#rw-goal-meta {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 1.14rem;
+  color: var(--mint);
+}
+#rw-toast {
+  position: absolute;
+  top: 8.8rem;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 45rem;
+  width: max-content;
+  padding: 0.6rem 1.1rem;
+  background: #0b1625df;
+  text-align: center;
+  font-size: 1.08rem;
+  box-shadow: 0 0.3rem 0.8rem #0306122b;
+}
+#rw-top:has(#rw-goal:not([hidden])) ~ #rw-toast {
+  top: 11.5rem;
+}
+#rw-toast:empty {
+  display: none;
+}
+#rw-map {
+  position: absolute;
+  bottom: 2.8rem;
+  left: 2.6rem;
+  width: 14.6rem;
+  height: 14.6rem;
+  border-radius: 1rem;
+  background: #081224b0;
+  border: 0.15rem solid #c8e1ff80;
+  box-shadow: 0 0.3rem 1.4rem #02061480;
+}
+#rw-credit {
+  position: absolute;
+  bottom: 0.72rem;
+  left: 2.6rem;
+  color: #fff;
+  background: #040d1ecc;
+  font-size: 0.85rem;
+  text-decoration: none;
+  padding: 0.21rem 0.45rem;
+  z-index: 3;
+}
+#rw-credit:hover {
+  text-decoration: underline;
+}
+#rw-hint {
+  position: absolute;
+  bottom: 1rem;
+  right: 20rem;
+  width: 57rem;
+  text-align: center;
+  font-size: 0.93rem;
+  text-shadow: 0 0.12rem 0.3rem black;
+}
+#rw-dash {
+  position: absolute;
+  display: flex;
+  flex-direction: column-reverse;
+  bottom: 2.6rem;
+  right: 2.6rem;
+  width: 15.7rem;
+  text-shadow: 0 0.16rem 0.55rem #0008;
+  filter: drop-shadow(0 0.2rem 0.6rem #060e19b3);
+}
+#rw-speed {
+  display: flex;
+  justify-content: end;
+  gap: 0.75rem;
+  align-items: flex-end;
+}
+#rw-speed strong {
+  font-size: 6.4rem;
+  letter-spacing: -0.02em;
+  line-height: 0.94;
+}
+#rw-speed small {
+  margin-bottom: 0.3rem;
+}
+#rw-limit {
+  position: absolute;
+  right: 0.3rem;
+  bottom: 5.05rem;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: 50%;
+  background: white;
+  color: var(--ink);
+  font: 600 1.6rem/1 Barlow;
+  border: 0.29rem solid #e43a39;
+  text-shadow: none;
+}
+#rw-limit:empty {
+  display: none;
+}
+#rw-bars {
+  margin-top: 0.8rem;
+  display: grid;
+  grid-template-columns: 4.6rem 1fr;
+  align-items: center;
+  gap: 0.32rem;
+}
+#rw-bars label {
+  color: #e9edfc;
+  font-size: 0.84rem;
+}
+#rw-bars div {
+  height: 0.57rem;
+  background: #071222b8;
+  transform: skewX(-22deg);
+}
+#rw-bars i {
+  display: block;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  transform-origin: left;
+  background: var(--mint);
+}
+#rw-bars #rw-body {
+  background: #fff;
+}
+#rw-bars #rw-body.bad {
+  background: #ff634b;
+}
+/* Slow motion (key L): grey while filling, amber once there is enough to start, white while on. */
+#rw-bars #rw-slow {
+  background: #7d8798;
+}
+#rw-bars #rw-slow.ready {
+  background: #ffb020;
+}
+#rw-bars #rw-slow.on {
+  background: #fff;
+}
+#roam-world.slowmo #rw-view {
+  filter: saturate(0.6) contrast(1.08) brightness(0.96);
+}
+#rw-cam {
+  box-shadow: inset 0 0 11rem #0303098c;
+  text-align: center;
+  padding-top: 3rem;
+  text-shadow: 0 0.12rem 0.22rem #000;
+  font: bold 1rem monospace;
+}
+#rw-cam i {
+  display: none;
+}
+#rw-cam b {
+  color: #ff6554;
+  margin-right: 1rem;
+}
+#rw-cam:has(+ #rw-top #rw-goal:not([hidden])) {
+  padding-top: 0;
+  display: grid;
+  place-content: end center;
+  padding-bottom: 3rem;
+}
+#rw-panel {
+  position: absolute;
+  width: 49rem;
+  max-height: 51rem;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  box-shadow:
+    0 0 0 100rem #010813a8,
+    0 2rem 6rem #0008;
+  border: 1px solid #91b9dc47;
+  border-top: 0.26rem solid var(--accent);
+  border-radius: 0.8rem;
+  background: linear-gradient(130deg, #1a293b, #09111e 78%);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: stretch;
+  padding: 2rem 2.4rem;
+  gap: 0.7rem;
+}
+#rw-panel > :is(h2, label, p, .rw-main) {
+  grid-column: 1/-1;
+}
+#rw-panel > h2 {
+  margin: -0.3rem 0 0.75rem;
+  font-size: 3.1rem;
+}
+#rw-panel > p {
+  font: 1rem/1.45 Space;
+  color: #b4c4d8;
+  margin: 0.25rem 0;
+}
+#rw-panel button {
+  color: white;
+  text-align: left;
+  padding: 1rem 1.2rem;
+  border-radius: 0.3rem;
+  border: 1px solid var(--line);
+  background: #d6e4ff0d;
+}
+#rw-panel button strong {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-size: 1.7rem;
+}
+#rw-panel button small {
+  display: block;
+  font-size: 1rem;
+  line-height: 1.36;
+  color: #c9d7e7;
+}
+#rw-panel button:is(:focus-visible, :hover) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: #ffce3812;
+}
+#rw-panel button.rw-main {
+  text-align: center;
+  background: var(--accent);
+  color: var(--ink);
+  text-transform: uppercase;
+  font: italic 800 1.7rem/1 Barlow;
+}
+#rw-panel button.rw-main:hover {
+  background: #fff;
+}
+#rw-panel:has(canvas) {
+  width: 76rem;
+  grid-template-columns: 1fr 22rem;
+  grid-template-rows: auto auto 36rem;
+  gap: 0.5rem 1.6rem;
+}
+#rw-panel:has(canvas) h2 {
+  grid-column: 1;
+}
+#rw-panel:has(canvas) .rw-main {
+  grid-column: 2;
+  grid-row: 1/3;
+  align-self: center;
+  padding: 0.85rem;
+}
+#rw-panel canvas {
+  width: 100%;
+  height: 36rem;
+  object-fit: contain;
+  background: #0a111b;
+}
+.rw-places {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  scrollbar-color: #ffce38 #112033;
+  padding-right: 0.5rem;
+  overflow-y: auto;
+}
+#rw-panel .rw-places button {
+  padding: 0.6rem 1rem;
+  flex-shrink: 0;
+  font-size: 1.05rem;
+}
+#rw-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 0.7rem;
+  text-align: center;
+  background: radial-gradient(ellipse at 70% 95%, #193d53, #0c1827 45%, #050a12);
+}
+#rw-loading strong {
+  font-size: 4.4rem;
+}
+#rw-loading span {
+  color: #b7cadb;
+}
+#rw-panel:has(canvas) > label {
+  grid-column: 1;
+  grid-row: 1;
+}
+#rw-panel:has(canvas) > h2 {
+  grid-row: 2;
+}
+#rw-panel:has(canvas) {
+  grid-template-columns: 42.63rem 1fr;
+}
+.rw-overview {
+  position: relative;
+}
+.rw-pin {
+  position: absolute;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 0.2rem solid #fff;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 0.4rem #ffce3870;
+  transform: translate(-50%, -50%);
+}
+.rw-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  min-height: 0;
+}
+.rw-sidebar input {
+  font: normal 1.04rem Space;
+  border: 1px solid #9bb9cd60;
+  padding: 0.9rem;
+  background: #040a11;
+  border-radius: 0.35rem;
+}
+.rw-sidebar input:focus {
+  outline: 1px solid var(--mint);
+}
+.rw-sidebar input::placeholder {
+  color: #b9c4d2;
+}
+.rw-places button[aria-disabled='true'] {
+  opacity: 0.66;
+  cursor: default;
+}
+#rw-route {
+  position: absolute;
+  left: 2.6rem;
+  bottom: 18rem;
+  width: 3.7rem;
+  height: 3.7rem;
+  border: 0.15rem solid var(--accent);
+  border-radius: 50%;
+  background: #07101be6;
+  display: grid;
+  place-items: center;
+}
+#rw-route span {
+  font: bold 2.6rem/1 Space;
+  color: var(--accent);
+}
+#rw-panel button.rw-strip {
+  grid-column: 1 / -1;
+  background: linear-gradient(104deg, #673351, #2f1c36);
+  border-color: #ff79a780;
+}
+#rw-panel button.rw-strip strong {
+  color: #ffabce;
+}
+#rw-panel button.rw-strip:hover {
+  border-color: var(--accent);
+}
+#roam-world:has(#rw-panel:not([hidden])) #rw-toast {
+  visibility: hidden;
+}
+/* The signal or marshal the driver is approaching. */
+#rw-signal {
+  position: absolute;
+  right: 2.6rem;
+  bottom: 13.2rem;
+  padding: 0.3rem 0.7rem 0.3rem 1.9rem;
+  background: #040d1ee0;
+  font: 600 1.05rem/1.2 Barlow, sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  z-index: 3;
+}
+#rw-signal::before {
+  content: '';
+  position: absolute;
+  left: 0.6rem;
+  top: 50%;
+  width: 0.8rem;
+  height: 0.8rem;
+  margin-top: -0.4rem;
+  border-radius: 50%;
+  background: #e43a39;
+  box-shadow: 0 0 0.5rem currentColor;
+}
+#rw-signal.go::before {
+  background: #2bd46a;
+}
+#rw-signal.amber::before {
+  background: #f0a81c;
+}
+#rw-credit {
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+#rw-signal {
+  border-left: .19rem solid #f7b93b;
+  border-radius: .22rem;
+  padding: .6rem 1rem .6rem 2.25rem;
+  max-width: min(32rem, 43vw);
+  font-variant-numeric: tabular-nums;
+}
+#rw-signal small {
+  display: block;
+  font: 600 .85rem/1.35 Barlow, sans-serif;
+  color: #c5d6e6;
+  margin-bottom: .12rem;
+}
+#rw-signal.go { border-color: #2bd46a }
+#rw-signal::before { left: .77rem; box-shadow: 0 0 .5rem #e43a39 }
+#rw-signal.go::before { box-shadow: 0 0 .5rem #2bd46a }
+#rw-signal.amber::before { box-shadow: 0 0 .5rem #f0a81c }
+#roam-world:has(#rw-panel:not([hidden])) #rw-signal { display:none }
+/* Long panels scroll instead of running off the window. Job boards are set tighter: they hold
+   up to ten entries. */
+#rw-panel {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  max-height: min(51rem, 94vh);
+}
+#rw-panel[data-board] {
+  padding: 1.4rem 2rem;
+  gap: 0.5rem;
+}
+#rw-panel[data-board] > h2 {
+  font-size: 2.3rem;
+  margin: -0.3rem 0 0.2rem;
+}
+#rw-panel[data-board] > p {
+  font-size: 0.9rem;
+  margin: 0.05rem 0;
+}
+#rw-panel[data-board] button {
+  padding: 0.6rem 0.9rem;
+}
+#rw-panel[data-board] button strong {
+  font-size: 1.3rem;
+  margin-bottom: 0.25rem;
+}
+#rw-panel[data-board] button small {
+  font-size: 0.86rem;
+  line-height: 1.28;
+}
+#rw-panel button:disabled {
+  opacity: 0.55;
+}
+/* The street name (reputation.js) under the stars, once there is one. */
+#rw-fame {
+  display: block;
+  margin-top: 0.2rem;
+  color: #c9d7e7;
+  font: bold 0.78rem/1.3 Space;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: right;
+}
+#rw-fame:empty {
+  display: none;
+}
+/* The takedown bounty held during a chase (takedowns.js), banked on an escape. */
+#rw-bounty {
+  display: block;
+  margin-top: 0.2rem;
+  color: #ffb020;
+  font: bold 0.78rem/1.3 Space;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: right;
+}
+#rw-bounty:empty {
+  display: none;
+}
+/* Whose ground the car is on (networks.js); the colour is the network's, set by world.js. */
+#rw-turf {
+  display: block;
+  margin-top: 0.2rem;
+  font: bold 0.72rem/1.3 Space;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: right;
+  opacity: 0.8;
+}
+#rw-turf.hostile {
+  opacity: 1;
+  text-shadow: 0 0 6px rgb(0 0 0 / 0.9), 0 0 12px currentColor;
+}
+#rw-turf:empty {
+  display: none;
+}
+/* A network on the crime-networks page of the job board. */
+#rw-panel .rw-net {
+  display: grid;
+  gap: 0.2rem;
+  margin: 0 0 0.45rem;
+  padding: 0.45rem 0.7rem;
+  border-left: 4px solid #6f7d90;
+  background: rgb(255 255 255 / 0.04);
+}
+#rw-panel .rw-net strong {
+  font-size: 1.15rem;
+  line-height: 1.15;
+}
+#rw-panel .rw-net small {
+  color: #aebbcb;
+  line-height: 1.35;
+}
+
+/* The protest crowd shouting (protest.js). Placed over each speaker every frame. */
+#rw-yells {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+#rw-yells .yell {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: 17rem;
+  padding: 0.28em 0.6em 0.32em;
+  border-radius: 0.7em;
+  background: #fffaf0ec;
+  color: #15171b;
+  font: 800 0.92rem/1.15 system-ui, sans-serif;
+  text-align: center;
+  white-space: nowrap;
+  box-shadow: 0 0.15rem 0.5rem #0007;
+  animation: rw-yell 0.18s ease-out;
+}
+#rw-yells .yell::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -0.42em;
+  border: 0.45em solid transparent;
+  border-bottom: 0;
+  transform: translateX(-50%);
+  border-top-color: #fffaf0ec;
+}
+#rw-yells .yell small {
+  display: block;
+  font-weight: 600;
+  font-size: 0.72rem;
+  color: #3b3e46;
+}
+#rw-yells .yell.angry small {
+  color: #8a2a20;
+}
+#rw-yells .yell.angry {
+  background: #ffd9d2f0;
+  color: #6e0b05;
+  font-size: 1rem;
+}
+#rw-yells .yell.angry::after {
+  border-top-color: #ffd9d2f0;
+}
+@keyframes rw-yell {
+  from { opacity: 0; scale: 0.6; }
+}
+
+/* The docket (wanted.js) under the street name: its rank, a pip per level and the bar to the next one. */
+/* The hustle combo (hustle.js): points × multiplier, the newest trick, and the window left to chain one.
+   It slides in when a combo opens; the score is gold leaf, the bar burns down from white-hot to red. */
+#rw-hustle {
+  display: grid;
+  justify-items: end;
+  gap: 0.2rem;
+  margin-top: 0.45rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid #ffd24a33;
+  animation: rw-hustle-in 0.28s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+@keyframes rw-hustle-in {
+  from { opacity: 0; transform: translateX(1.2rem) skewX(-12deg); }
+}
+#rw-hustle-score {
+  font: italic 800 1.75rem/0.95 Barlow, sans-serif;
+  letter-spacing: 0.01em;
+  white-space: pre;
+  background: linear-gradient(180deg, #fff6c2 0%, #ffd24a 48%, #ff9a1a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 0.35em #ffb00055) drop-shadow(0 2px 0 #000000a0);
+}
+#rw-hustle-line {
+  color: #fff;
+  font: italic 800 0.95rem/1.1 Barlow, sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  max-width: 17rem;
+  text-align: right;
+  text-shadow: 0 1px 0 #000a, 0 0 0.6em #000a;
+}
+#rw-hustle-bar {
+  display: block;
+  width: 10rem;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #ff4a24, #ffd24a 45%, #fff6c2);
+  box-shadow: 0 0 0.6em #ffb00088;
+  transform-origin: right;
+}
+@media (prefers-reduced-motion: reduce) {
+  #rw-hustle { animation: none; }
+}
+#rw-docket {
+  margin-top: 0.25rem;
+  text-align: right;
+}
+#rw-docket[hidden] {
+  display: none;
+}
+#rw-docket small {
+  color: #ffb36b;
+  font: bold 0.72rem/1.3 Space, sans-serif;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+#rw-docket b {
+  display: block;
+  color: #ff8d4a;
+  font: 0.82rem/1.1 sans-serif;
+  letter-spacing: 0.18em;
+}
+#rw-docket div {
+  width: 8.5rem;
+  height: 0.3rem;
+  margin: 0.15rem 0 0 auto;
+  background: #071222b8;
+  transform: skewX(-22deg);
+}
+#rw-docket i {
+  display: block;
+  height: 100%;
+  transform-origin: left;
+  background: #ff8d4a;
+}
+
+/* What an officer, a person at the window or a contact is waiting on: the keys that answer. */
+#rw-offer {
+  position: absolute;
+  left: 50%;
+  /* Above the sound stage's subtitles (bottom 3.6rem, up to three lines). */
+  bottom: 14.5rem;
+  transform: translateX(-50%);
+  max-width: 46rem;
+  width: max-content;
+  padding: 0.55rem 1.1rem;
+  background: #040d1ee8;
+  border-left: 0.28rem solid #ffce38;
+  font: 600 1.02rem/1.3 Barlow, sans-serif;
+  letter-spacing: 0.02em;
+  z-index: 3;
+}
+#rw-offer[hidden] {
+  display: none;
+}

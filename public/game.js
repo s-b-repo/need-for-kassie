@@ -1,0 +1,1098 @@
+import {
+  parts,
+  factory,
+  vehicles,
+  playable,
+  drivable,
+  valid,
+  spec,
+  tracks,
+  car,
+  step,
+  clamp,
+  patrol,
+  pursue,
+  pacer,
+  later,
+  protection,
+  garageNames,
+  whole,
+} from './model.js'
+import { coupe } from './coupe.js'
+import { garage, preview, draw, clock } from './art.js'
+import { radio, stationCount } from './radio.js'
+import { createSoundstage } from './soundstage.js'
+import { createReputation } from './reputation.js'
+import { campaign, stages as CHAPTERS } from './story.js'
+import { wallet, money, purse } from './career.js'
+import { sprints } from './sprints.js'
+import { createUpgrades } from './upgrades.js'
+import { segment, STATION } from './banter.js'
+import { crime, paths as CREWS, pathNames } from './crime.js'
+
+const $ = (id) => document.getElementById(id)
+let saved = {}
+try {
+  saved = JSON.parse(localStorage.needForKassie || '{}') || {}
+} catch {}
+// The player's cars by vehicle number; 5 to 8 (the KSS units) are left empty.
+const fleet = []
+for (const i of drivable) {
+  const build = saved.fleet?.[i], base = factory[i]
+  // whole() writes out the looks-only parts an older save never stored: a build that lacks one
+  // of them is a build with the standard part.
+  fleet[i] = valid(build) && build.vehicle === i ? whole(build) : { ...base }
+}
+// Saves from before cars had prices keep the starter car and the two after it, plus whichever
+// car the owner last drove, so a legacy build is never locked away behind its price tag.
+if (saved.fleet && saved.v !== 2 && !wallet.earned && !wallet.spent) [1, 2, saved.car].forEach((i) => wallet.grant(i))
+// Parts are paid for (upgrades.js): bought once per car, then switched between freely. A save from before
+// that keeps, once, everything its owned cars have fitted.
+let shop
+try { shop = createUpgrades(localStorage) } catch { shop = createUpgrades() }
+if (saved.paid !== 1) fleet.forEach((build, i) => { if (wallet.owns(i)) shop.adopt(build) })
+const PRICED = Object.keys(parts).filter((k) => k !== 'vehicle')
+// The parts fitted to a build that are not bought yet, with what each costs.
+const unpaid = (build) =>
+  PRICED.filter((k) => build[k] !== undefined)
+    .map((k) => ({ k, level: build[k], price: shop.price(build.vehicle, k, build[k]) }))
+    .filter((p) => p.price > 0)
+// What a build drives out with: a part not bought yet goes back to the one the car left the factory with.
+function paidOnly(build) {
+  const out = { ...build }
+  for (const p of unpaid(build)) out[p.k] = factory[build.vehicle]?.[p.k] ?? 0
+  return out
+}
+const COLOURS = [
+  ['Solar flare', 'Marigold', 'Citron', 'Lagoon', 'Cobalt', 'Orchid', 'Punch', 'Frost'],
+  ['Off', 'Inferno', 'Gold', 'Lime', 'Mint', 'Ice blue', 'Ultraviolet', 'Hot pink'],
+]
+const PART_NAMES = {
+  paint: 'Body paint', glow: 'Underglow', graphics: 'Livery', rims: 'Wheels', finish: 'Wheel finish', wing: 'Spoiler',
+  engine: 'Engine', tyres: 'Tyres', boost: 'Boost kit', coat: 'Paint finish', tint: 'Glass tint', stance: 'Stance',
+  front: 'Front end', roof: 'Roof', kit: 'Body kit', exhaust: 'Exhaust', calipers: 'Calipers', armour: 'Armour',
+  glass: 'Glass', casing: 'Tyre casing',
+}
+const optionName = (k, i) => (k === 'paint' ? COLOURS[0][i] : k === 'glow' ? COLOURS[1][i] : parts[k]?.[i]) ?? String(i)
+// b is the car on the garage floor. unit is a KSS vehicle on show, which can't be driven.
+let b = fleet[saved.car] ?? fleet[0],
+  unit = null,
+  records = fleet.map((_, i) => (Array.isArray(saved.records?.[i]) ? saved.records[i] : [])),
+  id = Number.isInteger(saved.id) && tracks[saved.id] ? saved.id : 0
+let station = Number.isInteger(saved.station) && saved.station >= 0 && saved.station < stationCount ? saved.station : 0
+let bannerTimer
+// Between songs on the open road the station talks first (banter.js segment): a traffic report about the
+// player's own chase, an invented advert or an ident. Then the song is named, as before.
+const aired = new Set()
+function nowPlaying(title, talk = false) {
+  const banner = $('now-playing')
+  const show = (text, ms, cls) => {
+    clearTimeout(bannerTimer)
+    banner.textContent = text
+    banner.className = cls
+    banner.hidden = false
+    bannerTimer = setTimeout(() => banner.hidden = true, ms)
+  }
+  const state = talk ? window.__roam?.radioState : null
+  const lines = state ? segment(state, { played: aired }).lines.slice(0, 3) : []
+  const next = () => {
+    const line = lines.shift()
+    if (!line) return show(STATION.name + '   /   ' + title, 3200, '')
+    show(STATION.name + '   ·   ' + line, 2000 + line.length * 55, 'talk')
+    bannerTimer = setTimeout(next, 2000 + line.length * 55)
+  }
+  next()
+}
+let music = saved.music === true,
+  heat = saved.heat === true,
+  playMusic,
+  level = 0,
+  launchKey,
+  cue
+const best = () => records[b.vehicle] ?? (records[b.vehicle] = [])
+const shown = () => unit ?? b
+// The car taken to a race. A locked car on the floor never leaves the garage.
+const ride = () => paidOnly(wallet.owns(b.vehicle) ? b : fleet[0])
+let sound = saved.sound !== false,
+  tab = 0,
+  kind = 'solo',
+  mode = 'garage',
+  host = false,
+  rtt = 0
+let animation,
+  self,
+  rival,
+  other,
+  d = b,
+  units = [],
+  quest = null,
+  pace = 61,
+  remote,
+  received,
+  start,
+  last,
+  nextSend,
+  paused,
+  launched,
+  firstFinish,
+  world = 0
+const keys = new Set()
+function save() {
+  try {
+    localStorage.needForKassie = JSON.stringify({
+      v: 2,
+      paid: 1,
+      fleet,
+      car: b.vehicle,
+      id,
+      records,
+      sound,
+      music,
+      station,
+      heat,
+    })
+  } catch {
+    $('save').textContent = 'Storage unavailable'
+  }
+}
+// A Solo course is raced on the open world's streets: its length there (sprints.js), not the arcade track's.
+const solo = (i) => sprints.find((c) => c.track === i)
+const courseLength = (i) => solo(i)?.metres ?? tracks[i].length
+function route() {
+  const t = tracks[id]
+  $('distance').textContent =
+    t.city + '  /  ' + (courseLength(id) / 1000).toFixed(2) + ' km' + (heat ? '  /  KSS heat' : '')
+  $('track').textContent = t.name
+  preview($('preview'), id)
+}
+const icons = [
+  'M2 22V6Q2 3 6 3H40Q44 3 46 9L50 16V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM6 6V13H15V6ZM18 6V13H27V6ZM30 6V13H36V6ZM39 6V13H46L42 6Z',
+  'M2 22V13L6 4H31L41 13L49 16V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM9 7L7 13H20V7ZM23 7V13H36L30 7Z',
+  'M1 22V13H9L21 5H32L41 13L50 17V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM15 13H24V8H22ZM27 8V13H37L31 8Z',
+  'M2 22V12H21V5H35L42 12L50 15V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM24 8V12H38L34 8Z',
+  'M2 22V13L6 4H31L41 13L49 16V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM9 7L7 13H20V7ZM23 7V13H36L30 7ZM0 0H10V2H0ZM3 2H5V4H3Z',
+]
+// KSS units reuse the body outlines with a light bar on the roof.
+// The later cars borrow the outline closest to their body: saloon and muscle car the coupé's, the hot
+// hatch the hatchback's, the supercar the rally hatch's.
+const icon = (i) => (i < playable ? icons[i] : i > 8 ? icons[[2, 1, 2, 4][i - 9]] : icons[i - playable] + 'M19 0H31V2H19Z')
+function strip() {
+  const list = unit ? [5, 6, 7, 8] : drivable
+  $('fleet').innerHTML =
+    list
+      .map((i) => {
+        const locked = drivable.includes(i) && !wallet.owns(i)
+        return `<button id="car${i}" aria-label="${vehicles[i].name}" aria-pressed="${shown().vehicle === i}"${locked ? ' class="locked"' : ''}><svg viewBox="0 0 52 28"><path fill-rule="evenodd" d="${icon(i)}"/><circle cx="11" cy="22" r="4"/><circle cx="40" cy="22" r="4"/></svg><span>${vehicles[i].name}${locked ? '<small>' + money(wallet.price(i)) + '</small>' : ''}</span></button>`
+      })
+      .join('') +
+    `<button id="kss" aria-pressed="${!!unit}" title="Fictional Kassie Street Squad vehicles">${unit ? '‹ &nbsp;My cars' : 'KSS units'}</button>`
+}
+function arrive() {
+  $('coupe').classList.remove('switch')
+  void $('coupe').offsetWidth
+  $('coupe').classList.add('switch')
+  update()
+}
+function selectCar(i) {
+  if (drivable.includes(i)) {
+    b = fleet[i]
+    unit = null
+  } else unit = factory[i]
+  arrive()
+}
+$('fleet').onclick = (e) => {
+  const btn = e.target.closest('button')
+  if (!btn) return
+  if (btn.id === 'kss') {
+    unit = unit ? null : factory[playable]
+    arrive()
+  } else selectCar(Number(btn.id.slice(3)))
+}
+function label() {
+  $('race').innerHTML =
+    (unit
+      ? 'View only'
+      : !wallet.owns(b.vehicle)
+        ? 'Buy &nbsp;' + money(wallet.price(b.vehicle))
+        : unpaid(b).length
+          ? 'Buy parts &nbsp;' + money(unpaid(b).reduce((t, p) => t + p.price, 0))
+          : kind === 'multi'
+          ? 'Pair drivers'
+          : kind === 'roam'
+            ? 'Drive Gauteng'
+            : 'Start race') + ' <i></i>'
+}
+// The car on the garage floor in 3D (garage3d.js) once it has loaded. Until then, and on a machine
+// that should not run it, the 2D art.
+let turntable = null
+import('./garage3d.js')
+  .then((m) => m.createTurntable($('coupe')))
+  .then((t) => {
+    turntable = t
+    if (t && mode === 'garage') update()
+  })
+  .catch(() => {})
+// A crew that hands a car over, for the small print under a locked car.
+const earnedBy = (i) => {
+  const c = crime.car(i)
+  return c && !c.reached ? '  •  or earn it: ' + c.crew + ' ' + c.title : ''
+}
+function update() {
+  const v = shown()
+  $('name').textContent = vehicles[v.vehicle].name
+  $('bodytype').textContent = vehicles[v.vehicle].body
+  $('owner').textContent = unit
+    ? '   •   Fictional KSS unit'
+    : wallet.owns(b.vehicle)
+      ? ''
+      : '   •   Locked  ' + money(wallet.price(b.vehicle)) + earnedBy(b.vehicle)
+  $('cash').textContent = money(wallet.cash)
+  strip()
+  label()
+  // A body renames the looks-only parts it does not suit (model.js garageNames), and a crew rank
+  // opens the rest of them one by one (crime.js).
+  const options = {
+    ...parts,
+    ...(b.vehicle === 0 ? { graphics: ['Clean', 'Routes', 'Club 07', 'Twin stripe'], wing: ['Stock', 'Lip', 'Roof wing'] } : {}),
+    ...(b.vehicle === 3 ? { wing: ['Stock', 'Tonneau', 'Sports bar'] } : {}),
+    ...(b.vehicle === 4 ? { graphics: ['Clean', 'Vector', 'Number 07', 'Twin stripe'] } : {}),
+    ...(garageNames[b.vehicle] ?? {}),
+  }
+  const s = spec(v)
+  if (!turntable?.show(v)) $('coupe').innerHTML = coupe(v)
+  $('spec').innerHTML =
+    '<div>' +
+    Math.round(s.top * 3.6) +
+    ' <small>km/h</small></div><div>' +
+    ((27.78 / s.acc) * 1.04).toFixed(2) +
+    's <small>0–100</small></div><div>' +
+    s.duration +
+    's <small>boost</small></div>'
+  const rows = tab ? ['engine', 'tyres', 'boost', ...protection] : ['graphics', 'rims', 'finish', 'wing', ...later]
+  const labels = {
+    graphics: 'Livery',
+    rims: 'Wheels',
+    finish: 'Wheel finish',
+    wing: 'Spoiler',
+    engine: 'Engine',
+    tyres: 'Tyres',
+    boost: 'Boost kit',
+    coat: 'Paint finish',
+    tint: 'Glass tint',
+    stance: 'Stance',
+    front: 'Front end',
+    roof: 'Roof',
+    kit: 'Body kit',
+    exhaust: 'Exhaust',
+    calipers: 'Calipers',
+    armour: 'Armour',
+    glass: 'Glass',
+    casing: 'Tyre casing',
+  }
+  // The crew part a row is still waiting on, for its small print.
+  const opens = (k) => {
+    for (let i = (b[k] ?? 0) + 1; i < parts[k].length; i++) {
+      const l = crime.lock(k, i)
+      if (l) return l
+    }
+    return null
+  }
+  const names = COLOURS
+  // A part not bought for this car yet shows what it costs.
+  const tag = (k, i = b[k]) => { const p = unit ? 0 : shop.price(b.vehicle, k, i); return p > 0 ? '  ·  ' + money(p) : '' }
+  const colors = ['paint', 'glow']
+    .map(
+      (
+        k,
+        j,
+      ) => `<div class="color">${j ? 'Underglow' : 'Body paint'}<small>${names[j][b[k]]}${tag(k)}</small></div>
+ <div class="swatch">${parts[k].map((v, i) => `<button data-part="${k}" data-i="${i}" class="${b[k] === i ? 'chosen' : ''}" aria-label="${k} ${names[j][i]}" title="${names[j][i]}" style="background:${v === 'off' ? '#18212b' : v}">${v === 'off' ? '∅' : ''}</button>`).join('')}</div>`,
+    )
+    .join('')
+  const stats = [
+    ['Top speed', Math.round(s.top * 3.6) + ' km/h', s.top / 90],
+    ['Acceleration', s.acc + ' m/s²', s.acc / 18],
+    ['Road grip', Math.round(s.grip * 100) + '%', s.grip / 1.5],
+    ['Boost', '+' + Math.round(s.power * 3.6) + ' km/h  ·  ' + s.duration + 's', s.power / 30],
+  ]
+    .map(
+      ([k, v, n]) =>
+        `<div class="stat">${k}<small>${v}</small></div><div class="meter"><div style="width:${Math.min(1, n) * 100}%"></div></div>`,
+    )
+    .join('')
+  $('parts').innerHTML = unit
+    ? '<p class="unit">The Kassie Street Squad is a fictional unit. The game drives its vehicles in police heat sprints and in free roam. They can’t be bought or raced.</p>' +
+      stats
+    : (tab ? '' : colors) +
+      rows
+        .map((k) => {
+          const gate = later.includes(k) || protection.includes(k) ? opens(k) : null
+          return (
+            (k === later[0] ? '<span class="head">Looks only · none of these changes how the car drives</span>' : '') +
+            `<div class="row">${labels[k]}${gate ? `<small>${gate.crew} · ${gate.title}</small>` : ''}` +
+            `<button data-part="${k}" aria-label="${labels[k]}"><b>‹</b>${options[k][b[k]]}${tag(k)}<b>›</b></button></div>`
+          )
+        })
+        .join('') +
+      (tab ? stats : '')
+  save()
+}
+// The next part of this kind a crew has opened: a locked one is stepped over, never fitted.
+const nextFree = (k, step) => {
+  const n = parts[k].length
+  for (let d = 1; d <= n; d++) {
+    const i = (((b[k] ?? 0) + step * d) % n + n) % n
+    if (crime.unlocked(k, i)) return i
+  }
+  return b[k] ?? 0
+}
+wallet.onchange = () => ($('cash').textContent = money(wallet.cash))
+$('parts').onclick = (e) => {
+  const btn = e.target.closest('button')
+  if (!btn || unit) return
+  const k = btn.dataset.part
+  b[k] = btn.dataset.i !== undefined ? +btn.dataset.i : nextFree(k, e.target.textContent === '‹' ? -1 : 1)
+  update()
+}
+$('looks').onclick = $('tune').onclick = (e) => {
+  tab = +(e.target.id === 'tune')
+  $('looks').classList.toggle('active', !tab)
+  $('tune').classList.toggle('active', !!tab)
+  update()
+}
+$('reset').onclick = () => {
+  if (unit) return
+  Object.assign(b, factory[b.vehicle])
+  update()
+}
+$('solo').onclick =
+  $('multi').onclick =
+  $('roam').onclick =
+    (e) => {
+      kind = e.currentTarget.id
+      for (const k of ['solo', 'multi', 'roam']) $(k).classList.toggle('selected', k === kind)
+      label()
+    }
+$('full').onclick = () =>
+  document.fullscreenElement
+    ? document.exitFullscreen()
+    : document.documentElement.requestFullscreen().catch(() => {})
+let audio, osc, gain
+// Effects and unit radio lines for the sprints (soundstage.js). Free roam has its own.
+let stage = null, wasHit = false
+function audioIcon() {
+  $('music').setAttribute('aria-pressed', music && sound)
+  $('audio').innerHTML =
+    '<svg viewBox="0 0 24 24"><path d="M3 9H7L12 4V20L7 15H3Z ' +
+    (sound ? 'M16 8Q20 12 16 16M19 5Q26 12 19 19' : 'M16 9L22 15M16 15L22 9') +
+    '"/></svg>'
+}
+function unlock(prepare = false) {
+  if ((!sound && !prepare) || !window.AudioContext) return
+  if (!audio) {
+    audio = new AudioContext()
+    playMusic = radio(audio, station, (title) => nowPlaying(title, true), n => { station = n; save() })
+    playMusic(music && sound)
+    gain = audio.createGain()
+    gain.gain.value = 0
+    gain.connect(audio.destination)
+    const filter = audio.createBiquadFilter()
+    filter.frequency.value = 540
+    filter.connect(gain)
+    osc = [1, 1.014, 2.01].map(() => {
+      const o = audio.createOscillator()
+      o.type = 'sawtooth'
+      o.connect(filter)
+      o.start()
+      return o
+    })
+  }
+  audio.resume()
+}
+function engine(on, keepStage = false) {
+  // Leaving or finishing a race silences the effects as well as the engine. A finish keeps the
+  // stage live for the moment: the bust sting, the voice line and the cash are still saying.
+  if (!on && !keepStage) stage?.frame({ on: false, heat: 0, speed: 0, dt: 1 / 60 })
+  if (!audio) return
+  gain.gain.setTargetAtTime(
+    sound && on ? (self.hit ? 0.044 : self.fire ? 0.033 : 0.019) : 0,
+    audio.currentTime,
+    0.05,
+  )
+  if (on)
+    osc.forEach((o, i) =>
+      o.frequency.setTargetAtTime(
+        (32 + self.v * 0.65 + (self.v % 17) * 2.8) * vehicles[d.vehicle].voice * [1, 1.014, 2.01][i],
+        audio.currentTime,
+        0.036,
+      ),
+    )
+}
+// Two-tone cue while KSS units are engaged.
+let wail
+function siren(on) {
+  if (!audio) return
+  if (!wail) {
+    const o = audio.createOscillator(),
+      v = audio.createGain()
+    o.type = 'triangle'
+    v.gain.value = 0
+    o.connect(v)
+    v.connect(audio.destination)
+    o.start()
+    wail = { o, v }
+  }
+  const t = audio.currentTime
+  wail.v.gain.setTargetAtTime(sound && on ? 0.02 : 0, t, 0.08)
+  if (on) wail.o.frequency.setTargetAtTime(Math.floor(t * 1.7) % 2 ? 620 : 830, t, 0.06)
+}
+// Pick the score and how hard it plays. 0 garage and sprints, 2 police heat.
+function tune(track, drive = 0) {
+  playMusic?.track?.(track)
+  level = drive
+  playMusic?.(music && sound, drive)
+}
+function beep(freq = 530) {
+  if (!sound || !audio) return
+  const o = audio.createOscillator(),
+    v = audio.createGain()
+  o.frequency.value = freq
+  v.gain.value = 0.06
+  v.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.24)
+  o.connect(v)
+  v.connect(audio.destination)
+  o.start()
+  o.stop(audio.currentTime + 0.25)
+}
+$('music').onclick = () => {
+  music = !music
+  if (music) sound = true
+  unlock()
+  playMusic?.(music && sound, level)
+  if (music && playMusic) nowPlaying(playMusic.describe())
+  else $('now-playing').hidden = true
+  audioIcon()
+  save()
+}
+$('next-track').onclick = () => {
+  music = sound = true
+  unlock()
+  playMusic?.(true, level)
+  playMusic?.next()
+  audioIcon()
+  save()
+}
+$('audio').onclick = () => {
+  sound = !sound
+  audioIcon()
+  unlock()
+  playMusic?.(music && sound, level)
+  engine(false)
+  siren(false)
+  save()
+  beep()
+}
+document.addEventListener('click', () => {
+  unlock()
+  if (mode === 'garage') beep(760)
+})
+function modal(caption, title, html) {
+  $('overlay').hidden = false
+  $('caption').textContent = caption
+  document.querySelector('h2').textContent = title
+  $('dialogContent').innerHTML = html
+}
+const row = (label, v) => '<div class="row">' + label + '<b>' + v + '</b></div>'
+function clear(keepStage = false) {
+  cancelAnimationFrame(animation)
+  engine(false, keepStage)
+  siren(false)
+  if (socket.readyState === 1 && mode !== 'garage') send({ type: 'stop' })
+  quest = null
+  units = []
+  world++
+  $('overlay').hidden = $('drive').hidden = true
+  keys.clear()
+  tune(0)
+}
+function home() {
+  clear()
+  story.hide()
+  mode = 'garage'
+  $('garage').hidden = false
+  route()
+  update()
+}
+// Leave a race. A story sprint returns to its chapter.
+function leave() {
+  if (!quest) return home()
+  clear()
+  mode = 'story'
+  story.open()
+}
+$('home').onclick = home
+$('cash').onclick = () =>
+  modal(
+    'Sbu’s wallet',
+    money(wallet.cash),
+    row('Lifetime winnings', money(wallet.earned)) +
+      row('Spent on cars', money(wallet.spent)) +
+      wallet.log
+        .slice(-5)
+        .reverse()
+        .map((e) => {
+          const name = e.label.startsWith('Car ') ? 'Car  •  ' + vehicles[+e.label.slice(4)]?.name : e.label
+          return row(name, (e.amount < 0 ? '−' : '+') + money(Math.abs(e.amount)))
+        })
+        .join('') +
+      '<p>Solo sprints pay a purse for a win and a start fee for a loss. Story chapters pay once. Free roam pays for completed jobs.</p>',
+  )
+$('story').onclick = () => {
+  unlock()
+  clear()
+  mode = 'story'
+  $('garage').hidden = true
+  story.open()
+}
+$('records').onclick = () =>
+  modal(
+    vehicles[b.vehicle].name + ' / Personal bests',
+    'Records',
+    tracks.map((t, i) => row(t.name, best()[i] ? clock(best()[i]) : '—')).join('') +
+      '<p>Fastest solo finishes saved in this browser.</p>',
+  )
+// Crews: where Sbu stands with Ghost Plates and The Ledger, and what each rank gives (crime.js).
+$('controls').insertAdjacentHTML('afterend', '<button id="crews">Crews</button>')
+function crews() {
+  // Anything a rank earned in free roam is in the wallet and the garage before it is listed.
+  crime.settle(wallet)
+  const gift = (r) =>
+    [
+      r.bonus ? money(r.bonus) : '',
+      ...(r.cars ?? []).map((i) => vehicles[i].name),
+      ...(r.parts ?? []).map(([k, i]) => parts[k][i]),
+    ]
+      .filter(Boolean)
+      .join('  ·  ')
+  const html = crime
+    .summary()
+    .map((c) => {
+      const ranks = CREWS[c.path].ranks
+      return (
+        `<h3 style="margin:1.3rem 0 0.4rem;font:italic 800 1.6rem Barlow;color:#ffce38">${c.crew} <small style="font:normal 0.85rem Space;color:#b9c4d2">${c.trade}</small></h3>` +
+        row('Standing', c.title + '  ·  ' + c.jobs + (c.jobs === 1 ? ' job' : ' jobs')) +
+        row('Pay for crew work', '×' + c.rate) +
+        row('Next rank', c.next ? c.next.title + ' in ' + c.next.need + (c.next.need === 1 ? ' job' : ' jobs') : 'Top of the crew') +
+        ranks
+          .slice(1)
+          .map((r, j) => row((j + 1 <= c.best ? '✓ ' : '') + r.title + '  ·  ' + r.jobs + ' jobs', gift(r) || '—'))
+          .join('') +
+        `<p>${c.about}</p>`
+      )
+    })
+    .join('')
+  modal(
+    'Free roam work',
+    'Crews',
+    html +
+      '<p>Crew work is on the job board in free roam: press J, then 9 for Ghost Plates or 0 for The Ledger. Every job counts towards the next rank. A rank pays a bonus once, raises what the crew pays, and can hand over a car or open garage parts nobody sells. Working against a crew costs standing with it, never what a rank already gave. Both crews and everyone in them are invented.</p>',
+  )
+}
+$('crews').onclick = crews
+$('controls').onclick = () =>
+  modal(
+    'Keyboard',
+    'Controls',
+    '<div class="keys">' +
+      row('Accelerate  •  Steer  •  Brake', 'W  •  A D  •  S') +
+      row('Boost  •  release to refill', 'Shift / Space') +
+      row('Pause solo / leave peer race', 'Esc') +
+      row('Sound / music / next track / fullscreen', 'M / P / O / F') +
+      row('Switch vehicle in garage', '1 – 5') +
+      row('Story showdown', 'J  K  L') +
+      '</div><p>Press the accelerator just as GO appears for a quick launch. Hold the centre through fast bends to earn extra boost. Rivals can pass through each other. In a police heat, steer around KSS units and keep moving.</p>' +
+      '<p><b>Free roam</b> &nbsp; W / S throttle and brake or reverse • A / D steer • Space handbrake • Shift boost • C camera • J jobs • Tab map and fast travel • N zoom • R recover • K weather • T time • Esc pause</p>' +
+      '<p class="credit">Free-roam streets and buildings: map data © OpenStreetMap contributors, ODbL 1.0. 3D rendering: three.js, MIT licence. The Kassie Street Squad and all people in the story are fictional.</p>',
+  )
+function courses() {
+  modal(
+    'Gauteng sprint series',
+    'Choose course',
+    tracks
+      .map(
+        (t, i) =>
+          `<button class="choice" id="track${i}"><div class="trackName"><small>${t.city} · ${t.level} · ${money(purse(i, true, heat))} purse</small><strong>${t.name}</strong></div>${(courseLength(i) / 1000).toFixed(2)} km <b>›</b></button>`,
+      )
+      .join('') +
+      `<button class="choice" id="heat" aria-pressed="${heat}"><div class="trackName"><small>Solo option · KSS is told at the start · +50% purse</small><strong>Police heat</strong></div>${heat ? 'On' : 'Off'}</button>`,
+  )
+  tracks.forEach(
+    (t, i) =>
+      ($('track' + i).onclick = () => {
+        id = i
+        home()
+      }),
+  )
+  $('heat').onclick = () => {
+    heat = !heat
+    save()
+    route()
+    courses()
+  }
+}
+$('course').onclick = courses
+const socket = new WebSocket('ws://' + location.host + '/' + location.hash.slice(1))
+let ips = []
+function send(m) {
+  if (socket.readyState === 1) socket.send(JSON.stringify(m))
+  else if (mode === 'pair' || mode === 'online')
+    failed('Open the address printed by the running launcher.')
+}
+function failed(error) {
+  home()
+  modal('Direct connection', 'Race unavailable', '<p id="reason"></p>')
+  $('reason').textContent = error
+}
+socket.onclose = () => {
+  if (mode === 'pair' || mode === 'online') failed('Local launcher stopped.')
+}
+socket.onmessage = (e) => {
+  const m = JSON.parse(e.data)
+  if (m.type === 'addresses') {
+    ips = m.ips
+    return
+  }
+  if (mode !== 'pair' && mode !== 'online') return
+  switch (m.type) {
+    case 'error':
+      failed(m.error)
+      break
+    case 'invite':
+      modal(
+        'Waiting for driver',
+        'Private invite',
+        '<p>Send this one-use invite privately to your rival. Both cars launch automatically after pairing. Expires in 3 minutes.</p><textarea readonly id="invite"></textarea><button id="copy" class="action">Copy invite</button>',
+      )
+      $('invite').value = m.invite
+      $('copy').onclick = async () => {
+        $('invite').select()
+        try {
+          await navigator.clipboard.writeText(m.invite)
+          $('copy').textContent = 'Copied'
+        } catch {
+          $('copy').textContent = 'Press Ctrl+C'
+        }
+      }
+      break
+    case 'paired':
+      other = m.other
+      id = m.track
+      break
+    case 'latency':
+      rtt = m.rtt
+      break
+    case 'start':
+      begin(true, m.delay)
+      break
+    case 'state':
+      remote = m
+      received = performance.now()
+      if (m.done && self.done) {
+        rival = m
+        results(true)
+      }
+      break
+  }
+}
+function pair() {
+  mode = 'pair'
+  if (!ips.length) return failed('Open the local URL printed by the launcher.')
+  modal(
+    'Two drivers   /   Direct TLS',
+    'Peer race',
+    '<p>Host on an address your rival can reach. The host chooses the course. Use 127.0.0.1 only for two windows on this device.</p><select id="ip"></select><div class="pair"><button class="action" id="host">Host race</button><button class="action" id="join">Join race</button></div>',
+  )
+  ips.forEach((ip) => $('ip').add(new Option(ip, ip)))
+  $('host').onclick = () => {
+    host = true
+    const ip = $('ip').value
+    modal('Host', 'Creating invite…', '')
+    send({ type: 'host', ip, build: ride(), track: id })
+  }
+  $('join').onclick = () => {
+    host = false
+    modal(
+      'Direct connection',
+      'Join race',
+      '<p>Paste an invite from someone you trust. The countdown begins on connection.</p><textarea id="code" placeholder="NFK1/…"></textarea><button id="connect" class="action">Connect & race</button>',
+    )
+    $('code').focus()
+    $('connect').onclick = () => {
+      const invite = $('code').value
+      modal('Direct connection', 'Connecting…', '')
+      send({ type: 'join', invite, build: ride() })
+    }
+  }
+}
+function dealer() {
+  const i = b.vehicle,
+    price = wallet.price(i),
+    short = price - wallet.cash
+  modal(
+    'Maseko Motor Works  /  Dealer',
+    vehicles[i].name,
+    row('Price', money(price)) +
+      row('Your cash', money(wallet.cash)) +
+      (short > 0
+        ? `<p id="short">You need ${money(short)} more. Win solo sprints and story chapters to earn it.</p>`
+        : `<button class="action" id="buy">Buy for ${money(price)}</button>`) +
+      '<button class="choice" id="exit">Not now</button>',
+  )
+  $('exit').onclick = home
+  if ($('buy'))
+    $('buy').onclick = () => {
+      if (wallet.buy(i)) {
+        beep(1040)
+        // A new car comes as it left the factory: parts tried on it in the showroom are not included.
+        Object.assign(b, paidOnly(b))
+      }
+      home()
+    }
+}
+// Parts on the car that are not bought yet: buy them, take them off, or go back. Never charged silently.
+function checkout() {
+  const list = unpaid(b), total = list.reduce((t, p) => t + p.price, 0), short = total - wallet.cash
+  modal(
+    'Maseko Motor Works  /  Parts',
+    vehicles[b.vehicle].name,
+    list.map((p) => row(PART_NAMES[p.k] + ': ' + optionName(p.k, p.level), money(p.price))).join('') +
+      row('Total', money(total)) +
+      row('Your cash', money(wallet.cash)) +
+      (short > 0
+        ? `<p id="short">You need ${money(short)} more for these parts. Take them off, or win races and jobs first.</p>`
+        : `<button class="action" id="buyparts">Buy for ${money(total)}</button>`) +
+      '<button class="choice" id="unfit">Take them off</button><button class="choice" id="exit">Back to the garage</button>',
+  )
+  $('exit').onclick = home
+  $('unfit').onclick = () => {
+    Object.assign(b, paidOnly(b))
+    home()
+  }
+  if ($('buyparts'))
+    $('buyparts').onclick = () => {
+      let ok = true
+      for (const p of list) ok = shop.buy(b.vehicle, p.k, p.level, wallet).ok && ok
+      if (ok) beep(1040)
+      home()
+    }
+}
+// Free roam lives in world.js, which loads on first use together with three.js and the map.
+async function explore(mission = null, after = null, drive = ride(), race = null) {
+  unlock(true)
+  clear()
+  const token = world
+  mode = 'roam'
+  modal('Gauteng  /  1:1 streets', 'Loading map…', '<p>Reading street and building tiles.</p>')
+  // The world covers the page with its own section. Drop this dialog as soon as that appears.
+  const cover = () => {
+    if (token === world && mode === 'roam' && $('roam-world'))
+      $('overlay').hidden = $('garage').hidden = true
+  }
+  const watch = new MutationObserver(cover)
+  watch.observe(document.querySelector('main'), { childList: true })
+  let closed = false,
+    loaded = false
+  try {
+    const { openWorld } = await import('./world.js')
+    if (token !== world || mode !== 'roam') return watch.disconnect()
+    loaded = true
+    story.hide()
+    await openWorld({
+      build: { ...drive },
+      race,
+      mission,
+      audio: audio ?? null,
+      sound: () => sound,
+      music: playMusic ?? null,
+      musicEnabled: () => music,
+      earn: (amount, label) => wallet.earn(amount, label),
+      fine: (amount, label) => wallet.fine(amount, label),
+      cash: () => wallet.cash,
+      exit: (result) => {
+        if (closed || token !== world) return
+        closed = true
+        watch.disconnect()
+        if (!after) return home()
+        clear()
+        mode = 'story'
+        $('garage').hidden = true
+        after(result ?? {})
+      },
+    })
+    if (!closed) cover()
+  } catch (e) {
+    watch.disconnect()
+    if (closed || token !== world) return
+    closed = true
+    $('roam-world')?.remove()
+    home()
+    modal('Free roam', 'Map unavailable', '<p id="reason"></p>')
+    $('reason').textContent =
+      loaded && e?.message
+        ? e.message
+        : 'The Gauteng street map or the 3D engine is missing from this copy. Rebuild the map tiles, then try again.'
+  }
+}
+$('race').onclick = () => {
+  unlock()
+  if (unit) return
+  if (!wallet.owns(b.vehicle)) return dealer()
+  if (unpaid(b).length) return checkout()
+  // Solo is the chosen course on the real streets of the open world, rivals, traffic and all (sprints.js);
+  // the purse is the same, and the player stays in free roam after the finish.
+  kind === 'multi' ? pair() : kind === 'roam' ? explore() : explore(null, null, ride(), { id: solo(id)?.id ?? null, track: id, heat })
+}
+function begin(net, delay, chapter = null) {
+  mode = net ? 'online' : 'solo'
+  // A story chapter: pace, police and, for the voice lines, the chapter it is.
+  quest = chapter
+  d = ride()
+  pace = chapter?.pace ?? 61
+  units = patrol(net ? 0 : chapter ? chapter.police : heat ? 4 : 0, tracks[id])
+  tune(units.length ? 2 : 0)
+  if (!net) other = { ...factory[drivable[(drivable.indexOf(d.vehicle) + 1) % drivable.length]], paint: d.paint === 4 ? 6 : 4, glow: 7 }
+  $('feedback').textContent = ''
+  launchKey = -Infinity
+  cue = 4
+  $('overlay').hidden = $('garage').hidden = true
+  $('drive').hidden = false
+  self = car(net && !host ? 2.65 : -2.65)
+  rival = car(-self.x)
+  remote = null
+  paused = 0
+  launched = false
+  firstFinish = 0
+  start = performance.now() + delay
+  last = nextSend = start
+  keys.clear()
+  animation = requestAnimationFrame(frame)
+}
+function pause() {
+  cancelAnimationFrame(animation)
+  if (paused) {
+    const gap = performance.now() - paused
+    start += gap
+    last += gap
+    paused = 0
+    $('overlay').hidden = true
+    animation = requestAnimationFrame(frame)
+  } else {
+    paused = performance.now()
+    keys.clear()
+    engine(false)
+    siren(false)
+    modal(
+      quest ? 'Story sprint' : 'Solo sprint',
+      'Paused',
+      `<button class="action" id="resume">Resume</button><button class="choice" id="exit">${quest ? 'Back to story' : 'Return to garage'}</button>`,
+    )
+    $('resume').onclick = pause
+    $('exit').onclick = leave
+  }
+}
+function back() {
+  if (mode === 'solo') pause()
+  else home()
+}
+$('close').onclick = back
+window.onblur = () => keys.clear()
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && mode === 'solo' && !paused) pause()
+})
+window.onkeydown = (e) => {
+  // The open world reads its own keys, including Esc. Only the shared toggles stay here.
+  const roaming = mode === 'roam' && $('roam-world')
+  if (e.code === 'Escape' && !e.repeat && !roaming) return back()
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
+  if (mode === 'garage' && $('overlay').hidden && /^Digit[1-9]$/.test(e.code))
+    selectCar(drivable[Number(e.code.slice(-1)) - 1])
+  if (e.code === 'KeyO' && !e.repeat) $('next-track').click()
+  if (e.code === 'KeyP' && !e.repeat) $('music').click()
+  if (e.code === 'KeyM' && !e.repeat) $('audio').click()
+  if (e.code === 'KeyF' && !e.repeat) $('full').click()
+  if (!['online', 'solo'].includes(mode) || paused) return
+  if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
+  if (!e.repeat && (e.code === 'KeyW' || e.code === 'ArrowUp')) launchKey = performance.now() - start
+  keys.add(e.code)
+}
+window.onkeyup = (e) => keys.delete(e.code)
+function results(net) {
+  const win = self.done && !self.busted && (!rival.done || self.time < rival.time)
+  stage?.event(self.busted ? 'busted' : win ? 'job-won' : 'job-lost')
+  if (quest) {
+    // The chapter screen reports a story sprint and pays its prize.
+    const seconds = self.done ? self.time : undefined
+    if (quest.chapter) {
+      stage?.event(win ? 'story-won' : 'story-lost', { id: quest.chapter.id })
+      // The last chapter won is the end of the story: the epilogue closes on it.
+      if (win && quest.chapter === CHAPTERS.at(-1)) stage?.event('story-epilogue')
+      // The last chapter of Act II (the old Season 2) closes its season.
+      else if (win && quest.chapter === CHAPTERS[15]) stage?.event('season-epilogue')
+    }
+    clear(true)
+    mode = 'story'
+    beep(win ? 1040 : 290)
+    return story.finish(win, seconds)
+  }
+  const pb = !net && self.done && (!best()[id] || self.time < best()[id])
+  if (pb) {
+    best()[id] = self.time
+    save()
+    stage?.event('new-best')
+  }
+  const pay = net || self.busted ? 0 : purse(id, win, units.length > 0)
+  if (pay) wallet.earn(pay, tracks[id].name + (win ? ' win' : ' start fee'))
+  if (net)
+    setTimeout(() => {
+      if (mode === 'result') send({ type: 'stop' })
+    }, 1500)
+  mode = 'result'
+  engine(false, true)
+  siren(false)
+  tune(0)
+  beep(win ? 1040 : 290)
+  modal(
+    tracks[id].name + '   /   ' + (net ? 'Peer race' : units.length ? 'Police heat' : 'Solo sprint'),
+    // A peer race can end with this driver never finishing: that is a DNF, not second place.
+    self.busted ? 'Pulled over' : win ? 'Victory' : !self.done ? 'DNF' : self.time === rival.time ? 'Tie' : 'Second place',
+    row(
+      pb ? 'You  •  Personal best' : 'You',
+      self.busted ? 'Stopped by KSS' : self.done ? clock(self.time) : 'DNF',
+    ) +
+      row(net ? 'Peer' : 'Rival', rival.done ? clock(rival.time) : self.busted ? 'Still racing' : 'DNF') +
+      (net
+        ? ''
+        : self.busted
+          ? row('Purse', 'Forfeited')
+          : row(win ? 'Purse' : 'Start fee', '<span id="pay">+' + money(pay) + '</span>')) +
+      (self.busted ? '<p>KSS units boxed you in. Keep moving when one is close.</p>' : '') +
+      '<button class="action" id="again">' +
+      (net ? 'New pairing' : 'Race again') +
+      '</button><button class="choice" id="exit">Return to garage</button>',
+  )
+  $('exit').onclick = home
+  $('again').onclick = () => {
+    home()
+    $('race').click()
+  }
+}
+const down = (...ks) => ks.some((k) => keys.has(k))
+function frame(now) {
+  const net = mode === 'online'
+  if ((!net && mode !== 'solo') || paused) return
+  const track = tracks[id],
+    elapsed = (now - start) / 1000
+  const input = {
+    gas: down('KeyW', 'ArrowUp'),
+    brake: down('KeyS', 'ArrowDown'),
+    dir: +down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft'),
+    boost: down('ShiftLeft', 'ShiftRight', 'Space'),
+  }
+  self.brake = input.brake
+  if (elapsed < 0 && Math.ceil(-elapsed) < cue) {
+    cue = Math.ceil(-elapsed)
+    beep(430)
+  }
+  if (elapsed >= 0) {
+    // Made at the first race frame, so free roam alone does not load the effects twice.
+    if (!stage && audio) stage = createSoundstage({ audio, sound: () => sound })
+    // The scanner bought in free roam, and the street name, carry into the sprints. Read once a race.
+    if (stage && !launched) {
+      try { const street = createReputation(localStorage); stage.scanner = street.scanner; stage.rep = street.level } catch {}
+    }
+    if (input.gas && elapsed < 0.35 && launchKey >= -180 && launchKey <= 300) self.launch = true
+    if (!launched) {
+      beep(910)
+      launched = true
+      // The chapter opens with a voice: the foe's taunt in a showdown, the chapter's own line.
+      if (quest?.chapter) stage?.event(quest.chapter.foe ? 'foe-taunt' : 'story-intro', quest.chapter.foe ? { foe: quest.chapter.foe } : { id: quest.chapter.id })
+    }
+    let dt = Math.min((now - last) / 1000, 5)
+    if (now - last > 5000 && net) return failed('Race interrupted. Keep both race windows active.')
+    last = now
+    while (dt > 0) {
+      const slice = Math.min(dt, 1 / 120)
+      step(self, track, d, input, slice)
+      if (units.length) pursue(units, self, track, d, slice)
+      if (!net) pacer(rival, track, slice, pace)
+      dt -= slice
+    }
+    if (net) {
+      if (now >= nextSend || (self.done && !self.sent)) {
+        send({ ...self, type: 'state' })
+        nextSend = self.done ? Infinity : now + 32
+        self.sent = self.done
+      }
+      if (remote) {
+        const ahead = clamp((now - received + rtt / 2) / 1000, 0, 0.14)
+        rival = {
+          ...remote,
+          z: Math.min(track.length, remote.z + (remote.done ? 0 : remote.v * ahead)),
+        }
+      }
+    }
+    if ((self.done || rival.done) && !firstFinish) firstFinish = now
+    if (
+      self.busted ||
+      (self.done && rival.done) ||
+      (firstFinish && (net || self.done) && now - firstFinish > 15000)
+    )
+      return results(net)
+    engine(!self.done)
+    if (units.length) siren(self.lit > 0 && !self.done)
+    // The stage stays live across the line: a sprint can wait up to fifteen seconds for the rival
+    // or the peer, and muting it there would cut the sting and the voice off at the finish.
+    stage?.frame({ on: sound, heat: units.length ? (self.lit > 0 ? 2 : 0.5) : 0, speed: self.v, near: self.lit > 0, seen: self.lit > 0, skid: 0, dt: 1 / 60 })
+    if (self.hit && !wasHit) stage?.event('crash', { strength: 5 })
+    wasHit = !!self.hit
+    const drive = Math.round(clamp(self.v / 80 + (self.fire ? 0.25 : 0), 0, 1) * 4) / 4
+    if (drive !== level && !self.done) playMusic?.(music && sound, (level = drive))
+  }
+  const message =
+    elapsed < 0.9 || self.done
+      ? ''
+      : self.launch && elapsed < 2.2
+        ? 'QUICK LAUNCH'
+        : self.heat > 0.05
+          ? 'KEEP MOVING'
+          : self.line
+          ? 'CLEAN LINE  +  BOOST'
+          : ''
+  if ($('feedback').textContent !== message) $('feedback').textContent = message
+  draw($('view'), track, id, self, rival, d, other, elapsed, rtt, net, units)
+  animation = requestAnimationFrame(frame)
+}
+const story = campaign({
+  race(track, police, speed, chapter = null) {
+    id = track
+    begin(false, 3400, { police, pace: speed, chapter })
+  },
+  roam: (mission, vehicle) =>
+    explore(mission, (r) => story.finish(!!r.completed, r.seconds), fleet[vehicle] ? paidOnly(fleet[vehicle]) : ride()),
+  exit: home,
+})
+// Read-only snapshot for the scripted browser checks in tests/play.py.
+window.kassieProbe = () => ({
+  mode,
+  track: id,
+  cash: wallet.cash,
+  car: d.vehicle,
+  ...(self
+    ? { x: self.x, z: self.z, v: self.v, heat: self.heat ?? 0, busted: !!self.busted, done: self.done }
+    : {}),
+  units: units.map(({ x, z, mode }) => ({ x, z, mode })),
+})
+update()
+audioIcon()
+route()
+document.fonts.ready.then(() => garage($('bay')))

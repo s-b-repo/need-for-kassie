@@ -1,0 +1,144 @@
+// The blue side: driving for the KSS. Sbu gets here only one way: caught, in court, and offered a deal
+// by Captain Thandi Mokoena: drive for the force instead of going to prison (saga.js, the court
+// chapters). Joined, the KSS gives jobs against the crime networks; each job counts towards ranks that
+// pay more, pay a bonus once and bring perks. Everything here is invented: the KSS and its ranks,
+// every person and every network.
+//
+//   import { blueside, BLUE, BLUE_JOBS } from './blueside.js'
+//   blueside.joined              false until the deal; nothing is offered before it
+//   blueside.join(how)           the deal was taken ('court'); returns true the first time
+//   blueside.done(jobId)         a KSS job finished -> { rank, title, promoted, bonus, next } | null
+//   blueside.failed(jobId)       a KSS job failed: probation counts it; three on probation ends the deal
+//   blueside.offers()            ids of BLUE_JOBS open at the present rank
+//   blueside.open(jobId)         false while a KSS job is above the rank (true for any other job)
+//   blueside.perks()             { docket, scanner, chase } what the rank gives (below)
+//   blueside.settle(wallet)      pays each rank's bonus once (wallet.award(id, amount, label))
+//   blueside.summary()           { joined, jobs, rank, title, rate, next, probation, top, ended }
+//   blueside.rate()              the pay factor at the present rank
+//
+// Perks: docket is a factor on docket points for offences while on the blue side (the captain makes
+// calls); scanner: the KSS radio is heard without buying the scanner (soundstage.js scanner); chase:
+// a factor on how soon a patrol starts a chase for a minor offence (units know the car).
+// Probation: the first PROBATION jobs. Failing three of them sends the deal back to court: `ended`.
+export const PROBATION = 5
+export const BLUE = {
+  force: 'KSS',
+  title: 'The blue side',
+  about: 'Captain Mokoena\'s deal: drive for the force instead of doing time. The networks will not forget it.',
+  ranks: [
+    { title: 'Informant', jobs: 0, rate: 1, offers: ['kss-ride', 'kss-stop'], perks: { docket: 0.8, scanner: false, chase: 1 } },
+    { title: 'Driver', jobs: 2, rate: 1.15, bonus: 3000, offers: ['kss-escort'], perks: { docket: 0.7, scanner: true, chase: 1.2 } },
+    { title: 'Pursuit driver', jobs: 5, rate: 1.3, bonus: 9000, offers: ['kss-runner'], perks: { docket: 0.6, scanner: true, chase: 1.4 } },
+    { title: 'Kestrel', jobs: 9, rate: 1.5, bonus: 22000, offers: ['kss-raid'], perks: { docket: 0.5, scanner: true, chase: 1.6 } },
+    { title: 'Tactical driver', jobs: 14, rate: 1.75, bonus: 50000, offers: ['kss-boss'], perks: { docket: 0.4, scanner: true, chase: 2 } },
+    { title: 'Task force liaison', jobs: 20, rate: 2, bonus: 120000, perks: { docket: 0.3, scanner: true, chase: 2.5 } },
+  ],
+}
+// The jobs, in world.js JOBS form (kind 'run': reach {place} by the pace; 'stop': ram the car to a
+// standstill). police: a KSS job: units do not chase the player while it runs, and a finished one
+// counts here. against: the network it hurts (networks.js ids), or 'any' for the strongest near by.
+const KSS = 'KSS'
+export const BLUE_JOBS = [
+  { id: 'kss-ride', name: 'Raid ride', kind: 'run', police: true, against: 'any', text: 'Four officers and a warrant, and a sweet shop in {place} that sells more than sweets. Get them there before the stock moves.', per: 300, base: 900, pace: 13 },
+  { id: 'kss-stop', name: 'Runner stop', kind: 'stop', police: true, against: 'any', text: 'A runner is taking a boot of mushrooms out of a front. Ram the car to a standstill; the Kestrels do the arrest.', pay: 2400, vehicle: 1, limit: 150 },
+  { id: 'kss-escort', name: 'Witness escort', kind: 'run', police: true, text: 'A shopkeeper who saw the books has to reach the court in {place}. The network knows the car.', per: 380, base: 1400, pace: 12, hunt: 2 },
+  { id: 'kss-runner', name: 'Cable bakkie', kind: 'stop', police: true, against: 'copper', text: 'A bakkie full of stripped cable is heading for a scrap yard. Stop it before it gets there.', pay: 5200, vehicle: 3, limit: 170, health: 9 },
+  { id: 'kss-raid', name: 'Dawn raid', kind: 'run', police: true, against: 'any', text: 'Lead the ' + KSS + ' convoy to a counting room in {place}. Lookouts are on the corners; be quick or it is empty.', per: 520, base: 2600, pace: 15 },
+  { id: 'kss-boss', name: 'The boss car', kind: 'stop', police: true, against: 'any', text: 'A network boss moves in a heavy car with a chase car behind. Put the boss car off the road; Tactical is two minutes out.', pay: 16000, vehicle: 2, limit: 190, health: 14 },
+]
+const ids = new Set(BLUE_JOBS.map((j) => j.id))
+const gate = new Map()
+BLUE.ranks.forEach((r, rank) => { for (const id of r.offers ?? []) gate.set(id, rank) })
+const rankOf = (jobs) => BLUE.ranks.findLastIndex((r) => jobs >= r.jobs)
+
+const key = 'need-for-kassie:blueside:1'
+function memory() {
+  const data = new Map()
+  return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)) }
+}
+const whole = (n) => (Number.isInteger(n) && n >= 0 ? Math.min(n, 9999) : 0)
+
+export function createBlueSide(storage = memory()) {
+  let joined = false, jobs = 0, fails = 0, ended = false, how = ''
+  try {
+    const s = JSON.parse(storage.getItem(key) ?? 'null')
+    joined = !!s?.joined
+    jobs = whole(s?.jobs)
+    fails = whole(s?.fails)
+    ended = !!s?.ended
+    how = typeof s?.how === 'string' ? s.how.slice(0, 20) : ''
+  } catch {}
+  const save = () => {
+    try {
+      storage.setItem(key, JSON.stringify({ joined, jobs, fails, ended, how }))
+    } catch {}
+    side.onchange?.()
+  }
+  const rank = () => (joined ? rankOf(jobs) : 0)
+  const next = () => {
+    const r = BLUE.ranks[rank() + 1]
+    return joined && r ? { title: r.title, jobs: r.jobs, need: r.jobs - jobs } : null
+  }
+  const side = {
+    onchange: null,
+    get joined() { return joined && !ended },
+    get ended() { return ended },
+    join(via = 'court') {
+      if (joined && !ended) return false
+      joined = true
+      ended = false
+      fails = 0
+      how = String(via)
+      save()
+      return true
+    },
+    rank,
+    title: () => (joined ? BLUE.ranks[rank()].title : ''),
+    rate: () => (joined ? BLUE.ranks[rank()].rate : 1),
+    offers: () => (side.joined ? BLUE.ranks.slice(0, rank() + 1).flatMap((r) => r.offers ?? []) : []),
+    open: (jobId) => !ids.has(jobId) || (side.joined && rank() >= gate.get(jobId)),
+    perks: () => (side.joined ? { ...BLUE.ranks[rank()].perks } : { docket: 1, scanner: false, chase: 1 }),
+    done(jobId) {
+      if (!side.joined || !ids.has(jobId)) return null
+      const before = rank()
+      jobs = Math.min(9999, jobs + 1)
+      save()
+      const now = rank(), gained = BLUE.ranks.slice(before + 1, now + 1)
+      return { rank: now, title: BLUE.ranks[now].title, promoted: now > before, bonus: gained.reduce((s, r) => s + (r.bonus ?? 0), 0), offers: gained.flatMap((r) => r.offers ?? []), next: next() }
+    },
+    failed(jobId) {
+      if (!side.joined || !ids.has(jobId) || jobs >= PROBATION) return { ended: false }
+      fails++
+      if (fails >= 3) ended = true
+      save()
+      return { ended, fails }
+    },
+    settle(wallet) {
+      let bonus = 0
+      if (!wallet || !joined) return { bonus }
+      BLUE.ranks.forEach((r, i) => {
+        if (i === 0 || i > rank() || !r.bonus) return
+        if (wallet.award('blue:' + i, r.bonus, BLUE.force + '  •  ' + r.title)) bonus += r.bonus
+      })
+      return { bonus }
+    },
+    summary: () => ({ joined: side.joined, ended, how, jobs, rank: rank(), title: side.title(), rate: side.rate(), next: next(), probation: side.joined && jobs < PROBATION ? { left: PROBATION - jobs, fails } : null, top: BLUE.ranks.length - 1 }),
+    reset() {
+      joined = false
+      jobs = fails = 0
+      ended = false
+      how = ''
+      save()
+    },
+  }
+  return side
+}
+
+let local
+try {
+  local = globalThis.localStorage
+  local?.getItem(key)
+} catch {
+  local = undefined
+}
+export const blueside = createBlueSide(local ?? memory())

@@ -1,0 +1,139 @@
+// Sbu's street name: what the criminal life has made of him in the eyes of the street, KSS and the
+// black market. It sits beside the crews' ranks (crime.js) and does not repeat them: a crew rank pays
+// better and hands over cars; a street name pays nothing. It decides whether people and units know the
+// car (soundstage.js listens from KNOWN up) and what the black market will sell.
+//
+//   const street = createReputation(localStorage)
+//   street.note(name, detail)   something happened  ->  { level, score, gained, up, down, title }
+//   street.level, .score, .title, .next ({ title, need } or null)
+//   street.market               the items, each with { id, name, price, level, text, owned, open }
+//   street.buy(id, wallet)      ->  { ok: true, item }  or  { ok: false, reason: 'unknown' | 'owned' | 'level' | 'cash' }
+//   street.owns(id)
+//   street.scanner              true while the scanner is owned and switched on (pass it to the soundstage)
+//   street.listen(on)           switch an owned scanner on or off; remembered
+//
+// Events note() understands (anything else is ignored):
+//   'escaped' { peak }    got away from KSS; peak is the highest heat of the chase (1..5)
+//   'busted'  { peak }    pulled over
+//   'hot-job' { heat }    finished a job that brought KSS heat
+//   'rammed-block'        forced a roadblock open
+//   'takedown' { kind }   wrecked a unit (takedowns.js), more for heavier ones
+//   'promoted'            a crew raised Sbu's rank
+//   'chapter' { id }      won a story chapter
+// Pedestrians knocked down, red lights and the like are not rewarded.
+
+export const levels = [
+  { title: 'Nobody', score: 0 },
+  { title: 'Known at the rank', score: 40 },
+  { title: 'Street name', score: 120 },
+  { title: 'Wanted', score: 260 },
+  { title: 'Most wanted', score: 480 },
+  { title: 'Kasi legend', score: 800 },
+]
+// Invented goods. The scanner is what puts KSS and the private firms' radio traffic on the air; the two
+// numbers open the bent contacts in corruption.js.
+export const goods = [
+  {
+    id: 'scanner',
+    name: 'Police scanner',
+    price: 3500,
+    level: 1,
+    text: 'Hear KSS and the private firms on the air: where they are looking, and what they call in when they see you.',
+  },
+  // Bent contacts inside the fictional KSS (corruption.js): the number is bought once, each call is paid for.
+  {
+    id: 'dispatcher',
+    name: 'The dispatcher’s number',
+    price: 8000,
+    level: 2,
+    text: 'A KSS radio dispatcher with a private number. Mid-chase, for cash, the units chasing you get sent the wrong way.',
+  },
+  {
+    id: 'clerk',
+    name: 'The clerk’s number',
+    price: 15000,
+    level: 3,
+    text: 'A records clerk at KSS Central. For a price, a docket goes missing and your wanted level drops by one.',
+  },
+]
+
+const key = 'need-for-kassie:street:1'
+const most = 99999
+const whole = (n) => (Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), most) : 0)
+const heat = (n) => Math.max(0, Math.min(5, Number.isFinite(+n) ? +n : 0))
+function memory() {
+  const data = new Map()
+  return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)) }
+}
+const levelOf = (score) => levels.findLastIndex((l) => score >= l.score)
+
+// Points for each event. Escapes count most, and more the hotter the chase was.
+const points = {
+  escaped: (d) => Math.round(10 * Math.max(1, heat(d.peak))),
+  busted: (d) => -Math.round(15 + 5 * heat(d.peak)),
+  'hot-job': (d) => Math.round(8 * Math.max(1, heat(d.heat))),
+  'rammed-block': () => 12,
+  // A unit wrecked by Sbu's driving (takedowns.js); heavier units are talked about more.
+  takedown: ({ kind }) => (kind === 'military' ? 30 : kind === 'rhino' ? 20 : kind === 'tactical' ? 12 : 8),
+  promoted: () => 15,
+  chapter: () => 20,
+}
+
+export function createReputation(storage = memory()) {
+  let score = 0, owned = [], on = true
+  try {
+    const s = JSON.parse(storage.getItem(key) ?? 'null')
+    if (s) {
+      score = whole(s.score)
+      if (Array.isArray(s.owned)) owned = [...new Set(s.owned.filter((id) => goods.some((g) => g.id === id)))]
+      if (typeof s.on === 'boolean') on = s.on
+    }
+  } catch {}
+  function save() {
+    try { storage.setItem(key, JSON.stringify({ score, owned, on })) } catch {}
+  }
+  const item = (id) => goods.find((g) => g.id === id)
+  const street = {
+    get score() { return score },
+    get level() { return levelOf(score) },
+    get title() { return levels[levelOf(score)].title },
+    get next() {
+      const n = levels[levelOf(score) + 1]
+      return n ? { title: n.title, need: n.score - score } : null
+    },
+    note(name, detail = {}) {
+      if (!Object.hasOwn(points, name)) return null
+      const before = levelOf(score)
+      const gained = points[name](detail ?? {})
+      score = whole(score + gained)
+      save()
+      const level = levelOf(score)
+      return { level, score, gained, up: level > before, down: level < before, title: levels[level].title }
+    },
+    get market() {
+      return goods.map((g) => ({ ...g, owned: owned.includes(g.id), open: levelOf(score) >= g.level }))
+    },
+    owns: (id) => owned.includes(id),
+    // Buying is refused without the street name the seller wants, or the cash. What is bought is
+    // never taken back, even if a bust costs the street name that opened it.
+    buy(id, wallet) {
+      const g = item(id)
+      if (!g) return { ok: false, reason: 'unknown' }
+      if (owned.includes(id)) return { ok: false, reason: 'owned' }
+      if (levelOf(score) < g.level) return { ok: false, reason: 'level', need: levels[g.level].title }
+      if (!wallet?.spend?.(g.price, 'Black market: ' + g.name)) return { ok: false, reason: 'cash' }
+      owned.push(id)
+      on = true
+      save()
+      return { ok: true, item: g }
+    },
+    get scanner() { return owned.includes('scanner') && on },
+    get listening() { return on },
+    listen(value) {
+      on = !!value
+      save()
+      return street.scanner
+    },
+  }
+  return street
+}

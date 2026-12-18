@@ -1,0 +1,213 @@
+// Sbu's standing with the two crews that pay for driving. Every job done for a crew counts
+// towards its ranks; a rank raises what the crew pays, pays a bonus once, hands over cars and
+// opens garage parts nobody sells. Both crews are invented, and so is everybody in them. The
+// game shows the driving and nothing else.
+//
+//   crime.done(path, jobId)   a job for that crew was finished  ->  { rank, promoted, bonus, cars, parts, rate, ... }
+//   crime.rate(path)          what the crew multiplies a job's pay by at the present rank
+//   crime.offers(path)        ids of the jobs the crew will give at the present rank
+//   crime.open(jobId)         false while a job is still above Sbu's rank; true for any other job
+//   crime.unlocked(key, i)    whether garage part i of that kind may be fitted
+//   crime.lock(key, i)        null, or { path, rank, crew, title } for the label on a locked part
+//   crime.settle(wallet)      pay every bonus and hand over every car earned so far, once each
+//
+// Ranks are indexed from 0 (no standing). 'jobs' is the number of jobs that reaches the rank.
+// 'cars' index model.js vehicles; 'parts' are [key, index] pairs into model.js parts.
+export const paths = {
+  syndicate: {
+    crew: 'Ghost Plates',
+    trade: 'Car-theft syndicate',
+    about: 'Cars taken to order, re-plated and sold on. They pay in cash and in cars.',
+    ranks: [
+      { title: 'Outsider', jobs: 0, rate: 1, offers: ['parts', 'boost'] },
+      { title: 'Spotter', jobs: 2, rate: 1.15, bonus: 2500, cars: [1], parts: [['exhaust', 2]], offers: ['plates'] },
+      { title: 'Runner', jobs: 5, rate: 1.3, bonus: 8000, parts: [['coat', 3]], offers: ['rival'] },
+      { title: 'Booster', jobs: 9, rate: 1.5, bonus: 20000, cars: [2], parts: [['kit', 2], ['casing', 1]], offers: ['border'] },
+      { title: 'Foreman', jobs: 14, rate: 1.75, bonus: 45000, parts: [['coat', 4]], offers: ['tracker'] },
+      { title: 'Partner', jobs: 20, rate: 2, bonus: 120000, cars: [4], parts: [['casing', 2]] },
+    ],
+  },
+  inkabi: {
+    crew: 'The Ledger',
+    trade: 'Izinkabi',
+    about: 'Hired guns who need a driver and no questions. They pay more than anyone, and late.',
+    ranks: [
+      { title: 'Stranger', jobs: 0, rate: 1, offers: ['wheel', 'drop'] },
+      { title: 'Driver', jobs: 2, rate: 1.2, bonus: 4000, parts: [['tint', 2]], offers: ['mark'] },
+      { title: 'Trusted', jobs: 5, rate: 1.4, bonus: 12000, cars: [3], parts: [['front', 2], ['armour', 1]], offers: ['guard'] },
+      { title: 'Wheelman', jobs: 9, rate: 1.65, bonus: 30000, parts: [['roof', 2], ['glass', 2]], offers: ['silence'] },
+      { title: 'Right hand', jobs: 14, rate: 1.9, bonus: 70000, parts: [['tint', 3], ['armour', 2]], offers: ['boss'] },
+      { title: 'Ledger keeper', jobs: 20, rate: 2.25, bonus: 180000 },
+    ],
+  },
+}
+export const pathNames = Object.keys(paths)
+
+const key = 'need-for-kassie:crime:1'
+const most = 9999
+const count = (n) => (Number.isInteger(n) && n >= 0 ? Math.min(n, most) : 0)
+function memory() {
+  const data = new Map()
+  return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)) }
+}
+// Which crew gives a job, and at which rank. A job no crew lists is open to everyone.
+const gate = new Map()
+// Which rank opens a part or hands over a car.
+const partGate = new Map(), carGate = new Map()
+for (const path of pathNames)
+  paths[path].ranks.forEach((r, rank) => {
+    for (const id of r.offers ?? []) gate.set(id, { path, rank })
+    for (const [k, i] of r.parts ?? []) partGate.set(k + ':' + i, { path, rank })
+    for (const i of r.cars ?? []) carGate.set(i, { path, rank })
+  })
+const rankOf = (path, jobs) => paths[path].ranks.findLastIndex((r) => jobs >= r.jobs)
+const label = ({ path, rank }) => ({ path, rank, crew: paths[path].crew, title: paths[path].ranks[rank].title })
+
+export function createCrime(storage = memory()) {
+  const jobs = Object.fromEntries(pathNames.map((p) => [p, 0]))
+  // The highest rank ever reached. Standing can slip; what a rank gave is never taken back.
+  const best = Object.fromEntries(pathNames.map((p) => [p, 0]))
+  let stored = true
+  try {
+    const s = JSON.parse(storage.getItem(key) ?? 'null')
+    for (const p of pathNames) {
+      jobs[p] = count(s?.jobs?.[p])
+      best[p] = Math.max(rankOf(p, jobs[p]), Math.min(count(s?.best?.[p]), paths[p].ranks.length - 1))
+    }
+  } catch {
+    stored = false
+  }
+  function save() {
+    try {
+      storage.setItem(key, JSON.stringify({ jobs, best }))
+      stored = true
+    } catch {
+      stored = false
+    }
+    crime.onchange?.()
+  }
+  const known = (path) => Object.hasOwn(paths, path)
+  const rank = (path) => (known(path) ? rankOf(path, jobs[path]) : 0)
+  const reached = ({ path, rank: r }) => best[path] >= r
+  const crime = {
+    onchange: null,
+    get stored() {
+      return stored
+    },
+    jobs: (path) => (known(path) ? jobs[path] : 0),
+    rank,
+    title: (path) => (known(path) ? paths[path].ranks[rank(path)].title : ''),
+    rate: (path) => (known(path) ? paths[path].ranks[rank(path)].rate : 1),
+    // A crew's pay for a job whose listed pay is amount.
+    pay: (path, amount) => Math.round((Number(amount) || 0) * crime.rate(path)),
+    // The next rank and how many more jobs reach it, or null at the top.
+    next(path) {
+      if (!known(path)) return null
+      const r = paths[path].ranks[rank(path) + 1]
+      return r ? { title: r.title, jobs: r.jobs, need: r.jobs - jobs[path] } : null
+    },
+    offers(path) {
+      if (!known(path)) return []
+      return paths[path].ranks.slice(0, rank(path) + 1).flatMap((r) => r.offers ?? [])
+    },
+    pathOf: (jobId) => gate.get(jobId)?.path ?? null,
+    open(jobId) {
+      const g = gate.get(jobId)
+      return !g || rank(g.path) >= g.rank
+    },
+    // What stands between Sbu and a job, a part or a car: null when nothing does.
+    needs(jobId) {
+      const g = gate.get(jobId)
+      return !g || rank(g.path) >= g.rank ? null : label(g)
+    },
+    unlocked(k, i) {
+      const g = partGate.get(k + ':' + i)
+      return !g || reached(g)
+    },
+    lock(k, i) {
+      const g = partGate.get(k + ':' + i)
+      return !g || reached(g) ? null : label(g)
+    },
+    // The crew and rank that hand over car i, whether or not it has been reached. null: none do.
+    car(i) {
+      const g = carGate.get(i)
+      return g ? { ...label(g), reached: reached(g) } : null
+    },
+    // A build with every part Sbu may not fit yet put back to standard. Returns the same object.
+    fit(build) {
+      if (build) for (const k of Object.keys(build)) if (!crime.unlocked(k, build[k])) build[k] = 0
+      return build
+    },
+    done(path, jobId = '') {
+      if (!known(path)) return null
+      const before = best[path]
+      jobs[path] = Math.min(most, jobs[path] + 1)
+      const now = rank(path)
+      best[path] = Math.max(before, now)
+      save()
+      // Everything the ranks passed on this job give. Usually one rank, or none.
+      const gained = paths[path].ranks.slice(before + 1, best[path] + 1)
+      return {
+        path,
+        job: String(jobId),
+        crew: paths[path].crew,
+        jobs: jobs[path],
+        rank: now,
+        title: paths[path].ranks[now].title,
+        promoted: best[path] > before,
+        bonus: gained.reduce((sum, r) => sum + (r.bonus ?? 0), 0),
+        cars: gained.flatMap((r) => r.cars ?? []),
+        parts: gained.flatMap((r) => r.parts ?? []),
+        offers: gained.flatMap((r) => r.offers ?? []),
+        rate: paths[path].ranks[now].rate,
+        next: crime.next(path),
+      }
+    },
+    // Working against a crew costs standing with it: n jobs, never below nothing. Returns the rank.
+    cross(path, n = 1) {
+      if (!known(path) || !(n >= 1)) return rank(path)
+      jobs[path] = Math.max(0, jobs[path] - Math.floor(n))
+      save()
+      return rank(path)
+    },
+    // Pay out through the wallet. Safe to call at any time and as often as wanted: a bonus is an
+    // award the wallet remembers by id, and a car is granted only to someone who lacks it.
+    settle(wallet) {
+      const got = { bonus: 0, cars: [] }
+      if (!wallet) return got
+      for (const p of pathNames)
+        paths[p].ranks.forEach((r, i) => {
+          if (i === 0 || i > best[p]) return
+          if (r.bonus && wallet.award('crime:' + p + ':' + i, r.bonus, paths[p].crew + '  •  ' + r.title)) got.bonus += r.bonus
+          for (const car of r.cars ?? []) if (wallet.grant(car)) got.cars.push(car)
+        })
+      return got
+    },
+    // For the garage panel: one entry a crew.
+    summary: () =>
+      pathNames.map((p) => ({
+        path: p,
+        crew: paths[p].crew,
+        trade: paths[p].trade,
+        about: paths[p].about,
+        jobs: jobs[p],
+        rank: rank(p),
+        // The highest rank ever reached: everything up to it has been handed over.
+        best: best[p],
+        title: crime.title(p),
+        rate: crime.rate(p),
+        next: crime.next(p),
+        top: paths[p].ranks.length - 1,
+      })),
+  }
+  return crime
+}
+
+let local
+try {
+  local = globalThis.localStorage
+  local?.getItem(key)
+} catch {
+  local = undefined
+}
+export const crime = createCrime(local ?? memory())

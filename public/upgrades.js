@@ -1,0 +1,129 @@
+// Paying for car parts. Every option a car did not leave the factory with costs money the first time
+// it is fitted to that car; after that the car owns it, and switching between owned options is free.
+// Ownership is per car: the High rev engine bought for the Kairo R7 is not in the Spaza GT.
+//
+//   const shop = createUpgrades(localStorage)        saved under STORAGE_KEY ('need-for-kassie:upgrades:1')
+//   shop.adopt(build)                                  marks every part fitted to a build as owned (free). Call it
+//                                                      once for each saved build when the garage loads, so a save
+//                                                      made while parts were free keeps everything it has fitted,
+//                                                      and for a car the player is given or buys.
+//   shop.price(car, part, level)                       what fitting it costs now: 0 when owned or free
+//   shop.cost(car, part, level)                        the list price, owned or not
+//   shop.owns(car, part, level)
+//   shop.buy(car, part, level, wallet)                 { ok, paid } or { ok: false, reason: 'owned' | 'cash' | 'part' }
+//                                                      wallet is career.js wallet (spend(amount, label) -> bool)
+//   shop.label(car, part, level)                       'Kairo R7 · Engine: High rev', for the wallet log
+//
+// Crew ranks (crime.js) still decide which parts a car may have at all; a part a rank opens is then bought
+// here like any other. The garage asks crime.js first and this second.
+//
+// Prices: a base price per option (PRICES), times the car's class: 1 + sqrt(car price / 40 000), so a
+// part for the Highveld RS costs about five times the same part for the Vaya 16. Looks are cheap,
+// performance and protection dear. An option priced 0 (the standard part, no graphics, no armour) is free.
+import { parts, factory, vehicles } from './model.js'
+import { prices as carPrices } from './career.js'
+
+export const STORAGE_KEY = 'need-for-kassie:upgrades:1'
+// A number: every option of the part costs that. A list: the price of each option, in the part's order.
+export const PRICES = {
+  paint: 350,
+  glow: 400,
+  graphics: [0, 600, 600, 600],
+  rims: 900,
+  finish: 500,
+  wing: [0, 900, 2400],
+  engine: [0, 2800, 4200],
+  tyres: [0, 1600, 1400],
+  boost: [0, 2200, 1900],
+  coat: [0, 700, 900, 1600, 4500],
+  tint: [0, 350, 600, 900],
+  stance: [0, 1200, 1500],
+  front: [0, 900, 1300],
+  roof: [0, 700, 1400],
+  kit: [0, 1600, 3600],
+  exhaust: [0, 900, 1900],
+  calipers: [0, 300, 300, 300],
+  armour: [0, 7000, 18000],
+  glass: [0, 2500, 12000],
+  casing: [0, 2200, 5500],
+}
+export const PARTS = Object.keys(parts).filter((k) => k !== 'vehicle')
+
+// The price class of a car: 1 for the cheapest, about 5 for the Highveld RS. A car with no price (a new one
+// before career.js lists it) is priced as a mid-range car.
+export const classOf = (car) => 1 + Math.sqrt(Math.max(0, carPrices[car] ?? 40000) / 40000)
+const round50 = (n) => Math.round(n / 50) * 50
+const memory = () => {
+  const m = new Map()
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }
+}
+const validCar = (car) => Number.isInteger(car) && car >= 0 && car < vehicles.length
+const validPart = (part, level) => PARTS.includes(part) && Number.isInteger(level) && level >= 0 && level < parts[part].length
+
+export function createUpgrades(storage = memory()) {
+  // owned[car][part] = the levels bought or adopted, beyond the free ones.
+  const owned = {}
+  try {
+    const s = JSON.parse(storage.getItem(STORAGE_KEY) ?? 'null')
+    if (s && typeof s.owned === 'object')
+      for (const [car, list] of Object.entries(s.owned)) {
+        const c = +car
+        if (!validCar(c) || !list || typeof list !== 'object') continue
+        for (const [part, levels] of Object.entries(list))
+          if (PARTS.includes(part) && Array.isArray(levels))
+            for (const l of levels) if (validPart(part, l)) ((owned[c] ??= {})[part] ??= []).includes(l) || owned[c][part].push(l)
+      }
+  } catch {}
+  const save = () => {
+    try { storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, owned })) } catch {}
+  }
+  const list = (part, level) => {
+    const p = PRICES[part]
+    return Array.isArray(p) ? p[level] ?? 0 : p
+  }
+  // Free: the option the car left the factory with, and any option with no price.
+  const free = (car, part, level) => list(part, level) === 0 || (factory[car]?.[part] ?? 0) === level
+  const shop = {
+    cost(car, part, level) {
+      if (!validCar(car) || !validPart(part, level)) return Infinity
+      return free(car, part, level) ? 0 : round50(list(part, level) * classOf(car))
+    },
+    owns(car, part, level) {
+      if (!validCar(car) || !validPart(part, level)) return false
+      return free(car, part, level) || !!owned[car]?.[part]?.includes(level)
+    },
+    price(car, part, level) {
+      return shop.owns(car, part, level) ? 0 : shop.cost(car, part, level)
+    },
+    buy(car, part, level, wallet) {
+      if (!validCar(car) || !validPart(part, level)) return { ok: false, reason: 'part' }
+      if (shop.owns(car, part, level)) return { ok: false, reason: 'owned' }
+      const paid = shop.cost(car, part, level)
+      if (!wallet?.spend?.(paid, shop.label(car, part, level))) return { ok: false, reason: 'cash' }
+      ;((owned[car] ??= {})[part] ??= []).push(level)
+      save()
+      return { ok: true, paid }
+    },
+    adopt(build) {
+      const car = build?.vehicle
+      if (!validCar(car)) return 0
+      let n = 0
+      for (const part of PARTS) {
+        const level = build[part]
+        if (validPart(part, level) && !shop.owns(car, part, level)) { ((owned[car] ??= {})[part] ??= []).push(level); n++ }
+      }
+      if (n) save()
+      return n
+    },
+    label(car, part, level) {
+      const name = part[0].toUpperCase() + part.slice(1)
+      return `${vehicles[car]?.name ?? 'Car'} · ${name}: ${parts[part]?.[level] ?? level}`
+    },
+    // For a garage row: every option of a part on a car, with what it costs now.
+    options(car, part) {
+      return (parts[part] ?? []).map((name, level) => ({ level, name, owned: shop.owns(car, part, level), price: shop.price(car, part, level) }))
+    },
+    save,
+  }
+  return shop
+}

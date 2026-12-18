@@ -1,0 +1,15 @@
+Need for Kassie • Street Sessions
+
+01  Jozi Gold Rush             Gqom                    128 BPM
+02  N1 Night Run               Amapiano / Afro tech    120 BPM
+03  Kassie Drift               Kwaito / Electro funk   108 BPM
+04  Taxi Rank Turbo            Bacardi house           124 BPM
+05  M1 Midnight Pursuit        Drum and bass / Gqom    172 BPM
+06  Soweto Sunrise Sprint      Afro house              124 BPM
+
+Original instrumentals composed and synthesized for Need for Kassie.
+The six racing briefs in AI Music/sa-presets/racing/ inspired the scores.
+AI Music/render-racing.py contains the arrangements and instrument designs.
+NumPy and SciPy synthesize each part locally. FFmpeg and libvorbis encode
+the final stereo mixes. These renders use no sampled recordings or neural
+model output. See tracks.json for the durations, keys and file checksums.

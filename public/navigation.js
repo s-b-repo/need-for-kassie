@@ -1,0 +1,106 @@
+// The display streams a small square of streets. Keep routing independent of the display
+// radius so a delivery a few suburbs away can still be plotted on a low-end machine.
+import { City, TILE, flags } from './roam.js'
+const { hypot, floor, min, max, abs } = Math
+const street = (e) => e.kind < 8 && !(e.flags & flags.tunnel)
+
+export async function planLeg(start, stop, read) {
+  const [name, x, z] = stop
+  const x0 = floor(min(start.x, x) / TILE) - 1,
+    x1 = floor(max(start.x, x) / TILE) + 1
+  const y0 = floor(min(-start.z, -z) / TILE) - 1,
+    y1 = floor(max(-start.z, -z) / TILE) + 1
+  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 144) return null
+  const graph = new City(),
+    queue = []
+  graph.scenery = false // a route needs streets only, not garden walls
+  for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) queue.push([i, j])
+  while (queue.length) {
+    await Promise.all(
+      queue.splice(0, 6).map(async ([tx, ty]) => {
+        const t = await read(tx, ty)
+        if (t) graph.add(tx, ty, { n: t.n, r: t.r, b: t.b })
+      }),
+    )
+  }
+  const from =
+    graph.nearestRoad(start.x, start.z, 180, street) ?? graph.nearestRoad(start.x, start.z, 300)
+  if (!from) return null
+  // Connect to the far end in the direction of travel on one-way roads.
+  const entry = graph.nodes.get(
+    from.e.flags & flags.oneway || from.s > from.e.len / 2 ? from.e.b : from.e.a,
+  )
+  const choices = []
+  for (const node of graph.nodes.values()) {
+    if (abs(node.x - x) > 340 || abs(node.z - z) > 340 || !node.edges.some(street)) continue
+    choices.push({ node, d: hypot(node.x - x, node.z - z) })
+  }
+  choices.sort((a, b) => a.d - b.d)
+  for (const { node } of choices.slice(0, 8)) {
+    if (graph.inBuilding(node.x, node.z)) continue
+    const path = graph.route(entry, node, 14000)
+    if (!path) continue
+    const points = [from.x, from.z]
+    if (entry.key === from.e.a) {
+      for (let i = from.seg; i >= 0; i--) points.push(from.e.pts[2 * i], from.e.pts[2 * i + 1])
+    } else {
+      for (let i = from.seg + 1; 2 * i < from.e.pts.length; i++)
+        points.push(from.e.pts[2 * i], from.e.pts[2 * i + 1])
+    }
+    for (const { e, dir } of path) {
+      if (dir === 1) {
+        for (let i = 2; i < e.pts.length; i += 2) points.push(e.pts[i], e.pts[i + 1])
+      } else {
+        for (let i = e.pts.length - 4; i >= 0; i -= 2) points.push(e.pts[i], e.pts[i + 1])
+      }
+    }
+    let metres = 0
+    for (let i = 2; i < points.length; i += 2)
+      metres += hypot(points[i] - points[i - 2], points[i + 1] - points[i - 1])
+    return { stop: [name, node.x, node.z], points, metres }
+  }
+  return null
+}
+
+// Look ahead along the nearest part of the highlighted street, without jumping from a
+// long straight segment to the next junction before the player reaches it.
+export function guidance(car, points) {
+  let best = Infinity,
+    index = 2,
+    x,
+    z
+  for (let i = 2; i < points.length; i += 2) {
+    const ax = points[i - 2],
+      az = points[i - 1],
+      dx = points[i] - ax,
+      dz = points[i + 1] - az
+    const t = min(1, max(0, ((car.x - ax) * dx + (car.z - az) * dz) / (dx * dx + dz * dz || 1)))
+    const px = ax + t * dx,
+      pz = az + t * dz,
+      d = hypot(px - car.x, pz - car.z)
+    if (d < best) {
+      best = d
+      index = i
+      x = px
+      z = pz
+    }
+  }
+  let left = best,
+    ahead = best > 30 ? 0 : 42 + car.speed
+  let ax = x,
+    az = z
+  for (let i = index; i < points.length; i += 2) {
+    const dx = points[i] - x,
+      dz = points[i + 1] - z,
+      d = hypot(dx, dz)
+    if (ahead > 0 && d > 0) {
+      ax = x + dx * min(1, ahead / d)
+      az = z + dz * min(1, ahead / d)
+      ahead -= d
+    }
+    x = points[i]
+    z = points[i + 1]
+    left += d
+  }
+  return { angle: Math.atan2(ax - car.x, car.z - az) - car.h, left, distance: best, index }
+}

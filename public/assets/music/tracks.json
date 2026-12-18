@@ -1,0 +1,62 @@
+[
+  {
+    "file": "01-jozi-gold-rush.ogg",
+    "title": "Jozi Gold Rush",
+    "bpm": 128,
+    "key": "D minor",
+    "style": "Gqom",
+    "seconds": 120,
+    "bars": 64,
+    "sha256": "6b15c772c96677b6e949739e4de9391eb51e09e9a2f9798e584332d461143b29"
+  },
+  {
+    "file": "02-n1-night-run.ogg",
+    "title": "N1 Night Run",
+    "bpm": 120,
+    "key": "A minor",
+    "style": "Amapiano / Afro tech",
+    "seconds": 120,
+    "bars": 60,
+    "sha256": "7fbd576d6496f63c514b94e2d17c7932c988e923dd05a2cc6f03c755af575ea4"
+  },
+  {
+    "file": "03-kassie-drift.ogg",
+    "title": "Kassie Drift",
+    "bpm": 108,
+    "key": "G minor",
+    "style": "Kwaito / Electro funk",
+    "seconds": 120,
+    "bars": 54,
+    "sha256": "3002a10c5859dc4884be1e2089db5a38b403a60cdc261a240da0e537c3069f21"
+  },
+  {
+    "file": "04-taxi-rank-turbo.ogg",
+    "title": "Taxi Rank Turbo",
+    "bpm": 124,
+    "key": "B minor",
+    "style": "Bacardi house",
+    "seconds": 120,
+    "bars": 62,
+    "sha256": "c7ff87c8e51e6d47ce0e8f9ddb76bd0055355cdaac6209dd553180c32f6a84a3"
+  },
+  {
+    "file": "05-m1-midnight-pursuit.ogg",
+    "title": "M1 Midnight Pursuit",
+    "bpm": 172,
+    "key": "E minor",
+    "style": "Drum and bass / Gqom",
+    "seconds": 120,
+    "bars": 86,
+    "sha256": "4e4b617fd99ba85daf9d15224738e73963242aa9c805016e7e1d08d6e18a27cb"
+  },
+  {
+    "file": "06-soweto-sunrise-sprint.ogg",
+    "title": "Soweto Sunrise Sprint",
+    "bpm": 124,
+    "key": "C major",
+    "style": "Afro house",
+    "seconds": 120,
+    "bars": 62,
+    "sha256": "9e9082ee435045c048c61eed2f99b30571dc2af29e388ecd053d575866a4d2de"
+  }
+]

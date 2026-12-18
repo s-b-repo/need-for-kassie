@@ -1,0 +1,4367 @@
+// Free roam on real Gauteng streets at 1:1 scale. Streets, footprints and tagged heights are
+import * as dash from './dash.js'
+import { planLeg, guidance } from './navigation.js'
+// OpenStreetMap data (c) OpenStreetMap contributors, ODbL 1.0. See map/index.json for limits.
+import * as THREE from './three.module.min.js'
+import { projection } from './geo.js'
+import { City, Traffic, Pursuit, makeCar, drive, recover, street, along, inside, clamp, wrap, rng, TILE, flags as F, trafficLength, HEAVY, builtFor, RUB } from './roam.js'
+import { mend, dent, overlap, collide, apply as impact } from './impacts.js'
+import { createDamage, faceOf } from './carDamage.js'
+import { createCloseCalls, scrape } from './closecalls.js'
+import { createHustle } from './hustle.js'
+import { frontPage } from './banter.js'
+import { showFrontPage, grabFrame } from './frontpage.js'
+import { buildUnit, buildChopper } from './units3d.js'
+import { createSparks } from './sparks.js'
+import { createCameras, createLicence } from './cameras.js'
+import { traffic as roadsAt } from './rhythm.js'
+import { decode as decodeLooks } from './looks.js'
+import { createCity } from './city.js'
+import { Terrain } from './terrain.js'
+import { modes as SIGNAL_MODES, signal, modeOf, layout, armFor, DriverSignals, StopOrder, stopArms, stopLine } from './signals.js'
+import { createCommuters, palette as CAR_COLOURS, KIND_VEHICLE, paintFor } from './commuters.js'
+import { roadside, robotGeometry, junctionDetails, stopSign } from './junctions.js'
+import { createStreetDebris } from './streetDebris.js'
+import { createMarshal } from './marshals.js'
+import { createPost } from './post.js'
+import { createFlora } from './flora.js'
+import { openGround } from './ground.js'
+import { createWalkers } from './walkers.js'
+import { createBlood } from './blood.js'
+import { createHighway } from './highway.js'
+import { createBarriers } from './barriers.js'
+import { createDwellings } from './dwellings.js'
+import { createGrass } from './grass.js'
+import { createZones } from './zones.js'
+import { createSlowmo } from './slowmo.js'
+import { createTakedowns } from './takedowns.js'
+import { createBoards } from './boards.js'
+import { createBreakers, NAMES as DROP_NAMES } from './breakers.js'
+import { createAdBoards } from './adboards.js'
+import { createZoneMarks } from './zonemarks.js'
+import { openPhotoMode } from './photomode.js'
+import { createNetworks, NETWORKS, routable } from './networks.js'
+import { adSlots } from './adslots.js'
+import { plan as planRace, join as raceLine, at as lineAt, locate, lanes as laneCentres, Racer } from './freeway.js'
+import { rivals as rivalField } from './rivals.js'
+import { missions as SAGA } from './saga.js'
+import { line as protestLine } from './protest.js'
+import { createNeon } from './neon.js'
+import { createExtras } from './streetExtras.js'
+import { createSoundstage } from './soundstage.js'
+import { crime, paths as CREWS } from './crime.js'
+import { createReputation } from './reputation.js'
+import { createWanted } from './wanted.js'
+import { offer, attempt, createCorruption, createTraps, contacts as BENT } from './corruption.js'
+import { createHideouts, coolChase } from './hideouts.js'
+import { createRobots, ASK } from './robots.js'
+import { createBlueLights } from './bluelights.js'
+import { createCornerPerson } from './corners.js'
+import { createHotspots, REACH as HOT_REACH } from './hotspots.js'
+import { createHijack } from './hijack.js'
+import { createStreetTrade } from './streetTrade.js'
+import { wallet, purse as soloPurse } from './career.js'
+import { sprints, ROADS as SPRINT_ROADS, REACH as SPRINT_REACH, RIVALS as SPRINT_RIVALS } from './sprints.js'
+import { setCoat } from './carPaint.js'
+import { createHeaps } from './rubbleHeap.js'
+import { spec, valid, stock, factory, vehicles as FLEET } from './model.js'
+
+const { sin, cos, hypot, abs, min, max, floor, atan2, PI, sqrt, round } = Math
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag)
+  if (cls) n.className = cls
+  if (text !== undefined) n.textContent = text
+  return n
+}
+const money = (n) => 'R' + String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+const KSS = 'KSS' // fictional Kassie Street Squad
+// Story routes use real places. Coordinates are latitude and longitude.
+export const MISSIONS = {
+  'rank-run': {
+    title: 'Rank run', limit: 420, vehicle: 0, start: [-26.2021, 28.0312, 20],
+    brief: 'Load up at Newtown and make every stop before the clock runs out.',
+    stops: [['Nelson Mandela Bridge', -26.1969, 28.0343], ['Braamfontein', -26.1929, 28.0349], ['Constitution Hill', -26.1899, 28.0432], ['Hillbrow', -26.1905, 28.0497], ['Ponte City', -26.1905, 28.0571]],
+  },
+  'lose-tail': {
+    title: 'Lose the tail', limit: 300, start: [-26.2046, 28.0406, 90], heat: 3,
+    brief: 'An unmarked ' + KSS + ' unit is on you. Break its line of sight until the heat is gone.',
+  },
+}
+// The rest of the campaign's drives (saga.js, the dev-tools session's): same shape, plus optional
+// hours, weather and music, and taken (a recovery firm follows the car). Ours win a clash of ids.
+for (const [id, def] of Object.entries(SAGA ?? {})) MISSIONS[id] ??= def
+// Short HUD notices for the events the pursuit reports but has no voice of its own.
+const CHASE_NEWS = {
+  kestrel: KSS + ' Kestrels are on you  ·  unmarked cars',
+  tactical: KSS + ' Tactical unit deployed',
+  block: 'Roadblock ahead. The gap carries a spike strip',
+  spiked: 'Spike strip! Shredded tyres',
+  air: KSS + ' air unit overhead  ·  get under a bridge to lose it',
+  'air-off': 'Air unit away to refuel',
+  'rammed-block': 'Roadblock forced open',
+  'unit-wrecked': KSS + ' unit wrecked. Another is on its way',
+  escalate: 'KSS is escalating the chase',
+  recovery: 'Jackal Recovery has the tracker signal of this car',
+  'armed-response': 'Ironhorn Response has joined the chase',
+  rhino: KSS + ' Rhino armoured truck inbound',
+  stinger: 'Stinger thrown ahead  ·  watch the road',
+  closure: KSS + ' is closing the roads ahead',
+  military: 'Task Force Ndlovu deployed  ·  the army is in it now',
+  'military-air': 'Military helicopter overhead',
+  'spikes-held': 'Solid rubber tyres: the spikes did nothing',
+}
+const JOBS = [
+  { id: 'taxi', name: 'Rank run', kind: 'run', text: 'Carry a full load to {place}. Paid on arrival.', per: 150, base: 180, pace: 11 },
+  { id: 'parts', name: 'Hot parts', kind: 'run', text: 'A chop shop wants a boot-load moved to {place}. ' + KSS + ' already has the plate.', per: 420, base: 700, pace: 13, heat: 2 },
+  { id: 'cable', name: 'Cable crew', kind: 'stop', text: 'A bakkie is stripping copper for the Copper Kings. Ram it to a standstill.', pay: 2600, vehicle: 2, limit: 150 },
+  { id: 'van', name: 'Cash van tail', kind: 'stop', text: 'A crew is shadowing a cash van. Take their car off the road before they strike.', pay: 4200, vehicle: 0, limit: 150 },
+  { id: 'dash', name: 'Simmonds Dash', kind: 'dash', text: 'Race the pink coupé on a closed 680 m strip in Jozi. Win R900.', pay: 900, limit: 55 },
+  // Izinkabi: hired guns, here two invented men in a fast hatchback. Nothing is shown but the driving.
+  { id: 'inkabi', name: 'Izinkabi on the road', kind: 'stop', text: 'Two hired guns are driving to settle a rank dispute that is not theirs. Ram their hatchback to a standstill before they get there.', pay: 5200, vehicle: 1, limit: 170, quick: 0.86, health: 7 },
+  { id: 'wheel', name: 'Wheelman', kind: 'run', text: 'Two izinkabi want a driver away from a job they will not talk about. ' + KSS + ' Kestrels are already looking for the car. Get them to {place}.', per: 520, base: 1600, pace: 14, heat: 3 },
+  { id: 'witness', name: 'Witness run', kind: 'run', text: 'A witness against a hit squad has to reach {place}. The squad is in the cars behind you. Do not get boxed in.', per: 380, base: 1200, pace: 12, hunt: 2 },
+  // Work for the two crews (crime.js): Ghost Plates, a car-theft ring, and The Ledger, hired guns
+  // who need a driver. Both are invented. A crew offers more as the player's rank with it rises,
+  // and pays more. The first eight entries above keep their places: keys and tests count on them.
+  { id: 'boost', name: 'Boost and deliver', kind: 'run', text: 'Ghost Plates lifted a car an hour ago and the tracker is still live. Get it to the chop shop at {place} before ' + KSS + ' reads the plate.', per: 460, base: 900, pace: 13, heat: 2 },
+  { id: 'plates', name: 'Plate swap', kind: 'run', text: 'A box of cloned plates has to be at the yard in {place}. Drive like someone with nothing in the boot.', per: 380, base: 1500, pace: 12, heat: 1 },
+  { id: 'rival', name: 'Rival crew', kind: 'stop', text: 'Another crew is driving off in a car Ghost Plates had marked. Ram it to a standstill before it leaves the city.', pay: 4800, vehicle: 2, limit: 160 },
+  { id: 'border', name: 'Border run', kind: 'run', text: 'Three taken cars leave tonight and you lead. ' + KSS + ' Kestrels and the air unit are out. Reach {place}.', per: 600, base: 3200, pace: 14, heat: 4 },
+  { id: 'tracker', name: 'Tracker van', kind: 'stop', text: 'A recovery crew is following the signal of a taken car. Take their car off the road before it finds the yard.', pay: 7500, vehicle: 0, limit: 170, health: 9 },
+  { id: 'drop', name: 'Drop-off', kind: 'run', text: 'Two izinkabi have to be outside a rank office in {place}. Drive. Ask nothing.', per: 420, base: 1300, pace: 13 },
+  { id: 'mark', name: 'The mark', kind: 'stop', text: 'The Ledger has a name, and he is in the hatchback ahead. Ram it to a standstill. The two men with you do the rest, and you do not look.', pay: 6500, vehicle: 1, limit: 170, quick: 0.9, health: 6 },
+  { id: 'guard', name: 'Guard car', kind: 'stop', text: 'The man The Ledger wants travels with a guard car. Put the guard car off the road first.', pay: 9000, vehicle: 0, limit: 180, health: 10 },
+  { id: 'silence', name: 'Loose end', kind: 'stop', text: 'A man who talked is being driven out of town. The Ledger wants the car stopped before it gets there, and ' + KSS + ' Kestrels are escorting it.', pay: 12000, vehicle: 1, limit: 170, health: 8, heat: 3 },
+  { id: 'boss', name: 'Rank boss', kind: 'stop', text: 'A taxi boss moves in a heavy bakkie with ' + KSS + ' Tactical close behind. The Ledger wants the bakkie stopped.', pay: 20000, vehicle: 2, limit: 190, health: 14, heat: 4 },
+  // A timed lap of the streets around the player: four gates, through whatever traffic there is.
+  { id: 'sprint', name: 'Street sprint', kind: 'run', race: true, text: 'Four gates through the streets around you and back to where you stand, in traffic. Beat the par time for the whole purse; a slower lap pays less.', pace: 16 },
+]
+// Finishing these two works against The Ledger and costs a job of standing with it.
+const AGAINST = { inkabi: 'inkabi', witness: 'inkabi' }
+const CLOSING = { syndicate: 'Delivered. Nobody saw you.', inkabi: 'The contract is closed.' }
+const WEATHER = ['clear', 'cloudy', 'rain', 'storm', 'snow']
+const CAMERAS = ['Chase', 'Dashcam', 'Far', 'Overhead']
+
+function merged(parts) {
+  const p = [], n = [], c = []
+  for (const [w, h, l, x, y, z, color] of parts) {
+    const g = new THREE.BoxGeometry(w, h, l).toNonIndexed()
+    g.translate(x, y, z)
+    p.push(...g.attributes.position.array)
+    n.push(...g.attributes.normal.array)
+    const col = new THREE.Color(color)
+    for (let i = 0; i < g.attributes.position.count; i++) c.push(col.r, col.g, col.b)
+    g.dispose()
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3))
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3))
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(c, 3))
+  return geo
+}
+// Fixed-capacity instance pool with reusable slots.
+class Pool {
+  constructor(scene, geometry, material, capacity, shadow) {
+    this.mesh = new THREE.InstancedMesh(geometry, material, capacity)
+    this.mesh.frustumCulled = false
+    this.mesh.castShadow = !!shadow
+    this.mesh.count = 0
+    this.free = []
+    this.used = 0
+    this.cap = capacity
+    this.m = new THREE.Matrix4()
+    this.q = new THREE.Quaternion()
+    this.dirty = false
+    scene.add(this.mesh)
+  }
+  alloc() {
+    if (this.free.length) return this.free.pop()
+    if (this.used >= this.cap) return -1
+    this.mesh.count = ++this.used
+    return this.used - 1
+  }
+  set(slot, x, y, z, yaw, s = 1, tiltX = 0, tiltZ = 0) {
+    if (slot < 0) return
+    this.q.setFromEuler(new THREE.Euler(tiltX, yaw, tiltZ, 'YXZ'))
+    this.m.compose(new THREE.Vector3(x, y, z), this.q, new THREE.Vector3(s, s, s))
+    this.mesh.setMatrixAt(slot, this.m)
+    this.dirty = true
+  }
+  tint(slot, color) {
+    if (slot >= 0) this.mesh.setColorAt(slot, color)
+  }
+  release(slot) {
+    if (slot < 0) return
+    this.set(slot, 0, -500, 0, 0, 0.0001)
+    this.free.push(slot)
+  }
+  flush() {
+    if (!this.dirty) return
+    this.dirty = false
+    this.mesh.instanceMatrix.needsUpdate = true
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true
+  }
+}
+
+export async function openWorld({ build, race = null, mission = null, audio = null, sound = () => true, music = null, musicEnabled = () => true, earn = () => {}, fine = () => 0, cash = () => 0, exit = () => {}, quality } = {}) {
+  if (!valid(build)) build = { ...stock }
+  const base = new URL('./map/', import.meta.url)
+  const get = async (name) => {
+    const r = await fetch(new URL(name, base))
+    if (!r.ok) throw Error('Street map missing. Run tools/osm_tiles.py to import it.')
+    return r.json()
+  }
+  const [manifest, overview] = await Promise.all([get('index.json'), get('overview.json')])
+  const proj = projection(manifest.projection)
+  // Ground heights. A map pack without them is driven as flat ground.
+  let terrain = new Terrain()
+  // Scripted checks may supply their own heights: { meta, buffer }.
+  if (window.__kassieTestHeights) terrain = new Terrain(window.__kassieTestHeights.meta, window.__kassieTestHeights.buffer)
+  else if (manifest.heights) {
+    const r = await fetch(new URL(manifest.heights.file + '?v=' + manifest.stamp, base))
+    if (!r.ok) throw Error('Elevation data missing. Check public/map/' + manifest.heights.file + '.')
+    terrain = new Terrain(manifest.heights, await r.arrayBuffer())
+  }
+  const probe = document.createElement('canvas')
+  const gl = probe.getContext('webgl2')
+  if (!gl) throw Error('This computer has no WebGL 2 graphics support, which free roam needs.')
+  const low = quality === 'low' || /SwiftShader|llvmpipe|Software/i.test(String(gl.getParameter(gl.RENDERER)) + (gl.getExtension('WEBGL_debug_renderer_info') ? gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL) : ''))
+  gl.getExtension("WEBGL_lose_context")?.loseContext()
+  const [{ buildCar, bodies }, weatherModule, unrestModule] = await Promise.all([
+    import('./cars3d.js'),
+    import('./weather.js').catch(() => null),
+    import('./unrest.js').catch(() => null),
+  ])
+
+  // ---- page ---------------------------------------------------------------------------------
+  if (!document.getElementById('roam-style')) {
+    const link = el('link')
+    link.id = 'roam-style'
+    link.rel = 'stylesheet'
+    link.href = new URL('./world.css', import.meta.url).pathname
+    document.head.append(link)
+  }
+  const root = el('section')
+  // Sbu's street name (reputation.js), made first: the HUD, the menus and arrive() read it.
+  let storage = null
+  try { storage = localStorage } catch {}
+  const fame = storage ? createReputation(storage) : createReputation()
+  let hotPeak = 0, wasHot = 0
+  root.id = 'roam-world'
+  root.innerHTML = `<canvas id="rw-view"></canvas><div id="rw-cam" hidden><i></i><b>● REC</b><span id="rw-stamp"></span></div>
+    <div id="rw-top"><div id="rw-street"><small id="rw-suburb"></small><strong id="rw-name"></strong></div>
+      <div id="rw-goal" hidden><small id="rw-goal-title"></small><strong id="rw-goal-text"></strong><span id="rw-goal-meta"></span></div>
+      <div id="rw-status"><span id="rw-clock"></span><span id="rw-cash"></span><div id="rw-heat" aria-label="Heat"></div><span id="rw-fame"></span><span id="rw-bounty"></span><span id="rw-turf"></span><div id="rw-hustle" hidden><b id="rw-hustle-score"></b><span id="rw-hustle-line"></span><i id="rw-hustle-bar"></i></div><div id="rw-docket" hidden><small id="rw-docket-title"></small><b id="rw-docket-pips"></b><div><i id="rw-docket-bar"></i></div></div></div></div>
+    <div id="rw-route" hidden><span>↑</span></div>
+    <canvas id="rw-map" width="232" height="232"></canvas>
+    <div id="rw-dash"><div id="rw-bars"><label>Boost</label><div><i id="rw-tank"></i></div><label>Body</label><div><i id="rw-body"></i></div><label>Slow</label><div><i id="rw-slow"></i></div></div>
+      <div id="rw-speed"><strong>0</strong><small>km/h</small><em id="rw-limit"></em></div></div>
+    <div id="rw-signal" hidden></div>
+    <div id="rw-offer" hidden></div>
+    <div id="rw-toast" aria-live="polite"></div><div id="rw-flash"></div>
+    <div id="rw-hint">W A S D drive · Space handbrake · Shift boost · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · Tab map · R recover · Esc pause</div>
+    <a id="rw-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>
+    <div id="rw-panel" hidden></div>
+    <div id="rw-loading"><label>Gauteng &nbsp; / &nbsp; South Africa</label><strong>Loading streets…</strong><span>Reading the local map</span></div>`
+  document.querySelector('main').append(root)
+  const $ = (id) => root.querySelector('#rw-' + id)
+  // Every data source in the map pack is credited on screen.
+  // Satellite ground colour, when the map pack has it.
+  const imagery = await openGround(base, { stamp: manifest.stamp })
+  let credits = (manifest.sources?.length ? manifest.sources.map((q) => q.attribution).filter(Boolean).join('  ·  ') : '© OpenStreetMap contributors · ODbL') + (imagery.on ? '  ·  ' + (imagery.meta.source?.attribution ?? 'Contains modified Copernicus Sentinel data') : '')
+  // The driving view carries a short line. The full notices are in the pause menu and public/map/NOTICE.txt.
+  const brief = { dem: 'Copernicus DEM', footprints: 'Microsoft footprints' }
+  $('credit').textContent = manifest.sources?.length ? manifest.sources.map((q) => brief[q.id] ?? (q.attribution.length < 40 ? q.attribution : q.data)).join(' · ') + (imagery.on ? ' · Sentinel-2' : '') : credits
+  // With many sources the line would run under the key tips: OpenStreetMap stays, the rest are a key away.
+  if ((manifest.sources?.length ?? 0) + (imagery.on ? 1 : 0) > 3) $('credit').textContent = '© OpenStreetMap contributors · Copernicus · all sources: Esc'
+  const canvas = $('view')
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, powerPreference: 'high-performance' })
+  renderer.setPixelRatio(low ? 1 : min(window.devicePixelRatio || 1, 1.5))
+  renderer.shadowMap.enabled = !low
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  renderer.outputColorSpace = THREE.SRGBColorSpace
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.3, 6000)
+  let weather = null
+  try {
+    weather = weatherModule?.createWeather({ scene, renderer, camera, shadows: low ? 'near' : 'wide' }) ?? null
+  } catch (e) {
+    console.error('weather', e)
+  }
+  if (low) renderer.shadowMap.enabled = false
+  if (!weather) {
+    scene.background = new THREE.Color(0x9fc3e6)
+    scene.fog = new THREE.Fog(0xb9cfe0, 300, 2600)
+    scene.add(new THREE.HemisphereLight(0xcfe2ff, 0x6b6350, 1.1))
+    const sun = new THREE.DirectionalLight(0xfff1d6, 2.4)
+    sun.position.set(-300, 500, -200)
+    scene.add(sun)
+  }
+  let unrest = null
+  try {
+    unrest = unrestModule?.createUnrest({ scene }) ?? null
+  } catch (e) {
+    console.error('unrest', e)
+  }
+  const city = new City(terrain)
+  city.scenery = 'later' // garden walls are added a tile at a time, between frames (see settle)
+  // Published heights of well-known buildings, when the map pack lists any.
+  try {
+    const r = await fetch(new URL('landmarks.json?v=' + manifest.stamp, base))
+    if (r.status === 200)
+      city.landmarks = (await r.json()).filter((m) => m.height_m > 2 && m.height_m < 400).map((m) => {
+        const [x, z] = proj.world(m.lat, m.lon)
+        return { x, z, h: m.height_m, name: m.name }
+      })
+  } catch {}
+  if (city.landmarks.length) credits += '  ·  Landmark heights: CTBUH Skyscraper Center, Wikidata'
+  // Bottle stores, taverns, cannabis clubs, markets, spaza shops and police stations (tools/osm_shops.py).
+  let shopsDoc = null
+  try {
+    const r = await fetch(new URL('shops.json?v=' + manifest.stamp, base))
+    if (r.status === 200) shopsDoc = await r.json()
+  } catch {}
+  credits += '  ·  Carjacking hotspots: SAPS crime statistics, 2024/25 Q1 and Q3'
+  // What each building is likely to be (public/looks.js, looks.pack): used only when built for this pack.
+  // looksOn: their version (a hash of looks.pack, which changes when the rules do; the stamp does not),
+  // so a browser never keeps looks from before a rebuild.
+  let looksOn = null
+  try {
+    const r = await fetch(new URL('looks.json', base), { cache: 'no-store' })
+    const d = r.status === 200 ? await r.json() : null
+    if (d?.stamp === manifest.stamp) looksOn = d.version ?? manifest.stamp
+  } catch {}
+  // Fixed speed cameras mapped in OpenStreetMap (tools/osm_cameras.py; barriers.js draws them).
+  let cameraRows = []
+  try {
+    const r = await fetch(new URL('cameras.json?v=' + manifest.stamp, base))
+    if (r.status === 200) cameraRows = (await r.json()).cameras ?? []
+  } catch {}
+  const ground = (x, z) => terrain.height(x, z)
+  // A bridge pier may stand where no street at ground level passes.
+  // True where another raised deck covers (x, z) at about height y.
+  const deckJoined = (x, z, y, own) => {
+    const cx = floor(x / 25), cz = floor(z / 25)
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const c = city.cell(cx + i, cz + j)
+        if (!c) continue
+        for (const { e, i: k } of c.decks) {
+          if (e === own) continue
+          const q = e.pts, ax = q[2 * k], az = q[2 * k + 1], dx = q[2 * k + 2] - ax, dz = q[2 * k + 3] - az, l2 = dx * dx + dz * dz
+          const t = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : -1
+          if (t < 0 || t > 1 || hypot(x - ax - dx * t, z - az - dz * t) > e.width / 2 + 0.3) continue
+          if (abs(city.roadY(e, k, t, x, z) - y) < 0.7) return true
+        }
+      }
+    return false
+  }
+  const pierClear = (x, z, own) => {
+    const cx = floor(x / 25), cz = floor(z / 25)
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const c = city.cell(cx + i, cz + j)
+        if (!c) continue
+        for (const { e, i: k } of c.roads) {
+          if (e === own) continue
+          const q = e.pts, ax = q[2 * k], az = q[2 * k + 1], dx = q[2 * k + 2] - ax, dz = q[2 * k + 3] - az, l2 = dx * dx + dz * dz
+          const t = l2 ? clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1) : 0
+          if (e.lift && e.lift[k] + (e.lift[k + 1] - e.lift[k]) * t > 2.5) continue
+          if (hypot(x - ax - dx * t, z - az - dz * t) < e.width / 2 + 2.2) return false
+        }
+      }
+    return true
+  }
+  // Night signs, their light on the street and their reflection in wet tar (neon.js).
+  const neon = createNeon({ scene, low, anisotropy: min(4, renderer.capabilities.getMaxAnisotropy()), stamp: manifest.stamp })
+  // Security cameras, rubbish, roadworks, building sites and potholes (streetExtras.js).
+  const extras = createExtras({ scene, low, stamp: manifest.stamp })
+  // Freeway furniture (highway.js): median barrier with lighting masts, guardrail, delineators,
+  // emergency phones and the N1 exit gantries. It lights the freeways itself.
+  const highway = createHighway({ scene, low, proj, stamp: manifest.stamp })
+  // Mapped walls, fences, gates, booms and toll plazas (barriers.js, from the Blender session). The
+  // masonry is filed by the City as thin buildings; the rest it draws and collides itself.
+  const barriers = createBarriers({ scene, low, stamp: manifest.stamp })
+  // Shacks, backyard rooms, outbuildings and township houses as built models (dwellings.js); city.js
+  // leaves out their boxes but keeps the outlines for collision.
+  const homes = createDwellings({ scene, low, stamp: manifest.stamp })
+  // Swaying grass round the car, and the bushes (roam.js shrubs) a car can hide in.
+  const greens = createGrass({ scene, city, ground, imagery, low })
+  let inCover = false
+  // Free-roam extras (dev-tools' logic, Blender's drawing): drift and flat-out strips on real streets,
+  // ad boards to smash and collect, drops to bring down on a chase, slow motion, takedown bounties and
+  // photo mode. The names on screen are the game's own.
+  const readMap = (name, empty) => fetch(new URL(name, base), { cache: 'no-store' }).then((r) => (r.ok ? r.json() : empty)).catch(() => empty)
+  const [stripData, boardData] = await Promise.all([readMap('zones.json', { zones: [] }), readMap('boards.json', { boards: [] })])
+  const zones = createZones(stripData, storage ?? undefined)
+  const marks = createZoneMarks({ scene, zones: stripData.zones ?? [], low })
+  const boards = createBoards(boardData, storage ?? undefined)
+  const ads = createAdBoards({ scene, low })
+  const slowmo = createSlowmo()
+  const takedowns = createTakedowns(storage ?? undefined)
+  const drops = createBreakers({ scene, low, clear: (x, z, r) => !barriers.walls(x, z, r).length && !barriers.blocks(x, z, r).length && !extras.blocks(x, z, r).length })
+  const STRIP = { drift: 'Drift strip', speed: 'Flat-out strip' }
+  // zones.json names end in Drift or Speed; the label says which, so the street name is enough.
+  const stripName = (name = '') => name.replace(/\s+(Drift|Speed)$/, '')
+  const UNIT_NAMES = { patrol: 'KSS patrol car', kestrel: 'Kestrel', firm: 'Private security bakkie', tactical: 'Tactical unit', rhino: 'Rhino', military: 'Ndlovu carrier', recovery: 'Recovery bakkie', response: 'Armed response car' }
+  let nearBoards = [], boardsIn = 0, stripShown = false, photo = null
+  // The takedown camera: a moment's look back, in slow motion, at a unit the player has just wrecked.
+  let shot = null, shotAt = -99
+  // The one paid-advert counter that breakers.js and adboards.js use too.
+  const paidAds = adSlots()
+  // Crime networks (networks.js): five invented networks with turf, fronts and feuds. A network that has
+  // marked the car sends its people on its own ground; the job board (U) gives their runs and hits.
+  const nets = createNetworks({ places: manifest.places.map((p) => ({ name: p[0], x: p[2], z: -p[3] })), world: (lat, lon) => proj.world(lat, lon), storage: storage ?? undefined })
+  const NET = Object.fromEntries(NETWORKS.map((n) => [n.id, n]))
+  let netSquad = null, netIn = 0, netAt = null, netSaid = -99
+  city.mapped = barriers
+  // Modelled heaps of brick and bent steel that stand where a building came down (rubbleHeap.js).
+  const heaps = createHeaps(scene, { low, stamp: manifest.stamp })
+  const cityView = createCity(scene, { anisotropy: min(8, renderer.capabilities.getMaxAnisotropy()), terrain, low, clear: pierClear, joined: deckJoined, imagery, neon })
+  const settings = { traffic: low ? 500 : 2500, radius: low ? 1 : 2, unrest: true, effects: low ? 0 : 2 }
+  // Camera effects: 0 off, 1 lens, bloom and grain, 2 adds contact shading. Dropped a step if frames run long.
+  // wanted: the level the player chose. calm: seconds of smooth frames. patience: how long to wait before trying a step up again.
+  let post = null, lag = 0, calm = 0, patience = 20, wanted = settings.effects
+  const perf = { tiles: 0, sim: 0, scene: 0, draw: 0, worst: 0 }
+  renderer.info.autoReset = false
+  // Sky light: a small image of the sky as the weather has it, which every surface reflects
+  // according to how glossy it is. Wet tar, glass and paint pick up the sky; dry tar barely does.
+  let skyLight = () => {}, endSkyLight = () => {}
+  if (!low && weather?.ambient) {
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, toneMapped: false }))
+    const around = new THREE.Scene()
+    around.add(dome)
+    const pos = dome.geometry.attributes.position, tint = new Float32Array(pos.count * 3)
+    dome.geometry.setAttribute('color', new THREE.BufferAttribute(tint, 3))
+    const zenith = new THREE.Color(), horizon = new THREE.Color(), soil = new THREE.Color(), mixed = new THREE.Color()
+    let key = '', target = null
+    skyLight = () => {
+      const now = round(weather.night * 30) + weather.kind + round((weather.cover ?? 0) * 6) + (weather.flash > 0.2 ? 'f' : '')
+      if (now === key) return
+      key = now
+      const level = weather.ambient.intensity
+      zenith.copy(weather.ambient.color).multiplyScalar(level * 0.8)
+      horizon.copy(scene.fog?.color ?? zenith).multiplyScalar(0.55 + 0.45 * level)
+      soil.copy(weather.ambient.groundColor).multiplyScalar(level * 0.22)
+      for (let i = 0; i < pos.count; i++) {
+        const up = pos.getY(i) / 10
+        if (up >= 0) mixed.copy(horizon).lerp(zenith, sqrt(up))
+        else mixed.copy(horizon).lerp(soil, min(1, -up * 5))
+        tint[3 * i] = mixed.r; tint[3 * i + 1] = mixed.g; tint[3 * i + 2] = mixed.b
+      }
+      dome.geometry.attributes.color.needsUpdate = true
+      const next = pmrem.fromScene(around, 0, 0.1, 50)
+      target?.dispose()
+      target = next
+      scene.environment = next.texture
+      scene.environmentIntensity = 0.5
+    }
+    endSkyLight = () => { scene.environment = null; target?.dispose(); pmrem.dispose(); dome.geometry.dispose(); dome.material.dispose() }
+  }
+  try {
+    if (!low) post = createPost(renderer)
+  } catch (e) {
+    console.error('post', e)
+  }
+  const traffic = new Traffic(city, 4000)
+  // Traffic moves over for the strips that roadworks close.
+  traffic.closed = extras.works
+  traffic.target = 0
+  const chase = new Pursuit(city)
+  // Mission cars that hunt the player the way units do, without being police.
+  const hunters = new Pursuit(city, 23, { civil: true })
+  const random = rng(Date.now() & 0xffff)
+
+  // ---- vehicles -----------------------------------------------------------------------------
+  const body = bodies[build.vehicle] ?? bodies[1]
+  const s = street(spec(build))
+  // Armour and tyre casing weigh the player's car down; the police drive the same car without them.
+  if (s.armour || s.casing) s.base = street(spec({ ...build, armour: 0, casing: 0 }))
+  const mesh = buildCar(build)
+  scene.add(mesh)
+  // Soft tyre contact shadow, including on devices without a realtime shadow pass.
+  const shadowPaper = el('canvas')
+  shadowPaper.width = shadowPaper.height = 64
+  const shadowInk = shadowPaper.getContext('2d')
+  const fade = shadowInk.createRadialGradient(32,32,8,32,32,32)
+  fade.addColorStop(0,'#000d')
+  fade.addColorStop(.54,'#0009')
+  fade.addColorStop(1,'#0000')
+  shadowInk.fillStyle = fade
+  shadowInk.fillRect(0,0,64,64)
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(body.width*1.95,body.length*1.47),
+    new THREE.MeshBasicMaterial({map:new THREE.CanvasTexture(shadowPaper),transparent:true,depthWrite:false}))
+  shadow.rotation.x = -PI/2
+  shadow.position.y = .037
+  shadow.renderOrder = -2
+  mesh.add(shadow)
+  // Lights ride with the car on their own mount, so they stay lit when the body is hidden for the dashcam.
+  const mount = new THREE.Group()
+  scene.add(mount)
+  const bounce = new THREE.PointLight(0xcadeff,0,12,1.8)
+  mount.add(bounce)
+  bounce.position.set(-1.9,4.4,4.5)
+  const beam = new THREE.SpotLight(0xfff2d8, 0, 90, 0.5, 0.6, 1.2)
+  beam.position.set(0, 0.8, -body.length / 2)
+  beam.target.position.set(0, 0, -30)
+  mount.add(beam, beam.target)
+  const unitMeshes = new Map()
+  // Crash dents (impacts.js) to a car mesh (cars3d.js userData.dents), only when they change.
+  let dentWas = 0
+  const dentsTo = (m, c) => {
+    const d = c.dents, key = d ? ((d.front * 97 + d.rear * 31 + d.left * 7 + d.right) * 1000) | 0 : -1
+    if (m.userData.dentKey === key) return
+    m.userData.dentKey = key
+    m.userData.dents?.(d ? { front: d.front, rear: d.rear, left: d.left, right: d.right, at: { ...d.at } } : null)
+  }
+  const car = makeCar()
+  // Its footprint in a crash (impacts.js): half the body's width and length.
+  car.hw = body.width / 2
+  car.hl = body.length / 2
+  // Where the car has been hit decides what breaks (carDamage.js), and what that does to the driving:
+  // the spec handed to drive() each frame is this one, with the parts' effects on it.
+  const wear = createDamage()
+  const driven = { ...s }
+  let worse = wear.effects(0), rubbing = 0
+  // Near misses and gaps threaded (closecalls.js): a little boost for each.
+  const calls = createCloseCalls()
+  // Sparks where metal drags on metal: a scrape along another car or a wall (sparks.js, one draw).
+  const sparks = createSparks(scene, { random: Math.random })
+  const callPool = []
+  // News from the parts: a line on the HUD and the sound stage's event.
+  const worn = (news) => {
+    for (const n of news ?? []) { say(n.label, 3); cue(n.name, { part: n.part }) }
+  }
+  // A crash the car took (impacts.js part, harm already added to car.damage): the parts under it.
+  const crashed = (part, harm) => { if (part && harm > 0) worn(wear.hit({ zone: part.zone, at: part.at, harm, glass: s.glass ?? 0 }).news) }
+  // A scrape (already on car.damage and its dents): the side's parts.
+  const scuffed = (sc) => {
+    if (!sc) return
+    // One scrape a contact for the hustle meter, however many frames it rubs.
+    if (clock - scrapedAt > 0.6) hustleOnly('scrape')
+    scrapedAt = clock
+    rubbing = 1
+    const k = sc.side === 'right' ? 1 : -1
+    sparks.emit(car.x + cos(car.h) * car.hw * k, car.y + 0.35, car.z + sin(car.h) * car.hw * k, car.vx, car.vz, min(1, car.speed / 20))
+    if (sc.harm > 0) worn(wear.hit({ zone: sc.side, at: 0, harm: sc.harm, glass: s.glass ?? 0 }).news)
+  }
+  const paints = [0xe9ecef, 0xe9ecef, 0xe9ecef, 0xc9ccd1, 0x8e9499, 0x2a2d33, 0x15171a, 0x9c1f1f, 0x1f3f7a, 0xc8a24a, 0x3d5a3a, 0x6b6f7a].map((h) => new THREE.Color(h))
+  const glass = 0x10161c, tyre = 0x0b0b0c
+  const wheels = (w, l, r = 0.34) => [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => [0.24, r * 2, r * 2, (a * (w - 0.2)) / 2, r, (b * l) / 2, tyre])
+  const shapes = [
+    [[1.78, 0.62, 4.5, 0, 0.62, 0, 0xffffff], [1.6, 0.52, 2.3, 0, 1.18, 0.15, glass], ...wheels(1.78, 2.7)],
+    [[1.72, 0.66, 3.95, 0, 0.64, 0, 0xffffff], [1.56, 0.54, 2.3, 0, 1.22, 0.35, glass], ...wheels(1.72, 2.4)],
+    [[1.86, 0.7, 5.2, 0, 0.78, 0, 0xffffff], [1.7, 0.62, 1.7, 0, 1.42, -0.55, glass], [1.7, 0.3, 2, 0, 1.2, 1.5, 0x16181b], ...wheels(1.86, 3.1, 0.4)],
+    [[1.9, 1.45, 5.1, 0, 1.12, 0, 0xffffff], [1.92, 0.5, 4.4, 0, 1.5, -0.1, glass], [1.94, 0.12, 5.12, 0, 0.92, 0, 0xe5b52e], ...wheels(1.9, 3.0, 0.36)],
+    [[2.4, 2.5, 5.9, 0, 1.95, 1.3, 0xffffff], [2.3, 1.9, 2.1, 0, 1.55, -3.0, 0xffffff], [2.2, 0.8, 0.1, 0, 2.0, -4.06, glass], ...wheels(2.4, 6.2, 0.5)],
+    [[1.78, 0.66, 4.4, 0, 0.64, 0, 0xffffff], [1.6, 0.52, 2.3, 0, 1.2, 0.2, glass], [1.1, 0.14, 0.3, 0, 1.54, 0.2, 0x2a7cff], [1.8, 0.2, 4.42, 0, 0.72, 0, 0x163a7a], ...wheels(1.78, 2.7)],
+  ]
+  const paintMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.25 })
+  const fleet = shapes.map((parts) => {
+    const m = new THREE.InstancedMesh(merged(parts), paintMat, 4000)
+    m.frustumCulled = false
+    // Only the detailed cars near the player are shaded on the ground. These are the distant ones.
+    m.castShadow = false
+    m.count = 0
+    m.setColorAt(0, paints[0])
+    scene.add(m)
+    return m
+  })
+  const lampGeo = merged([[0.4, 0.16, 0.06, -0.62, 0.72, -0.5, 0xfff3d0], [0.4, 0.16, 0.06, 0.62, 0.72, -0.5, 0xfff3d0], [0.4, 0.14, 0.06, -0.62, 0.78, 0.5, 0xff1a1a], [0.4, 0.14, 0.06, 0.62, 0.78, 0.5, 0xff1a1a]])
+  const lamps = new THREE.InstancedMesh(lampGeo, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }), 4000)
+  lamps.frustumCulled = false
+  lamps.count = 0
+  scene.add(lamps)
+
+  // ---- street furniture: knocked loose on impact -----------------------------------------------
+  const propMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.2 })
+  // Trees are painted cards (flora.js), one pool per kind.
+  const flora = createFlora({ anisotropy: min(4, renderer.capabilities.getMaxAnisotropy()) })
+  const PROPS = [
+    { name: 'lamp', r: 0.22, loose: true, cap: 7000, geo: merged([[0.17, 7.6, 0.17, 0, 3.8, 0, 0x6f7479], [1.9, 0.12, 0.12, 0.9, 7.5, 0, 0x6f7479], [0.6, 0.14, 0.26, 1.7, 7.42, 0, 0xd9d4c4]]) },
+    { name: 'signal', r: 0.24, loose: true, cap: 2200, geo: robotGeometry() },
+    { name: 'sign', r: 0.16, loose: true, cap: 2500, geo: merged([[0.08, 2.4, 0.08, 0, 1.2, 0, 0x8a8f94], [0.62, 0.62, 0.05, 0, 2.5, 0, 0xc41f1f]]) },
+    ...flora.kinds.map((k, i) => ({ name: k.name, tree: true, r: 0.4, loose: false, cap: [6000, 2600, 600, 2600, 3200][i] ?? 1500, geo: k.geometry, mat: flora.material, height: k.height })),
+  ]
+  const TREE = 3 // first tree kind: plane, jacaranda, jacaranda in flower, bluegum, thorn tree
+  // Cars standing in driveways: a saloon, a hatchback and a bakkie. Near the player they are drawn
+  // as full models (parkedDetail); these boxes stand in further off. They block as long as they are.
+  const PARKED = PROPS.length
+  for (const k of [0, 1, 2]) PROPS.push({ name: 'parked car', r: 0.95, length: trafficLength[k], loose: false, cap: 900, geo: merged(shapes[k]) })
+  // Stop signs at junctions without robots (signals.js decides which approaches carry one).
+  const STOP = PROPS.length, stopArt = stopSign()
+  PROPS.push({ name: 'stop sign', r: 0.14, loose: true, cap: 9000, geo: stopArt.geometry, mat: stopArt.material })
+  const pools = PROPS.map((p) => new Pool(scene, p.geo, p.mat ?? propMat, low ? p.cap >> 2 : p.cap, !low && p.name !== 'signal'))
+  const glowGeo = (() => {
+    const g = new THREE.CircleGeometry(11, 20).toNonIndexed()
+    g.rotateX(-PI / 2)
+    g.translate(1.7, 0.12, 0)
+    const c = []
+    for (let i = 0; i < g.attributes.position.count; i++) {
+      const centre = hypot(g.attributes.position.getX(i) - 1.7, g.attributes.position.getZ(i)) < 0.1
+      c.push(...(centre ? [0.85, 0.62, 0.34] : [0, 0, 0]))
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3))
+    const head = merged([[0.7, 0.2, 0.34, 1.7, 7.34, 0, 0xffe2a8]])
+    const geo = new THREE.BufferGeometry()
+    for (const k of ['position', 'color']) geo.setAttribute(k, new THREE.Float32BufferAttribute([...g.attributes[k].array, ...head.attributes[k].array], 3))
+    return geo
+  })()
+  const glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false })
+  const glow = new Pool(scene, glowGeo, glowMat, pools[0].cap)
+  const propGrid = new Map()
+  const gridKey = (x, z) => (floor(x / 25) + 32768) * 65536 + floor(z / 25) + 32768
+  const debris = []
+  const leafTone = new THREE.Color()
+  // Plant a tree. town: among buildings (street and garden trees) or out in the open (veld and plantation kinds).
+  function plant(tile, x, z, town) {
+    const u = random()
+    const kind = town ? (u < 0.56 ? 0 : u < 0.82 ? 1 : u < 0.88 ? 2 : u < 0.96 ? 3 : 4) : u < 0.5 ? 4 : u < 0.84 ? 3 : 0
+    const [lo, hi] = PROPS[TREE + kind].height, h = lo + (hi - lo) * random()
+    // Its crown hides a car stopped under it from the air unit (roam.js coverAt).
+    if (h > 4) city.addCrown(tile, x, z, max(1.6, h * 0.27), h)
+    return addProp(tile, TREE + kind, x, z, random() * 6.28, h)
+  }
+  function addProp(tile, type, x, z, yaw, scale = 1, y = ground(x, z)) {
+    const pool = pools[type], slot = pool.alloc()
+    if (slot < 0) return null
+    pool.set(slot, x, y, z, yaw, scale)
+    const p = { type, x, y, z, yaw, slot, scale, glow: -1, tile }
+    if (type === STOP) pool.tint(slot, paints[0])
+    else if (type >= PARKED) pool.tint(slot, CAR_COLOURS[p.tint = floor(random() * CAR_COLOURS.length)])
+    else if (type >= TREE) pool.tint(slot, leafTone.setScalar(0.78 + 0.3 * random()))
+    else pool.tint(slot, paints[0])
+    if (type === 0) {
+      p.glow = glow.alloc()
+      glow.set(p.glow, x, y, z, yaw)
+    }
+    const k = gridKey(x, z)
+    if (!propGrid.has(k)) propGrid.set(k, [])
+    propGrid.get(k).push(p)
+    tile.props.push(p)
+    return p
+  }
+  function dropProp(p) {
+    const list = propGrid.get(gridKey(p.x, p.z))
+    if (list) {
+      list.splice(list.indexOf(p), 1)
+      if (!list.length) propGrid.delete(gridKey(p.x, p.z))
+    }
+    p.node?.heads?.delete(p)
+    p.post?.posts?.delete(p)
+    p.gone = true
+    if (p.glow >= 0) glow.release(p.glow)
+    p.glow = -1
+  }
+  // A junction's traffic lights and stop signs are shared by every tile that meets there. A
+  // sign stands on the street it controls, so it belongs to the tile that street comes from:
+  // that tile takes the sign with it when it goes, and the junction is dressed again when it
+  // comes back. Any tile that furnishes dresses what is still missing, so the order the tiles
+  // stream in does not decide whether a boundary crossing gets its lights.
+  const decidedHeads = new WeakMap(), decidedPosts = new WeakMap()
+  function dressHeads(node) {
+    if (!node || !node.signal || node.edges.length < 3) return
+    let done = decidedHeads.get(node)
+    if (!done) decidedHeads.set(node, (done = new WeakSet()))
+    node.heads ??= new Set()
+    for (const h of node.heads) if (h.gone) node.heads.delete(h)
+    for (const a of layout(node).inlets) {
+      if (done.has(a.e)) continue
+      const owner = a.e.tile
+      owner.props ??= []
+      const [x, z] = roadside(node, a.h, -a.w / 2 - 0.53, a.line - 0.9)
+      const head = addProp(owner, 1, x, z, PI - a.h, 1, ground(x, z) + nodeY(node) - ground(node.x, node.z))
+      if (head) {
+        Object.assign(head, { node, arm: a.h, cross: a.cross })
+        node.heads.add(head)
+        done.add(a.e)
+      }
+    }
+  }
+  function dressPosts(node) {
+    if (!node || node.signal) return
+    const arms = stopArms(node)
+    if (!arms.length) return
+    let done = decidedPosts.get(node)
+    if (!done) decidedPosts.set(node, (done = new WeakSet()))
+    node.posts ??= new Set()
+    for (const p of node.posts) if (p.gone) node.posts.delete(p)
+    for (const a of arms) {
+      if (done.has(a.e)) continue
+      const owner = a.e.tile
+      owner.props ??= []
+      const [x, z] = roadside(node, a.h, -a.w / 2 - 0.75, stopLine(a) + 0.6)
+      // A sign inside a building has no spot here, and one day the pool may be full: either
+      // way the approach is left for another tile to dress again.
+      if (city.inBuilding(x, z)) { done.add(a.e); continue }
+      const post = addProp(owner, STOP, x, z, PI - a.h, 1)
+      if (post) { post.post = node; node.posts.add(post); done.add(a.e) }
+    }
+  }
+  // Every junction this tile touches: its own street ends, and any mapped signal point it holds.
+  function junctionsOf(tile) {
+    const nodes = new Set()
+    for (const e of tile.edges) if (e.kind <= 7) {
+      nodes.add(city.nodes.get(e.a))
+      nodes.add(city.nodes.get(e.b))
+    }
+    for (const p of tile.points) if (p.kind === 0 && p.junction) nodes.add(p.junction)
+    return nodes
+  }
+  function furnish(tile) {
+    tile.props ??= []
+    let count = 0
+    for (const e of tile.edges) {
+      if (e.kind > 6 || e.flags & (F.link | F.unpaved | F.tunnel) || count > (low ? 60 : 200) || highway.owns(e)) continue
+      const out = {}
+      for (let d = 23 + (e.len % 9); d < e.len - 12; d += 46) {
+        const p = along(e, d, out), side = floor(d / 46) % 2 ? 1 : -1, raised = p.lift > 0.3, off = e.width / 2 + (raised ? 0.3 : 1.5)
+        // Left of the way is (−cos h, −sin h). The arm reaches back over the carriageway.
+        const x = p.x - cos(p.h) * off * side, z = p.z - sin(p.h) * off * side
+        if (!raised && city.inBuilding(x, z)) continue
+        addProp(tile, 0, x, z, -p.h + (side > 0 ? 0 : PI), 1, raised ? city.roadY(e, p.i, p.t, x, z) : undefined)
+        count++
+      }
+    }
+    // Stop signs: one on the left of every approach that has to stop, a little before its line.
+    for (const node of junctionsOf(tile)) dressPosts(node)
+    for (const p of tile.points) {
+      if (p.kind > 3) continue
+      if (p.kind === 1) plant(tile, p.x, p.z, true)
+      else {
+        const r = city.nearestRoad(p.x, p.z, 25)
+        if (!r) continue
+        const off = r.e.width / 2 + 0.9
+        if (p.kind !== 0) {
+          // A mapped sign at a junction that already has its generated signs is the same sign.
+          const near = [r.e.a, r.e.b].map((k) => city.nodes.get(k)).some((n) => n?.posts?.size && hypot(n.x - p.x, n.z - p.z) < 40)
+          if (!near) addProp(tile, p.kind === 3 ? STOP : 2, r.x - cos(r.h) * off, r.z - sin(r.h) * off, p.kind === 3 ? PI - r.h : -r.h + PI, 1, r.lift > 0.3 ? r.y : undefined)
+          continue
+        }
+        // Each traffic direction gets a head on its left, on the street it controls, whether or not
+        // this tile owns that street: a boundary junction is dressed by whichever tile arrives.
+        dressHeads(p.junction)
+      }
+    }
+    for (const node of junctionsOf(tile)) dressHeads(node)
+    for (const d of tile.drives) addProp(tile, PARKED + floor(random() * 3), d.x, d.z, -d.h)
+    let trees = 0
+    const limit = low ? 50 : 320, tone = [0, 0, 0]
+    const town = (x, z) => !!city.cell(floor(x / 25), floor(z / 25))?.walls.length
+    for (const a of tile.areas) {
+      if (a.kind !== 0 && a.kind !== 4) continue
+      const step = a.kind === 4 ? 13 : 27
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+      for (let i = 0; i < a.pts.length; i += 2) { x0 = min(x0, a.pts[i]); x1 = max(x1, a.pts[i]); z0 = min(z0, a.pts[i + 1]); z1 = max(z1, a.pts[i + 1]) }
+      for (let x = x0; x < x1 && trees < limit * 0.6; x += step)
+        for (let z = z0; z < z1 && trees < limit * 0.6; z += step) {
+          const jx = x + random() * step, jz = z + random() * step
+          if (!inside(a.pts, jx, jz) || city.offRoad(jx, jz) < 2.5 || city.inBuilding(jx, jz)) continue
+          plant(tile, jx, jz, a.kind === 0)
+          trees++
+        }
+    }
+    // Where the satellite picture shows dark green, a tree stands: gardens, street trees, plantations.
+    if (imagery.on) {
+      const step = low ? 22 : 11, ox = tile.tx * TILE, oz = -(tile.ty + 1) * TILE
+      for (let x = ox; x < ox + TILE && trees < limit; x += step)
+        for (let z = oz; z < oz + TILE && trees < limit; z += step) {
+          const jx = x + random() * step, jz = z + random() * step
+          if (!imagery.sample(jx, jz, tone)) continue
+          const [r, g, b] = tone, sum = r + g + b + 1, green = (2 * g - r - b) / sum, dark = 1 - sum / (3 * imagery.level)
+          const chance = clamp((green - imagery.green) * 9, 0, 1) * clamp(0.35 + dark * 1.6, 0.08, 1)
+          if (random() > chance || city.offRoad(jx, jz) < 3 || city.inBuilding(jx, jz) || city.inWater(jx, jz)) continue
+          plant(tile, jx, jz, town(jx, jz))
+          trees++
+        }
+    }
+  }
+
+  // ---- tile streaming ---------------------------------------------------------------------------
+  async function readTile(x, y) {
+    if (!exists(x, y)) return null
+    const [r, , lr] = await Promise.all([
+      fetch(new URL(`t_${x}_${y}.json?v=${manifest.stamp}`, base)),
+      imagery.move(car.x, car.z),
+      looksOn ? fetch(new URL(`l_${x}_${y}.bin?v=${looksOn}`, base)).catch(() => null) : null,
+    ])
+    if (r.status !== 200) throw Error('Map pack missing or incomplete. Check public/map/tiles.pack.')
+    const data = await r.json()
+    // The tile's building looks, if they are for exactly these buildings.
+    if (lr?.status === 200) {
+      const d = decodeLooks(new Uint8Array(await lr.arrayBuffer()))
+      if (d && d.count === (data.b?.length ?? 0)) data.looks = d
+    }
+    return data
+  }
+  const pending = new Map(), ready = [], views = new Map()
+  // Tiles whose fetch failed: id -> when it may be fetched again. A failed tile must not be
+  // cached as an empty one, or its streets stay missing until the player drives a tile beyond R.
+  const retry = new Map()
+  let loading = 0
+  const exists = (tx, ty) => manifest.rows[ty]?.some(([a, b]) => tx >= a && tx <= b)
+  function stream() {
+    const cx = floor(car.x / TILE), cy = floor(-car.z / TILE), R = settings.radius
+    imagery.move(car.x, car.z)
+    const want = []
+    for (let x = cx - R; x <= cx + R; x++)
+      for (let y = cy - R; y <= cy + R; y++) {
+        const id = x + '_' + y
+        if (city.has(x, y) || pending.has(id)) continue
+        if (retry.get(id) > performance.now()) continue
+        retry.delete(id)
+        if (!exists(x, y)) { city.add(x, y, null); continue }
+        want.push([hypot(x - cx, y - cy), x, y, id])
+      }
+    want.sort((a, b) => a[0] - b[0])
+    for (const [, x, y, id] of want) {
+      if (loading >= 6) break
+      loading++
+      pending.set(id, true)
+      readTile(x, y)
+        .catch((err) => {
+          if (running) say(err.message, 6)
+          return null
+        })
+        .then((data) => {
+          loading--
+          ready.push([x, y, id, data])
+        })
+    }
+    for (const [id, view] of views) {
+      const t = city.tiles.get(id)
+      if (t) cityView.detail(view, abs(t.tx - cx) <= 1 && abs(t.ty - cy) <= 1)
+    }
+    for (const tile of [...city.tiles.values()])
+      if (abs(tile.tx - cx) > R + 1 || abs(tile.ty - cy) > R + 1) {
+        for (const p of tile.props ?? []) {
+          if (!p.gone) dropProp(p)
+          if (!p.flying) pools[p.type].release(p.slot)
+        }
+        if (making?.tile === tile) making = null
+        neon.clear(tile)
+        extras.clear(tile)
+        highway.remove(tile)
+        barriers.remove(tile)
+        drops.remove(tile)
+        homes.remove(tile)
+        greens.remove(tile)
+        for (const b of tile.buildings) if (b.down) heaps.drop(b)
+        const view = views.get(tile.id)
+        if (view) cityView.remove(view)
+        views.delete(tile.id)
+        city.remove(tile.tx, tile.ty)
+      }
+  }
+  // While driving, a tile is built a few milliseconds at a time (slice), so streets streaming in
+  // do not stall a frame. On arrival somewhere new, whole tiles are built at once.
+  let making = null
+  function settle(budget = 1, slice = 0) {
+    const start = performance.now()
+    while (budget > 0) {
+      if (!making) {
+        if (!ready.length) return
+        const [x, y, id, data] = ready.shift()
+        pending.delete(id)
+        if (abs(x - floor(car.x / TILE)) > settings.radius + 1 || abs(y - floor(-car.z / TILE)) > settings.radius + 1) continue
+        if (!data) {
+          retry.set(id, performance.now() + 8000)
+          continue
+        }
+        const tile = city.add(x, y, data)
+        highway.add(tile, city)
+        barriers.add(tile, city)
+        drops.add(tile, city)
+        homes.add(tile, city)
+        making = { id, tile, it: cityView.parts(tile) }
+        perf.worst = max(perf.worst, performance.now() - start)
+        if (slice) return
+      }
+      if (!making.tile.enclosed) {
+        city.enclose(making.tile)
+        city.shrubs(making.tile)
+        greens.add(making.tile)
+        if (slice) return
+      }
+      for (;;) {
+        const step = making.dress ? making.dress.next() : making.it.next()
+        if (step.done && making.dress) {
+          // Signs first, then cameras, rubbish, roadworks and potholes.
+          if (!making.more) { making.more = true; making.dress = extras.furnish(making.tile, city, terrain); continue }
+          making = null
+          budget--
+          break
+        }
+        if (step.done) {
+          views.set(making.id, step.value)
+          furnish(making.tile)
+          // A building brought down earlier comes back as its heap.
+          for (const b of making.tile.buildings) if (b.down && !b.made) heaps.settle(b, 1)
+          // Signs are hung a few at a time after the streets are up.
+          making.dress = neon.furnish(making.tile, city, terrain)
+        }
+        if (slice && performance.now() - start > slice) return
+      }
+      if (slice) return
+    }
+  }
+  async function arrive(x, z, h) {
+    Object.assign(car, { x, z, y: NaN, h: h ?? 0, vx: 0, vz: 0, vy: 0, w: 0, speed: 0, air: 0, deck: 0 })
+    camPos.set(0,0,0)
+    watch.reset()
+    junctions = []
+    traffic.order = new StopOrder()
+    while (traffic.n) traffic.leave(--traffic.n)
+    walkers.clear()
+    $('name').textContent = ''
+    await imagery.move(x, z)
+    for (let i = 0; i < 400 && running; i++) {
+      stream()
+      settle(8)
+      const cx = floor(car.x / TILE), cy = floor(-car.z / TILE)
+      if (city.has(cx, cy) && !loading && !ready.length && !making) break
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    if (!running) return false
+    if (!city.edges.size) return false
+    if (h === undefined || city.offRoad(car.x, car.z) > 0 || city.inBuilding(car.x, car.z)) recover(car, city)
+    if (h !== undefined) car.h = (h * PI) / 180
+    chase.clear()
+    wasHot = hotPeak = 0
+    return city.offRoad(car.x, car.z) === 0
+  }
+
+  // ---- state ------------------------------------------------------------------------------------
+  const keys = new Set()
+  let running = true, travelling = true, paused = false, frameId = 0, last = performance.now(), clock = 0, cam = 0, zoom = 0, mapOpen = false
+  let earned = 0, fined = 0, peak = 0, completed = false, job = null, toastUntil = 0, wreck = 0, soak = 0, flash = 0, shake = 0, speeding = 0, weatherTimer = 150, unrestTimer = 25, tick = 0
+  const camPos = new THREE.Vector3(), camAim = new THREE.Vector3(), focus = new THREE.Vector3()
+  let rhythmIn = 0, busy = 1, roadsLabel = ''
+  let hours = MISSIONS[mission]?.hours ?? (mission === 'lose-tail' ? 21 + 50 / 60 : mission === 'rank-run' ? 22.5 : 17.85)
+  // Act III's blackout drives (saga.js dark): the power is off, so the streetlights, the shop neon and the
+  // robots are dark and every signalled junction is a four-way stop. It holds for the whole drive.
+  const blackout = !!MISSIONS[mission]?.dark
+  if (blackout) traffic.signalMode = 2
+  const say = (text, seconds = 4) => {
+    $('toast').textContent = text
+    toastUntil = clock + seconds
+  }
+  // The hustle meter (hustle.js): risky driving chained into a combo that banks as cash. Every sound event
+  // also goes to it (cue), with the few it needs that make no sound (hustleOnly). Off in races, as the traps
+  // and convoys are. A new outing starts a new run.
+  const hustle = createHustle(localStorage, { rating: (() => { try { return localStorage.getItem('kassie-voice-rating') || 'strong' } catch { return 'strong' } })() })
+  hustle.reset()
+  let hustleCaption = '', hustleCaptionUntil = 0, scrapedAt = -9, roadAhead = null, roadAt = -9
+  function hustled(news) {
+    // Tricks fill the slow-motion meter.
+    if (news?.length) slowmo.feed(news)
+    for (const n of news ?? []) {
+      if (n.type === 'add') { hustleCaption = n.caption ?? ''; hustleCaptionUntil = clock + 1.8 }
+      else if (n.type === 'mult') stage.event('hustle-mult')
+      else if (n.type === 'bank') {
+        stage.event('hustle-bank')
+        pay(round(n.cash), 'Hustle banked  ·  ' + n.title + (n.best ? '  ·  personal best' : ''))
+      } else if (n.type === 'wreck' || n.type === 'busted') {
+        stage.event('hustle-wreck')
+        if (n.caption) { hustleCaption = n.caption; hustleCaptionUntil = clock + 2.5 }
+      } else if (n.type === 'void' && n.caption) { hustleCaption = n.caption; hustleCaptionUntil = clock + 2.5 }
+      else if (n.type === 'honour') say(n.title + '  ·  ' + n.text, 5)
+    }
+  }
+  const HUSTLING = { drift: 'DRIFTING…', oncoming: 'WRONG SIDE…', speed: 'FLAT OUT…', air: 'AIR…', 'big-air': 'BIG AIR…' }
+  // The Daily Gogga (banter.js frontPage, drawn by frontpage.js): the tabloid's take on the run, after a bust
+  // and on leaving free roam. Its photo is the next rendered frame (snap), or a drawn one if none comes.
+  let snap = null, gogga = null
+  function headlines(done = () => {}) {
+    const st = hustle.stats
+    if (gogga || (!st.busted && st.metres < 300 && !st.peakStars)) return done()
+    let shown = false
+    const show = (photo) => {
+      if (shown || !running) return done()
+      shown = true
+      snap = null
+      const page = frontPage(st, { car: FLEET[build.vehicle]?.name ?? 'car', place: $('suburb')?.textContent || 'Jozi' })
+      // The world holds still while the paper is read.
+      paused = true
+      gogga = showFrontPage(root, page, { photo, onClose: () => { gogga = null; paused = false; done() } })
+    }
+    snap = show
+    setTimeout(() => show(null), 400)
+  }
+  function hustleOnly(kind, detail) {
+    let off = true
+    try { off = racing() } catch {}
+    if (!off) hustled(hustle.event(kind, detail))
+  }
+  function cue(name, detail) {
+    stage.event(name, detail)
+    const d = name === 'star' ? { stars: detail?.level ?? floor(chase.heat) } : name === 'escaped' || name === 'busted' ? { peak: max(peak, hotPeak) } : detail
+    hustleOnly(name === 'star' ? 'stars' : name, d)
+  }
+  const pay = (amount, label) => {
+    if (amount <= 0) return
+    earned += amount
+    try {
+      earn(amount, label)
+    } catch {}
+    say(label + '  +' + money(amount))
+  }
+  const beacon = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 120, 18, 1, true), new THREE.MeshBasicMaterial({ color: 0xffce38, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false, toneMapped: false }))
+  beacon.visible = false
+  scene.add(beacon)
+  const targetMesh = { mesh: null }
+
+  // ---- freeway races ------------------------------------------------------------------------------
+  // Rival crews (rivals.js) race the routes in n1.json and n14.json (tools/n1_research.py): about a
+  // kilometre and a quarter between gates along one carriageway, in whatever traffic there is.
+  // Every leg is laid out before the start (freeway.js plan), the player is trailered to the grid,
+  // and the rivals drive the same line: with the player's handling model when near, gliding along
+  // the line at the speed they would hold when out of sight.
+  const RIVALS = 5, FREEWAY_RIVALS = RIVALS
+  let raceRoutes = null
+  async function freewayRoutes() {
+    if (raceRoutes) return raceRoutes
+    const read = (f) => fetch(new URL('./map/' + f + '?v=' + manifest.stamp, import.meta.url)).then((r) => (r.status === 200 ? r.json() : null)).catch(() => null)
+    const files = await Promise.all([read('n1.json'), read('n14.json')])
+    raceRoutes = files.flatMap((d, k) => (d?.routes ?? []).filter((r) => r.gates?.length > 1).map((r) => ({ ...r, road: k ? 'N14' : 'N1' })))
+    return raceRoutes
+  }
+  const purse = (r) => round((1200 + r.metres * 0.25) / 10) * 10
+  // The Solo courses pay as the arcade races do (career.js); other city courses carry their own purse.
+  const sprintPurse = (r, won, heat) => r.track != null ? soloPurse(r.track, won, heat) : round(((won ? r.purse ?? purse(r) : (r.fee ?? 0)) * (heat ? 1.5 : 1)) / 10) * 10
+  // Drift strips and flat-out strips (zones.js): each is free to drive any time, from its start gate.
+  function stripBoard() {
+    if (job || mission) return jobBoard()
+    const rows = zones.list.map((z, n) => {
+      const b = button('', () => toStrip(z))
+      if (n < 9) b.dataset.key = String(n + 1)
+      const unit = z.kind === 'drift' ? ' points' : ' km/h'
+      b.append(el('strong', '', `${n < 9 ? n + 1 + '  ' : ''}${stripName(z.name)}   ·   ${STRIP[z.kind]}   ${'★'.repeat(z.stars)}${'☆'.repeat(3 - z.stars)}`),
+        el('small', '', `${z.area ? z.area + '. ' : ''}${(z.metres / 1000).toFixed(1)} km. Stars at ${z.par.join(', ')}${unit}. Best: ${z.best === null ? 'none yet' : round(z.best) + unit}.`))
+      return b
+    })
+    panel('Drift and flat-out strips', [...rows, el('p', '', 'Drive through a strip\'s start gate the right way and the run begins: drift points on a drift strip, average speed on a flat-out strip. Leave the road or turn back and it is off. Stars pay once each, a new best pays again. You are taken to the start.'), button('Back', () => jobBoard(), 'rw-main')])
+    $('panel').dataset.board = 'strips'
+  }
+  async function toStrip(z) {
+    if (job || mission || travelling) return
+    travelling = true
+    panel('Travelling to ' + stripName(z.name), [el('p', '', 'Loading streets…')])
+    const fx = sin(z.heading), fz = -cos(z.heading), prev = { x: car.x, z: car.z }
+    const ok = await arrive(z.x - fx * 45, z.z - fz * 45, z.heading)
+    if (!ok) await arrive(prev.x, prev.z)
+    travelling = false
+    if (!running) return
+    closePanel()
+    say(ok ? `${STRIP[z.kind]}: ${stripName(z.name)}. The gate is just ahead` : 'No street there. Back where you were', 4)
+  }
+  async function sprintBoard() {
+    if (job || mission) return jobBoard()
+    const rows = sprints.map((r, n) => {
+      const b = button('', () => freewayRace(r, { city: true }))
+      b.dataset.key = String(n + 1)
+      b.dataset.race = r.id
+      b.append(el('strong', '', `${n + 1}  ${r.name}   ·   ${r.city}`), el('small', '', `${r.from} to ${r.to}. ${(r.metres / 1000).toFixed(1)} km, ${r.gates.length - 1} gates, par ${clockText(r.par)}. ${SPRINT_RIVALS} rivals, ${money(sprintPurse(r, true, false))} to the winner.`))
+      return b
+    })
+    panel('City sprints', [...rows.slice(0, 9), el('p', '', 'Town streets, gate to gate, against invented crews. You are trailered to the start. Racing on a public road draws the police like any other speeding.'), button('Back', () => jobBoard()), button('Close', closePanel, 'rw-main')])
+    $('panel').dataset.board = 'sprints'
+  }
+  const ordinal = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th')
+  async function freewayBoard() {
+    if (job || mission) return jobBoard()
+    panel('Freeway races', [el('p', '', 'Reading the routes…')])
+    const routes = await freewayRoutes()
+    if ($('panel').hidden) return
+    if (!routes.length) return panel('Freeway races', [el('p', '', 'This map pack has no race routes.'), button('Back', () => jobBoard(), 'rw-main')])
+    const rows = routes.slice(0, 9).map((r, n) => {
+      const b = button('', () => freewayRace(r))
+      b.dataset.key = String(n + 1)
+      b.dataset.race = r.id
+      b.append(el('strong', '', `${n + 1}  ${r.name}   ·   ${r.road} ${r.direction}bound`), el('small', '', `${r.from} to ${r.to}. ${(r.metres / 1000).toFixed(1)} km, ${r.gates.length - 1} gates, par ${clockText(r.par)}. ${RIVALS} rivals, ${money(purse(r))} to the winner.`))
+      return b
+    })
+    panel('Freeway races', [...rows, el('p', '', 'You are trailered to the start. The crews and their drivers are invented. Racing on a public road draws the police like any other speeding.'), button('Back', () => jobBoard()), button('Close', closePanel, 'rw-main')])
+    $('panel').dataset.board = 'freeway'
+  }
+  const seedOf = (text) => { let h = 2166136261; for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0 }
+  // A race against rival crews from gate to gate: on a freeway (n1.json, n14.json) or, with city, one of
+  // the town-street courses in sprints.js (heat: the police are told at GO, and the purse is half again).
+  async function freewayRace(route, { city: town = false, heat = false } = {}) {
+    if (job || mission || travelling || setting) return
+    setting = true
+    panel(route.name, [el('p', '', 'Setting out the gates…')])
+    const gates = route.gates.map(([lat, lon], i) => [i === route.gates.length - 1 ? 'Finish' : 'Gate ' + i, ...proj.world(lat, lon)])
+    const RIVALS = town ? SPRINT_RIVALS : FREEWAY_RIVALS
+    let legs = null
+    try { legs = await planRace(gates, readTile, town ? { roads: SPRINT_ROADS, reach: SPRINT_REACH } : undefined) } catch { legs = null } finally { setting = false }
+    if (!running || job || mission || travelling) return
+    if (!legs) { closePanel(); return say('That race could not be laid out on this map.', 5) }
+    // Enough rows of the carriageway's lanes for the whole field, 11 m apart, behind the start.
+    const line = raceLine(legs), probe = lineAt(line, 0), lanesThere = max(1, min(4, city.nearestRoad(probe.x, probe.z, 25)?.e.lanes ?? 2))
+    const S0 = 12 + Math.ceil((RIVALS + 1) / lanesThere) * 11, start = lineAt(line, S0)
+    travelling = true
+    panel(route.name, [el('p', '', 'Trailering you to the start…')])
+    const ok = await arrive(start.x, start.z, (start.h * 180) / PI)
+    travelling = false
+    if (!running || job || mission) return
+    closePanel()
+    if (!ok) return say('The start cannot be reached at the moment.', 4)
+    // The grid: three rows of the carriageway's lanes, 11 m apart. The player starts in the second
+    // lane from the left of the front row (the only lane, on a narrow road).
+    const at0 = city.nearestRoad(car.x, car.z, 25), centres = laneCentres(at0?.e, !at0 || !!(at0.e.flags & F.oneway))
+    const slots = []
+    for (let row = 0; slots.length < RIVALS + 1; row++) for (const o of centres) slots.push([S0 - row * 11, o])
+    const [ms, mo] = slots.splice(min(1, centres.length - 1), 1)[0], me = lineAt(line, ms, mo)
+    Object.assign(car, { x: me.x, z: me.z, h: me.h, vx: 0, vz: 0, w: 0, speed: 0 })
+    car.y = city.nearestRoad(me.x, me.z, 8)?.y ?? car.y
+    const level = clamp(fame.level / 5, 0.15, 1)
+    const racers = rivalField(RIVALS, seedOf(route.id), { level }).map((rv, k) => {
+      const [s0, off] = slots[k % slots.length], base = 0.84 + 0.12 * level - k * 0.01
+      // In the city the bends decide a race, so a new player's rivals brake well short of the limit
+      // (about 72 %); the best street names take every corner at it. Freeway races are as they were.
+      const r = new Racer(rv, line, s0, off, street(spec(rv.build)), { pace: base, corner: town ? 0.72 + 0.28 * level : 1 })
+      r.base = base
+      r.idle = 0
+      return r
+    })
+    unrest?.clear()
+    const sprint = town ? { track: route.track ?? null, heat: !!heat, told: false } : null
+    begin({ id: town ? 'sprint-' + route.id : 'freeway', name: route.name, kind: 'run', race: true }, {
+      stops: legs.map((l) => l.stop), legs, line, racers, route, ps: ms, par: route.par, limit: route.par * 2.5, grid: true, time: -3.5, sprint,
+      pay: town ? sprintPurse(route, true, heat) : purse(route),
+      text: town
+        ? `${route.text} ${RIVALS} rival crews, traffic as it comes${heat ? ', and ' + KSS + ' is told at the start' : ''}. First across the line takes the purse.`
+        : `${route.road} ${route.direction}bound, ${route.from} to ${route.to}. ${RIVALS} rival crews, gates every kilometre or so, traffic as it comes. First across the line takes the purse.`,
+    })
+    say(`${route.name}  ·  ${(line.len / 1000).toFixed(1)} km  ·  ${RIVALS} rivals  ·  par ${clockText(route.par)}${heat ? '  ·  with heat' : ''}`, 4)
+  }
+  // Two cars rubbing: pushed apart, and the faster one's closing speed shared between them.
+  // Two racing cars touch as boxes (impacts.js): side by side and slow to close they rub
+  // (closecalls.js scrape), anything else is a crash that dents and damages both. Returns the
+  // closing speed of a crash, 0 for a scrape or no touch.
+  function rub(a, b, dt = 1 / 60) {
+    if (abs(a.x - b.x) > 7 || abs(a.z - b.z) > 7 || abs((a.y || 0) - (b.y || 0)) > 2.5) return 0
+    const touch = overlap(a, b)
+    if (!touch) return 0
+    const armour = a === car ? s.armour ?? 0 : 0
+    const sc = scrape(a, b, touch)
+    if (sc) {
+      const k = min(1, RUB * dt), keep = sc.keep ** k, h = sc.harm * k * (1 - armour)
+      a.x += sc.push[0]; a.z += sc.push[1]; a.vx *= keep; a.vz *= keep
+      if (h > 0) { a.damage = min(1, a.damage + h); dent(a, sc.side, h, 0) }
+      if (a === car) scuffed({ side: sc.side, harm: h })
+      return 0
+    }
+    const r = collide(a, b)
+    if (!r) return 0
+    const harm = impact(a, r.a, { armour })
+    impact(b, r.b)
+    if (a === car) crashed(r.a, harm)
+    return r.rel
+  }
+  function raceStep(dt) {
+    const line = job.line, list = job.racers
+    // The race marshal and the rivals call the race (soundstage race-* and rival-* lines): the grid, the
+    // go, a rival's opening shot, the last stretch, and who has just passed whom.
+    const said = (job.said ??= { pass: 0 })
+    if (!said.ready) { said.ready = true; cue('race-ready') }
+    if (job.time < 0) return
+    if (!said.go) { said.go = true; cue('race-go') }
+    if (!said.start && job.time > 2.5) { said.start = true; cue('race-start') }
+    job.ps = locate(line, car.x, car.z, job.ps).s
+    for (const r of list) {
+      if (r.done) continue
+      const p = r.car ?? lineAt(line, r.s, r.off), d = hypot(p.x - car.x, p.z - car.z)
+      const live = d < 380 && city.has(floor(p.x / TILE), floor(-p.z / TILE))
+      if (live && !r.car) {
+        const q = lineAt(line, r.s, r.off), road = city.nearestRoad(q.x, q.z, 12)
+        if (road) { r.car = makeCar(q.x, q.z, q.h); Object.assign(r.car, { hw: 0.93, hl: 2.25, vx: sin(q.h) * r.v, vz: -cos(q.h) * r.v, speed: r.v, y: road.y }); r.lean = { pitch: 0, roll: 0 } }
+      } else if (!live && r.car) {
+        const q = locate(line, r.car.x, r.car.z, r.s)
+        Object.assign(r, { s: q.s, off: clamp(q.off, -12, 12), aim: clamp(q.off, -12, 12), v: max(0, r.car.speed), car: null })
+      }
+      // Within sight of each other the field bunches a little: no rival runs away out of sight
+      // or falls hopelessly behind.
+      const gap = r.s - job.ps
+      r.pace = r.base * (gap > 350 ? 0.93 : gap < -350 ? 1.05 : 1)
+      if (r.car) {
+        const c = r.car, others = [{ x: car.x, z: car.z, v: car.speed }]
+        for (let i = 0; i < traffic.n; i++) {
+          const dx = traffic.x[i] - c.x, dz = traffic.z[i] - c.z
+          if (abs(dx) < 110 && abs(dz) < 110) others.push({ x: traffic.x[i], z: traffic.z[i], v: traffic.v[i] })
+        }
+        for (const o of list) if (o !== r && o.car) others.push({ x: o.car.x, z: o.car.z, v: o.car.speed })
+        const road = city.nearestRoad(c.x, c.z, 20)
+        r.steer(dt, env.grip ?? 1, others, road && road.e.kind <= 2 ? laneCentres(road.e, !!(road.e.flags & F.oneway)) : null)
+        for (let left = dt; left > 1e-5; left -= 1 / 120) drive(c, r.input, r.tune, { ...env, dt: min(1 / 120, left) }, city)
+        props(c, false)
+        // A racer meets traffic as a heavier, tougher car than it is (a game choice): the AI cannot read
+        // the traffic as a driver can, and with true weights it spins off on every car it clips.
+        traffic.contact(c, 2.5, 0, 3, dt)
+        const hit = rub(car, c, dt)
+        if (hit > 0.3) calls.touched(1000 + list.indexOf(r))
+        if (hit > 2.5) bump(hit)
+        for (const o of list) if (o !== r && o.car) rub(c, o.car, dt)
+        // Wedged or spun for three seconds: back on the line, as a driver would sort himself out.
+        r.idle = c.speed < 2 ? r.idle + dt : 0
+        if (r.idle > 3) {
+          // Back on the line, in a lane clear of the cars that stopped it (a queue, a pile-up, a
+          // wreck): round them, as a racer would, not back into them.
+          const clear = (x, z) => {
+            for (let i = 0; i < traffic.n; i++) if (abs(traffic.x[i] - x) < 3.2 && abs(traffic.z[i] - z) < 3.2) return false
+            return !list.some((o) => o !== r && o.car && abs(o.car.x - x) < 3 && abs(o.car.z - z) < 3)
+          }
+          let q = lineAt(line, r.s, r.aim)
+          const at = city.nearestRoad(q.x, q.z, 20)
+          const lanes = at ? laneCentres(at.e, !!(at.e.flags & F.oneway)) : []
+          for (const o of [r.aim, ...lanes.slice().sort((a, b) => abs(a - r.aim) - abs(b - r.aim))]) {
+            const p = lineAt(line, r.s, o), ahead = lineAt(line, r.s + 7, o)
+            if (clear(p.x, p.z) && clear(ahead.x, ahead.z)) { q = p; r.aim = o; break }
+          }
+          const y = city.nearestRoad(q.x, q.z, 12)?.y
+          Object.assign(c, { x: q.x, z: q.z, h: q.h, vx: 0, vz: 0, w: 0, speed: 0, y: y ?? c.y })
+          r.idle = 0
+        }
+      } else {
+        const q = r.glide(dt, env.grip ?? 1)
+        r.y = city.nearestRoad(q.x, q.z, 12)?.y ?? ground(q.x, q.z)
+      }
+      if (r.s >= line.len - 3) {
+        r.done = true
+        r.time = job.time
+        say(`${r.rival.name} crosses the line  ·  ${clockText(r.time)}`, 2)
+      }
+    }
+    const was = job.place
+    job.place = 1 + list.filter((r) => r.done || r.s > job.ps).length
+    if (was && job.place !== was && job.time > 6 && job.time > said.pass) {
+      said.pass = job.time + 8
+      cue(job.place > was ? 'rival-ahead' : 'rival-beaten')
+    }
+    if (!said.final && job.ps > line.len * 0.85) { said.final = true; cue('race-final') }
+  }
+  const racerMeshes = new Map()
+  function drawRacers(dt, night) {
+    const list = job?.racers ?? []
+    for (const r of list) {
+      let m = racerMeshes.get(r)
+      const c = r.car, p = c ?? lineAt(r.line, r.s, r.off)
+      if (hypot(p.x - car.x, p.z - car.z) > 1500 || r.done) { if (m) m.visible = false; continue }
+      if (!m) { m = buildCar(r.rival.build, { detail: low ? 1 : 2 }); scene.add(m); racerMeshes.set(r, m) }
+      r.lean ??= { pitch: 0, roll: 0 }
+      m.visible = true
+      const live = c && !Number.isNaN(c.y)
+      if (live) tilt(c, bodies[r.rival.body] ?? body, r.lean, dt || 0.016)
+      m.position.set(p.x, (live ? c.y : r.y ?? ground(p.x, p.z)) + 0.07, p.z)
+      m.rotation.set(live ? r.lean.pitch : 0, -(c ? c.h : p.h), live ? r.lean.roll : 0, 'YXZ')
+      m.userData.update?.({ speed: c?.speed ?? r.v, steer: c?.steer ?? 0, lights: night > 0.3, time: clock, dt })
+    }
+    for (const [r, m] of racerMeshes) if (!list.includes(r)) { scene.remove(m); m.userData.dispose?.(); racerMeshes.delete(r) }
+  }
+
+  // ---- jobs and story missions ----------------------------------------------------------------
+  function place(distance) {
+    const all = manifest.places.concat(manifest.pois.filter((p) => p[1] === 'rank' || p[1] === 'station' || p[1] === 'mall'))
+    let best = null
+    for (const p of all) {
+      const d = hypot(p[2] - car.x, -p[3] - car.z)
+      if (d > distance * 0.6 && d < distance * 1.6 && (!best || abs(d - distance) < abs(best.d - distance))) best = { name: p[0], x: p[2], z: -p[3], d }
+    }
+    return best
+  }
+  async function routeToStop() {
+    const current = job, i = current.step
+    // A freeway race routed every leg before the start.
+    if (current.legs?.[i]) { current.route = current.legs[i]; current.routing = false; return }
+    current.route = null
+    current.routing = true
+    const leg = await planLeg({x: car.x, z: car.z}, current.stops[i], readTile).catch(() => null)
+    if (!running || current !== job || i !== current.step) return
+    current.routing = false
+    if (!leg) {
+      // Keep the story playable in areas where the street graph is incomplete.
+      if (current.story) return say('No route found. Follow the gold beacon.', 4)
+      // A network run whose drop the street graph cannot reach goes to its next drop instead.
+      const next = current.drops?.shift()
+      if (next && i === current.stops.length - 1) {
+        current.stops[i] = [next.label, next.x, next.z]
+        say(`Change of plan: take it to the ${next.label}`, 4)
+        return routeToStop()
+      }
+      return end(false, 'No connected route here. Try another job or location.')
+    }
+    current.route = leg
+    current.stops[i] = leg.stop
+    if (!current.story && !current.race) current.limit = max(current.limit, 30 + leg.metres / current.pace)
+  }
+  // Street sprint: gates about 400 m apart at the corners of a block, the last one back here.
+  // Every leg is routed before the start, so the par time is known and the lap is possible.
+  let setting = false
+  async function sprint(def) {
+    if (setting) return
+    const fx = sin(car.h), fz = -cos(car.h), side = random() < 0.5 ? 1 : -1, rx = cos(car.h) * side, rz = sin(car.h) * side
+    const gates = []
+    for (const [f, r] of [[430, 0], [430, 390], [0, 390], [0, 0]]) {
+      const at = city.nearestRoad(car.x + fx * f + rx * r, car.z + fz * f + rz * r, 170, (e) => e.kind >= 2 && e.kind < 8 && !(e.flags & (F.tunnel | F.link)))
+      if (!at || gates.some((g) => hypot(g[1] - at.x, g[2] - at.z) < 150)) { closePanel(); return say('No room for a sprint here. Try a part of town with a street grid.', 5) }
+      gates.push([gates.length === 3 ? 'Finish' : 'Gate ' + (gates.length + 1), at.x, at.z])
+    }
+    closePanel()
+    say('Setting out the gates…', 30)
+    setting = true
+    let from = { x: car.x, z: car.z }, metres = 0, first = null
+    try {
+      for (let i = 0; i < gates.length; i++) {
+        const leg = await planLeg(from, gates[i], readTile).catch(() => null)
+        if (!leg) { metres = 0; break }
+        if (!i) first = leg
+        gates[i] = leg.stop
+        metres += leg.metres
+        from = { x: leg.stop[1], z: leg.stop[2] }
+      }
+    } finally { setting = false }
+    if (!running || job || mission || travelling) return
+    if (!metres || metres > 4200) return say('No connected lap here. Try another part of town.', 5)
+    // Par is a clean lap at about 58 km/h with a few seconds for each corner gate.
+    const par = metres / def.pace + 3 * gates.length
+    begin(def, { stops: gates, par, limit: par * 2.2, pay: round((600 + metres * 0.9) / 10) * 10, metres, text: def.text })
+    say(`Street sprint  ·  ${(metres / 1000).toFixed(1)} km  ·  par ${clockText(par)}  ·  go`, 6)
+  }
+  function begin(def, extra = {}) {
+    job = { time: 0, step: 0, ...def, ...extra }
+    // A crew pays its own people more: the rate at the rank held when the job is taken.
+    job.path = crime.pathOf(job.id)
+    if (job.path && job.pay) job.pay = crime.pay(job.path, job.pay)
+    if (job.stops) routeToStop()
+    // raise() stops at five stars unless told otherwise: a job that starts at seven or eight says so.
+    if (job.heat) chase.raise(job.heat, max(5, job.heat))
+    // A job takes over from a network's people: they drop back.
+    if (netSquad) { hunters.clear(); netSquad = null }
+    if (job.hunt) hunters.raise(job.hunt)
+    // A story drive names its chapter (saga.js chapterOf), so the soundstage says the chapter's intro line.
+    cue('job-start', { id: job.id, mission: job.story ? mission : undefined })
+    $('goal').hidden = false
+    $('goal-title').textContent = job.title ?? job.name
+    music?.track?.(job.kind === 'dash' ? 0 : job.heat || job.kind === 'stop' ? 2 : 1)
+  }
+  // What a finished job does to the player's name with the crews: a job for a crew counts
+  // towards its ranks, and a rank pays a bonus once, hands over cars and opens garage parts.
+  function standing(done) {
+    try {
+      if (AGAINST[done.id]) crime.cross(AGAINST[done.id], 1)
+      if (!done.path) return
+      const r = crime.done(done.path, done.id)
+      if (!r) return
+      const got = crime.settle(wallet)
+      if (r.promoted) {
+        earned += got.bonus
+        cue('rep-up')
+        const sn = fame.note('promoted')
+        if (sn) { stage.rep = sn.level; if (sn.up) lines.push('Street name: ' + sn.title) }
+        const lines = [`${r.crew}  ·  ${r.title}`]
+        if (got.bonus) lines.push('Bonus  +' + money(got.bonus))
+        for (const i of r.cars) lines.push((FLEET[i]?.name ?? 'A car') + ' is in your garage')
+        if (r.parts.length) lines.push('New in the garage')
+        if (r.offers.length) lines.push('New work on the job board')
+        say(lines.join('   ·   '), 8)
+        flash = max(flash, 0.5)
+      } else say(`${CLOSING[done.path]}  +${money(done.pay)}${r.next ? `   ·   ${r.next.need} more for ${r.next.title}` : ''}`, 6)
+    } catch {}
+  }
+  function end(won, why) {
+    if (!job) return
+    const story = job.story
+    if (won && story) say('Route complete')
+    else if (won) { pay(job.pay, job.title ?? job.name); standing(job); networked(job); if (job.heat) { noted('hot-job', { heat: job.heat }); filed('hot-job', { heat: job.heat }) } }
+    else say(why ?? 'Job failed', 5)
+    if (job.target) job.target.done = true
+    hunters.clear()
+    netSquad = null
+    cue(won ? 'job-won' : 'job-lost')
+    if (!mission) music?.track?.(chase.heat ? 2 : 1)
+    clearStrip()
+    job = null
+    $('route').hidden = true
+    $('goal').hidden = true
+    beacon.visible = false
+    if (story) {
+      completed = won
+      // Not before the chapter's closing line has been said: leaving disposes of the soundstage.
+      setTimeout(() => leave(), Math.max(won ? 2600 : 3200, (stage.busy ?? 0) * 1000 + 400))
+    }
+  }
+  // This event temporarily closes the road, then returns to normal free driving.
+  let dashCar, gate
+  function clearStrip() {
+    if (!dashCar) return
+    scene.remove(dashCar,gate)
+    dashCar.userData.dispose()
+    gate.geometry.dispose()
+    gate.material.dispose()
+    gate = dashCar = null
+  }
+  async function grid(def) {
+    travelling = true
+    panel(def.name, [el('p','','Preparing the starting grid…')])
+    const start = dash.position(0,-1.85)
+    const ok = await arrive(start.x,start.z)
+    if (!running) return
+    travelling = false
+    closePanel()
+    if (!ok) return say('The starting street is unavailable')
+    unrest?.clear()
+    traffic.stops.length = 0
+    Object.assign(car,makeCar(start.x,start.z,start.h))
+    soak = wreck = speeding = 0
+    dashCar = buildCar({...stock, vehicle: 2, paint: 6, glow: 7, wing: 2})
+    const parts = []
+    for (const side of [-1,1]) {
+      parts.push([.27,5,.28,side*7.4,2.5,0,0xffce38], [.57,.55,.55,side*7.4,.3,0,0x122237])
+    }
+    for(let i=0;i<32;i++) for(let j=0;j<2;j++) {
+      const col = (i+j)%2 ? 0xfff1da : 0x191523
+      parts.push([.47,.45,.22,(i-15.5)*.47,4.85+.45*j,0,col])
+      parts.push([.47,.016,.47,(i-15.5)*.47,.114,.47*j,col])
+    }
+    const finish = dash.position(dash.length)
+    gate = new THREE.Mesh(merged(parts), new THREE.MeshBasicMaterial({vertexColors:true,toneMapped:false}))
+    gate.position.set(finish.x,ground(finish.x,finish.z),finish.z)
+    gate.rotation.y = -start.h
+    scene.add(gate,dashCar)
+    begin(def, { time:-3, route:{points:[start.x,start.z,finish.x,finish.z]} })
+    say('Hold W to launch   •   Hold Shift for boost', 3)
+  }
+  function timeStrip(dt) {
+    const distance = dash.progress(car), t = job.time, racer = dash.rivalAt(t)
+    dashCar.position.set(racer.x,ground(racer.x,racer.z)+.07,racer.z)
+    dashCar.rotation.y = -racer.h
+    dashCar.userData.update({speed:racer.speed,steer:0,lights:weather?.night>.3,time:clock,dt})
+    $('goal-text').textContent = t < 0 ? 'Ready  •  ' + Math.ceil(-t) : t < .75 ? 'GO!' :
+      distance >= racer.distance ? '1 / 2   •   Leading' : '2 / 2   •   Chase'
+    $('goal-meta').textContent = max(0,dash.length-round(distance))+' m  ·  '+max(0,t).toFixed(2)+' s'
+    if (distance >= dash.length || t >= job.limit) {
+      const finish = distance >= dash.length && dash.insideGate(car)
+      const seconds = max(0, t - (finish ? clamp((distance-dash.length)/max(1,car.speed),0,dt) : 0))
+      const won = finish && seconds < dash.rivalTime
+      const pb = dash.record(build.vehicle, finish ? seconds : null)
+      end(won, 'Dash ended')
+      say(won ? 'Simmonds Dash   +R900' : 'Simmonds Dash finished')
+      panel(won ? 'Victory' : finish ? 'Second place' : 'Missed finish', [
+        el('p','','Simmonds Dash   /   680 m   •   '+ (won ? '+R900' : 'No prize')),
+        el('p','','You   '+(finish ? seconds.toFixed(2)+' s' : 'DNF')+'     •     Rival   '+dash.rivalTime.toFixed(2)+' s'+(pb?'     •     Best   '+pb.toFixed(2)+' s':'')),
+        button('Race again',()=>grid(JOBS[4]),'rw-main'),
+        button('Back to the streets', closePanel),
+        button('Return to garage',()=>leave()),
+      ])
+    }
+  }
+  function startJob(i) {
+    const def = JOBS[i]
+    if (!def || job || mission || travelling) return
+    const needs = crime.open(def.id) ? null : crime.needs(def.id)
+    if (needs) return say(`${needs.crew} wants a ${needs.title} for that`, 4)
+    if (def.kind === 'dash') return grid(def)
+    if (def.race) return sprint(def)
+    if (def.kind === 'run') {
+      const to = place(1600 + random() * 1600)
+      if (!to) { closePanel(); return say('No destination in range. Try a busier area.') }
+      const km = to.d / 1000
+      begin(def, { stops: [[to.name, to.x, to.z]], limit: 30 + (to.d * 1.5) / def.pace, pay: round((def.base + def.per * km) / 10) * 10, text: def.text.replace('{place}', to.name) })
+    } else {
+      const r = city.nearestRoad(car.x + sin(car.h) * 90, car.z - cos(car.h) * 90, 140, (e) => e.kind < 8 && e.len > 30)
+      if (!r) { closePanel(); return say('No street nearby for that job') }
+        const t = { car: makeCar(r.x, r.z, r.h), kind: def.vehicle, health: def.health ?? 5, think: 0, input: { gas: 1, brake: 0, dir: 0 }, node: null }
+      t.car.y = r.y
+      begin(def, { target: t })
+    }
+    closePanel()
+    say(job.text, 6)
+  }
+  // Where a fleeing car steers next: the next vertex along the street it is on, then the first
+  // vertex of the next street once it reaches the end of this one. Following the polyline keeps
+  // it on the carriageway around a bend; at the junction it takes the street that carries on and
+  // points away from the player, so it neither cuts a corner nor turns back towards them.
+  function fleeAim(t) {
+    const c = t.car
+    const r = city.nearestRoad(c.x, c.z, 45, (e) => !e.dead && e.kind < 8)
+    if (!r) return t.aim ?? null
+    const e = r.e, p = e.pts, n = p.length / 2, ahead = cos(r.h - c.h) >= 0
+    t.node = city.nodes.get(ahead ? e.b : e.a)
+    for (let i = ahead ? 1 : n - 2; i >= 0 && i < n; i += ahead ? 1 : -1)
+      if (ahead ? e.cum[i] > r.s + 6 : e.cum[i] < r.s - 6) return { x: p[2 * i], z: p[2 * i + 1] }
+    // The end of this street: choose the next one at the junction.
+    const node = t.node
+    let best = null, score = -Infinity
+    for (const o of node?.edges ?? []) {
+      if (o === e || o.dead || o.kind > 7) continue
+      const forward = o.a === node.key
+      if (!forward && o.flags & F.oneway) continue
+      const to = city.nodes.get(forward ? o.b : o.a)
+      if (!to) continue
+      const q = o.pts, i = forward ? 0 : q.length - 2, j = forward ? 2 : q.length - 4
+      const h = atan2(q[i] - q[j], -(q[j + 1] - q[i + 1]))
+      const sc = hypot(to.x - car.x, to.z - car.z) + cos(wrap(h - c.h)) * 80 + random() * 30
+      if (sc > score) { score = sc; best = { e: o, forward, to } }
+    }
+    if (!best) return null
+    t.node = best.to
+    const q = best.e.pts, i = best.forward ? 1 : q.length / 2 - 2
+    return { x: q[2 * i], z: q[2 * i + 1] }
+  }
+  function runJob(dt) {
+    if (!job) return
+    if (!job.routing) job.time += dt
+    if (job.sprint?.heat && !job.sprint.told && job.time >= 0) {
+      job.sprint.told = true
+      chase.raise(2)
+      say(KSS + ' has the race on the radio', 3)
+      music?.track?.(2)
+    }
+    if (job.kind === 'dash') return timeStrip(dt)
+    if (job.racers) raceStep(dt)
+    const left = job.limit - job.time
+    let text = '', meta = ''
+    if (job.stops) {
+      const [name, x, z] = job.stops[job.step]
+      const d = hypot(x - car.x, z - car.z)
+      beacon.visible = true
+      beacon.position.set(x, ground(x, z) + 60, z)
+      text = name
+      const nav = job.route ? guidance(car, job.route.points) : null
+      const distance = nav?.left ?? d
+      $('route').hidden = false
+      $('route').firstChild.style.transform = 'rotate(' + (nav?.angle ?? atan2(x - car.x, car.z - z) - car.h) + 'rad)'
+      const stage = job.stops.length > 1 ? (job.step + 1) + '/' + job.stops.length + '  ·  ' : ''
+      if (job.racers && job.time < 0) meta = job.time < -0.5 ? 'Starts in ' + Math.ceil(-job.time - 0.5) : 'GO'
+      else meta = job.routing ? 'Finding a street route…' : (job.racers ? ordinal(job.place ?? 1) + ' of ' + (job.racers.length + 1) + '  ·  ' : '') + stage + (distance > 950 ? (distance / 1000).toFixed(1) + ' km' : round(distance) + ' m') + '  ·  ' + (job.race ? clockText(job.time) + ' of ' + clockText(job.par) : clockText(left))
+      if (!job.routing && d < 22 && (car.speed < 9 || job.race || job.step < job.stops.length - 1)) {
+        job.step++
+        if (job.step === job.stops.length) {
+          if (job.racers) {
+            // Paid by place: the winner takes the purse, the rest a share of it.
+            const place = 1 + job.racers.filter((r) => r.done).length, n = job.racers.length + 1
+            if (job.sprint) job.pay = sprintPurse(job.route, place === 1, job.sprint.heat)
+            else job.pay = round((job.pay * ([1, 0.5, 0.3, 0.18, 0.1][place - 1] ?? 0.05)) / 10) * 10
+            job.title = `${ordinal(place)} of ${n}  ·  ${job.name}  ${clockText(job.time)}`
+            job.medal = min(2, place - 1)
+            cue(place === 1 ? 'race-won' : 'race-lost', { place })
+            return end(true)
+          }
+          if (job.race) {
+            // Gold inside par, silver within a fifth over it, bronze for finishing at all.
+            const medal = job.time <= job.par ? 0 : job.time <= job.par * 1.2 ? 1 : 2
+            job.pay = round((job.pay * [1, 0.6, 0.3][medal]) / 10) * 10
+            job.title = `${['Gold', 'Silver', 'Bronze'][medal]} lap  ${job.time.toFixed(1)} s  (par ${job.par.toFixed(1)} s)`
+            job.medal = medal
+          }
+          return end(true)
+        }
+        routeToStop()
+        say(job.race ? `Gate ${job.step} of ${job.stops.length}  ·  ${clockText(job.time)}` : 'Stop ' + job.step + ' of ' + job.stops.length + ' made')
+      } else if (d < 22) meta = 'Slow down to drop off'
+    } else if (job.target) {
+      const t = job.target, c = t.car, d = hypot(c.x - car.x, c.z - car.z)
+      // The target flees along the streets, away from the player where it can. It follows the
+      // polyline of the street it is on: a bend is taken as the street bends and not straight
+      // across the block, and the next street is chosen at the far end of this one.
+      if ((t.think -= dt) <= 0 || !t.aim || hypot(t.aim.x - c.x, t.aim.z - c.z) < 9) { t.think = 1.2; t.aim = fleeAim(t) }
+      if (t.aim) {
+        const err = wrap(atan2(t.aim.x - c.x, -(t.aim.z - c.z)) - c.h)
+        t.input.dir = clamp(err * 2.2, -1, 1)
+        // Brake in time for the junction it is heading to, and hold still once stopped.
+        const room = (t.node ? hypot(t.node.x - c.x, t.node.z - c.z) : hypot(t.aim.x - c.x, t.aim.z - c.z)) - 10
+        const late = c.speed * c.speed > 144 + 13 * (env.grip ?? 1) * max(0, room)
+        t.input.brake = t.health > 0 ? (late || (abs(err) > 0.7 && c.speed > 14) ? 0.8 : 0) : c.speed > 1 ? 1 : 0
+        t.input.gas = t.health > 0 && !t.input.brake ? (abs(err) > 1 ? 0.5 : 1) : 0
+        t.input.hand = t.health <= 0 && c.speed <= 1
+      }
+      const tune = { ...s, top: s.top * (job.quick ?? 0.74), acc: s.acc * 0.8 }
+      for (let remaining = dt; remaining > 0; remaining -= 1 / 120)
+        drive(c, t.input, tune, { ...env, dt: min(1 / 120, remaining) }, city)
+      $('route').hidden = false
+      $('route').firstChild.style.transform = 'rotate(' + (atan2(c.x - car.x, car.z - c.z) - car.h) + 'rad)'
+      if (d < 3.1 && d > 0.01 && !(abs(c.y - car.y) > 2.5)) {
+        const nx = (c.x - car.x) / d, nz = (c.z - car.z) / d, rel = (car.vx - c.vx) * nx + (car.vz - c.vz) * nz
+        c.x += nx * (3.1 - d) * 0.5; c.z += nz * (3.1 - d) * 0.5; car.x -= nx * (3.1 - d) * 0.5; car.z -= nz * (3.1 - d) * 0.5
+        if (rel > 2.5) {
+          car.vx -= nx * rel * 0.55; car.vz -= nz * rel * 0.55; c.vx += nx * rel * 0.6; c.vz += nz * rel * 0.6
+          c.w += (random() - 0.5) * rel * 0.25
+          t.health -= rel > 9 ? 2 : 1
+          car.damage = min(1, car.damage + rel * 0.004)
+          bump(rel)
+          say(t.health > 0 ? 'Hit. ' + max(1, Math.ceil(t.health / 2)) + ' more' : 'Stopped', 2)
+        }
+      }
+      beacon.visible = true
+      beacon.position.set(c.x, (Number.isNaN(c.y) ? ground(c.x, c.z) : c.y) + 60, c.z)
+      text = 'Stop the ' + (job.id === 'cable' ? 'bakkie' : job.id === 'inkabi' ? 'hit car' : 'crew car')
+      meta = round(d) + ' m  ·  ' + clockText(left)
+      if (t.health <= 0 && c.speed < 1.5) return end(true)
+      if (d > 700) return end(false, 'They got away')
+    } else if (job.heat) {
+      text = chase.seen ? 'In sight. Break away' : inCover ? 'Out of sight. Stay still in cover' : 'Out of sight. Keep moving'
+      meta = clockText(left)
+      if (chase.heat === 0 && job.time > 3) return end(true)
+    }
+    $('goal-text').textContent = text
+    $('goal-meta').textContent = meta
+    if (left <= 0) end(false, 'Out of time')
+  }
+  const clockText = (t) => floor(max(0, t) / 60) + ':' + String(floor(max(0, t) % 60)).padStart(2, '0')
+
+  // ---- panels -----------------------------------------------------------------------------------
+  function closePanel() {
+    $('panel').hidden = true
+    paused = false
+    mapOpen = false
+    last = performance.now()
+  }
+  function panel(title, body, pause = true) {
+    const p = $('panel')
+    p.hidden = false
+    p.replaceChildren(el('label', '', 'Free roam'), el('h2', '', title), ...body)
+    delete p.dataset.board
+    paused = pause
+    keys.clear()
+  }
+  const button = (text, fn, cls = '') => {
+    const b = el('button', cls, text)
+    b.onclick = fn
+    return b
+  }
+  function pauseMenu() {
+    const st = manifest.stats
+    panel('Paused', [
+      button('Resume', closePanel, 'rw-main'),
+      button('Jobs  ·  J', jobBoard),
+      button('Photo mode  ·  V', photoMode),
+      button('Map and fast travel  ·  Tab', bigMap),
+      button('Camera: ' + CAMERAS[cam], () => { cam = (cam + 1) % 4; pauseMenu() }),
+      button('Weather: ' + (weather?.kind ?? 'clear'), () => { nextWeather(); pauseMenu() }),
+      button('Time: ' + clockOf(hours), () => { hours = (hours + 3) % 24; weather?.setTime(hours); pauseMenu() }),
+      button('Robots (B) · ' + SIGNAL_MODES[traffic.signalMode], () => { cycleSignals(); pauseMenu() }),
+      button('Traffic: ' + settings.traffic + ' vehicles', () => { settings.traffic = settings.traffic >= 4000 ? 500 : settings.traffic + 500; pauseMenu() }),
+      button('Street and police talk: ' + { clean: 'clean', mild: 'mild language', strong: 'strong language' }[stage.rating], () => {
+        const next = { clean: 'mild', mild: 'strong', strong: 'clean' }[stage.rating] ?? 'mild'
+        stage.rating = next
+        try { localStorage.setItem('kassie-voice-rating', next) } catch {}
+        pauseMenu()
+      }),
+      ...(fame.owns('scanner') ? [button('Police scanner: ' + (fame.scanner ? 'listening' : 'off'), () => {
+        // The scanner bought on the black market puts KSS and the private firms on the air.
+        stage.scanner = fame.listen(!fame.listening)
+        pauseMenu()
+      })] : []),
+      ...(post ? [button('Camera effects: ' + ['off', 'lens and bloom', 'full'][settings.effects], () => { settings.effects = wanted = (settings.effects + 2) % 3; lag = calm = 0; patience = 20; pauseMenu() })] : []),
+      button('Street unrest: ' + (settings.unrest ? 'on' : 'off'), () => { settings.unrest = !settings.unrest; if (!settings.unrest) { unrest?.clear(); traffic.stops.length = 0 } pauseMenu() }),
+      button(mission ? 'Back to story' : 'Leave free roam', () => { if (mission) return leave(); closePanel(); headlines(() => leave()) }),
+      el('p', '', `Street name: ${fame.title}` + (fame.next ? `, ${fame.next.need} points short of ${fame.next.title}.` : '.') + ' Escapes, hot jobs, forced roadblocks, crew ranks and story wins raise it; a bust lowers it.'),
+      el('p', '', `${manifest.name}: ${st.drivable_km.toLocaleString()} km of streets and ${(st.building_records ?? st.buildings).toLocaleString()} building outlines at 1:1 scale. ${terrain.flat ? 'This map pack has no elevation, so the ground is flat.' : 'Ground heights come from a 30 m satellite elevation model, smoothed to bare earth. Bridge decks are modelled.'} ${st.footprint_buildings ? 'Most outlines were detected by machine from imagery and some are wrong. ' : ''}Facades, garden walls, trees, parked cars and people are generated. ${st.height_estimator?.height_dataset ? 'Most building heights are estimated from satellite imagery, and a tall building without a mapped height is usually drawn too low.' : 'Nearly all building heights are estimates.'}`),
+      el('p', '', credits),
+    ])
+  }
+  function jobBoard(crew = null) {
+    if (mission && !job) return
+    if (netSquad && !job) return say(`${NET[netSquad.network].name} are on you. Lose them first`, 3)
+    if (job) return panel(job.title ?? job.name, [el('p', '', job.text ?? job.brief ?? ''), button('Abandon job', () => { end(false, 'Job abandoned'); closePanel() }), button('Back', closePanel, 'rw-main')])
+    const entry = (j, key) => {
+      const i = JOBS.indexOf(j), needs = crime.open(j.id) ? null : crime.needs(j.id), path = crime.pathOf(j.id)
+      const b = button('', () => startJob(i), j.kind === 'dash' ? 'rw-strip' : '')
+      b.dataset.job = i
+      b.dataset.key = key
+      b.append(el('strong', '', key + '  ' + j.name + (path && !crew ? '   ·   ' + CREWS[path].crew : '')))
+      if (needs) {
+        b.disabled = true
+        b.append(el('small', '', `Locked. ${needs.crew} gives this to a ${needs.title}.`))
+        return b
+      }
+      b.append(el('small', '', j.text.replace('{place}', 'a stop across town')))
+      if (path && crime.rate(path) > 1) b.append(el('small', '', 'Pays ×' + crime.rate(path) + ' at your rank'))
+      if (j.kind === 'dash') {
+        const best = dash.record(build.vehicle)
+        if (best) b.append(el('small','', 'Your best   '+best.toFixed(2)+' s'))
+      }
+      return b
+    }
+    if (crew) {
+      // One crew's page: every job it has, open or still locked, in the order the ranks give them.
+      const c = CREWS[crew], me = crime.summary().find((x) => x.path === crew)
+      const list = c.ranks.flatMap((r) => r.offers ?? []).map((id) => JOBS.find((j) => j.id === id)).filter(Boolean)
+      const body = [
+        el('p', '', `${c.trade}. ${c.about}`),
+        el('p', '', `Your rank: ${me.title}, after ${me.jobs} ${me.jobs === 1 ? 'job' : 'jobs'}. Pay ×${me.rate}.` + (me.next ? ` ${me.next.need} more for ${me.next.title}.` : ' There is no rank above it.')),
+        ...list.map((j, n) => entry(j, n + 1)),
+        button('Back to all jobs', () => jobBoard()),
+        button('Close', closePanel, 'rw-main'),
+        el('p', '', 'The crew and everyone in it are invented. Nothing is shown but the driving.'),
+      ]
+      panel(c.crew, body)
+      $('panel').dataset.board = crew
+      return
+    }
+    const crews = Object.keys(CREWS).map((p, n) => {
+      const c = CREWS[p], me = crime.summary().find((x) => x.path === p), key = n ? 0 : 9
+      const b = button('', () => jobBoard(p))
+      b.dataset.key = key
+      b.dataset.crew = p
+      b.append(el('strong', '', `${key}  ${c.crew}   ·   ${c.trade}`), el('small', '', `${me.title}, ${me.jobs} ${me.jobs === 1 ? 'job' : 'jobs'} done. Pay ×${me.rate}. Ranks bring more work, money and cars.`))
+      return b
+    })
+    const shop = button('', () => market())
+    shop.dataset.key = 'M'
+    shop.append(el('strong', '', 'M  Black market'), el('small', '', `Street name: ${fame.title}. What the market sells depends on it.`))
+    const lap = entry(JOBS.find((j) => j.id === 'sprint'), 'R')
+    lap.className = 'rw-strip'
+    const town = button('', () => sprintBoard(), 'rw-strip')
+    town.dataset.key = 'S'
+    town.append(el('strong', '', 'S  City sprints'), el('small', '', `${sprints.length} courses on town streets, ${SPRINT_RIVALS} rival crews, robots and traffic as they come.`))
+    const races = button('', () => freewayBoard(), 'rw-strip')
+    races.dataset.key = 'N'
+    races.append(el('strong', '', 'N  Freeway races'), el('small', '', 'Rival crews on the N1 and the N14, gate to gate at full speed through the traffic. First across the line takes the purse.'))
+    const strips = button('', () => stripBoard(), 'rw-strip')
+    strips.dataset.key = 'D'
+    const three = zones.list.filter((z) => z.stars >= 3).length
+    strips.append(el('strong', '', 'D  Drift and flat-out strips'), el('small', '', `${zones.list.length} strips on real streets, scored to three stars. ${three} with three stars. Ad boards found: ${boards.state.found} of ${boards.state.total}.`))
+    const nets_ = button('', () => netBoard())
+    nets_.dataset.key = 'U'
+    const marked = nets.list.filter((n) => n.standing <= -20).map((n) => n.name)
+    nets_.append(el('strong', '', 'U  Crime networks'), el('small', '', 'Five networks, their turf, fronts and feuds. Runs and hits for the ones who trust you.' + (marked.length ? ` Marked by ${marked.join(', ')}.` : '')))
+    panel('Jobs', [
+      ...JOBS.slice(0, 5).map((j, i) => entry(j, i + 1)),
+      lap,
+      town,
+      races,
+      strips,
+      nets_,
+      ...JOBS.slice(5, 8).map((j, i) => entry(j, i + 6)),
+      ...crews,
+      shop,
+      button('Back', closePanel, 'rw-main'),
+      el('p', '', 'All crews, units and firms here are invented. Keys 1 to 8 and R start an event, S lists the city sprints, N the freeway races, D the strips, U the crime networks (F is full screen); 9 and 0 open a crew, M the black market.'),
+    ])
+    $('panel').dataset.board = 'all'
+  }
+  // The black market: goods that need a street name to be offered, paid from the wallet.
+  function market(note = '') {
+    const rows = fame.market.map((g) => {
+      const b = button('', () => {
+        const r = fame.buy(g.id, wallet)
+        if (r.ok) {
+          cue('market-bought')
+          if (g.id === 'scanner') stage.scanner = fame.scanner
+          return market(`${g.name} bought. Switch it on and off in the pause menu.`)
+        }
+        if (r.reason === 'level') { cue('market-refused'); return market(`Nobody sells that to a ${fame.title}. Come back as ${r.need}.`) }
+        if (r.reason === 'cash') return market(`${money(g.price)} needed, ${money(max(0, g.price - cash()))} short.`)
+      })
+      b.disabled = g.owned
+      b.append(el('strong', '', `${g.name}   ·   ${g.owned ? 'yours' : money(g.price)}`), el('small', '', g.text))
+      if (!g.owned && !g.open) b.append(el('small', '', 'Not offered until your street name is ' + ['Nobody', 'Known at the rank', 'Street name', 'Wanted', 'Most wanted', 'Kasi legend'][g.level] + '.'))
+      return b
+    })
+    panel('Black market', [
+      el('p', '', `Your street name: ${fame.title}` + (fame.next ? `. ${fame.next.need} points to ${fame.next.title}.` : '.') + ` Cash: ${money(cash())}.`),
+      ...(note ? [el('p', '', note)] : []),
+      ...rows,
+      button('Back to jobs', () => jobBoard()),
+      button('Close', closePanel, 'rw-main'),
+      el('p', '', 'Invented goods from invented sellers.'),
+    ])
+    $('panel').dataset.board = 'market'
+  }
+  function bigMap() {
+    mapOpen = true
+    const c = el('canvas')
+    c.width = 900
+    c.height = 760
+    const list = el('div', 'rw-places'), sidebar = el('div','rw-sidebar')
+    const search = el('input')
+    search.type = 'search'
+    search.placeholder = 'Find a suburb, town or landmark'
+    search.setAttribute('aria-label', 'Find a place')
+    const label = el('small', '', job || mission ? 'Travel is locked during a job' : 'Choose a place to fast travel')
+    const pin = el('div', 'rw-pin')
+    const map = el('div', 'rw-overview')
+    map.append(c, pin)
+    sidebar.append(label, search, list)
+    async function travel(p) {
+      if (job || mission || travelling) return
+      travelling = true
+      const prev = {x:car.x,z:car.z}
+      panel('Travelling to ' + p[0], [el('p', '', 'Loading streets…')])
+      const arrived = await arrive(p[2], -p[3])
+      if (!arrived) await arrive(prev.x, prev.z)
+      travelling = false
+      if (!running) return
+      closePanel()
+      say(arrived ? p[0] : 'No street at that location. Returned to your starting point.')
+    }
+    function populate() {
+      const q = search.value.trim().toLowerCase()
+      list.replaceChildren()
+      const seen = new Set()
+      pin.hidden = true
+      for (const p of (q ? manifest.places.concat(manifest.pois) : manifest.places)) {
+        if (!p[0] || !p[0].toLowerCase().includes(q) || seen.has(p[0])) continue
+        seen.add(p[0])
+        const item = button(p[0], () => travel(p))
+        item.setAttribute('aria-disabled', String(!!job || !!mission))
+        item.onmouseenter = item.onfocus = () => {
+          pin.hidden = false
+          pin.style.left = (X(p[2]) * 100 / c.width) + '%'
+          pin.style.top = (Y(p[3]) * 100 / c.height) + '%'
+        }
+        list.append(item)
+        if (seen.size === 80) break
+      }
+      if (!seen.size) list.append(el('p','','No matching places'))
+      list.scrollTop = 0
+    }
+    search.oninput = populate
+    search.onkeydown = e => {
+      if (e.code === 'Enter') list.querySelector('button')?.click()
+    }
+    panel('Gauteng', [map, sidebar, button('Back', closePanel, 'rw-main')])
+    populate()
+    const g = c.getContext('2d'), b = manifest.range
+    const x0 = b[0] * TILE, x1 = (b[2] + 1) * TILE, y0 = b[1] * TILE, y1 = (b[3] + 1) * TILE
+    const k = min(c.width / (x1 - x0), c.height / (y1 - y0))
+    const X = (x) => (x - x0) * k, Y = (y) => c.height - (y - y0) * k
+    g.fillStyle = '#0a111b'
+    g.fillRect(0, 0, c.width, c.height)
+    const path = (flat) => {
+      g.beginPath()
+      for (let i = 0; i < flat.length; i += 2) g[i ? 'lineTo' : 'moveTo'](X(flat[i]), Y(flat[i + 1]))
+    }
+    g.fillStyle = '#121d2b'
+    for (const r of overview.boundary ?? []) { path(r); g.fill() }
+    g.fillStyle = '#1f4a5c'
+    for (const r of overview.water) { path(r); g.fill() }
+    for (const pass of [3, 2, 1, 0])
+      for (const [kind, , flat] of overview.roads) {
+        if (kind !== pass) continue
+        path(flat)
+        g.strokeStyle = ['#ffce38', '#f0a35a', '#b9c2cf', '#5d6b7d'][kind]
+        g.lineWidth = [1.6, 1.3, 0.8, 0.4][kind]
+        g.stroke()
+      }
+    g.font = '700 20px Space, sans-serif'
+    g.fillStyle = '#fff'
+    g.lineWidth = 5
+    g.strokeStyle = '#061020'
+    const labels = []
+    for (const p of manifest.places.filter((p) => p[1] === 'city' || p[1] === 'town').slice(0, 40)) {
+      const x = X(p[2]) + 8, y = Y(p[3]) - 4
+      if (labels.some(([u,v]) => abs(x-u) < 151 && abs(y-v)<23)) continue
+      labels.push([x,y])
+      g.strokeText(p[0], x,y)
+      g.fillText(p[0], x,y)
+    }
+    // Carjacking hotspots: the police station's ground, darker the more cases it reported.
+    for (const h of hotspots.list) {
+      const x = X(h.x), y = Y(-h.z), r = abs(X(h.x + HOT_REACH) - x)
+      g.fillStyle = `rgba(214, 40, 40, ${0.12 + 0.28 * h.danger})`
+      g.beginPath(); g.arc(x, y, r, 0, 7); g.fill()
+    }
+    // Crime networks: a faint disc in the network's colour over each suburb it holds, and the fronts found.
+    for (const h of nets.holdings) {
+      const x = X(h.x), y = Y(-h.z), r = max(3, abs(X(h.x + 900) - x))
+      g.globalAlpha = 0.16
+      g.fillStyle = NET[h.network].colour
+      g.beginPath(); g.arc(x, y, r, 0, 7); g.fill()
+    }
+    g.globalAlpha = 1
+    const diamond = (x, y, r) => { g.beginPath(); g.moveTo(x, y - r); g.lineTo(x + r, y); g.lineTo(x, y + r); g.lineTo(x - r, y); g.fill() }
+    for (const f of nets.fronts) if (nets.known(f.id)) {
+      const x = X(f.x), y = Y(-f.z)
+      g.fillStyle = '#080e17'; diamond(x, y, 9)
+      g.fillStyle = NET[f.network].colour; diamond(x, y, 6)
+    }
+    // Hideouts, with their suburb.
+    g.font = '700 15px Space, sans-serif'
+    for (const h of hide.spots) {
+      const x = X(h.x), y = Y(-h.z)
+      g.fillStyle = '#080e17'
+      g.fillRect(x - 7, y - 7, 14, 14)
+      g.fillStyle = hide.burnt(h.id) > 0 ? '#5d6573' : '#b78cff'
+      g.fillRect(x - 5, y - 5, 10, 10)
+      g.lineWidth = 4
+      g.strokeText(h.place, x + 10, y + 5)
+      g.fillText(h.place, x + 10, y + 5)
+    }
+    if (job?.stops) {
+      const [,x,z] = job.stops[job.step]
+      g.fillStyle = '#ffce38'
+      g.beginPath()
+      g.arc(X(x), Y(-z), 9, 0, 7)
+      g.fill()
+    }
+    g.fillStyle = '#31eac4'
+    g.beginPath()
+    g.arc(X(car.x), Y(-car.z), 6, 0, 7)
+    g.fill()
+  }
+  const clockOf = (h) => String(floor(h)).padStart(2, '0') + ':' + String(floor((h % 1) * 60)).padStart(2, '0')
+  function nextWeather(kind) {
+    if (!weather) return
+    weather.set(kind ?? WEATHER[(WEATHER.indexOf(weather.kind) + 1) % WEATHER.length])
+    weatherTimer = 240
+    say('Weather: ' + weather.kind)
+  }
+
+  // ---- sound ------------------------------------------------------------------------------------
+  // Effects, chase tension and unit radio lines with subtitles (soundstage.js). Safe without audio.
+  // Sbu's street name (reputation.js): what escapes, busts and hot jobs have made of him. It pays
+  // nothing; it decides what the black market sells, and the scanner bought there is what puts KSS
+  // and the private firms' radio traffic on the air.
+  const stage = createSoundstage({ audio, sound, host: root, scanner: fame.scanner, rep: fame.level })
+  // Something the street hears about. Returns the result, after saying any change of name.
+  function noted(name, detail) {
+    const r = fame.note(name, detail)
+    if (!r) return null
+    stage.rep = r.level
+    if (r.up || r.down) {
+      cue(r.up ? 'rep-up' : 'rep-down')
+      say(`Street name: ${r.title}`, 5)
+    }
+    return r
+  }
+  let voice = null
+  if (audio) {
+    const out = audio.createGain()
+    out.gain.value = 0
+    out.connect(audio.destination)
+    const filter = audio.createBiquadFilter()
+    filter.frequency.value = 520
+    filter.connect(out)
+    const osc = [1, 1.012, 2.005].map((m) => {
+      const o = audio.createOscillator()
+      o.type = 'sawtooth'
+      o.connect(filter)
+      o.start()
+      return [o, m]
+    })
+    const noise = audio.createBufferSource(), buf = audio.createBuffer(1, audio.sampleRate, audio.sampleRate), data = buf.getChannelData(0)
+    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+    noise.buffer = buf
+    noise.loop = true
+    const rain = audio.createGain(), rainTone = audio.createBiquadFilter()
+    rain.gain.value = 0
+    rainTone.type = 'highpass'
+    rainTone.frequency.value = 2400
+    noise.connect(rainTone).connect(rain).connect(audio.destination)
+    noise.start()
+    // Sirens are recorded loops in the sound stage now, one per kind of unit (see soundFrame()).
+    voice = { out, osc, rain, nodes: [out, filter, rain, rainTone], sources: [...osc.map((o) => o[0]), noise] }
+  }
+  function thump(strength) {
+    if (!audio || !sound()) return
+    const o = audio.createOscillator(), g = audio.createGain()
+    o.frequency.value = 90
+    o.frequency.exponentialRampToValueAtTime(34, audio.currentTime + 0.18)
+    g.gain.value = min(0.3, 0.05 + strength * 0.012)
+    g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.25)
+    o.connect(g).connect(audio.destination)
+    o.start()
+    o.stop(audio.currentTime + 0.26)
+  }
+  // Crash debris: masonry, glass and trim thrown from the point of impact. Purely visual.
+  const rubbleMat = new THREE.MeshStandardMaterial({ roughness: 0.85 })
+  const rubble = createStreetDebris(rubbleMat, low)
+  const chips = [], chipMatrix = new THREE.Matrix4(), chipTurn = new THREE.Quaternion(), chipEuler = new THREE.Euler(), chipAt = new THREE.Vector3(), chipSize = new THREE.Vector3()
+  const MASONRY = [0xb9ad98, 0x9a4f3a, 0x8f9196, 0xd9cfb8, 0x6f7479, 0x7c4636].map((h) => new THREE.Color(h))
+  const TRIM = [0x15171a, 0xd82a1e, 0xe9ecef, 0x9fc4d6, 0x2a2d33].map((h) => new THREE.Color(h))
+  let chipNext = 0
+  chipMatrix.makeScale(0, 0, 0)
+  for (let i = 0; i < rubble.count; i++) { rubble.setMatrixAt(i, chipMatrix); rubble.setColorAt(i, MASONRY[0]) }
+  scene.add(rubble)
+  function burst(x, z, nx, nz, strength, palette = MASONRY, y = ground(x, z), many = 1) {
+    const n = min(low ? 8 : 34, floor(4 + strength * 1.6)) * many
+    for (let i = 0; i < n; i++) {
+      const slot = chipNext++ % rubble.count, a = random() * 6.283, out = 1.5 + random() * strength * 0.28
+      const old = chips.findIndex((c) => c.slot === slot)
+      if (old >= 0) chips.splice(old, 1)
+      chips.push({
+        slot, x: x + (random() - 0.5) * 1.6, y: y + 0.3 + random() * 1.9, z: z + (random() - 0.5) * 1.6, g: y,
+        vx: nx * out + cos(a) * 2.2, vy: 1.5 + random() * (2.5 + strength * 0.22), vz: nz * out + sin(a) * 2.2,
+        rx: random() * 6, ry: random() * 6, spin: (random() - 0.5) * 14, size: 0.45 + random() * 1.25, life: 16 + random() * 10,
+      })
+      rubble.setColorAt(slot, palette[floor(random() * palette.length)], palette === TRIM)
+    }
+    rubble.instanceColor.needsUpdate = true
+  }
+  function drawRubble(dt) {
+    if (!chips.length) return
+    for (let i = chips.length - 1; i >= 0; i--) {
+      const c = chips[i]
+      if (c.y > c.g + 0.08 || c.vy > 0) {
+        c.vy -= 9.8 * dt
+        c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt
+        c.rx += c.spin * dt; c.ry += c.spin * 0.7 * dt
+        // Thrown off a deck, a chip falls on to the ground beneath.
+        if (c.y < c.g + 0.08) { const g = ground(c.x, c.z); if (g < c.g - 1) c.g = g }
+        if (c.y < c.g + 0.08) { c.y = c.g + 0.08; c.vy = c.vy < -2 ? -c.vy * 0.32 : 0; c.vx *= 0.55; c.vz *= 0.55; c.spin *= 0.4 }
+      }
+      c.life -= dt
+      const fade = min(1, c.life / 2)
+      chipEuler.set(c.rx, c.ry, 0)
+      chipSize.setScalar(max(0.0001, c.size * fade))
+      rubble.setMatrixAt(c.slot, chipMatrix.compose(chipAt.set(c.x, c.y, c.z), chipTurn.setFromEuler(chipEuler), chipSize))
+      if (c.life <= 0) chips.splice(i, 1)
+    }
+    rubble.instanceMatrix.needsUpdate = true
+  }
+  function bump(strength) {
+    cue('crash', { strength })
+    shake = min(1, shake + strength * 0.05)
+    if (strength > 3) thump(strength)
+  }
+  function soundFrame() {
+    const live = sound() && !paused && !travelling
+    let nearest = Infinity, firmNear = Infinity, firm = null
+    for (const u of chase.units) {
+      const d = hypot(u.car.x - car.x, u.car.z - car.z)
+      if (d < nearest) nearest = d
+      // The private firm of the nearest firm car: a recovery truck or an armed-response bakkie.
+      if (u.firm && d < firmNear) { firmNear = d; firm = u.firm }
+    }
+    // Each unit's siren: how far, how fast it closes in (for doppler) and on which side (for pan).
+    const units = chase.units.map((u) => {
+      const dx = u.car.x - car.x, dz = u.car.z - car.z, d = hypot(dx, dz) || 1
+      return { kind: u.kind, distance: d, closing: -((u.car.vx - car.vx) * dx + (u.car.vz - car.vz) * dz) / d, side: (dx * cos(car.h) + dz * sin(car.h)) / d }
+    })
+    // The convoy's lead car has a siren of its own.
+    const lead = vip.cars[0]
+    if (lead) {
+      const dx = lead.x - car.x, dz = lead.z - car.z, d = hypot(dx, dz) || 1, lvx = sin(lead.h) * lead.speed, lvz = -cos(lead.h) * lead.speed
+      units.push({ kind: 'vip', distance: d, closing: -((lvx - car.vx) * dx + (lvz - car.vz) * dz) / d, side: (dx * cos(car.h) + dz * sin(car.h)) / d })
+    }
+    let crowd = Infinity
+    for (const z of unrest?.zones ?? []) crowd = min(crowd, hypot(z.x - car.x, z.z - car.z))
+    stage.frame({
+      units, crowd,
+      on: live, heat: chase.heat, speed: car.speed, near: nearest < 260, distance: nearest, seen: chase.seen,
+      skid: car.slide, slip: car.slip, air: chase.air.on, night: weather?.night ?? 0, wet: weather?.wetness ?? 0, fleeing: walkers.fleeing, people: walkers.count,
+      scanner: fame.scanner, firm: firmNear < 300 ? firm : null, rep: fame.level, dt: env.dt || 0.016,
+      // The car itself: rubbing along another car or a wall, and a split tank or a smoking engine hissing.
+      scrape: rubbing, leak: clamp(worse.leak * 20 + worse.smoke * 0.4, 0, 1),
+    })
+    rubbing = max(0, rubbing - (env.dt || 0.016) * 4)
+    if (chase.heat > 0) hotPeak = max(hotPeak, chase.heat)
+    if (wasHot > 0 && chase.heat === 0 && !chase.busted && !wreck) {
+      cue('escaped')
+      noted('escaped', { peak: hotPeak })
+      for (const n of takedowns.escaped()) if (n.type === 'bounty' && n.cash > 0) { stage.event('bounty'); pay(round(n.cash), `Bounty banked  ·  ${n.count} takedown${n.count === 1 ? '' : 's'}`) }
+      filed('escaped', { peak: hotPeak })
+    }
+    if (chase.heat === 0) hotPeak = 0
+    wasHot = chase.heat
+    if (!voice) return
+    const on = sound() && !paused && !travelling, t = audio.currentTime, rev = abs(car.vx * sin(car.h) - car.vz * cos(car.h))
+    voice.out.gain.setTargetAtTime(on ? (car.fire ? 0.03 : 0.017) : 0, t, 0.05)
+    for (const [o, m] of voice.osc) o.frequency.setTargetAtTime((34 + rev * 0.75 + (rev % 15) * 2.4) * m, t, 0.04)
+    voice.rain.gain.setTargetAtTime(on && weather ? 0.05 * weather.wetness * (weather.kind === 'rain' || weather.kind === 'storm' ? 1 : 0) : 0, t, 0.4)
+  }
+
+  // ---- input ------------------------------------------------------------------------------------
+  const down = (...list) => list.some((k) => keys.has(k))
+  function onKey(e) {
+    if (e.type === 'keyup') return keys.delete(e.code)
+    if (travelling) { if (e.code === 'Tab') e.preventDefault(); return }
+    if (e.repeat) return
+    if (e.target.tagName === 'INPUT' && !['Escape','Tab'].includes(e.code)) return
+    if (e.code === 'Escape') return $('panel').hidden ? pauseMenu() : closePanel()
+    if (e.code === 'Tab') {
+      e.preventDefault()
+      return mapOpen ? closePanel() : bigMap()
+    }
+    if (!$('panel').hidden) {
+      // On a job board the number keys press the entry that shows that number.
+      if (/^(Digit\d|KeyR|KeyM|KeyS|KeyN|KeyD|KeyU|KeyT)$/.test(e.code) && !job && $('panel').dataset.board) {
+        const b = [...$('panel').querySelectorAll('button')].find((x) => x.dataset.key === e.code.slice(-1))
+        if (b && !b.disabled) b.click()
+        return
+      }
+      if (e.code === 'KeyJ') closePanel()
+      return
+    }
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
+    if (e.code === 'KeyC') { cam = (cam + 1) % 4; camPos.set(0,0,0) }
+    else if (e.code === 'KeyN') zoom = (zoom + 1) % 3
+    else if (e.code === 'KeyJ') jobBoard()
+    else if (e.code === 'KeyB') cycleSignals()
+    else if (e.code === 'KeyZ') answer('fine')
+    else if (e.code === 'KeyX') answer('bribe')
+    else if (e.code === 'KeyG') giveAtRobot()
+    else if (e.code === 'KeyQ') callContact('dispatcher', 'Q')
+    else if (e.code === 'KeyE') callContact('clerk', 'E')
+    else if (e.code === 'KeyK') nextWeather()
+    else if (e.code === 'KeyT') { hours = (hours + 3) % 24; weather?.setTime(hours); say('Time ' + clockOf(hours)) }
+    else if (e.code === 'KeyR') { recover(car, city); say('Back on the street') }
+    else if (e.code === 'KeyH') $('hint').hidden = !$('hint').hidden
+    else if (e.code === 'KeyV') photoMode()
+    else if (e.code === 'KeyL') {
+      const r = slowmo.press()
+      if (!r.on && r.reason) say(r.reason === 'empty' ? 'Slow motion: drift, jump and drive on the edge to fill the meter' : 'No slow motion in a race, a job or a story drive', 3)
+    }
+    keys.add(e.code)
+  }
+  const onBlur = () => keys.clear()
+  const onHide = () => { if (!travelling && document.hidden && $('panel').hidden) pauseMenu() }
+  const onSize = () => {
+    const w = root.clientWidth || 1440, h = root.clientHeight || 810
+    if (low) renderer.setPixelRatio(min(1, 1040 / w))
+    renderer.setSize(w, h, false)
+    camera.aspect = w / h
+    camera.updateProjectionMatrix()
+  }
+  window.addEventListener('keydown', onKey)
+  window.addEventListener('keyup', onKey)
+  window.addEventListener('blur', onBlur)
+  window.addEventListener('resize', onSize)
+  document.addEventListener('visibilitychange', onHide)
+
+  // ---- signals, marshals and nearby traffic ------------------------------------------------------
+  // Signal heads show the state the traffic obeys. During a power cut they are dark and a junction
+  // works as a four-way stop. Where a marshal stands, the marshal directs and the lights stay off.
+  const marshals = [0, 1, 2].map(() => {
+    const group = createMarshal()
+    group.visible = false
+    scene.add(group)
+    return { group, node: null, unit: null, heading: 0 }
+  })
+  const commuters = createCommuters(scene, { low })
+  // Parked cars near the player get the same full models as the traffic, standing unlit, and their
+  // stand-in boxes are put away while they are shown.
+  const parkedNear = createCommuters(scene, { low, parked: true, limit: low ? 20 : 44, reach: low ? 70 : 95 })
+  const PARKED_MAX = 320
+  const parkedView = { n: 0, x: new Float64Array(PARKED_MAX), y: new Float64Array(PARKED_MAX), z: new Float64Array(PARKED_MAX), h: new Float64Array(PARKED_MAX), kind: new Uint8Array(PARKED_MAX), tint: new Uint8Array(PARKED_MAX), v: new Float32Array(PARKED_MAX) }
+  const parkedProps = new Array(PARKED_MAX)
+  let parkedShown = new Set(), parkedNext = new Set()
+  // Minibus taxis hoot: a short double tap as one pulls in for a passenger, and a long blast with
+  // a few words when the player's car is in its way.
+  let taxiWords = -1e9
+  function taxiHorns() {
+    for (const h of traffic.honks) {
+      const d = hypot(h.x - car.x, h.z - car.z)
+      if (d > 60) continue
+      if (h.kind === 'rank') cue('rank')
+      else {
+        stage.play('horn-taxi', clamp(0.9 - d / 80, 0.25, 0.9), 0.96 + random() * 0.08)
+        if (clock - taxiWords > 9 && random() < 0.45) { taxiWords = clock; stage.speak('traffic-angry') }
+      }
+    }
+    traffic.honks.length = 0
+  }
+  function parkedDetail(night) {
+    const reach = low ? 70 : 95, v = parkedView
+    v.n = 0
+    const x0 = floor((car.x - reach) / 25), x1 = floor((car.x + reach) / 25)
+    const z0 = floor((car.z - reach) / 25), z1 = floor((car.z + reach) / 25)
+    for (let gx = x0; gx <= x1; gx++)
+      for (let gz = z0; gz <= z1; gz++) {
+        const list = propGrid.get((gx + 32768) * 65536 + gz + 32768)
+        if (!list) continue
+        for (const p of list) {
+          if (p.type < PARKED || p.type > PARKED + 2 || p.gone || v.n >= PARKED_MAX) continue
+          const dx = p.x - car.x, dz = p.z - car.z
+          if (dx * dx + dz * dz > reach * reach) continue
+          const i = v.n++
+          v.x[i] = p.x; v.y[i] = p.y; v.z[i] = p.z; v.h[i] = -p.yaw
+          v.kind[i] = p.type - PARKED; v.tint[i] = p.tint ?? 0; v.v[i] = 0
+          parkedProps[i] = p
+        }
+      }
+    const chosen = parkedNear.update(v, car, night, clock)
+    parkedNext.clear()
+    for (const i of chosen) parkedNext.add(parkedProps[i])
+    for (const p of parkedShown) if (!parkedNext.has(p) && !p.gone) pools[p.type].set(p.slot, p.x, p.y, p.z, p.yaw, p.scale)
+    for (const p of parkedNext) if (!parkedShown.has(p)) pools[p.type].set(p.slot, p.x, -500, p.z, p.yaw, 0.0001)
+    ;[parkedShown, parkedNext] = [parkedNext, parkedShown]
+  }
+  // People on the pavements. They get out of the way when they can. A car that reaches one at speed
+  // knocks them down: a tumble, some seconds on the ground, then back on their feet.
+  // The detailed figures (people3, about 2,200 triangles each) on the full preset; people2 on low.
+  const walkers = createWalkers({ scene, city, ground, random, capacity: low ? 30 : 110, shadows: !low, packs: low ? ['people2', 'people'] : ['people3', 'people2', 'people'] })
+  const blood = createBlood(scene, { cap: low ? 120 : 260, random })
+  // The protest crowd (unrest.js): people knocked down, bodies at rest, cars rolling over them.
+  let protestHit = -1e9, protestSaid = -1e9
+  function protestHits() {
+    let mine = 0, hardest = 0
+    for (const h of unrest.hits) {
+      if (h.kind === 'hit') {
+        if (h.by !== 0) cue('protest-hit', { distance: hypot(h.x - car.x, h.z - car.z) })
+        if (h.speed > 4) blood.spatter(h.x, ground(h.x, h.z), h.z, h.vx, h.vz, h.speed)
+        protestHit = clock
+        if (h.by === 0) { mine++; hardest = max(hardest, h.speed) }
+      } else if (h.kind === 'rest') {
+        if (h.stays || h.speed > 5) blood.pool(h.x, ground(h.x, h.z), h.z, h.h, { stays: h.stays, speed: h.speed })
+      } else if (h.kind === 'over' && h.by === 0) {
+        thump(3 + h.speed * 0.25)
+        bump(2 + h.speed * 0.2)
+      }
+    }
+    unrest.hits.length = 0
+    if (!mine) return
+    struck += mine
+    cue('knocked', { speed: hardest })
+    cue('protest-hit', { distance: 0, count: mine })
+    bump(2 + mine * 1.5 + hardest * 0.2)
+    car.damage = min(1, car.damage + 0.012 * mine)
+    car.vx *= 0.95 ** mine; car.vz *= 0.95 ** mine
+    if (clock - protestSaid > 4) { protestSaid = clock; say(mine > 1 ? 'You ploughed into the protest  ·  ' + mine + ' down' : 'You hit a protester', 3) }
+    // Running down a crowd is seen by everyone: the police come, and come harder in a chase.
+    if (chase.heat > 0) { chase.raise(1); music?.track?.(2) } else offence(2, 170)
+  }
+  // Everyone in the crowd is shouting. Bubbles over the nearest people say what, with the meaning
+  // underneath; the sound stage carries the voices when it has recordings for them.
+  const yellLayer = el('div')
+  yellLayer.id = 'rw-yells'
+  root.append(yellLayer)
+  const bubbles = [] // { el, zone, figure, until }
+  const lifted = new THREE.Vector3()
+  let nextYell = 0, lastChant = null, nextChantSound = 0, nextShoutSound = 0
+  function protestVoices(dt) {
+    for (let k = bubbles.length - 1; k >= 0; k--) if (clock > bubbles[k].until || !unrest?.zones.some((z) => z.id === bubbles[k].zone)) { bubbles[k].el.remove(); bubbles.splice(k, 1) }
+    let zone = null, far = 140
+    for (const z of unrest?.zones ?? []) { const d = hypot(z.x - car.x, z.z - car.z); if (d < far) { far = d; zone = z } }
+    if (!zone || paused) { for (const b of bubbles) b.el.hidden = true; return }
+    const speed = hypot(car.vx, car.vz), inside = far < zone.radius + 12
+    const mood = clock - protestHit < 14 ? 'hit' : inside && speed > 2 ? 'shout' : 'chant'
+    const people = unrest.figures(zone.id)
+    if (clock >= nextYell && bubbles.length < (mood === 'chant' ? 4 : 7)) {
+      // Someone standing, near the camera, not already talking.
+      for (let tries = 0; tries < 8; tries++) {
+        const i = floor(random() * people.length), p = people[i]
+        if (!p || p.down || bubbles.some((b) => b.zone === zone.id && b.figure === i)) continue
+        if (hypot(p.x - camera.position.x, p.z - camera.position.z) > 75) continue
+        const said = mood === 'chant' ? (lastChant = protestLine('chant', random, lastChant)) : protestLine(mood, random)
+        const b = el('div', 'yell' + (mood === 'chant' ? '' : ' angry'))
+        b.append(el('b', '', said.text))
+        if (said.meaning) b.append(el('small', '', said.meaning))
+        yellLayer.append(b)
+        bubbles.push({ el: b, zone: zone.id, figure: i, until: clock + 1.7 + random() * 1.1, w: b.offsetWidth, h: b.offsetHeight })
+        break
+      }
+      nextYell = clock + (mood === 'chant' ? 0.55 : 0.22) + random() * (mood === 'chant' ? 0.7 : 0.4)
+    }
+    // Recorded crowd voices: the chant while near, shouts and screams when the car is among them.
+    if (clock >= nextChantSound) { nextChantSound = clock + 7 + random() * 5; cue('protest-chant', { distance: far }) }
+    if (mood !== 'chant' && clock >= nextShoutSound) { nextShoutSound = clock + 1.6 + random() * 1.6; cue('protest-yell', { distance: far }) }
+    const w = canvas.clientWidth, h = canvas.clientHeight, placed = []
+    for (const b of bubbles) {
+      const p = people[b.figure]
+      if (!p || p.down) { b.until = 0; b.el.hidden = true; continue }
+      lifted.set(p.x, (zone.y ?? ground(p.x, p.z)) + 2.05, p.z).project(camera)
+      // Not through walls: only people the camera can see have a bubble.
+      b.el.hidden = lifted.z > 1 || abs(lifted.x) > 1.1 || abs(lifted.y) > 1.1 || city.blocked(camera.position.x, camera.position.z, p.x, p.z, 2.2, false)
+      if (b.el.hidden) continue
+      // Over the speaker's head, lifted clear of any bubble already placed so none covers another.
+      const x = (lifted.x + 1) / 2 * w
+      let y = (1 - lifted.y) / 2 * h
+      for (let moved = true, guard = 0; moved && guard < 8; guard++) {
+        moved = false
+        for (const o of placed)
+          if (abs(o.x - x) < (o.w + b.w) / 2 + 4 && y > o.y - o.h - 3 && y - b.h < o.y + 3) { y = o.y - o.h - 6; moved = true }
+      }
+      placed.push({ x, y, w: b.w, h: b.h })
+      b.el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`
+    }
+  }
+  const watch = new DriverSignals()
+  let junctions = [], level = [], detailed = null, signalText = ''
+  // Height of a junction: the ground there plus the lift of the streets that meet at it.
+  const nodeY = (n) => {
+    if (n.y === undefined) {
+      let lift = 0
+      for (const e of n.edges) if (e.lift) lift = max(lift, hypot(e.pts[0] - n.x, e.pts[1] - n.z) < 1 ? e.lift[0] : e.lift[e.lift.length - 1])
+      n.y = ground(n.x, n.z) + lift
+    }
+    return n.y
+  }
+  const junctionArt = junctionDetails(scene,ground,nodeY,low)
+  let junctionVersion = -1
+  function cycleSignals() {
+    if (blackout) return say('No power: the robots are out', 2)
+    traffic.signalMode = (traffic.signalMode + 1) % SIGNAL_MODES.length
+    traffic.order = new StopOrder()
+    watch.reset()
+    say('Robots  ·  ' + SIGNAL_MODES[traffic.signalMode], 2)
+  }
+  function drawSignals() {
+    if ((tick & 31) === 1 || city.version !== junctionVersion || !junctions.length) {
+      junctions = []
+      junctionVersion = city.version
+      for (const n of city.nodes.values()) {
+        if (n.edges.length < 3) continue
+        const dx = abs(n.x - car.x), dz = abs(n.z - car.z)
+        if (n.signal ? dx < 260 && dz < 260 : dx < 170 && dz < 170 && stopArms(n).length) junctions.push(n)
+      }
+      junctions.sort((a,b) => hypot(a.x-car.x,a.z-car.z)-hypot(b.x-car.x,b.z-car.z))
+    }
+    const closed = job?.kind === 'dash'
+    junctionArt.update(junctions,car,junctionVersion,traffic,closed)
+    const need = closed ? [] : junctions.filter(n => n.signal && modeOf(n,traffic.signalMode) === 'metro' && hypot(n.x-car.x,n.z-car.z)<140 && layout(n).inlets.length).slice(0,marshals.length)
+    for (const m of marshals) if (m.node && !need.includes(m.node)) {
+      m.node = null
+      m.group.visible = false
+      if (m.unit) m.unit.visible = false
+    }
+    for (const n of need) {
+      let m = marshals.find(q => q.node === n)
+      if (!m) {
+        m = marshals.find(q => !q.node)
+        if (!m) continue
+        m.node = n
+        m.group.visible = true
+        const a = layout(n).inlets[0]
+        // Point duty at the corner, protected by the cones. Stand outside both
+        // traffic streams. The unit parks further up the same kerb if it fits.
+        const lift = nodeY(n)-ground(n.x,n.z)
+        const [x,z] = roadside(n,a.h,-a.w*.5+.54,a.line-4.35)
+        m.group.position.set(x,ground(x,z)+lift+.105,z)
+        m.heading = a.h
+        m.group.rotation.y = -a.h
+        const [px,pz] = roadside(n,a.h,-a.w/2-.32,a.line+4.2)
+        if (lift<.4 && a.e.len>a.line+7 && !city.inBuilding(px,pz) && !city.inWater(px,pz)) {
+          if (!m.unit) {
+            m.unit = buildCar({...stock,vehicle:6,paint:7,glow:0},{detail:low?0:1})
+            scene.add(m.unit)
+          }
+          m.unit.visible = true
+          m.unit.position.set(px,ground(px,pz)+.1,pz)
+          m.unit.rotation.y = -a.h-.035
+        }
+      }
+      if (m.unit?.visible) m.unit.userData.update?.({speed:0,steer:0,lights:true,siren:true,time:clock,dt:env.dt})
+      // Face a road, not the camera. Turn only when addressing another approach.
+      const arm = armFor(n,car.h)
+      if (arm && cos(arm.h-car.h)>.72 && (n.x-car.x)*sin(arm.h)-(n.z-car.z)*cos(arm.h)>0) m.heading = arm.h
+      m.group.rotation.y += wrap(-m.heading-m.group.rotation.y)*.17
+      m.group.userData.update(clock, signal(n,m.heading,traffic.time,traffic.signalMode)==='hold')
+    }
+  }
+  function obey() {
+    // Signals on the street below a flyover, or on a bridge overhead, are not the driver's.
+    level.length = 0
+    for (const n of junctions) if (abs(nodeY(n) - car.y) < 4) level.push(n)
+    const sig = job?.kind === 'dash' ? null : watch.update(level, car, traffic, body.length / 2)
+    const action = !sig || sig.passed ? '' : {
+      green: 'Green', go: 'Metro  ·  Go', amber: 'Amber', red: 'Red  ·  Stop', hold: 'Metro  ·  Hold',
+      stop: sig.kind==='sign'?(stopArms(sig.node).all?'4-way stop':'Stop sign'):sig.kind==='flash'?'Flashing red  ·  Stop':'Robots out  ·  4-way stop', wait: 'Wait your turn', proceed: sig.kind==='sign'?'Clear to go':'Your turn'
+    }[sig.action] ?? ''
+    const text = action && action + '   /   ' + max(0,round(sig.gap)) + ' m'
+    if (text !== signalText) {
+      signalText = text
+      const label = el('small','', sig ? (sig.kind==='metro'?'Robots out   /   ':'') + sig.arm.cross : '')
+      $('signal').replaceChildren(label, text)
+      $('signal').hidden = !text
+      $('signal').className = !sig ? '' : ['green', 'go', 'proceed'].includes(sig.action) ? 'go' : sig.action === 'amber' ? 'amber' : 'stop'
+      // A junction a traffic marshal runs: the marshal waves and calls (soundstage 'marshal' lines).
+      if (text && sig?.kind === 'metro' && marshals.some((m) => m.node === sig.node)) cue('marshal')
+    }
+    if (!sig?.event || job?.kind === 'dash') return
+    if (sig.event === 'missed') { if (sig.kind === 'live') hustleOnly('red-light'); say(sig.kind === 'live' ? 'Ran a red light' : sig.kind === 'sign' ? 'Ran a stop sign' : 'Did not stop at a dead signal', 3); offence(1, 150) }
+    else if (sig.event === 'ignored') { say('Ignored the marshal', 3); offence(1, 150) }
+    else if (sig.event === 'bonus' && !mission) pay(150, 'Three clean stops')
+    else if (sig.event === 'clean') say('Clean stop  ' + sig.stamps + ' / 3', 2)
+  }
+
+  // ---- simulation -------------------------------------------------------------------------------
+  const env = { grip: 1, dt: 1 / 120 }
+  function props(c, isPlayer) {
+    const kx = floor(c.x / 25), kz = floor(c.z / 25)
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const list = propGrid.get((kx + i + 32768) * 65536 + kz + j + 32768)
+        if (!list) continue
+        for (let n = list.length - 1; n >= 0; n--) {
+          const p = list[n], spec = PROPS[p.type], reach = spec.r + body.width / 2
+          // A parked car is a capsule along its length: measure from the nearest point of its spine.
+          let ox = p.x, oz = p.z
+          if (spec.length) {
+            const fx = -sin(p.yaw), fz = -cos(p.yaw), half = spec.length / 2 - spec.r
+            const a = clamp((c.x - p.x) * fx + (c.z - p.z) * fz, -half, half)
+            ox += fx * a; oz += fz * a
+          }
+          const dx = c.x - ox, dz = c.z - oz, d = hypot(dx, dz)
+          if (d > reach || d < 1e-3 || abs(p.y - c.y) > 3) continue
+          const nx = dx / d, nz = dz / d, vn = c.vx * nx + c.vz * nz
+          if (spec.loose && -vn > 4) {
+            // Poles and signs shear off and tumble.
+            dropProp(p)
+            p.flying = true
+            debris.push({ p, x: p.x, y: p.y, g: p.y, z: p.z, vx: c.vx * 0.7 + nx * -2, vy: 3 + -vn * 0.16, vz: c.vz * 0.7 + nz * -2, tx: 0, tz: 0, sx: (random() - 0.5) * 5, sz: 2 + random() * 3, life: 9 })
+            c.vx *= 0.9; c.vz *= 0.9
+            if (isPlayer) { c.damage = min(1, c.damage + 0.012); bump(-vn * 0.5); offence(1, 110) }
+          } else {
+            c.x += nx * (reach - d); c.z += nz * (reach - d)
+            if (vn < 0) {
+              c.vx -= 1.2 * vn * nx; c.vz -= 1.2 * vn * nz
+              if (isPlayer && -vn > 3) { c.damage = min(1, c.damage + -vn * 0.012); bump(-vn) }
+            }
+          }
+        }
+      }
+    // The freeway median barrier and guardrail: the car glances off along them.
+    for (const w of highway.walls(c.x, c.z, 12)) {
+      if (c.y > w.y + w.top + 0.6 || c.y < w.y - 2.5) continue
+      const sx = w.bx - w.ax, sz = w.bz - w.az, l2 = sx * sx + sz * sz
+      const t = l2 ? clamp(((c.x - w.ax) * sx + (c.z - w.az) * sz) / l2, 0, 1) : 0
+      const dx = c.x - (w.ax + sx * t), dz = c.z - (w.az + sz * t), d = hypot(dx, dz), reach = w.r + body.width / 2
+      if (d > reach || d < 1e-3) continue
+      const nx = dx / d, nz = dz / d, vn = c.vx * nx + c.vz * nz
+      c.x += nx * (reach - d); c.z += nz * (reach - d)
+      if (vn < 0) {
+        c.vx -= 1.15 * vn * nx; c.vz -= 1.15 * vn * nz
+        if (isPlayer && -vn > 3) { c.damage = min(1, c.damage + -vn * 0.01); bump(-vn * 0.8) }
+      }
+    }
+    // Mapped fences, hedges and gates give way to a hard enough hit; guardrail, concrete barriers,
+    // plaza islands, bollards and gantry legs do not. Breaking someone's fence is damage to property.
+    for (const h of barriers.collide(c, body.width / 2)) {
+      if (!isPlayer || h.speed <= 3) continue
+      c.damage = min(1, c.damage + h.speed * (h.broke ? 0.006 : 0.01))
+      bump(h.speed * (h.broke ? 0.5 : 0.8))
+      if (h.broke) offence(1, 110)
+    }
+    // Drops (breakers.js): hit hard enough at the foot, one comes down across the street behind the car.
+    for (const h of drops.collide(c, body.width / 2)) {
+      if (!isPlayer || h.debris) continue
+      if (h.broke) { bump(h.speed * 0.4); c.damage = min(1, c.damage + 0.01); stage.play('crash-heavy', 0.5, 0.9) }
+      else if (h.speed > 3) { c.damage = min(1, c.damage + h.speed * 0.008); bump(h.speed * 0.7) }
+    }
+    // Masts, gantry legs, lamps and phones, with the skips, brick stacks, sand piles and scaffold
+    // legs: none of them move. Sand gives a little.
+    for (const p of [...highway.blocks(c.x, c.z, 4), ...extras.blocks(c.x, c.z, body.width / 2, c.y)]) {
+      if (p.y !== undefined && abs(p.y - c.y) > 3) continue
+      const dx = c.x - p.x, dz = c.z - p.z, d = hypot(dx, dz), reach = p.r + body.width / 2
+      if (d > reach || d < 1e-3) continue
+      const nx = dx / d, nz = dz / d, vn = c.vx * nx + c.vz * nz, soft = p.prop === 'sandpile'
+      c.x += nx * (reach - d); c.z += nz * (reach - d)
+      if (vn < 0) {
+        c.vx -= (soft ? 1 : 1.2) * vn * nx; c.vz -= (soft ? 1 : 1.2) * vn * nz
+        if (soft) { c.vx *= 0.9; c.vz *= 0.9 }
+        if (isPlayer && -vn > 3) { c.damage = min(1, c.damage + -vn * (soft ? 0.004 : 0.012)); bump(soft ? -vn * 0.4 : -vn) }
+      }
+    }
+  }
+  // An offence only counts when a unit is close enough to see it.
+  function offence(level, range) {
+    cue('offence')
+    if (chase.heat > 0) {
+      if (chase.heat < 3) seenDoing(level)
+      return chase.raise(chase.heat < 3 ? 1 : 0)
+    }
+    for (const m of marshals) if (m.node) {
+      const p = m.group.position
+      if (hypot(p.x-car.x,p.z-car.z) < min(range,42) && abs(p.y-car.y)<3 && !city.blocked(p.x,p.z,car.x,car.z)) {
+        seenDoing(level)
+        chase.raise(level)
+        say('Metro called it in  ·  ' + KSS + ' responding', 3)
+        music?.track?.(2)
+        return
+      }
+    }
+    for (let i = 0; i < traffic.n; i++)
+      if (traffic.kind[i] === 5 && hypot(traffic.x[i] - car.x, traffic.z[i] - car.z) < range && !city.blocked(traffic.x[i], traffic.z[i], car.x, car.z)) {
+        seenDoing(level)
+        chase.raise(level)
+        say(KSS + ' patrol saw that', 3)
+        music?.track?.(2)
+        return
+      }
+  }
+  // ---- the street: the docket, bribes, speed traps, bent contacts, hideouts, robots, the convoy ----
+  // The rules live in wanted.js, corruption.js, hideouts.js, robots.js and bluelights.js (the dev-tools
+  // session's modules, with their own tests). This is where they meet the car, the chase, the wallet and
+  // the HUD. Everyone on the take is in the fictional KSS; the minister and the convoy are invented.
+  const docket = createWanted(storage ?? undefined)
+  const bent = createCorruption(storage ?? undefined)
+  const traps = createTraps({ random })
+  const hide = createHideouts((lat, lon) => proj.world(lat, lon))
+  const robots = createRobots(city)
+  const vip = createBlueLights(city, { random })
+  // Carjacking hotspots (hotspots.js: the police's own top-30 station lists) and the attempts in them.
+  // Speed cameras and the licence's demerit points (cameras.js, after AARTO). The licence keeps the times
+  // of its fines, so it runs on a clock that keeps counting between sessions: total seconds played.
+  const PLAYED = 'need-for-kassie:played:1'
+  let played = Number(localStorage.getItem(PLAYED)) || 0, playedSaved = played, owedTotal = 0, orderIn = 20, wasSuspended = false
+  const cams = createCameras(cameraRows), licence = createLicence(localStorage), camWarned = new Map()
+  const savePlayed = () => { try { localStorage.setItem(PLAYED, String(round(played))); playedSaved = played } catch {} }
+  function cameraRules(dt, limitKmh) {
+    played += dt
+    if (played - playedSaved > 15) savePlayed()
+    for (const e of cams.frame(car, { limit: limitKmh, now: played })) {
+      const t = licence.speeding(e.kmh, e.limit, played)
+      if (!t) continue
+      flash = max(flash, 0.7)
+      cue('camera-flash', { kmh: e.kmh, limit: e.limit })
+      say('Speed camera: ' + e.kmh + ' in a ' + e.limit + '  ·  ' + (t.court ? 'summons, ' : money(t.fine) + ', ') + t.points + (t.points === 1 ? ' point' : ' points'), 5)
+      if (t.court) filed('speeding')
+    }
+    // A warning board's worth of notice: once per camera ahead of the car, within 250 m.
+    for (const c of cams.near(car.x, car.z, 250)) {
+      const ahead = (c.x - car.x) * sin(car.h) - (c.z - car.z) * cos(car.h)
+      if (ahead < 40 || (camWarned.get(c.id) ?? -Infinity) > played - 120) continue
+      if (c.facing !== null && abs(atan2(sin(car.h - (c.facing * PI) / 180), cos(car.h - (c.facing * PI) / 180))) > 1.2) continue
+      camWarned.set(c.id, played)
+      say('Speed camera ahead' + (c.limit ? '  ·  ' + c.limit : ''), 3)
+    }
+    if ((tick & 31) === 0) {
+      licence.tick(played)
+      owedTotal = licence.owed(played).reduce((n, f) => n + f.due, 0)
+      const out = licence.suspended(played)
+      if (out && !wasSuspended) { say('Licence suspended: over ' + 12 + ' demerit points', 5); hustleOnly('suspended') }
+      wasSuspended = out
+    }
+    // An unpaid fine turned enforcement order: any unit or Metro officer who sees the car stops it.
+    if (owedTotal > 0 && chase.heat === 0 && !racing() && (orderIn -= dt) <= 0) {
+      orderIn = 40
+      if (licence.order(played)) offence(1, 140)
+    }
+  }
+  function payFines() {
+    if (!licence.owed(played).length) return false
+    const r = licence.pay(wallet, played)
+    fined += r.paid
+    if (r.paid) hustleOnly('fine', { amount: r.paid, paid: r.paid })
+    owedTotal = licence.owed(played).reduce((n, f) => n + f.due, 0)
+    say(r.count ? 'Traffic fines paid  ·  ' + money(r.paid) : 'Not enough cash for the traffic fines', 3)
+    return true
+  }
+  const hotspots = createHotspots((lat, lon) => proj.world(lat, lon), shopsDoc?.police ?? [])
+  const jack = createHijack({ random })
+  const trade = createStreetTrade({ scene, city, ground, shops: shopsDoc, random,
+    ranks: manifest.pois.filter((p) => p[1] === 'rank').map((p) => [p[2], -p[3]]) })
+  let zone = null, zoneSaid = new Map(), drunkLook = 0
+  // bust: pulled over with a cooldrink possible { o, t, fine }; ask: the person at the window (robots.js news);
+  // call: a contact's price on screen, waiting for the second key press.
+  let bust = null, ask = null, call = null, recog = 0, wasChase = 0, lastFiled = -9, offerShown = ''
+  const racing = () => job?.kind === 'dash' || !!job?.grid || !!job?.racers
+  // Something KSS puts on the docket. Says so when the level goes up.
+  function filed(name, detail) {
+    const r = docket.note(name, detail)
+    if (r?.up) { cue('wanted-up'); say('Docket: ' + r.title, 5) }
+    return r
+  }
+  // An offence a unit or a marshal saw, at most one charge every two seconds.
+  function seenDoing(level) {
+    if (clock - lastFiled < 2) return
+    lastFiled = clock
+    filed('offence', { level })
+  }
+  // The fine. times 2 when a cooldrink was refused. why: said first.
+  function pulledOver(times = 1, why = '') {
+    // In free roam the bust makes the paper, and the next run starts clean.
+    if (!mission && !job) setTimeout(() => { if (running && !gogga && $('panel').hidden) headlines(() => hustle.reset()) }, 1800)
+    noted('busted', { peak: max(peak, hotPeak) })
+    filed('busted', { peak: max(peak, hotPeak) })
+    chase.clear()
+    wasHot = hotPeak = 0
+    // The fine grows with how far the chase escalated. It is taken from the wallet, never below zero.
+    const due = (400 + 350 * Math.ceil(peak) + (job?.heat ? 500 : 0)) * times
+    let paid = 0
+    try { paid = fine(due, KSS + ' fine') || 0 } catch {}
+    fined += paid
+    hustleOnly('fine', { amount: due, paid })
+    peak = 0
+    say((why ? why + ' ' : '') + 'Pulled over by ' + KSS + '. ' + (paid >= due ? 'Fined ' + money(paid) + '.' : paid ? 'Fined ' + money(due) + '. ' + money(paid) + ' was all you had.' : 'Fined ' + money(due) + ', but your pockets are empty.') + ' Car released at the roadside.', 6)
+    flash = 1
+    Object.assign(car, { vx: 0, vz: 0, w: 0 })
+    if (job) end(false, 'Pulled over')
+    music?.track?.(1)
+  }
+  function settleBust(choice) {
+    const b = bust
+    if (!b) return
+    if (choice === 'bribe' && wallet.cash < b.o.price) return say('Not enough cash on you for that', 2)
+    bust = null
+    if (choice !== 'bribe') return pulledOver(1)
+    const r = attempt(b.o, random)
+    bent.bribed(r, r === 'accepted' ? b.o.price : 0)
+    if (r === 'accepted') {
+      wallet.spend(b.o.price, KSS + ' cooldrink')
+      fined += b.o.price
+      filed('bribe')
+      cue('bribe-accepted')
+      chase.clear()
+      wasHot = hotPeak = 0
+      peak = 0
+      say('The officer pockets ' + money(b.o.price) + ' and waves you on', 4)
+      music?.track?.(1)
+    } else if (r === 'sting') {
+      const top = max(peak, hotPeak)
+      filed('sting')
+      cue('bribe-sting')
+      chase.clear()
+      chase.raise(min(8, Math.ceil(top) + 2), 8)
+      say('Undercover! That was a sting. Drive!', 4)
+      music?.track?.(2)
+    } else {
+      filed('bribe-refused')
+      cue('bribe-refused')
+      pulledOver(2, 'The officer will not take it. The fine is doubled.')
+    }
+  }
+  function settleTrap(choice) {
+    const t = traps.ticket
+    if (!t) return
+    if (choice === 'bribe' && wallet.cash < t.bribe) return say('Not enough cash on you for that', 2)
+    const r = traps.settle(choice, random)
+    if (!r) return
+    if (r.outcome === 'paid' || r.outcome === 'refused') {
+      let paid = 0
+      try { paid = fine(r.paid, KSS + ' speeding fine') || 0 } catch {}
+      fined += paid
+      hustleOnly('fine', { amount: r.paid, paid })
+      const short = paid < r.paid ? '  ·  ' + money(paid) + ' was all you had' : ''
+      if (r.outcome === 'refused') {
+        bent.bribed('refused')
+        filed('bribe-refused')
+        cue('trap-refused')
+        say('The officer will not take it. Speeding fine doubled: ' + money(r.paid) + short, 5)
+      } else { cue('trap-paid'); say('Speeding fine ' + money(r.paid) + short, 4) }
+    } else if (r.outcome === 'bribed') {
+      wallet.spend(r.paid, KSS + ' cooldrink')
+      fined += r.paid
+      bent.bribed('accepted', r.paid)
+      filed('bribe')
+      cue('trap-bribed')
+      say(money(r.paid) + ' for a cooldrink. The officer waves you on', 4)
+    } else {
+      bent.bribed('sting')
+      filed('sting')
+      cue('bribe-sting')
+      chase.raise(3)
+      say('Undercover! The officer radios it in', 4)
+      music?.track?.(2)
+    }
+  }
+  // Z (pay) and X (cooldrink) answer whichever officer is waiting: a bust first, then a speed trap. F is
+  // fullscreen everywhere (game.js).
+  function answer(choice) {
+    if (bust) settleBust(choice)
+    else if (traps.state === 'stopped') settleTrap(choice)
+    else if (choice === 'fine') payFines()
+  }
+  function giveAtRobot() {
+    const p = robots.asking
+    if (!p || !ask) return
+    const amount = ask.ask ?? ASK[p.kind] ?? 10
+    const label = p.kind === 'vendor' ? 'Bought ' + (p.item || 'something') + ' at the robot' : p.kind === 'washer' ? 'Window wash' : 'Given at the robot'
+    if (!wallet.spend(amount, label)) return say('No cash on you', 2)
+    robots.give(amount)
+    hustleOnly('gift')
+    ask = null
+  }
+  // The bent contacts bought on the black market. The first press shows the price, a second within 4 s pays.
+  function callContact(id, key) {
+    const c = BENT[id]
+    if (!fame.owns(id)) return say('You do not have ' + c.name.toLowerCase() + '’s number. The black market sells it.', 3)
+    const q = bent.quote(id, { heat: chase.heat, level: docket.level })
+    if (!q.ok) return say(q.why, 3)
+    if (call?.id !== id || clock > call.until) {
+      call = { id, until: clock + 4 }
+      return say(c.name + ': ' + money(q.price) + '. Press ' + key + ' again to pay.', 4)
+    }
+    call = null
+    const r = bent.use(id, { heat: chase.heat, level: docket.level, pay: (n, l) => wallet.spend(n, l) })
+    if (!r.ok) return say(r.why === 'cash' ? 'Not enough cash: ' + money(r.price) : r.why, 3)
+    fined += r.price
+    cue(id)
+    if (id === 'dispatcher') {
+      chase.heat = max(1, chase.heat - r.stars)
+      chase.unseen = max(chase.unseen, 30)
+      chase.blind = r.blind ?? 10
+      say('The dispatcher sends them the wrong way' + (r.stars ? '  ·  ' + r.stars + (r.stars > 1 ? ' stars' : ' star') + ' off' : ''), 4)
+    } else {
+      docket.drop()
+      say('The docket goes missing. Now: ' + docket.title, 5)
+    }
+  }
+  // Where a speed trap parks: the left verge of a main road ahead, facing the way the car is going.
+  function trapPlace(x, z) {
+    const r = city.nearestRoad(x, z, 90, (e) => e.kind <= 4 && !e.lift && !(e.flags & (F.link | F.bridge | F.tunnel)) && e.len > 80)
+    if (!r) return null
+    const h = cos(r.h - car.h) >= 0 ? r.h : r.h + PI, off = r.e.width / 2 + 2.6
+    const x1 = r.x - cos(h) * off, z1 = r.z - sin(h) * off
+    if (city.inBuilding(x1, z1)) return null
+    return { x: x1, z: z1, h, y: r.y }
+  }
+  const HIDE_SAY = {
+    'hideout-near': (p) => 'Hideout: the ' + p.kind.toLowerCase() + ' in ' + p.place + '. Pull in out of sight and stop to lay low',
+    'hideout-in': (p) => 'Laying low in ' + p.place + (p.repair ? '  ·  the workshop is patching the car up' : ''),
+    'hideout-burnt': (p) => KSS + ' saw you go in. The ' + p.kind.toLowerCase() + ' in ' + p.place + ' is burnt for five minutes',
+    'hideout-clear': () => 'The heat is off. Nobody followed you in',
+  }
+  function streetLife(dt, road) {
+    bent.tick(dt)
+    // The docket: time in sight of a unit, and time at large.
+    if (docket.tick(dt, { heat: chase.heat, seen: chase.seen, hidden: !!car.hidden })) { cue('wanted-up'); say('Docket: ' + docket.title, 5) }
+    const fx = docket.effects
+    chase.blockScale = fx.block
+    // A fresh chase opens at the docket's floor.
+    if (chase.heat > 0 && wasChase === 0 && fx.open > 1 && chase.heat < fx.open) chase.raise(fx.open - floor(chase.heat), fx.open)
+    wasChase = chase.heat
+    // A patrol that knows the plates: close, in view, and the car slow enough to read them.
+    if (chase.heat === 0 && fx.recognise < Infinity && !bust && !car.hidden) {
+      let near = false
+      for (let i = 0; i < traffic.n && !near; i++) {
+        if (traffic.kind[i] !== 5) continue
+        const dx = traffic.x[i] - car.x, dz = traffic.z[i] - car.z
+        if (abs(dx) < 40 && abs(dz) < 40 && dx * dx + dz * dz < 1600 && car.speed < 8 && !city.blocked(traffic.x[i], traffic.z[i], car.x, car.z)) near = true
+      }
+      recog = near ? recog + dt : max(0, recog - dt)
+      if (recog > fx.recognise) {
+        recog = 0
+        chase.raise(fx.open, 5)
+        say(KSS + ' patrol ran the plates  ·  ' + docket.title, 4)
+        music?.track?.(2)
+      }
+    } else recog = 0
+    // Hideouts: laid low, the car is out of sight, the chase cools faster and the docket's bar drains.
+    const h = hide.frame(dt, car, chase)
+    car.hidden = h.laying
+    if (h.laying) {
+      if (chase.heat > 0) coolChase(chase, dt, h.cool)
+      else docket.lay(dt)
+      if (h.repair) { car.damage = max(0, car.damage - h.repair * dt); wear.repair(h.repair * dt) }
+    }
+    for (const n of h.news) {
+      cue(n.name)
+      const spot = n.spot ?? h.spot
+      if (spot && HIDE_SAY[n.name]) say(HIDE_SAY[n.name](spot), 5)
+    }
+    // Speed traps on the main roads, out of a chase and never in a race.
+    if (racing()) { if (traps.state !== 'none') traps.clear() }
+    else if (!bust)
+      for (const n of traps.frame(dt, car, road, chase.heat, trapPlace)) {
+        cue(n.name)
+        if (n.name === 'trap-flagged') { filed('speeding'); say('Speed trap: ' + n.over + ' km/h over the limit. Pull over within 350 m', 5) }
+        else if (n.name === 'trap-evaded') {
+          chase.raise(2)
+          filed('evaded-trap')
+          say('You drove off from a speed trap. ' + KSS + ' is coming', 4)
+          music?.track?.(2)
+        }
+      }
+    // The people at the robots.
+    for (const n of robots.frame(dt, car, { night: weather?.night ?? 0, glass: s.glass ?? 0, cash: wallet.cash, random, danger: zone?.danger ?? 0, open: worse.windows.left })) {
+      cue(n.name)
+      if (n.name === 'robot-ask') ask = n
+      else if (n.name === 'robot-thanks') say(n.kind === 'vendor' ? 'Sharp, thank you' : n.kind === 'washer' ? 'Clean windscreen. Thank you' : 'Thank you. God bless', 3)
+      else if (n.name === 'robot-grab') { if (n.held) say('Someone tried the passenger window. The glass held', 4) }
+      else if (n.name === 'robot-grabbed') {
+        const take = min(n.lost, wallet.cash)
+        if (take > 0) wallet.spend(take, 'Smash-and-grab')
+        car.damage = min(1, car.damage + 0.02)
+        say(take ? 'Smash-and-grab: ' + money(take) + ' gone through the passenger window' : 'Smash-and-grab: a broken window, and nothing on the seat to take', 5)
+      } else if (n.name === 'robot-grab-escaped') say('Someone was going for the passenger window. You pulled off in time', 3)
+    }
+    if (!robots.asking) ask = null
+    // Carjacking hotspots: said on the way in, once in a while per station.
+    zone = hotspots.at(car.x, car.z)
+    if (zone && clock - (zoneSaid.get(zone.station) ?? -1e9) > 600) {
+      zoneSaid.set(zone.station, clock)
+      say('Carjacking hotspot  ·  ' + zone.note + '. Do not stop for long', 7)
+    }
+    // A try only out of a chase, in free roam or an ordinary job; never in a race or a story drive.
+    if (racing() || bust || mission || chase.heat > 0 || car.hidden || traps.state === 'stopped') { if (jack.state !== 'none') jack.clear() }
+    else
+      for (const n of jack.frame(dt, car, { danger: zone?.danger ?? 0, night: weather?.night ?? 0, glass: s.glass ?? 0, armour: s.armour ?? 0 })) {
+        cue(n.name)
+        if (n.name === 'hijack-start') { say('Boxed in! A car has cut across your nose. Drive, now', 4); music?.track?.(2) }
+        else if (n.name === 'hijack-escaped') say('You got away from a carjacking', 4)
+        else if (n.name === 'hijack-held') say('They tried the doors and the glass held. They ran', 5)
+        else if (n.name === 'hijacked') {
+          // Taken at gunpoint; Sbu is left at the roadside unhurt. The car is tracked down and returned.
+          const take = min(wallet.cash, 2000), fee = min(wallet.cash - take, 1200)
+          if (take > 0) wallet.spend(take, 'Carjacked')
+          if (fee > 0) wallet.spend(fee, 'Vehicle recovery')
+          car.damage = min(1, car.damage + 0.2)
+          car.vx = car.vz = 0
+          say('Carjacked at gunpoint. You were left at the roadside, unhurt. Jackal Recovery tracked the car down' + (take ? '  ·  ' + money(take) + ' cash gone' : '') + (fee ? '  ·  recovery ' + money(fee) : ''), 8)
+          if (job) end(false, 'Carjacked: the job is lost')
+        }
+      }
+    // The car across the nose is solid: drive round it or back out.
+    const jb = jack.block
+    if (jb) {
+      const dx = car.x - jb.x, dz = car.z - jb.z, d = hypot(dx, dz)
+      if (d < 2.7 && d > 1e-3) { car.x = jb.x + (dx / d) * 2.7; car.z = jb.z + (dz / d) * 2.7 }
+    }
+    // The blue-light convoy: free roam only.
+    if (racing() || bust) { if (vip.on) vip.clear() }
+    else
+      for (const n of vip.frame(dt, car, chase.heat)) {
+        cue(n.name)
+        if (n.name === 'vip-coming') say('Blue lights in the mirror: a minister’s convoy. Keep left and let it by', 5)
+        else if (n.name === 'vip-obstructed') {
+          chase.raise(2)
+          filed('convoy', { level: 1 })
+          say('You are holding up the minister’s convoy. The escort has called it in', 4)
+          music?.track?.(2)
+        } else if (n.name === 'vip-draft') say('Tucked in behind the convoy: nobody stops you for speed here', 3)
+      }
+    traffic.yieldTo = vip.on ? vip.clearAhead : null
+    traffic.plough = vip.on ? vip : null
+    if (vip.on) {
+      const hit = vip.contact(car.x, car.z, car.vx, car.vz)
+      if (hit?.shove) {
+        // The escort drove into you to clear the road: shoved towards the kerb, spun a little. No offence.
+        car.vx += hit.push[0]; car.vz += hit.push[1]
+        car.w = (car.w ?? 0) + hit.spin
+        car.damage = min(1, car.damage + (hit.damage ?? 0.05) * (1 - (s.armour ?? 0)))
+        bump(min(12, 4 + (hit.rel ?? 0) * 0.5))
+        cue(hit.news?.name ?? 'vip-shoved', { role: hit.role })
+        say('The minister’s escort shoved you out of the way', 3)
+      } else if (hit) {
+        bump(min(12, hit.rel * 0.6))
+        car.vx *= 0.6; car.vz *= 0.6
+        car.damage = min(1, car.damage + max(0, hit.rel - 5) * 0.01 * (1 - (s.armour ?? 0)))
+        cue('vip-rammed', { role: hit.role })
+        if (hit.role === 'principal') {
+          chase.raise(4, 5)
+          filed('convoy', { level: 2 })
+          say('You hit the minister’s car. Every unit in the city wants you', 5)
+        } else { chase.raise(2); say('You hit the minister’s escort', 4) }
+        music?.track?.(2)
+      }
+      // The convoy's cars are not pushed by anything: the player's car is kept out of them.
+      for (const c of vip.cars) {
+        const dx = car.x - c.x, dz = car.z - c.z, d = hypot(dx, dz)
+        if (d < 2.6 && d > 1e-3 && abs((c.y ?? car.y) - car.y) < 2.5) { car.x = c.x + (dx / d) * 2.6; car.z = c.z + (dz / d) * 2.6 }
+      }
+    }
+  }
+  // Police units, the private firms' cars, the hit squad and the minister's convoy drive into traffic as
+  // hard as anyone: an ordinary car in the way is knocked aside (Traffic.contact), the heavier the unit
+  // the further. Roadblock vehicles stand still and are left out. Heard when it is close.
+  // The convoy's cars as traffic meets them: heavy, armoured, never harmed (no damage field).
+  const convoyProbe = { x: 0, y: 0, z: 0, h: 0, vx: 0, vz: 0, hw: 1.0, hl: 2.6 }
+  // Near misses and gaps threaded (closecalls.js): every car within 25 m as its footprint, ids by kind
+  // (traffic its index, rivals 1000+, units 2000+). Each call tops up the boost tank.
+  // Wrecked traffic near the player is drawn as the full car (cars3d.js), with its dents and its
+  // hazards flashing, in place of the instanced one (commuters.js skips it). At most six at once.
+  const wreckMeshes = new Map(), crashSpots = []
+  let crashesHeard = 0
+  function drawWrecked(dt) {
+    for (const [i, m] of wreckMeshes)
+      if (!traffic.wrecked[i] || !traffic.state[i] || hypot(traffic.x[i] - car.x, traffic.z[i] - car.z) > 140) { scene.remove(m); m.userData.dispose?.(); wreckMeshes.delete(i) }
+    for (let i = 0; i < traffic.n && wreckMeshes.size < 6; i++) {
+      if (!traffic.wrecked[i] || !traffic.state[i] || wreckMeshes.has(i) || KIND_VEHICLE[traffic.kind[i]] == null) continue
+      if (hypot(traffic.x[i] - car.x, traffic.z[i] - car.z) > 120) continue
+      const k = traffic.kind[i], vehicle = KIND_VEHICLE[k]
+      const m = buildCar({ ...factory[vehicle], vehicle, paint: paintFor(traffic.tint[i]), graphics: k === 3 ? 1 : 0, wing: 0, glow: 0 }, { detail: low ? 0 : 1 })
+      scene.add(m)
+      wreckMeshes.set(i, m)
+    }
+    for (const [i, m] of wreckMeshes) {
+      // Scaled to the traffic car's length, as commuters.js draws it.
+      const want = trafficLength[traffic.kind[i]] / (bodies[KIND_VEHICLE[traffic.kind[i]]]?.length ?? trafficLength[traffic.kind[i]])
+      m.scale.setScalar(want)
+      m.position.set(traffic.x[i], traffic.y[i] + 0.07, traffic.z[i])
+      m.rotation.set(0, -traffic.h[i], 0, 'YXZ')
+      m.userData.update?.({ speed: traffic.v[i], steer: 0, lights: false, hazard: true, time: clock, dt })
+      dentsTo(m, { dents: traffic.dents[i] })
+    }
+  }
+  function nearMisses(dt) {
+    let n = 0
+    const put = (id, x, z, h, vx, vz, hw, hl) => {
+      const o = (callPool[n++] ??= {})
+      o.id = id; o.x = x; o.z = z; o.h = h; o.vx = vx; o.vz = vz; o.hw = hw; o.hl = hl
+    }
+    for (let i = 0; i < traffic.n; i++) {
+      if (abs(traffic.x[i] - car.x) > 25 || abs(traffic.z[i] - car.z) > 25 || abs(traffic.y[i] - car.y) > 3) continue
+      const loose = traffic.state[i], k = traffic.kind[i]
+      put(i, traffic.x[i], traffic.z[i], traffic.h[i], loose ? traffic.vx[i] : sin(traffic.h[i]) * traffic.v[i], loose ? traffic.vz[i] : -cos(traffic.h[i]) * traffic.v[i], k === 4 ? 1.25 : 0.9, trafficLength[k] / 2)
+    }
+    const racers = job?.racers ?? []
+    racers.forEach((r, j) => { const c = r.car; if (c && abs(c.x - car.x) < 25 && abs(c.z - car.z) < 25) put(1000 + j, c.x, c.z, c.h, c.vx, c.vz, 0.93, 2.25) })
+    chase.units.forEach((u, j) => { const c = u.car; if (abs(c.x - car.x) < 25 && abs(c.z - car.z) < 25) { const b = builtFor(u); put(2000 + j, c.x, c.z, c.h, c.vx, c.vz, b.hw, b.hl) } })
+    callPool.length = max(callPool.length, n)
+    const others = n === callPool.length ? callPool : callPool.slice(0, n)
+    for (const e of calls.frame(car, others, dt)) {
+      car.tank = min(worse.cap, car.tank + e.boost)
+      const streak = e.streak > 1 ? '  ·  x' + e.streak : ''
+      say((e.name === 'thread' ? 'Threaded the gap' : 'Near miss') + streak, 1.6)
+      cue(e.name, { side: e.side, streak: e.streak })
+    }
+  }
+  // The hustle meter's lasting tricks: slip (heading against travel), air, and the opposing lanes. The street
+  // under the car is looked up five times a second. South Africa keeps left: the wrong side of a two-way
+  // street, or against a one-way, is oncoming.
+  // Strips, ad boards and drops, every frame the world steps.
+  function extrasFrame(dt) {
+    const night = weather?.night ?? 0
+    if (job || mission || bust) { if (zones.state.active) zones.cancel() }
+    else {
+      const fwd = car.vx * sin(car.h) - car.vz * cos(car.h), side = car.vx * cos(car.h) + car.vz * sin(car.h)
+      const slip = car.speed > 3 ? abs(atan2(side, abs(fwd))) : 0
+      for (const n of zones.frame(dt, { x: car.x, z: car.z, heading: car.h, speed: car.speed, slip, air: !!car.air })) stripNews(n)
+    }
+    marks.update(dt, { state: zones.state, city, time: clock, night })
+    // Ad boards: found by driving through them fast; they never stop the car.
+    if ((boardsIn -= dt) <= 0) { boardsIn = 0.25; nearBoards = boards.near(car.x, car.z, 350) }
+    for (const n of boards.frame({ x: car.x, z: car.z, speed: car.speed, above: max(0, (car.y ?? 0) - ground(car.x, car.z)) })) {
+      if (n.type !== 'board') continue
+      ads.smash(n.i, { vx: car.vx, vz: car.vz })
+      car.vx *= 0.97; car.vz *= 0.97
+      thump(3)
+      stage.event('board')
+      hustleOnly('board')
+      pay(n.reward, `Ad board ${n.found} of ${n.total}` + (n.milestone ? '  ·  every tenth pays extra' : ''))
+      boardsIn = 0
+    }
+    ads.update(dt, { near: nearBoards, city, night, time: clock })
+    // Drops: the pieces fall, and a KSS unit they reach is wrecked as the player's takedown.
+    const r = drops.update(dt, { car, units: chase.units, chase: chase.heat > 0, night, time: clock })
+    for (const u of r.caught) { if (!u.civil) { u.byPlayer = true; u.car.damage = 1 } }
+    for (const d of r.drops) {
+      if (d.phase === 'start') say(d.name + '!', 2)
+      else if (d.phase === 'impact') {
+        const far = hypot(d.x - car.x, d.z - car.z)
+        bump(max(0, 9 - far / 6))
+        if (sound() && far < 200) stage.play('crash-heavy', clamp(0.8 - far / 250, 0.1, 0.8), 0.8)
+        walkers.scare(d.x, d.z, d.radius + 25)
+      }
+    }
+    if (r.player) { car.damage = min(1, car.damage + 0.03); thump(5) }
+    takedowns.frame(dt)
+    netFrame(dt)
+  }
+  function stripNews(n) {
+    const unit = n.kind === 'drift' ? ' points' : ' km/h'
+    if (n.type === 'zone-start') { stage.event('zone-start'); say(`${STRIP[n.kind]}: ${stripName(n.name)}. Three stars at ${n.par[2]}${unit}`, 3) }
+    else if (n.type === 'zone-done') {
+      stage.event('zone-done')
+      const stars = '★'.repeat(n.stars) + '☆'.repeat(3 - n.stars)
+      say(`${stripName(n.name)}: ${round(n.score)}${unit}  ${stars}` + (n.best ? '  ·  personal best' : ''), 5)
+      if (n.reward > 0) pay(n.reward, `${STRIP[n.kind]}  ·  ${stripName(n.name)}`)
+      hustleOnly('zone', { stars: n.stars, threeStars: n.threeStars })
+    } else if (n.type === 'zone-fail') say(`${stripName(n.name)}: run off. ` + (n.reason === 'back' ? 'You turned back' : 'You left the road'), 3)
+    else if (n.type === 'zone-hit') say(`Crash: ${round(n.lost)} drift points lost`, 2)
+  }
+  function tookDown(news, w) {
+    for (const n of news) {
+      if (n.type !== 'takedown') continue
+      hustleOnly('takedown', { kind: n.kind })
+      noted('takedown', { kind: n.kind })
+      stage.event('takedown')
+      say(`Takedown: ${UNIT_NAMES[n.kind] ?? 'unit'}  ·  bounty ${money(round(n.held))}` + (n.streak > 1 ? `  ·  ${n.streak} in a row` : ''), 3)
+      if (w && clock - shotAt > 8) { shot = { car: w.car, t: 1.6, a: car.h + PI * 0.7 }; shotAt = clock }
+    }
+  }
+  // ---- crime networks (networks.js) ---------------------------------------------------------------
+  // The two crews of crime.js belong to two of the networks: work for a crew counts with its network.
+  const CREW_NET = { syndicate: 'ghost', inkabi: 'ledger' }
+  // What a finished job does to the networks: work for one raises the player's standing with it and
+  // lowers it with its rivals; a job against one hurts it, and the networks it supplies.
+  function networked(done) {
+    const news = []
+    try {
+      if (done.network && done.kind === 'run') news.push(...nets.note('cargo', { network: done.network }))
+      if (done.against) news.push(...nets.note('runner-hit', { network: done.against }), ...nets.note('job', { network: done.network }))
+      if (CREW_NET[done.path]) news.push(...nets.note('job', { network: CREW_NET[done.path] }))
+      if (AGAINST[done.id]) news.push(...nets.note('crossed', { network: CREW_NET[AGAINST[done.id]] }))
+      if (done.id === 'cable') news.push(...nets.note('runner-hit', { network: 'copper' }))
+    } catch {}
+    netNews(news)
+  }
+  function netNews(news) {
+    let told = false
+    for (const n of news) {
+      const net = NET[n.network]
+      if (n.type === 'turf') {
+        netAt = n.network ? n : null
+        if (n.network && n.hostile && clock - netSaid > 30) { netSaid = clock; say(`${net.name} ground  ·  ${n.suburb}. They have marked you: keep moving`, 4) }
+      } else if (n.type === 'lookout') say(`A lookout in ${n.suburb} is on the phone. ${net.name} know you are here`, 4)
+      else if (n.type === 'squad') {
+        if (job || mission || bust || racing() || netSquad) continue
+        netSquad = { network: n.network, level: n.level, t: 0 }
+        hunters.clear()
+        hunters.raise(n.level)
+        say(`${net.name} have sent their people. Get off their streets`, 4)
+        music?.track?.(2)
+      } else if (n.type === 'front-found') say(`Spotted: ${NET[n.front.network].name} ${n.front.kind} in ${n.front.suburb}. It is on your map`, 4)
+      else if (n.type === 'title') say(`${net.name}: ${n.title}` + (n.title === 'Marked' ? '. Their people will come for you on their ground' : ''), 5)
+      else if (n.type === 'turf-won' && !told) { told = true; say(`${net.name} have taken ${n.suburb}` + (n.from ? ` from ${NET[n.from].name}` : ''), 4) }
+      else if (n.type === 'traced') say(`${net.name} worked out who called ${KSS}. They have marked you`, 5)
+    }
+  }
+  // Turf, lookouts and fronts, looked at four times a second.
+  function netFrame(dt) {
+    netIn += dt
+    if (netIn < 0.25) return
+    const step = netIn
+    netIn = 0
+    if (!mission && !racing()) netNews(nets.frame(step, { x: car.x, z: car.z, speed: car.speed, night: weather?.night ?? 0 }, random))
+  }
+  // Boxed in by a network's people: they take some cash and let the car go. Nobody is hurt.
+  function squadCaught() {
+    const net = NET[netSquad.network], take = min(wallet.cash, max(500, round((wallet.cash * 0.2) / 50) * 50))
+    hunters.clear()
+    netSquad = null
+    Object.assign(car, { vx: 0, vz: 0, w: 0 })
+    if (take > 0 && wallet.spend(take, net.name)) say(`Boxed in. ${net.name} took ${money(take)} off you and let you go. Stay off their streets`, 6)
+    else say(`Boxed in. ${net.name} found nothing worth taking and let you go`, 5)
+    if (!chase.heat) music?.track?.(1)
+  }
+  async function startNet(o) {
+    if (job || mission || travelling || netSquad) return
+    if (o.kind === 'run' && (hypot(o.from.x - car.x, o.from.z - car.z) > 1200 || !routable(car, o.from))) {
+      // A pick-up across town: go there first, as the strips do, and start 220 m short of it.
+      travelling = true
+      panel('Travelling to the ' + o.from.label, [el('p', '', 'Loading streets…')])
+      const ax = o.from.x - o.to.x, az = o.from.z - o.to.z, k = 220 / max(1, hypot(ax, az)), prev = { x: car.x, z: car.z }
+      const ok = await arrive(o.from.x + ax * k, o.from.z + az * k, atan2(-ax, az))
+      if (!ok) await arrive(prev.x, prev.z)
+      travelling = false
+      if (!running) return
+      if (!ok) { closePanel(); return say('No street there. Back where you were', 4) }
+    }
+    closePanel()
+    if (o.kind === 'run') {
+      const reach = hypot(o.from.x - car.x, o.from.z - car.z) + o.d
+      begin({ id: 'net-run', name: o.name, kind: 'run', pace: 13, heat: o.heat, network: o.network },
+        { stops: [[o.from.label, o.from.x, o.from.z], [o.to.label, o.to.x, o.to.z]], drops: [...o.drops], limit: 60 + (reach * 1.4) / 13, pay: o.pay, text: o.text })
+    } else {
+      const r = city.nearestRoad(car.x + sin(car.h) * 90, car.z - cos(car.h) * 90, 140, (e) => e.kind < 8 && e.len > 30)
+      if (!r) return say('No street nearby for that job')
+      const t = { car: makeCar(r.x, r.z, r.h), kind: o.vehicle, health: 6, think: 0, input: { gas: 1, brake: 0, dir: 0 }, node: null }
+      t.car.y = r.y
+      begin({ id: 'net-hit', name: o.name, kind: 'stop', limit: 170, network: o.network, against: o.against }, { target: t, pay: o.pay, text: o.text })
+    }
+    say(job.text, 6)
+  }
+  const linkText = (id) => {
+    const name = (x) => NET[x].name, of = (kind, a) => nets.links.filter((l) => l[2] === kind && l[a] === id).map((l) => name(l[1 - a]))
+    const parts = [], to = of('supplies', 0), from = of('supplies', 1), war = nets.links.filter((l) => l[2] === 'rivals' && l.includes(id)).map((l) => name(l[0] === id ? l[1] : l[0]))
+    const guards = of('protects', 0), guarded = of('protects', 1)
+    if (to.length) parts.push('Supplies ' + to.join(' and '))
+    if (from.length) parts.push('buys from ' + from.join(' and '))
+    if (guards.length) parts.push('protects ' + guards.join(' and '))
+    if (guarded.length) parts.push('protected by ' + guarded.join(' and '))
+    if (war.length) parts.push('at war with ' + war.join(' and '))
+    return parts.join(', ').replace(/^./, (c) => c.toUpperCase()) + '.'
+  }
+  // The networks page of the job board (U): who they are, where they stand with the player, their work.
+  function netBoard() {
+    if (job || mission) return jobBoard()
+    if (netSquad) { closePanel(); return say(`${NET[netSquad.network].name} are on you. Lose them first`, 3) }
+    const rows = nets.list.map((n) => {
+      const d = el('div', 'rw-net')
+      d.style.borderLeftColor = n.colour
+      const known = n.fronts.filter((f) => f.known).length
+      d.append(
+        el('strong', '', `${n.name}   ·   ${n.trade}   ·   ${n.title}`),
+        el('small', '', `Boss: ${n.boss}. Holds ${n.turf.length} ${n.turf.length === 1 ? 'suburb' : 'suburbs'}, strength ${round(n.influence * 100)} %. Fronts found: ${known} of ${n.fronts.length}. ${linkText(n.id)}`),
+        el('small', '', n.about),
+      )
+      return d
+    })
+    const work = nets.offers(car.x, car.z).slice(0, 9).map((o, i) => {
+      const b = button('', () => startNet(o), o.kind === 'hit' ? '' : 'rw-strip')
+      b.dataset.key = String(i + 1)
+      b.append(el('strong', '', `${i + 1}  ${o.name}   ·   ${money(o.pay)}`), el('small', '', o.text))
+      if (o.kind === 'run') b.append(el('small', '', `Pick-up ${(hypot(o.from.x - car.x, o.from.z - car.z) / 1000).toFixed(1)} km away, then ${(o.d / 1000).toFixed(1)} km to the drop`))
+      return b
+    })
+    const tip = button('', () => tipBoard())
+    tip.dataset.key = 'T'
+    tip.append(el('strong', '', `T  ${KSS} tip line`), el('small', '', 'Give ' + KSS + ' a front you have found and collect the reward. The network loses strength, and may work out who talked.'))
+    panel('Crime networks', [
+      ...rows,
+      ...(work.length ? work : [el('p', '', 'No network has work for you near here. Networks that have marked you give none.')]),
+      tip,
+      button('Back to all jobs', () => jobBoard()),
+      button('Close', closePanel, 'rw-main'),
+      el('p', '', 'All five networks and everyone in them are invented. Fronts are spots on the street, never a mapped business. Hurt a network and its people will come for you on its ground; lose them, or hide.'),
+    ])
+    $('panel').dataset.board = 'nets'
+  }
+  function tipBoard() {
+    const open = nets.list.flatMap((n) => n.fronts.filter((f) => f.known && !f.raided))
+    const rows = open.slice(0, 9).map((f, i) => {
+      const b = button('', () => {
+        const r = nets.tip(f.id, random)
+        if (!r) return
+        closePanel()
+        pay(r.cash, `${KSS} tip line  ·  ${f.label}`)
+        netNews(r.news)
+      })
+      b.dataset.key = String(i + 1)
+      b.append(el('strong', '', `${i + 1}  ${NET[f.network].name}   ·   ${f.label}`), el('small', '', `${KSS} raids it within the hour. ${NET[f.network].name}: ${nets.title(f.network)}.`))
+      return b
+    })
+    panel(`${KSS} tip line`, [
+      ...(rows.length ? rows : [el('p', '', 'You know no front to give. Drive past one and it goes on your map.')]),
+      el('p', '', 'A network that trusts you is quicker to work out who talked.'),
+      button('Back', () => netBoard()),
+      button('Close', closePanel, 'rw-main'),
+    ])
+    $('panel').dataset.board = 'tip'
+  }
+  // Photo mode (photomode.js): the world holds still and photo mode draws until it is closed.
+  function photoMode() {
+    if (photo || travelling || gogga) return
+    closePanel()
+    paused = true
+    keys.clear()
+    const night = weather?.night ?? 0
+    photo = openPhotoMode({
+      renderer, scene, camera, target: mesh, post, ground,
+      hud: [...root.children].filter((n) => n.id !== 'rw-view'),
+      effects: { shade: settings.effects > 1 ? 0.85 : 0, bloom: 0.35 + 0.4 * night, grain: 0.014 * (1 + 1.4 * night), vignette: 0.26, night: settings.effects > 0 ? night : 0, time: clock },
+      onClose: () => { photo = null; paused = !$('panel').hidden; keys.clear(); camPos.set(0, 0, 0) },
+    })
+  }
+  function hustleFrame(dt) {
+    let off = true
+    try { off = racing() } catch {}
+    if (off) return
+    const fwd = car.vx * sin(car.h) - car.vz * cos(car.h), side = car.vx * cos(car.h) + car.vz * sin(car.h)
+    const slip = car.speed > 3 ? abs(atan2(side, abs(fwd))) : 0
+    if (clock - roadAt > 0.2) { roadAt = clock; roadAhead = car.speed > 8 ? city.nearestRoad(car.x, car.z, 9, (e) => e.kind < 10) : null }
+    let oncoming = false
+    const r = roadAhead
+    if (r && !r.lift && !car.deck) {
+      const along = car.vx * sin(r.h) - car.vz * cos(r.h), lat = (car.x - r.x) * cos(r.h) + (car.z - r.z) * sin(r.h)
+      oncoming = r.e.flags & F.oneway ? along < -4 : r.e.lanes >= 2 && ((along > 4 && lat > 1.2) || (along < -4 && lat < -1.2))
+    }
+    hustled(hustle.frame(dt, { speed: car.speed, slip, air: !!car.air, oncoming, stars: floor(chase.heat) }))
+  }
+  function shoveTraffic() {
+    let loud = 0, lx = 0, lz = 0
+    // Box against box (impacts.js): each unit by what it is (roam.js builtFor), so a patrol car that
+    // ploughs through traffic is dented and can be wrecked by it, and a Rhino barely notices.
+    const hit = (c, mass, tough) => {
+      const worst = traffic.contact(c, mass, 0, tough)
+      if (worst > loud) { loud = worst; lx = c.x; lz = c.z }
+    }
+    for (const u of chase.units) if (u.role !== 3) { const b = builtFor(u); hit(u.car, b.mass, b.tough) }
+    for (const u of hunters.units) { const b = builtFor(u); hit(u.car, b.mass, b.tough) }
+    for (const c of vip.cars) {
+      // The convoy keeps to its path; only the traffic moves.
+      Object.assign(convoyProbe, { x: c.x, y: c.y ?? car.y, z: c.z, h: c.h, vx: sin(c.h) * c.speed, vz: -cos(c.h) * c.speed })
+      hit(convoyProbe, 6, 4)
+    }
+    // Wrecks, police or not, close their lane: traffic waits behind them, as at any crash.
+    traffic.stops = traffic.stops.filter((st) => st.id !== 'wreck')
+    for (const w of chase.wrecks.concat(hunters.wrecks)) if (hypot(w.car.x - car.x, w.car.z - car.z) < 400) traffic.stops.push({ id: 'wreck', x: w.car.x, z: w.car.z, radius: 1.6 })
+    let wrecked = 0
+    for (let i = 0; i < traffic.n && wrecked < 10; i++)
+      if ((traffic.wrecked[i] || traffic.crashed[i] > 0) && traffic.state[i]) { traffic.stops.push({ id: 'wreck', x: traffic.x[i], z: traffic.z[i], radius: 1.4 }); wrecked++ }
+    const d = hypot(lx - car.x, lz - car.z)
+    if (loud > 3 && d < 140 && sound()) stage.play(loud > 9 ? 'crash-heavy' : 'crash-light', clamp(0.75 - d / 190, 0.08, 0.75), 0.94 + random() * 0.12)
+  }
+  // The officer's offer, the person at the window, a contact's price: one line above the dash.
+  function offerLine() {
+    let text = ''
+    if (bust) text = 'Pulled over  ·  [Z] Fine ' + money(bust.fine) + '  ·  [X] Cooldrink ' + money(bust.o.price) + '  ·  ' + Math.ceil(bust.t)
+    else if (traps.state === 'stopped' && traps.ticket) text = 'Speed trap, ' + traps.ticket.over + ' km/h over  ·  [Z] Fine ' + money(traps.ticket.fine) + '  ·  [X] Cooldrink ' + money(traps.ticket.bribe)
+    else if (ask && robots.asking) {
+      const p = robots.asking, amount = ask.ask ?? ASK[p.kind]
+      text = p.kind === 'asker' ? '“' + (p.sign || 'Anything helps') + '”  ·  [G] Give ' + money(amount) : p.kind === 'washer' ? 'Window wash  ·  [G] Pay ' + money(amount) : 'Selling ' + (p.item || 'goods') + '  ·  [G] Buy ' + money(amount)
+    }
+    if (!text && owedTotal > 0 && car.speed < 2 && !job) text = 'Traffic fines ' + money(owedTotal) + '  ·  [Z] Pay'
+    if (text === offerShown) return
+    offerShown = text
+    $('offer').textContent = text
+    $('offer').hidden = !text
+  }
+  // The patrol and officer at a speed trap, the people at the robots, the convoy.
+  let trapView = null
+  const cornerViews = new Map(), vipViews = []
+  let jackView = null
+  function drawJack(dt, night) {
+    const b = jack.block
+    if (!b) {
+      if (jackView) {
+        scene.remove(jackView.car, ...jackView.men)
+        jackView.car.userData.dispose?.()
+        for (const m of jackView.men) m.userData.dispose?.()
+        jackView = null
+      }
+      return
+    }
+    if (!jackView) {
+      // An ordinary-looking car and two men in ordinary clothes. No weapon is shown.
+      // A hatchback or a coupé: not a minibus taxi, so no trade is cast as the criminals.
+      const look = { ...stock, vehicle: 1 + floor(random() * 2), paint: [0, 1, 3, 6][floor(random() * 4)], glow: 0 }
+      jackView = { car: buildCar(look, { detail: low ? 0 : 1 }), men: [0, 1].map((i) => createCornerPerson({ kind: 'plain', seed: floor(random() * 1e6) + i })) }
+      scene.add(jackView.car, ...jackView.men)
+    }
+    jackView.car.position.set(b.x, ground(b.x, b.z) + 0.07, b.z)
+    jackView.car.rotation.set(0, -b.h, 0, 'YXZ')
+    jackView.car.userData.update?.({ speed: 0, steer: 0, lights: night > 0.3, siren: false, time: clock, dt })
+    jackView.men.forEach((m, i) => {
+      const p = jack.people[i]
+      m.visible = !!p
+      if (!p) return
+      m.position.set(p.x, ground(p.x, p.z), p.z)
+      m.rotation.y = PI - p.h
+      m.userData.update?.(clock, p.walking ? 'walking' : 'window')
+    })
+  }
+  function drawStreet(dt, night) {
+    drawJack(dt, night)
+    const u = traps.unit
+    if (!u || hypot(u.x - car.x, u.z - car.z) > 500) {
+      if (trapView) { scene.remove(trapView.car, trapView.officer); trapView.car.userData.dispose?.(); trapView.officer.userData.dispose?.(); trapView = null }
+    } else {
+      if (!trapView) {
+        trapView = { car: buildCar({ ...stock, vehicle: 5, paint: 7, glow: 0 }, { detail: low ? 0 : 1 }), officer: createMarshal() }
+        scene.add(trapView.car, trapView.officer)
+      }
+      const y = u.y ?? ground(u.x, u.z)
+      trapView.car.position.set(u.x, y + 0.07, u.z)
+      trapView.car.rotation.set(0, -u.h, 0, 'YXZ')
+      trapView.car.userData.update?.({ speed: 0, steer: 0, lights: night > 0.3, siren: false, time: clock, dt })
+      // Beside the boot, on the road side, facing the oncoming traffic.
+      trapView.officer.position.set(u.x + cos(u.h) * 1.9 - sin(u.h) * 3.2, y, u.z + sin(u.h) * 1.9 + cos(u.h) * 3.2)
+      trapView.officer.rotation.y = -u.h
+      trapView.officer.userData.update?.(clock, traps.state === 'flagged' || traps.state === 'stopped')
+    }
+    const live = new Set()
+    for (const p of robots.people) {
+      if (abs(p.x - car.x) > 140 || abs(p.z - car.z) > 140) continue
+      live.add(p.id)
+      let v = cornerViews.get(p.id)
+      if (!v) { v = createCornerPerson(p); scene.add(v); cornerViews.set(p.id, v) }
+      // At the kerb they watch the traffic: towards the car.
+      const h = p.state === 'kerb' ? atan2(car.x - p.x, -(car.z - p.z)) : p.h
+      v.position.set(p.x, ground(p.x, p.z) + 0.12, p.z)
+      v.rotation.y = PI - h
+      v.userData.update(clock, p.state)
+    }
+    for (const [id, v] of cornerViews) if (!live.has(id)) { scene.remove(v); v.userData.dispose(); cornerViews.delete(id) }
+    const cars = vip.cars
+    for (let i = 0; i < max(cars.length, vipViews.length); i++) {
+      const c = cars[i]
+      let v = vipViews[i]
+      if (v && (!c || v.role !== c.role)) { scene.remove(v.mesh); v.mesh.userData.dispose?.(); v = vipViews[i] = null }
+      if (!c) continue
+      if (!v) {
+        v = vipViews[i] = { role: c.role, mesh: buildCar(c.build, { detail: low ? 0 : 1 }), y: city.surface(c.x, c.z, car.y + 3, SUP).y }
+        scene.add(v.mesh)
+      }
+      v.y = city.surface(c.x, c.z, v.y + 2.5, SUP).y
+      v.mesh.position.set(c.x, v.y + 0.07, c.z)
+      v.mesh.rotation.set(0, -c.h, 0, 'YXZ')
+      v.mesh.userData.update?.({ speed: c.speed, steer: 0, lights: true, siren: c.role !== 'principal', time: clock, dt })
+      c.y = v.y
+    }
+    vipViews.length = cars.length
+  }
+  // A controller, if one is plugged in: left stick steers, right trigger accelerates, left trigger
+  // brakes and reverses, A handbrake, B or right bumper boost, Y camera, X recover, Start pause, Back jobs.
+  const padState = { gas: 0, brake: 0, dir: 0, hand: false, boost: false, held: 0, seen: false }
+  const padKeys = [[3, 'KeyC'], [2, 'KeyR'], [9, 'Escape'], [8, 'KeyJ'], [4, 'KeyB']]
+  function gamepad() {
+    const p = padState
+    p.gas = p.brake = p.dir = 0; p.hand = p.boost = false
+    let g = null
+    try { for (const q of navigator.getGamepads?.() ?? []) if (q?.connected && q.mapping === 'standard') { g = q; break } } catch {}
+    if (!g) { p.held = 0; return p }
+    if (!p.seen) { p.seen = true; say('Controller connected', 3) }
+    const press = (i) => g.buttons[i]?.value ?? 0
+    let bits = 0
+    for (const [i, code] of padKeys) if (press(i) > 0.5) { bits |= 1 << i; if (!(p.held & (1 << i))) onKey({ type: 'keydown', code, target: document.body, preventDefault() {} }) }
+    p.held = bits
+    if (!$('panel').hidden) return p
+    // A small dead zone, then a curve that is gentle around the centre.
+    const x = g.axes[0] ?? 0, a = max(0, abs(x) - 0.1) / 0.9
+    p.dir = Math.sign(x) * a * (0.45 + 0.55 * a)
+    p.gas = press(7); p.brake = press(6)
+    p.hand = press(0) > 0.5
+    p.boost = press(1) > 0.5 || press(5) > 0.5
+    return p
+  }
+  function step(dt) {
+    env.grip = weather?.grip ?? 1
+    env.dt = dt
+    const pad = gamepad()
+    const input = wreck > 0 || bust ? { gas: 0, brake: bust ? 1 : 0.4, dir: 0 } : {
+      gas: max(down('KeyW', 'ArrowUp') ? 1 : 0, pad.gas), brake: max(down('KeyS', 'ArrowDown') ? 1 : 0, pad.brake),
+      dir: clamp(+down('KeyD', 'ArrowRight') - +down('KeyA', 'ArrowLeft') + pad.dir, -1, 1), hand: down('Space') || pad.hand, boost: down('ShiftLeft', 'ShiftRight') || pad.boost,
+    }
+    // The parts' effects (carDamage.js): a weaker engine, bent wheels pulling and shaking the wheel,
+    // a split boost tank that holds less and leaks.
+    worse = wear.effects(clock)
+    driven.top = s.top * worse.top; driven.acc = s.acc * worse.acc; driven.grip = s.grip * worse.grip; driven.power = s.power * worse.boost
+    input.gas *= worse.gas
+    if (car.speed > 2) input.dir = clamp(input.dir + worse.pull + worse.wobble * 0.12 * sin(clock * 19) * min(1, car.speed / 12), -1, 1)
+    const before = car.damage
+    drive(car, input, driven, env, city, body)
+    car.tank = max(0, min(car.tank, worse.cap) - worse.leak * dt)
+    // What drive() added: a wall, pole or kerb (by the face that met it), or a landing (from below).
+    const added = car.damage - before
+    if (added > 0) {
+      if (car.impact > 4 && (car.nx || car.nz)) {
+        const f = faceOf(car, car.nx, car.nz), r = wear.hit({ zone: f.zone, at: f.at, harm: added, glass: s.glass ?? 0, wall: true })
+        car.damage = min(1, before + r.harm)
+        dent(car, f.zone, r.harm, f.at)
+        worn(r.news)
+      } else worn(wear.under(added).news)
+    }
+    if (worse.dead && car.damage < 1) { car.damage = 1; say('The engine has died', 4) }
+    // Grinding along a wall: the scrape loop and sparks where the body meets it.
+    if (car.wall && car.speed > 6 && (car.nx || car.nz)) {
+      rubbing = max(rubbing, min(1, car.speed / 25))
+      sparks.emit(car.x - car.nx * car.hw, car.y + 0.35, car.z - car.nz * car.hw, car.vx, car.vz, min(1, car.speed / 25))
+    }
+    if (car.impact > 2) {
+      bump(car.impact)
+      if (car.impact > 3.5) burst(car.x - car.nx * body.width * 0.55, car.z - car.nz * body.width * 0.55, car.nx, car.nz, car.impact, MASONRY, car.y)
+      if (car.wall) strike(car.wall.building, car.impact, true)
+    }
+    if (car.landed > 4) say(car.landed > 9 ? 'Hard landing' : 'Landed', 2)
+    props(car, true)
+    const hit = traffic.contact(car, 1, s.armour ?? 0, 1, dt)
+    if (traffic.lastHarm > 0) crashed(traffic.lastHit?.a, traffic.lastHarm)
+    scuffed(traffic.scraped)
+    for (const i of traffic.touched) calls.touched(i)
+    nearMisses(dt)
+    hustleFrame(dt)
+    if (hit > 1.5) {
+      bump(hit)
+      offence(1, 140)
+      if (hit > 4 && traffic.struck !== undefined) burst((car.x + traffic.x[traffic.struck]) / 2, (car.z + traffic.z[traffic.struck]) / 2, -sin(car.h), cos(car.h), hit * 0.7, TRIM, car.y)
+    }
+    if (unrest)
+      for (let i = unrest.obstacles.length - 1; i >= 0; i--) {
+        const o = unrest.obstacles[i], dx = car.x - o.x, dz = car.z - o.z, d = hypot(dx, dz), reach = o.r + body.width / 2
+        if (d > reach || d < 1e-3 || car.deck > 2.5) continue
+        const nx = dx / d, nz = dz / d, vn = car.vx * nx + car.vz * nz
+        if (!o.fixed && -vn > 2) {
+          unrest.hit(o.id, car.vx, car.vz)
+          car.vx *= 0.88; car.vz *= 0.88
+          bump(-vn * 0.6)
+        } else {
+          car.x += nx * (reach - d); car.z += nz * (reach - d)
+          if (vn < 0) { car.vx -= 1.25 * vn * nx; car.vz -= 1.25 * vn * nz; if (-vn > 3) { car.damage = min(1, car.damage + -vn * 0.014); bump(-vn) } }
+        }
+      }
+    for (const m of marshals) {
+      // Nobody is run down: the car is turned aside, as by a post.
+      if (!m.node) continue
+      if (m.unit?.visible) {
+        const p = m.unit.position, h = -m.unit.rotation.y
+        const d = clamp((car.x-p.x)*sin(h)-(car.z-p.z)*cos(h),-1.25,1.25)
+        const ax = car.x-p.x-d*sin(h), az = car.z-p.z+d*cos(h), distance = hypot(ax,az)
+        if (distance < 1.85 && distance > 1e-4 && abs(p.y-car.y)<2) {
+          const nx = ax/distance, nz = az/distance, vn = car.vx*nx+car.vz*nz
+          car.x += (1.85-distance)*nx; car.z += (1.85-distance)*nz
+          if (vn<0) { car.vx -= 1.12*vn*nx; car.vz -= 1.12*vn*nz }
+          if (vn < -3) { bump(-vn); offence(1,150) }
+        }
+      }
+      const dx = car.x - m.group.position.x, dz = car.z - m.group.position.z, d = hypot(dx, dz)
+      if (d > 1.3 || d < 1e-3 || abs(m.group.position.y - car.y) > 2) continue
+      const nx = dx / d, nz = dz / d, vn = car.vx * nx + car.vz * nz
+      car.x += nx * (1.3 - d); car.z += nz * (1.3 - d)
+      if (vn < 0) { car.vx -= 1.1 * vn * nx; car.vz -= 1.1 * vn * nz }
+    }
+    // A car taken for Ghost Plates carries a tracker that a recovery firm follows.
+    chase.taken = job?.path === 'syndicate' || !!job?.taken
+    // Pulled over with an offer on the table, the units wait for the answer.
+    if (!bust) chase.update(dt, car, s, env)
+    // Crashes with units and wrecks (roam.js crash): the parts under each blow, and any scrape.
+    for (const r of chase.hits ?? []) crashed(r.a, r.harm)
+    if (chase.hits) chase.hits.length = 0
+    scuffed(chase.scraped); chase.scraped = null
+    // Surface the pursuit's own events as HUD notices; the newest one wins when several land together.
+    for (const n of chase.news) {
+      cue(n, n === 'star' ? { level: floor(chase.heat) } : undefined)
+      if (n === 'block') traffic.stops.push({ id: 'kss-block', x: chase.block.cx, z: chase.block.cz, radius: 9 })
+      else if (n === 'spiked') { thump(8); bump(6) }
+      else if (n === 'rammed-block') { bump(9); noted('rammed-block'); filed('rammed-block') }
+      else if (n === 'rammed-unit') filed('rammed-unit')
+    }
+    // A star on its own needs no words: the HUD shows it. Any other notice that lands with it wins.
+    const notice = chase.news.filter((n) => n !== 'star' && n !== 'rammed-unit').at(-1)
+    if (notice && !(notice === 'air-off' && chase.heat < 1)) say(CHASE_NEWS[notice] ?? notice, 4)
+    chase.news.length = 0
+    // Takedowns (takedowns.js): a unit wrecked by the player's driving, or caught under a drop, adds to the bounty.
+    for (const w of chase.wrecks) if (!w.told) {
+      w.told = true
+      if (!racing()) tookDown(takedowns.wrecked({ kind: w.firm ? 'firm' : w.kind ?? 'patrol', byPlayer: !!w.byPlayer, stars: floor(chase.heat) }), w)
+    }
+    if (!chase.block && traffic.stops.some((st) => st.id === 'kss-block')) traffic.stops = traffic.stops.filter((st) => st.id !== 'kss-block')
+    if (job?.hunt || netSquad) {
+      // The hit squad never loses interest: it keeps coming until the drop-off. A network's people give
+      // up once they have lost the car for a while.
+      hunters.heat = job?.hunt ?? netSquad.level
+      if (job?.hunt) hunters.unseen = 0
+      hunters.update(dt, car, s, env)
+      for (const r of hunters.hits ?? []) crashed(r.a, r.harm)
+      if (hunters.hits) hunters.hits.length = 0
+      scuffed(hunters.scraped); hunters.scraped = null
+      if (hunters.news.includes('unit-wrecked')) {
+        if (netSquad) { say(`A ${NET[netSquad.network].name} car is wrecked`, 3); netNews(nets.note('squad-wrecked', { network: netSquad.network })) }
+        else say('One of the hit squad is wrecked', 3)
+      }
+      hunters.news.length = 0
+      if (hunters.busted) { if (job?.hunt) end(false, 'Boxed in by the hit squad'); else if (netSquad) squadCaught() }
+      else if (netSquad && ((netSquad.t += dt) > 150 || hunters.unseen > 18)) {
+        say(`${NET[netSquad.network].name} have lost you`, 4)
+        hunters.clear()
+        netSquad = null
+        if (!chase.heat) music?.track?.(1)
+      }
+    }
+    peak = max(peak, chase.heat)
+    for (const u of chase.units) {
+      props(u.car, false)
+      if (u.car.wall && u.car.impact > 6) strike(u.car.wall.building, u.car.impact, false)
+    }
+  }
+  // ---- buildings that come down ------------------------------------------------------------------
+  // Every building has a strength that grows with its volume. A shack goes at the first hard knock,
+  // a house at about 50 km/h, a block of flats only after repeated ramming that also wrecks the car.
+  const falling = []
+  const dustPaper = el('canvas')
+  dustPaper.width = dustPaper.height = 64
+  {
+    const g = dustPaper.getContext('2d'), f = g.createRadialGradient(32, 32, 2, 32, 32, 32)
+    f.addColorStop(0, '#ffffffd0'); f.addColorStop(0.5, '#ffffff60'); f.addColorStop(1, '#ffffff00')
+    g.fillStyle = f
+    g.fillRect(0, 0, 64, 64)
+  }
+  const dustMap = new THREE.CanvasTexture(dustPaper)
+  const clouds = []
+  function dust(x, y, z, radius, height) {
+    const n = low ? 40 : 110, pos = new Float32Array(n * 3), vel = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      const a = random() * 6.283, r = sqrt(random()) * radius
+      pos[3 * i] = x + cos(a) * r; pos[3 * i + 1] = y + random() * min(height, 9); pos[3 * i + 2] = z + sin(a) * r
+      vel[3 * i] = cos(a) * (1.5 + random() * 4); vel[3 * i + 1] = 0.6 + random() * 2.2; vel[3 * i + 2] = sin(a) * (1.5 + random() * 4)
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+    const mat = new THREE.PointsMaterial({ map: dustMap, color: 0xb7ab98, size: max(9, radius * 1.1), transparent: true, opacity: 0, depthWrite: false, sizeAttenuation: true })
+    const points = new THREE.Points(geo, mat)
+    points.frustumCulled = false
+    scene.add(points)
+    clouds.push({ points, vel, age: 0, life: 11 })
+  }
+  function drawDust(dt, night) {
+    for (let i = clouds.length - 1; i >= 0; i--) {
+      const c = clouds[i], a = c.points.geometry.attributes.position.array
+      c.age += dt
+      const slow = Math.exp(-c.age * 0.5)
+      for (let k = 0; k < a.length; k += 3) { a[k] += c.vel[k] * dt * slow; a[k + 1] += c.vel[k + 1] * dt * (0.3 + slow); a[k + 2] += c.vel[k + 2] * dt * slow }
+      c.points.geometry.attributes.position.needsUpdate = true
+      c.points.material.opacity = 0.55 * min(1, c.age / 0.5) * max(0, 1 - c.age / c.life)
+      c.points.material.color.setHex(0xb7ab98).multiplyScalar(1 - 0.82 * night)
+      c.points.material.size += dt * 1.6
+      if (c.age > c.life) { scene.remove(c.points); c.points.geometry.dispose(); c.points.material.dispose(); clouds.splice(i, 1) }
+    }
+  }
+  function footprint(b) {
+    if (b.area !== undefined) return b.area
+    let a = 0
+    for (let i = 0, n = b.pts.length; i < n; i += 2) a += b.pts[i] * b.pts[(i + 3) % n] - b.pts[(i + 2) % n] * b.pts[i + 1]
+    return (b.area = abs(a) / 2)
+  }
+  // A car can bring down a house, a shed or a small shop. Anything over about four storeys, or
+  // with the bulk of a warehouse, only loses masonry.
+  const solid = (b) => b.made === 'tunnel' || b.h > 12.5 || footprint(b) * b.h > 6000
+  function strike(b, speed, mine) {
+    if (!b || b.down || speed < 5) return
+    if (solid(b)) {
+      if (mine && speed > 14) say('Too solid to bring down', 2)
+      return
+    }
+    const strength = clamp((footprint(b) * b.h) / 350, 1, 80)
+    b.harm += (speed - 5) ** 2 / 30
+    if (b.harm < strength) {
+      if (mine && speed > 9) say(b.harm > strength * 0.6 ? 'The wall is giving way' : 'Structure damaged', 2)
+      return
+    }
+    bringDown(b, mine)
+  }
+  function bringDown(b, mine = true) {
+    if (b.down) return
+    city.fell(b)
+    if (b.tile) homes.fell(b.tile, b.tile.buildings.indexOf(b))
+    falling.push({ b, t: 0, time: clamp(1.3 + b.h * 0.05, 1.5, 4.5) })
+    const v = b.view, r = sqrt(footprint(b))
+    const cx = v?.cx ?? b.pts[0], cz = v?.cz ?? b.pts[1]
+    walkers.scare(cx, cz, 45 + r, 9)
+    dust(cx, b.low, cz, r * 0.7, b.h)
+    for (let i = 0; i < b.pts.length; i += 2) burst(b.pts[i], b.pts[i + 1], (b.pts[i] - cx) / (r || 1), (b.pts[i + 1] - cz) / (r || 1), 9, MASONRY, b.low)
+    shake = b.made ? 0.35 : 1
+    thump(b.made ? 8 : 20)
+    if (mine) {
+      say(b.made === 'mapped' ? 'Wall flattened' : b.made ? 'Garden wall flattened' : b.h > 12 ? 'The building has come down' : 'The structure has come down', b.made ? 2 : 4)
+      offence(b.made ? 1 : 2, b.made ? 60 : 320)
+    }
+  }
+  function drawCollapse(dt) {
+    for (let i = falling.length - 1; i >= 0; i--) {
+      const f = falling[i]
+      f.t = min(1, f.t + dt / f.time)
+      // The street may have streamed out mid-fall. It is rebuilt as rubble when it returns.
+      if (city.tiles.get(f.b.tile.id) === f.b.tile) { cityView.collapse(f.b, f.t); if (!f.b.made) heaps.settle(f.b, f.t) }
+      else f.t = 1
+      if (f.t >= 1) falling.splice(i, 1)
+    }
+  }
+  function slow(dt) {
+    // Per-frame rules that do not need the physics rate.
+    const road = city.nearestRoad(car.x, car.z, 30, undefined, car.y)
+    if (!road) {
+      $('name').textContent = 'Off road'
+      $('limit').textContent = ''
+    }
+    if (road && (!$('name').textContent || (tick & 7) === 0)) {
+      $('name').textContent = road.e.name || ['Motorway', 'Trunk road', 'Main road', 'Road', 'Road', 'Road', 'Street', 'Street', 'Service road', 'Track', 'Walkway', 'Bus lane', 'Circuit'][road.e.kind]
+      $('limit').textContent = round(road.e.speed * 3.6)
+      let best = null, bd = 4e3
+      for (const p of manifest.places) {
+        const d = hypot(p[2] - car.x, -p[3] - car.z)
+        if (d < bd) { bd = d; best = p }
+      }
+      $('suburb').textContent = best ? best[0] : manifest.name
+    }
+    const limit = road ? road.e.speed : 16
+    cameraRules(dt, round(limit * 3.6))
+    speeding = car.speed > limit * 1.45 + 6 ? speeding + dt : 0
+    // Tucked in behind a blue-light convoy, nobody pulls a car over for speed.
+    if (speeding > 1.5) { speeding = 0; if (!vip.draft) offence(1, 90) }
+    if (chase.busted && !bust) {
+      cue('busted')
+      for (const n of takedowns.busted()) if (n.type === 'bounty-lost' && n.lost > 0) say('Bounty confiscated: ' + money(n.lost), 4)
+      if (netSquad) { hunters.clear(); netSquad = null }
+      Object.assign(car, { vx: 0, vz: 0, w: 0 })
+      // The nearest unit decides whether cash is worth trying (corruption.js): never the army or a road closure.
+      let kind = 'patrol', nearest = Infinity
+      for (const u of chase.units) {
+        const d = hypot(u.car.x - car.x, u.car.z - car.z)
+        if (d < nearest) { nearest = d; kind = u.firm ? 'firm' : u.kind ?? 'patrol' }
+      }
+      const o = offer({ heat: max(peak, hotPeak), kind, level: docket.level, story: !!mission })
+      if (o.can) bust = { o, t: 6, fine: 400 + 350 * Math.ceil(peak) + (job?.heat ? 500 : 0) }
+      else pulledOver(1, o.why)
+      // Stopped by the police in a race is out of it, cooldrink or not.
+      if (job?.racers) end(false, 'Pulled over: out of the race')
+    }
+    if (bust && (bust.t -= dt) <= 0) settleBust('fine')
+    if (car.wet) {
+      soak += dt
+      if (soak > 3.5) { recover(car, city); car.damage = min(1, car.damage + 0.15); soak = 0; say('Engine flooded. Towed back to the street.') }
+    } else soak = 0
+    if (car.damage >= 1 && !wreck) { wreck = 5; say('Wrecked. Recovery is on the way.', 5); if (job) end(false, 'Car wrecked') }
+    if (wreck > 0 && (wreck -= dt) <= 0) { wreck = 0; car.damage = 0.35; wear.reset(0.35); recover(car, city); chase.clear(); peak = 0; wasHot = hotPeak = 0 }
+    if (!chase.heat && !chase.units.length) peak = 0
+    // Fuel stations patch the car up when you stop on the forecourt.
+    if (car.speed < 1 && car.damage > 0.02 && (tick & 15) === 0)
+      for (const t of city.tiles.values()) for (const p of t.points) if (p.kind === 5 && hypot(p.x - car.x, p.z - car.z) < 30) { car.damage = max(0, car.damage - 0.12); wear.repair(0.12); say('Patching up at the garage') }
+    if (weather) {
+      hours = (hours + dt / 150) % 24
+      weather.setTime(hours)
+      if ((weatherTimer -= dt) < 0) {
+        const r = random()
+        nextWeather(r < 0.4 ? 'clear' : r < 0.62 ? 'cloudy' : r < 0.8 ? 'rain' : r < 0.93 ? 'storm' : 'snow')
+      }
+    }
+    // Roadblocks appear on larger streets ahead and are cleared once left behind.
+    if (unrest && settings.unrest && !mission && job?.kind !== 'dash') {
+      for (const z of [...unrest.zones]) if (hypot(z.x - car.x, z.z - car.z) > 900) { unrest.remove(z.id); traffic.stops = traffic.stops.filter((st) => st.id !== z.id) }
+      if ((unrestTimer -= dt) < 0 && unrest.zones.length < 2) {
+        unrestTimer = 70 + random() * 80
+        const a = car.h + (random() - 0.5) * 1.2, d = 280 + random() * 160
+        // Not on a ramp, a link, a bridge or in a tunnel: a barricade belongs on an ordinary street.
+        const r = city.nearestRoad(car.x + sin(a) * d, car.z - cos(a) * d, 120, (e) => e.kind >= 2 && e.kind <= 5 && e.len > 60 && !e.lift && !(e.flags & (F.link | F.bridge | F.tunnel)))
+        if (r && hypot(r.x - car.x, r.z - car.z) > 200) {
+          const id = unrest.spawn({ x: r.x, y: r.y, z: r.z, heading: r.h, width: r.e.width, seed: floor(random() * 1e6) })
+          traffic.stops.push({ id, x: r.x, z: r.z, radius: r.e.width / 2 + 3 })
+          say('Reports of a street protest on ' + (r.e.name || 'the road ahead'), 5)
+        }
+      }
+    }
+    shoveTraffic()
+    streetLife(dt, road)
+    runJob(dt)
+  }
+
+  // ---- drawing ----------------------------------------------------------------------------------
+  const m4 = new THREE.Matrix4(), tmpColor = new THREE.Color()
+  const grade = {}
+  function drawTraffic() {
+    const counts = [0, 0, 0, 0, 0, 0]
+    let lit = 0
+    const night = weather?.night ?? 0, la = lamps.instanceMatrix.array
+    for (let i = 0; i < traffic.n; i++) {
+      const dx = traffic.x[i] - car.x, dz = traffic.z[i] - car.z
+      if (abs(dx) > 1300 || abs(dz) > 1300 || detailed?.has(i)) continue
+      const k = traffic.kind[i], mesh = fleet[k], n = counts[k]++, a = mesh.instanceMatrix.array, o = n * 16
+      const c = cos(traffic.h[i]), sn = sin(traffic.h[i])
+      // Nose up or down with the slope being driven.
+      terrain.slope(traffic.x[i], traffic.z[i], grade)
+      const g = grade.east * sn + grade.north * c, l = 1 / sqrt(1 + g * g), y = traffic.y[i] + 0.07
+      a[o] = c; a[o + 1] = 0; a[o + 2] = sn; a[o + 3] = 0
+      a[o + 4] = -g * sn * l; a[o + 5] = l; a[o + 6] = g * c * l; a[o + 7] = 0
+      a[o + 8] = -sn * l; a[o + 9] = -g * l; a[o + 10] = c * l; a[o + 11] = 0
+      a[o + 12] = traffic.x[i]; a[o + 13] = y; a[o + 14] = traffic.z[i]; a[o + 15] = 1
+      const col = k === 3 ? paints[0] : k === 5 ? paints[0] : paints[traffic.tint[i]]
+      mesh.instanceColor.array[n * 3] = col.r; mesh.instanceColor.array[n * 3 + 1] = col.g; mesh.instanceColor.array[n * 3 + 2] = col.b
+      if (night > 0.3 && abs(dx) < 500 && abs(dz) < 500) {
+        const l = trafficLength[k], q = lit++ * 16
+        la[q] = c; la[q + 1] = 0; la[q + 2] = sn; la[q + 3] = 0; la[q + 4] = 0; la[q + 5] = 1; la[q + 6] = 0; la[q + 7] = 0
+        la[q + 8] = -sn * l; la[q + 9] = 0; la[q + 10] = c * l; la[q + 11] = 0; la[q + 12] = traffic.x[i]; la[q + 13] = y; la[q + 14] = traffic.z[i]; la[q + 15] = 1
+      }
+    }
+    fleet.forEach((mesh, k) => {
+      mesh.count = counts[k]
+      mesh.instanceMatrix.needsUpdate = true
+      mesh.instanceColor.needsUpdate = true
+    })
+    lamps.count = lit
+    lamps.instanceMatrix.needsUpdate = true
+  }
+  function drawDebris(dt) {
+    for (let i = debris.length - 1; i >= 0; i--) {
+      const d = debris[i]
+      d.vy -= 9.8 * dt
+      d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt
+      d.tx = min(PI / 2, d.tx + d.sz * dt)
+      if (d.y < d.g + 0.15) { const g = ground(d.x, d.z); if (g < d.g - 1) d.g = g }
+      if (d.y < d.g + 0.15) { d.y = d.g + 0.15; d.vy = d.vy < -1.5 ? -d.vy * 0.3 : 0; d.vx *= 0.9; d.vz *= 0.9 }
+      pools[d.p.type].set(d.p.slot, d.x, d.y, d.z, d.p.yaw + d.tx * 0.4, 1, d.tx, 0)
+      if ((d.life -= dt) < 0) {
+        pools[d.p.type].release(d.p.slot)
+        d.p.flying = false
+        debris.splice(i, 1)
+      }
+    }
+  }
+  const mapCtx = $('map').getContext('2d')
+  function drawMap() {
+    const g = mapCtx, W = 232, scale = [0.42, 0.2, 0.09][zoom], reach = W / 2 / scale + 60
+    g.setTransform(1, 0, 0, 1, 0, 0)
+    g.clearRect(0, 0, W, W)
+    g.fillStyle = '#0b121dd9'
+    g.fillRect(0, 0, W, W)
+    g.translate(W / 2, W * 0.62)
+    g.rotate(-car.h)
+    g.scale(scale, scale)
+    g.translate(-car.x, -car.z)
+    g.lineCap = 'round'
+    for (const t of city.tiles.values()) {
+      if (abs((t.tx + 0.5) * TILE - car.x) > reach + 250 || abs(-(t.ty + 0.5) * TILE - car.z) > reach + 250) continue
+      for (const a of t.areas) if (a.kind === 1 || a.kind === 0 || a.kind === 4) {
+        g.fillStyle = a.kind === 1 ? '#1d4658' : '#1b2f22'
+        g.beginPath()
+        for (let i = 0; i < a.pts.length; i += 2) g[i ? 'lineTo' : 'moveTo'](a.pts[i], a.pts[i + 1])
+        g.fill()
+      }
+      for (const e of t.edges) {
+        if (zoom === 2 && e.kind > 6) continue
+        g.strokeStyle = e.kind <= 1 ? '#f2c74a' : e.kind <= 3 ? '#d5dbe4' : e.kind <= 7 ? '#8a94a3' : '#4c5665'
+        g.lineWidth = max(e.width, 1.6 / scale)
+        g.beginPath()
+        for (let i = 0; i < e.pts.length; i += 2) g[i ? 'lineTo' : 'moveTo'](e.pts[i], e.pts[i + 1])
+        g.stroke()
+      }
+    }
+    const dot = (x, z, r, color) => { g.fillStyle = color; g.beginPath(); g.arc(x, z, r / scale, 0, 7); g.fill() }
+    for (const z of unrest?.zones ?? []) dot(z.x, z.z, 7, '#ff7a2ecc')
+    // Hideouts (hideouts.js): a square, greyed while KSS knows the spot.
+    for (const h of hide.spots) if (abs(h.x - car.x) < reach && abs(h.z - car.z) < reach) {
+      const r = 6 / scale
+      g.fillStyle = '#080e17'
+      g.fillRect(h.x - r - 1.5 / scale, h.z - r - 1.5 / scale, 2 * r + 3 / scale, 2 * r + 3 / scale)
+      g.fillStyle = hide.burnt(h.id) > 0 ? '#5d6573' : '#b78cff'
+      g.fillRect(h.x - r, h.z - r, 2 * r, 2 * r)
+    }
+    // Fronts of the crime networks the player has found, in the network's colour.
+    for (const f of nets.fronts) if (nets.known(f.id) && abs(f.x - car.x) < reach && abs(f.z - car.z) < reach) dot(f.x, f.z, 5, NET[f.network].colour)
+    for (const c of vip.cars) dot(c.x, c.z, 4, floor(clock * 4) % 2 ? '#3d8bff' : '#e9ecef')
+    for (const u of chase.units) dot(u.car.x, u.car.z, 4.5, floor(clock * 4) % 2 ? '#3d8bff' : '#ff4a4a')
+    for (const u of hunters.units) dot(u.car.x, u.car.z, 4.5, '#ff9a2e')
+    if (chase.air.on) dot(chase.air.x, chase.air.z, 6, '#ffffff')
+    // Strip starts (magenta drift, cyan flat-out), ad boards still to find, and in a chase the drops.
+    for (const z of zones.state.near) dot(z.x, z.z, 6, z.kind === 'drift' ? '#ff40a8' : '#38d6ff')
+    for (const b of nearBoards) if (!b.found) dot(b.x, b.z, 3.5, '#ffd34a')
+    if (chase.heat > 0) for (const d of drops.list(car.x, car.z, 600)) dot(d.x, d.z, 5, '#ffb020')
+    if (job?.route) {
+      const pts = job.route.points
+      g.lineJoin = 'round'
+      g.beginPath()
+      for (let i = 0; i < pts.length; i += 2) g[i ? 'lineTo' : 'moveTo'](pts[i], pts[i + 1])
+      g.lineWidth = 7 / scale
+      g.strokeStyle = '#172034'
+      g.stroke()
+      g.lineWidth = 4 / scale
+      g.strokeStyle = '#ffce38'
+      g.stroke()
+    }
+    if (job?.kind === 'dash') {
+      const rival = dash.rivalAt(job.time)
+      dot(rival.x,rival.z,5,'#ff508a')
+    }
+    if (job?.target || job?.stops) {
+      const x = job.target?.car.x ?? job.stops[job.step][1]
+      const z = job.target?.car.z ?? job.stops[job.step][2]
+      const dx = (x - car.x) * scale, dz = (z - car.z) * scale
+      const u = dx*cos(car.h) + dz*sin(car.h), v = dz*cos(car.h) - dx*sin(car.h)
+      const k = max(1, abs(u)/103, -v/130, v/76)
+      dot(car.x+(x-car.x)/k, car.z+(z-car.z)/k, 8, '#080e17')
+      dot(car.x+(x-car.x)/k, car.z+(z-car.z)/k, 5.5, job.target ? '#ff508a' : '#ffce38')
+    }
+    g.setTransform(1, 0, 0, 1, W / 2, W * 0.62)
+    g.fillStyle = '#31eac4'
+    g.beginPath()
+    g.moveTo(0, -9); g.lineTo(6, 7); g.lineTo(0, 3); g.lineTo(-6, 7)
+    g.fill()
+  }
+  // Nose and side tilt of a driven car, from what its wheels stand on.
+  const SUP = {}
+  // The spike strip in the gap of a roadblock, and the air unit with its searchlight.
+  // A stinger is the same strip, thrown across the road ahead by a Kestrel at six stars and more.
+  const strips = [null, null]
+  let chopper = null, searchlight = null
+  const DOWN = new THREE.Vector3(0, -1, 0), beamAim = new THREE.Vector3(), beamFrom = new THREE.Vector3()
+  // The plain stand-in helicopter, for when the units3d.js pack has not loaded.
+  function boxChopper() {
+    // Nose towards −z, like the cars.
+    const g = new THREE.Group()
+    const hull = new THREE.Mesh(merged([
+      [1.7, 1.6, 3.6, 0, 0, 0, 0xe9ecef], [1.5, 1.0, 1.3, 0, -0.2, -2.2, 0x1f3f7a], [1.3, 0.7, 0.9, 0, 0.15, -1.9, 0x10151c],
+      [0.42, 0.42, 4.6, 0, 0.35, 4.0, 0xe9ecef], [0.12, 1.5, 0.8, 0, 0.9, 6.0, 0x1f3f7a], [1.9, 0.16, 0.5, 0, 0.35, 5.6, 0x1f3f7a],
+      [0.34, 0.5, 0.5, 0, 1.0, 0, 0x3a3f45], [1.72, 0.34, 3.62, 0, -0.45, 0, 0x1f3f7a],
+      [0.1, 0.1, 3.2, -0.95, -1.35, -0.1, 0x2a2d33], [0.1, 0.1, 3.2, 0.95, -1.35, -0.1, 0x2a2d33],
+      [0.08, 0.6, 0.08, -0.9, -1.05, -1.0, 0x2a2d33], [0.08, 0.6, 0.08, 0.9, -1.05, -1.0, 0x2a2d33], [0.08, 0.6, 0.08, -0.9, -1.05, 0.9, 0x2a2d33], [0.08, 0.6, 0.08, 0.9, -1.05, 0.9, 0x2a2d33],
+    ]), propMat)
+    hull.castShadow = !low
+    const rotor = new THREE.Mesh(merged([[10.6, 0.05, 0.3, 0, 1.3, 0, 0x2a2d33], [0.3, 0.05, 10.6, 0, 1.3, 0, 0x2a2d33]]), propMat)
+    g.add(hull, rotor)
+    Object.assign(g.userData, { rotor, boxes: true, dispose: () => { hull.geometry.dispose(); rotor.geometry.dispose() } })
+    return g
+  }
+  function drawPursuit(dt, night) {
+    for (const [k, b] of [chase.block, chase.stinger].entries()) {
+      let strip = strips[k]
+      if (b) {
+        if (!strip) {
+          const parts = [[1, 0.035, 0.34, 0, 0.02, 0, 0x1b1d20]]
+          for (let i = 0; i < 24; i++) parts.push([0.012, 0.075, 0.012, -0.48 + i * 0.0417, 0.07, i % 2 ? 0.09 : -0.09, 0xb9bec4])
+          strip = strips[k] = new THREE.Mesh(merged(parts), propMat)
+          scene.add(strip)
+        }
+        strip.visible = true
+        strip.position.set(b.x, (b.y ?? ground(b.x, b.z)) + 0.02, b.z)
+        strip.rotation.y = -b.h
+        strip.scale.set(b.half * 2, 1, 1)
+      } else if (strip) strip.visible = false
+    }
+    const a = chase.air
+    if (a.on) {
+      // The KSS air unit, or the army's helicopter at eight stars (units3d.js), each with its own rotors and lamps.
+      const kind = a.military ? 'army' : 'kss'
+      if (chopper && (chopper.userData.kind !== kind || chopper.userData.boxes)) {
+        const better = buildChopper(kind, { detail: low ? 0 : 1 })
+        if (better || chopper.userData.kind !== kind) { scene.remove(chopper); chopper.userData.dispose?.(); chopper = better }
+        if (chopper) chopper.userData.kind = kind
+      }
+      if (!chopper) {
+        chopper = buildChopper(kind, { detail: low ? 0 : 1 }) ?? boxChopper()
+        chopper.userData.kind = kind
+      }
+      if (!chopper.parent) scene.add(chopper)
+      if (!searchlight) {
+        const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 1, 1, 20, 1, true).translate(0, -0.5, 0), new THREE.MeshBasicMaterial({ color: 0xcfe2ff, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }))
+        const pool = new THREE.Mesh(new THREE.CircleGeometry(1, 28).rotateX(-PI / 2), new THREE.MeshBasicMaterial({ color: 0xcfe2ff, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false }))
+        scene.add(cone, pool)
+        searchlight = { cone, pool }
+      }
+      const { cone, pool } = searchlight
+      chopper.visible = true
+      chopper.position.set(a.x, a.y, a.z)
+      // A helicopter flying forward dips its nose.
+      chopper.rotation.set(-0.12, -a.h, 0, 'YXZ')
+      if (chopper.userData.update) chopper.userData.update({ dt, time: clock, night, sees: a.sees })
+      else chopper.userData.rotor.rotation.y += dt * 38
+      // The light follows the car while the crew can see it, from the searchlight where there is one.
+      const lit = night > 0.25 && a.sees
+      cone.visible = pool.visible = lit
+      if (lit) {
+        chopper.updateMatrixWorld()
+        const light = chopper.userData.anchors?.light
+        if (light) chopper.localToWorld(beamFrom.copy(light))
+        else beamFrom.set(a.x, a.y - 1, a.z)
+        const dx = car.x - beamFrom.x, dy = car.y - beamFrom.y, dz = car.z - beamFrom.z, d = hypot(dx, dy, dz) || 1
+        cone.position.copy(beamFrom)
+        cone.scale.set(8, d, 8)
+        cone.quaternion.setFromUnitVectors(DOWN, beamAim.set(dx / d, dy / d, dz / d))
+        pool.position.set(car.x, car.y + 0.12, car.z)
+        pool.scale.setScalar(8)
+      }
+    } else if (chopper) { chopper.visible = false; if (searchlight) searchlight.cone.visible = searchlight.pool.visible = false }
+  }
+  function tilt(c, b, state, dt) {
+    if (!c.air) {
+      const fx = sin(c.h), fz = -cos(c.h), a = b.length * 0.32, w = b.width * 0.45, y = c.y + 0.6
+      // A speed hump (barriers.js) under one axle tips the body too, on plain ground only.
+      const under = (x, z) => { const s = city.surface(x, z, y, SUP); return s.y + (!s.e && !s.roof && city.mapped?.rise ? city.mapped.rise(x, z) : 0) }
+      const pitch = atan2(under(c.x + fx * a, c.z + fz * a) - under(c.x - fx * a, c.z - fz * a), 2 * a)
+      const roll = atan2(city.surface(c.x - fz * w, c.z + fx * w, y, SUP).y - city.surface(c.x + fz * w, c.z - fx * w, y, SUP).y, 2 * w)
+      const k = 1 - Math.exp(-dt * 12)
+      // The slope of the ground, plus the body's own dive, squat and lean from the handling model.
+      state.pitch += (clamp(pitch + (c.pitch ?? 0), -0.5, 0.5) - state.pitch) * k
+      state.roll += (clamp(roll + (c.roll ?? 0), -0.4, 0.4) - state.roll) * k
+    } else state.pitch = max(-0.6, state.pitch - dt * 0.5)
+    return state
+  }
+  const lean = { pitch: 0, roll: 0 }, movers = []
+  let shownGear = ''
+  let potholes = 0, struck = 0
+  function view(dt) {
+    const fx = sin(car.h), fz = -cos(car.h), speed = car.speed, cy = car.y
+    shake = max(0, shake - dt * 2.2)
+    const jx = (random() - 0.5) * shake * 0.5, jy = (random() - 0.5) * shake * 0.4
+    let fov = 60 + min(18, speed * 0.25) + (car.fire ? 6 : 0)
+    if (cam === 1) {
+      // Dashcam: a wide lens fixed to the cabin, with body roll and road buzz.
+      camPos.set(car.x + fx * 0.35, cy + min(1.9, body.height * 0.78) + jy + sin(clock * 31) * 0.004 * min(1, speed / 20), car.z + fz * 0.35)
+      camAim.set(car.x + fx * 30 + jx * 3, cy + 1.05 + Math.tan(lean.pitch) * 30, car.z + fz * 30)
+      camera.position.copy(camPos)
+      camera.up.set(sin(car.steer * 0.05 + jx * 0.1) * cos(car.h), 1, sin(car.steer * 0.05 + jx * 0.1) * sin(car.h))
+      fov = 96
+    } else {
+      const back = cam === 2 ? 15 : cam === 3 ? 0.1 : 7.7
+      const up = cam === 2 ? 6.5 : cam === 3 ? 70 + speed : 2.65 + body.height * .41
+      const k = 1 - Math.exp(-dt * (cam === 3 ? 12 : 6))
+      const want = new THREE.Vector3(car.x - fx * back + jx, cy + up + jy, car.z - fz * back)
+      if (camPos.lengthSq() === 0 || camPos.distanceTo(want) > 80) camPos.copy(want)
+      camPos.lerp(want, k)
+      // Stay above the ground behind the car on a climb.
+      camPos.y = max(cy + up + jy, ground(camPos.x, camPos.z) + 1.4)
+      camera.position.copy(camPos)
+      // Lift the chase camera above the player instead of looking through a wall.
+      if (cam !== 3 && car.deck < 3 && city.blocked(car.x,car.z,camPos.x,camPos.z,2.2,false)) {
+        camera.position.set(car.x, cy + up + 3.5, car.z)
+      }
+      camera.up.set(cam === 3 ? fx : 0, cam === 3 ? 0 : 1, cam === 3 ? fz : 0)
+      camAim.set(car.x + fx * (cam === 3 ? 0 : 9), cy + (cam === 3 ? 0 : 1.2), car.z + fz * (cam === 3 ? 0 : 9))
+    }
+    // The takedown camera: low beside the wreck, turning slowly round it.
+    if (shot) {
+      const w = shot.car, a = shot.a + (1.6 - shot.t) * 0.4, wy = w.y ?? car.y
+      camera.position.set(w.x + sin(a) * 8.5, max(wy + 2.4, ground(w.x + sin(a) * 8.5, w.z - cos(a) * 8.5) + 1.2), w.z - cos(a) * 8.5)
+      camAim.set(w.x, wy + 0.9, w.z)
+    }
+    camera.lookAt(camAim)
+    if (abs(camera.fov - fov) > 0.05) {
+      camera.fov += (fov - camera.fov) * min(1, dt * 5)
+      camera.updateProjectionMatrix()
+    }
+    mesh.visible = cam !== 1
+    $('cam').hidden = cam !== 1
+    if (cam === 1 && (!$('stamp').textContent || (tick & 7) === 0)) {
+      const [lat, lon] = proj.geo(car.x, car.z)
+      $('stamp').textContent = `${clockOf(hours)}:${String(floor(clock % 60)).padStart(2, '0')}   ${round(speed * 3.6)} km/h   S${abs(lat).toFixed(5)} E${lon.toFixed(5)}${terrain.flat ? '' : '   ' + round(terrain.sea(car.y)) + ' m'}`
+    }
+  }
+  function frame(now) {
+    if (!running) return
+    frameId = requestAnimationFrame(frame)
+    let dt = clamp((now - last) / 1000, 0, 0.1)
+    last = now
+    tick++
+    renderer.info.reset()
+    const t0 = performance.now()
+    stream()
+    settle(1, 2.5)
+    const t1 = performance.now()
+    perf.worst = max(perf.worst * 0.999, t1 - t0)
+    // A panel is open: the world is not stepped, but a controller must still be read, or Start
+    // (close the panel) and Back (the job board) stop answering as soon as one is opened.
+    if (paused) gamepad()
+    if (paused || travelling) { soundFrame(); return }
+    // Slow motion (slowmo.js, key L), or the takedown camera's moment: the world's clock runs slow.
+    // Never in a race, a job, a story drive or a bust.
+    const sm = slowmo.frame(dt, { allowed: !job && !mission && !bust })
+    if (sm.changed) stage.event(sm.changed === 'on' ? 'slowmo-on' : 'slowmo-off')
+    if (shot && (shot.t -= dt) <= 0) shot = null
+    const realDt = dt
+    dt *= shot ? min(sm.scale, 0.3) : sm.scale
+    root.classList.toggle('slowmo', sm.on || !!shot)
+    clock += dt
+    // No movement before GO. Only count the live fraction of the final countdown frame.
+    let left = (job?.kind === 'dash' || job?.grid) && job.time < 0 ? max(0, dt + job.time) : dt
+    while (left > 1e-5) {
+      const h = min(left, 1 / 120)
+      step(h)
+      left -= h
+    }
+    if (dt) extrasFrame(dt)
+    if (dt) {
+      // How busy the roads are (rhythm.js): the game's hour on the player's own date, so rush hours,
+      // Sundays, payday weekends, holidays and the empty festive season come round as they do.
+      if ((rhythmIn -= dt) <= 0) {
+        rhythmIn = 10
+        const today = new Date(), town = roadsAt(today, floor(hours)), road = roadsAt(today, floor(hours), { freeway: true })
+        busy = town.density
+        traffic.mix = { town: town.mix, freeway: road.mix }
+        traffic.drink = town.impaired; traffic.dawdle = town.slow
+        traffic.night = weather?.night ?? 0; traffic.wet = weather?.wetness ?? 0
+        if (town.label && town.label !== roadsLabel && clock > 5) { roadsLabel = town.label; say(town.label, 4) }
+      }
+      traffic.target = job?.kind === 'dash' ? 0 : floor(min(settings.traffic, city.edges.size * 0.9) * min(1, busy))
+      traffic.update(dt, car, env)
+      // A crash in the traffic (drivers.js): heard if it is near.
+      if (traffic.crashes !== crashesHeard) {
+        crashesHeard = traffic.crashes
+        const c = traffic.lastCrash, far = c ? hypot(c.x - car.x, c.z - car.z) : Infinity
+        if (far < 160 && sound()) stage.play(c.kind === 'rear-end' ? 'crash-heavy' : 'crash-light', clamp(0.7 - far / 230, 0.08, 0.7), 0.95 + random() * 0.1)
+      }
+      taxiHorns()
+      slow(dt)
+      obey()
+      drawDebris(dt)
+      drawRubble(dt)
+      drawCollapse(dt)
+      // Shop signs, vending machines, stalls, bins and awnings just ahead of the bumper break off.
+      if (abs(car.speed) > 4) {
+        // Along the way the car is moving, so it works in reverse too.
+        const fx = car.vx / car.speed, fz = car.vz / car.speed
+        const broke = neon.strike(car.x + fx * 2.2, car.z + fz * 2.2, 1.7, car.y)
+        for (const h of broke) burst(h.x, h.z, -fx, -fz, 7, h.glass ? TRIM : MASONRY, h.y)
+        if (broke.length) { thump(5); car.vx *= 0.94; car.vz *= 0.94 }
+        // Cones, barriers, rubbish bags, works signs and camera posts go flying. The heavier, the more it costs.
+        for (const h of extras.strike(car.x + fx * 2.2, car.z + fz * 2.2, 1.7, car.y)) {
+          if (h.glass) burst(h.x, h.z, -fx, -fz, 6, TRIM, h.y)
+          car.vx *= 1 - 0.06 * h.weight; car.vz *= 1 - 0.06 * h.weight
+          thump(1 + 4 * h.weight)
+        }
+      }
+      // A wheel dropping into a pothole: a jolt, a tug at the steering, and damage at speed.
+      const hole = extras.jolt(car, body)
+      if (hole) {
+        // Deep holes jolt no harder than this (streetExtras.js holes run to 0.25 m).
+        const v = car.speed, k = min(1.6, hole.depth / 0.12), hard = k * min(1, v / 18)
+        car.vx *= 1 - 0.035 * hard; car.vz *= 1 - 0.035 * hard
+        car.w += hole.side * (hole.front ? 0.5 : 0.2) * hard
+        const jolt = (0.004 * k * max(0, v - 12)) / 20
+        car.damage = min(1, car.damage + jolt)
+        worn(wear.under(jolt, (hole.front ? 0 : 2) + (hole.side > 0 ? 1 : 0)).news)
+        lean.roll += hole.side * 0.05 * hard
+        lean.pitch += (hole.front ? -0.04 : 0.03) * hard
+        bump(1.5 + 5 * hard)
+        cue('pothole', { depth: hole.depth })
+        potholes++
+      }
+      drawDust(dt, weather?.night ?? 0)
+    }
+    // Player and unit meshes.
+    const t2 = performance.now()
+    const night = weather?.night ?? 0
+    tilt(car, body, lean, dt || 0.016)
+    mesh.position.set(car.x, car.y + 0.07, car.z)
+    mesh.rotation.set(lean.pitch, -car.h, lean.roll, 'YXZ')
+    mount.position.copy(mesh.position)
+    mount.rotation.copy(mesh.rotation)
+    mesh.userData.update?.({ speed: car.speed, steer: car.steer, brake: car.brake, boost: car.fire, lights: night > 0.3, hazard: wreck > 0 || !!bust || worse.dead, time: clock, dt })
+    // What the parts show (cars3d.js wear): steam from a hurt engine, a bent wheel, a sagging ride, a smashed window.
+    mesh.userData.wear?.(worse, wear.parts)
+    // Repairs (workshop, hideout, recovery) take the dents out in step with the damage.
+    if (car.dents && car.damage < dentWas - 1e-4) mend(car, dentWas > 0 ? 1 - car.damage / dentWas : 1)
+    dentWas = car.damage
+    dentsTo(mesh, car)
+    beam.intensity = night > 0.3 ? 440 * night : 0
+    bounce.intensity = night * 20
+    const pursuers = hunters.units.length ? chase.units.concat(hunters.units) : chase.units
+    for (const u of pursuers) {
+      let um = unitMeshes.get(u)
+      // Tactical, the Rhinos and Task Force Ndlovu have their own armoured models (units3d.js) once that pack
+      // is in; patrols, Kestrels and the firms' bakkies are cars.
+      if (um?.userData.stand && !u.firm && !u.civil) {
+        const better = buildUnit(u.kind, { detail: low ? 0 : 1 })
+        if (better) { scene.remove(um); um.userData.dispose?.(); um = null; unitMeshes.delete(u); u.look = better }
+      }
+      if (!um) {
+        um = u.look ?? (!u.firm && !u.civil && buildUnit(u.kind, { detail: low ? 0 : 1 }))
+        u.look = null
+        if (!um) {
+          um = buildCar({ ...stock, vehicle: u.vehicle, paint: u.paint ?? (u.civil ? 6 : 7), glow: 0 }, { detail: low ? 0 : 1 })
+          // Standing in for an armoured model until its pack has loaded.
+          if (!u.firm && !u.civil && ['tactical', 'rhino', 'military'].includes(u.kind)) um.userData.stand = true
+        }
+        scene.add(um)
+        unitMeshes.set(u, um)
+      }
+      u.lean ??= { pitch: 0, roll: 0 }
+      const ub = um.userData.body
+      tilt(u.car, ub ? { length: 2 * ub.hl, width: 2 * ub.hw } : bodies[u.vehicle] ?? body, u.lean, dt || 0.016)
+      um.position.set(u.car.x, u.car.y + 0.07, u.car.z)
+      um.rotation.set(u.lean.pitch, -u.car.h, u.lean.roll, 'YXZ')
+      um.userData.update?.({ speed: u.car.speed, steer: u.car.steer, lights: night > 0.3, siren: !u.civil && !u.firm, time: clock, dt })
+      dentsTo(um, u.car)
+    }
+    // Wrecked units stay where they stopped, dark, dented, until the player is well away (roam.js).
+    const wrecks = hunters.wrecks.length ? chase.wrecks.concat(hunters.wrecks) : chase.wrecks
+    for (const w of wrecks) {
+      const um = unitMeshes.get(w.unit)
+      if (!um) continue
+      um.position.set(w.car.x, w.car.y + 0.07, w.car.z)
+      um.rotation.set(0, -w.car.h, 0, 'YXZ')
+      um.userData.update?.({ speed: 0, steer: 0, lights: false, siren: false, hazard: true, time: clock, dt })
+      dentsTo(um, w.car)
+    }
+    drawPursuit(dt || 0.016, night)
+    for (const [u, um] of unitMeshes) if (!pursuers.includes(u) && !wrecks.some((w) => w.unit === u)) { scene.remove(um); um.userData.dispose?.(); unitMeshes.delete(u) }
+    if (job?.target && !job.target.done) {
+      const t = job.target
+      if (!targetMesh.mesh) { targetMesh.mesh = buildCar({ ...stock, vehicle: t.kind === 2 ? 3 : 2, paint: t.kind === 2 ? 7 : 5, glow: 0 }, { detail: low ? 0 : 1 }); scene.add(targetMesh.mesh) }
+      t.lean ??= { pitch: 0, roll: 0 }
+      if (!Number.isNaN(t.car.y)) tilt(t.car, body, t.lean, dt || 0.016)
+      targetMesh.mesh.position.set(t.car.x, (Number.isNaN(t.car.y) ? ground(t.car.x, t.car.z) : t.car.y) + 0.07, t.car.z)
+      targetMesh.mesh.rotation.set(t.lean.pitch, -t.car.h, t.lean.roll, 'YXZ')
+      targetMesh.mesh.userData.update?.({ speed: t.car.speed, steer: t.car.steer, time: clock, dt })
+    } else if (targetMesh.mesh) { scene.remove(targetMesh.mesh); targetMesh.mesh.userData.dispose?.(); targetMesh.mesh = null }
+    drawRacers(dt, night)
+    drawStreet(dt || 0.016, night)
+    drawWrecked(dt || 0.016)
+    detailed = commuters.update(traffic, car, night, clock, wreckMeshes)
+    parkedDetail(night)
+    // The player first, then every car that leaves its lane: units, the hit squad, a fleeing target.
+    movers.length = 0
+    car.length = body.length; car.width = body.width
+    movers.push(car)
+    for (const u of pursuers) movers.push(u.car)
+    if (job?.target && !job.target.done) movers.push(job.target.car)
+    for (const r of job?.racers ?? []) if (r.car) movers.push(r.car)
+    // The people at the stalls and taverns, and the drivers standing by a crash (drivers.js) near the car.
+    const spots = trade.update(dt, car, { night, rain: weather?.wetness ?? 0 })
+    if (spots && (tick & 15) === 0) {
+      crashSpots.length = 0
+      for (let i = 0; i < traffic.n && crashSpots.length < 4; i++) {
+        if (!(traffic.crashed[i] > 0) || abs(traffic.x[i] - car.x) > 90 || abs(traffic.z[i] - car.z) > 90) continue
+        const h = traffic.h[i], side = traffic.state[i] ? 1 : -1
+        // On the kerb side of the car (left), out of the traffic, facing it.
+        crashSpots.push({ key: 'crash' + i + '.' + traffic.ids[i], kind: 'group', n: 1 + (traffic.random() < 0.5 ? 1 : 0), drunk: 0, x: traffic.x[i] - cos(h) * 2.6 * -side, z: traffic.z[i] - sin(h) * 2.6 * -side, h: h + PI / 2 * side })
+      }
+    }
+    walkers.hold(spots && crashSpots.length ? spots.concat(crashSpots) : spots)
+    sparks.frame(dt)
+    walkers.update(dt, car, movers, (1 - 0.75 * night) * (1 - 0.5 * (weather?.wetness ?? 0)))
+    // A drunk on the pavement says something as the car goes by (soundstage keeps it to one in 8 s).
+    if ((drunkLook -= dt) <= 0) {
+      drunkLook = 1
+      let nd = 45
+      for (const p of walkers.people) if (p.drunk > 0.3 && p.state === 'up') nd = min(nd, hypot(p.x - car.x, p.z - car.z))
+      if (nd < 45) cue('drunk', { distance: nd })
+    }
+    for (const h of walkers.hits) {
+      walkers.scare(h.x, h.z, 30, 6)
+      // Blood where they were hit, flung the way the car was going, and where they landed.
+      if (h.speed > 4) {
+        const by = h.by === 0 ? car : movers[h.by] ?? car, v = hypot(by.vx, by.vz) || 1, gy = ground(h.x, h.z)
+        blood.spatter(h.x, gy, h.z, by.vx, by.vz, h.speed)
+        const thrown = min(9, 1.2 + h.speed * 0.35), fx = by.vx / v, fz = by.vz / v
+        blood.pool(h.x + fx * thrown, ground(h.x + fx * thrown, h.z + fz * thrown), h.z + fz * thrown, atan2(fx, fz), { stays: h.speed > 14, speed: h.speed })
+      }
+      if (h.by !== 0) continue
+      struck++
+      cue('knocked', { speed: h.speed })
+      bump(2 + h.speed * 0.25)
+      car.vx *= 0.97; car.vz *= 0.97
+      say('You knocked someone down', 3)
+      // Seen by a unit it is a serious offence. In a chase it brings more of them.
+      if (chase.heat > 0) { chase.raise(1); music?.track?.(2) } else offence(2, 170)
+    }
+    drawTraffic()
+    drawSignals()
+    for (const p of pools) p.flush()
+    glow.flush()
+    glow.mesh.visible = night > 0.25 && !blackout
+    glowMat.opacity = night
+    view(dt || 0.016)
+    // Sun shadows cover a square of ground: centre it ahead of the camera, where the player is looking.
+    camera.getWorldDirection(focus)
+    const flat = hypot(focus.x, focus.z), ahead = flat > 0.25 ? (low ? 30 : 60) / flat : 0
+    focus.set(car.x + focus.x * ahead, car.y, car.z + focus.z * ahead)
+    weather?.update(dt, focus)
+    focus.set(car.x, car.y, car.z)
+    skyLight()
+    // Fade the edge of the resident street grid as the next tiles stream.
+    if (scene.fog?.isFogExp2) scene.fog.density = max(scene.fog.density, low ? .00185 : .00125)
+    if (unrest && dt) {
+      // The player and the police can drive into the crowd; other traffic stops short of it.
+      const cars = [{ x: car.x, z: car.z, vx: car.vx, vz: car.vz, r: 1.6, strikes: car.deck < 2.5 }]
+      for (const u of chase.units) cars.push({ x: u.car.x, z: u.car.z, vx: u.car.vx, vz: u.car.vz, r: 1.6, strikes: true })
+      if (unrest.zones.length) for (let i = 0; i < traffic.n; i++) if (abs(traffic.x[i] - car.x) < 300 && abs(traffic.z[i] - car.z) < 300) cars.push({ x: traffic.x[i], z: traffic.z[i], vx: sin(traffic.h[i]) * traffic.v[i], vz: -cos(traffic.h[i]) * traffic.v[i], r: 1.7 })
+      unrest.update(dt, { cars, night, focus: camera.position })
+      protestHits()
+    }
+    blood.update(dt)
+    protestVoices(dt)
+    cityView.update(clock, { night, wetness: weather?.wetness ?? 0, snow: weather?.snow ?? 0, lights: blackout ? 0.15 : 1 })
+    // How fast the car is going along its own nose: positive forward, negative in reverse. The
+    // street furniture is thrown the way the car is travelling, so reversing throws it back.
+    const forward = car.vx * sin(car.h) - car.vz * cos(car.h)
+    extras.update(dt, { x: car.x, z: car.z, heading: car.h, speed: forward, wet: (weather?.wetness ?? 0) * (1 - (weather?.snow ?? 0)) })
+    highway.update({ x: car.x, z: car.z, night: weather?.night ?? 0 })
+    barriers.update({ x: car.x, z: car.z, night: weather?.night ?? 0 })
+    // In a blackout only candles and paraffin lamps light the homes' windows.
+    homes.update({ x: car.x, z: car.z, night: (weather?.night ?? 0) * (blackout ? 0.2 : 1) })
+    // Wind from the weather (m/s) bends the trees and the grass alike.
+    if (weather?.wind) {
+      const w = weather.wind, ms = hypot(w.x, w.z)
+      if (ms > 0.1) { const k = max(0.25, ms / 6.5), hd = atan2(w.x, -w.z); flora.setWind(k, hd); greens.setWind(k, hd) }
+    }
+    greens.update({ x: car.x, z: car.z, speed: car.speed, snow: weather?.snow ?? 0, wet: weather?.wetness ?? 0 })
+    // Stopped in a bush, or under a tree with the helicopter up, during a chase: say so once.
+    const covered = chase.heat > 0 && car.speed < 2.5 && (!!city.coverAt(car.x, car.z) || (!!chase.air?.on && !!city.coverAt(car.x, car.z, true)))
+    if (covered && !inCover) say(city.coverAt(car.x, car.z) ? 'In the bushes. Stay still and let them pass' : 'Under the trees: the helicopter has lost you', 3)
+    inCover = covered
+    neon.update(dt, { x: car.x, z: car.z, heading: car.h, speed: car.speed, night: blackout ? 0 : night, wet: (weather?.wetness ?? 0) * (1 - (weather?.snow ?? 0)), snow: weather?.snow ?? 0, time: clock, camera, effects: settings.effects })
+    // Car lacquer shines harder in the wet and picks up lit windows after dark.
+    setCoat(1 + 0.6 * (weather?.wetness ?? 0), night)
+    cityView.follow(car.x, car.z)
+    if (weather?.flash) flash = max(flash, weather.flash * 0.5)
+    // Paid adverts on the boards (Blender's adslots.js): views counted from this frame's camera, in real
+    // time. Nothing to do until sponsors.json books one.
+    paidAds.measure(camera, { dt: realDt, blocked: (x0, z0, x1, z1) => city.blocked(x0, z0, x1, z1, 2.2, false) })
+    const t3 = performance.now()
+    if (post && settings.effects) {
+      try {
+        post.render(scene, camera, { shade: settings.effects > 1 ? 0.85 : 0, bloom: 0.35 + 0.4 * night, lens: cam === 1 ? 0.42 : 0, rush: settings.effects > 1 ? clamp((abs(car.speed) - 22) / 45, 0, 1) * (cam === 1 ? 0.075 : 0.05) : 0, grain: (cam === 1 ? 0.035 : 0.014) * (1 + 1.4 * night), vignette: cam === 1 ? 0.5 : 0.26, night: settings.effects > 0 ? night : 0, time: clock })
+      } catch (e) {
+        console.error('post', e)
+        post.dispose()
+        post = null
+        renderer.setRenderTarget(null)
+      }
+      // Hold the frame rate before the look: shed a stage after two seconds of long frames.
+      // Frames that are long because streets are being built say little about what the effects cost, so they count for a quarter.
+      lag = dt > 0.024 ? lag + dt * (making || ready.length ? 0.25 : 1) : max(0, lag - dt * 0.5)
+      calm = dt < 0.019 ? calm + dt : max(0, calm - 1)
+      // Long frames drop a level. Smooth running brings it back, more cautiously each time it fails.
+      if (lag > 3 && settings.effects) { settings.effects--; lag = calm = 0; patience = min(320, patience * 2) }
+      else if (calm > patience && settings.effects < wanted) { settings.effects++; lag = calm = 0 }
+    } else renderer.render(scene, camera)
+    // The front page's photo is taken straight after a frame is drawn (the canvas keeps no copy).
+    if (snap) { let photo = null; try { photo = grabFrame(renderer.domElement) } catch {} ; snap(photo) }
+    // Rolling cost of each part of a frame in milliseconds, for the self-test.
+    const t4 = performance.now(), mixk = 0.05
+    perf.tiles += (t1 - t0 - perf.tiles) * mixk; perf.sim += (t2 - t1 - perf.sim) * mixk; perf.scene += (t3 - t2 - perf.scene) * mixk; perf.draw += (t4 - t3 - perf.draw) * mixk
+    $('loading').hidden = true
+    // Heads-up display.
+    $('speed').firstChild.textContent = round(car.speed * 3.6)
+    // The gear the automatic box is in, beside the unit.
+    const gear = car.gear < 0 ? 'R' : car.gear > 0 ? car.gear : 'N'
+    if (gear !== shownGear) { shownGear = gear; $('speed').children[1].textContent = 'km/h  ·  ' + gear }
+    $('tank').style.transform = `scaleX(${car.tank})`
+    $('body').style.transform = `scaleX(${1 - car.damage})`
+    $('body').className = car.damage > 0.65 ? 'bad' : ''
+    $('slow').style.transform = `scaleX(${slowmo.state.meter})`
+    $('slow').className = slowmo.state.on ? 'on' : slowmo.state.meter >= 0.2 ? 'ready' : ''
+    if (!$('clock').textContent || (tick & 7) === 0) {
+      $('clock').textContent = clockOf(hours) + '  ·  ' + (weather?.kind ?? 'clear')
+      $('cash').textContent = (earned ? '+' + money(earned) : '') + (fined ? '  −' + money(fined) : '')
+      // Up to eight stars: offences give the first five, time on the run the rest.
+      const level = clamp(Math.ceil(chase.heat), 0, 8)
+      $('heat').className = level ? (level > 5 ? 'on high' : 'on') : ''
+      // The next star fills as time in sight builds the pursuit's meter (roam.js chase.meter); not while
+      // the stars are fading after the car was lost.
+      const meter = level >= 1 && level < 8 && level === floor(chase.heat) ? clamp(chase.meter ?? 0, 0, 1) : 0
+      if (meter > 0.02) {
+        const next = el('span', 'next', '★')
+        next.style.setProperty('--m', round(meter * 100) + '%')
+        $('heat').replaceChildren('★'.repeat(level), next, '☆'.repeat(7 - level))
+      } else $('heat').textContent = '★'.repeat(level) + '☆'.repeat(max(0, 8 - level))
+      $('fame').textContent = fame.level ? fame.title : ''
+      $('bounty').textContent = takedowns.state.held ? 'Bounty ' + money(round(takedowns.state.held)) : ''
+      // Whose ground the car is on, and whether their people are after it.
+      const turf = netSquad ? NET[netSquad.network] : netAt ? NET[netAt.network] : null
+      $('turf').textContent = turf ? (netSquad ? turf.name + ' are after you' : turf.name + ' ground') : ''
+      if (turf) $('turf').style.color = turf.colour
+      $('turf').classList.toggle('hostile', !!(netSquad || netAt?.hostile))
+      // A strip run in progress takes the goal panel, when no job has it.
+      const run = !job && zones.state.active
+      if (run) {
+        const unit = run.kind === 'drift' ? ' pts' : ' km/h'
+        $('goal').hidden = false
+        $('goal-title').textContent = STRIP[run.kind] + '  ·  ' + stripName(run.name)
+        $('goal-text').textContent = round(run.score) + unit
+        $('goal-meta').textContent = '★'.repeat(run.stars) + '☆'.repeat(3 - run.stars) + (run.stars < 3 ? '  ·  next ' + run.par[run.stars] + unit : '') + '  ·  ' + round(run.progress * 100) + ' %'
+        stripShown = true
+      } else if (stripShown) { stripShown = false; if (!job) $('goal').hidden = true }
+      // The hustle: the open combo's points and multiplier, its newest trick, and the time left to chain.
+      const hs = hustle.state, showHustle = hs.live || clock < hustleCaptionUntil
+      $('hustle').hidden = !showHustle
+      if (showHustle) {
+        // Points count up while a trick lasts (pending); the trick in progress names itself.
+        $('hustle-score').textContent = hs.live ? round(hs.score + (hs.pending ?? 0)).toLocaleString('en-ZA') + '  ×' + hs.mult : ''
+        $('hustle-line').textContent = clock < hustleCaptionUntil ? hustleCaption : HUSTLING[hs.doing] ?? hs.title ?? ''
+        $('hustle-bar').style.transform = `scaleX(${hs.live ? clamp(hs.left, 0, 1) : 0})`
+      }
+      // The docket (wanted.js): its rank, a pip per level and the bar to the next one. Shown once there is one.
+      $('docket').hidden = !docket.points
+      if (docket.points) {
+        $('docket-title').textContent = 'Docket: ' + docket.title
+        $('docket-pips').textContent = '◆'.repeat(docket.level) + '◇'.repeat(5 - docket.level)
+        $('docket-bar').style.transform = `scaleX(${docket.level >= 5 ? 1 : docket.bar})`
+      }
+    }
+    offerLine()
+    if (toastUntil && clock > toastUntil) { $('toast').textContent = ''; toastUntil = 0 }
+    if (flash > 0.01) { flash *= 0.9; $('flash').style.opacity = flash } else if (flash) { flash = 0; $('flash').style.opacity = 0 }
+    if ((tick === 1 || low || (tick & 3) === 0) && !mapOpen) drawMap()
+    soundFrame()
+    music?.(sound() && musicEnabled(), clamp(car.speed / 45 + (chase.heat ? 0.4 : 0), 0, 1))
+  }
+  function leave(failed = false) {
+    if (!running) return
+    savePlayed()
+    running = false
+    cancelAnimationFrame(frameId)
+    window.removeEventListener('keydown', onKey)
+    window.removeEventListener('keyup', onKey)
+    window.removeEventListener('blur', onBlur)
+    window.removeEventListener('resize', onSize)
+    document.removeEventListener('visibilitychange', onHide)
+    stage.dispose()
+    if (voice) {
+      for (const src of voice.sources) try { src.stop() } catch {}
+      for (const n of voice.nodes) n.disconnect()
+    }
+    music?.track?.(0)
+    unrest?.dispose()
+    walkers.dispose()
+    trade.dispose()
+    sparks.dispose()
+    blood.dispose()
+    stopArt.dispose()
+    weather?.dispose()
+    for (const v of views.values()) cityView.remove(v)
+    cityView.dispose()
+    shadow.material.map.dispose()
+    shadow.material.dispose()
+    shadow.geometry.dispose()
+    mesh.userData.dispose?.()
+    clearStrip()
+    targetMesh.mesh?.userData.dispose?.()
+    for (const m of racerMeshes.values()) m.userData.dispose?.()
+    for (const um of unitMeshes.values()) um.userData.dispose?.()
+    for (const m of wreckMeshes.values()) { scene.remove(m); m.userData.dispose?.() }
+    for (const p of [...pools, glow]) { p.mesh.geometry.dispose(); scene.remove(p.mesh) }
+    for (const f of fleet) f.geometry.dispose()
+    propMat.dispose(); paintMat.dispose(); glowMat.dispose()
+    flora.dispose(); imagery.dispose(); neon.dispose(); extras.dispose(); highway.dispose(); barriers.dispose(); homes.dispose(); greens.dispose(); drops.dispose(); ads.dispose(); marks.dispose(); photo?.close?.(); chopper?.userData.dispose?.(); heaps.dispose()
+    scene.remove(rubble); rubble.dispose(); rubbleMat.dispose()
+    for (const c of clouds) { c.points.geometry.dispose(); c.points.material.dispose() }
+    dustMap.dispose()
+    commuters.dispose()
+    parkedNear.dispose()
+    for (const m of marshals) { m.group.userData.dispose(); m.unit?.userData.dispose?.() }
+    junctionArt.dispose()
+    endSkyLight()
+    post?.dispose()
+    renderer.dispose()
+    renderer.forceContextLoss()
+    root.remove()
+    delete window.__roam
+    if (!failed) exit({ completed, earned, fined, seconds: clock })
+  }
+
+  // ---- start ------------------------------------------------------------------------------------
+  onSize()
+  const def = mission ? MISSIONS[mission] : null
+  const start = def?.start ?? [-26.20328, 28.0393989] // Simmonds Street, Johannesburg
+  const [sx, sz] = proj.world(start[0], start[1])
+  weather?.setTime(hours)
+  weather?.set(def?.weather ?? (mission === 'lose-tail' ? 'rain' : 'clear'), true)
+  music?.track?.(def?.music ?? (mission === 'lose-tail' ? 2 : 1))
+  try {
+    // The mission's third start coordinate is the heading in degrees; without one the street picks it.
+    // The mapped walls come from one file: let it arrive (or give up after 4 s) before the first
+    // tiles are enclosed, so their walls are filed with them.
+    await Promise.race([barriers.ready?.catch?.(() => null), new Promise((r) => setTimeout(r, 4000))])
+    if (!await arrive(sx, sz, start[2])) throw Error('Could not load the starting streets. Check public/map/tiles.pack.')
+  } catch (error) {
+    leave(true)
+    throw error
+  }
+  travelling = false
+  const first = city.nearestRoad(car.x, car.z, 60)
+  if (first && start[2] === undefined) car.h = first.h
+  else if (first) {
+    // Keep the mission's heading, squared up with the street: its direction or the reverse,
+    // whichever is nearer, unless the street runs well across the heading.
+    const off = (a) => abs(atan2(sin(a - car.h), cos(a - car.h))), h = off(first.h) <= off(first.h + PI) ? first.h : first.h + PI
+    if (off(h) < PI / 4) car.h = h
+  }
+  if (!def && first && (first.e.flags & F.oneway)) {
+    // Enter in a lane. Seed ordinary, moving traffic in the otherwise empty
+    // spawn radius, then let the normal AI take it through the crossing.
+    const n = city.nodes.get(first.e.b)
+    if (n?.signal && layout(n).demo) {
+      const lane = traffic.offset(first.e,1)
+      car.x -= cos(car.h)*lane
+      car.z -= sin(car.h)*lane
+      car.y = city.surface(car.x,car.z,car.y+1).y
+      function queue(a,metres,kind,lane,speed) {
+        if (!a || a.e.len < metres+1) return
+        const i=traffic.n++, dir=a.e.b===n.key?1:-1
+        traffic.place(i,a.e,dir,dir>0?a.e.len-metres:metres)
+        traffic.kind[i]=kind
+        traffic.tint[i]=i*3%12
+        traffic.pace[i]=.94
+        traffic.lane[i]=lane
+        traffic.off[i]=traffic.offset(a.e,lane)
+        traffic.v[i]=speed
+        traffic.pose(i)
+      }
+      const [main,left,right] = layout(n).inlets
+      queue(main,main.line+3.2,1,1,0)
+      queue(main,main.line+5.3,2,0,0)
+      queue(left,15,3,0,7)
+      queue(right,23,0,0,7.6)
+      queue(left,42,1,0,9)
+    }
+  }
+  if (def) {
+    begin({ ...def, story: true, text: def.brief, stops: def.stops?.map(([name, lat, lon]) => [name, ...proj.world(lat, lon)]) })
+    say(def.brief, 7)
+  } else if (race) {
+    // Solo from the menu: the chosen course in the open world. The player stays in free roam after it.
+    const course = sprints.find((c) => c.id === race.id) ?? sprints[race.track ?? 0]
+    if (course) setTimeout(() => freewayRace(course, { city: true, heat: !!race.heat }), 600)
+  } else say('Jozi   /   Simmonds Street    •    J for jobs', 3)
+  // Scripted checks and the desktop self-test drive the world through this handle.
+  window.__roam = {
+    // What the radio's talk between songs knows about the drive (banter.js segment).
+    get radioState() { return { car: FLEET[build.vehicle]?.name ?? 'car', road: $('street')?.textContent || '', place: $('suburb')?.textContent || '', kmh: car.speed * 3.6, stars: floor(chase.heat), dark: blackout, rain: /rain|storm/.test(weather?.kind ?? ''), night: (weather?.night ?? 0) > 0.5 } },
+    car, city, traffic, chase, hunters, extras, hustle, get potholes() { return potholes }, get struck() { return struck }, manifest, settings, proj, keys, weather, unrest, terrain, marshals, watch, junctionArt, rubble,
+    get job() { return job }, get earned() { return earned }, get fined() { return fined }, get views() { return views.size },
+    get falling() { return falling.length }, get detailed() { return detailed?.size ?? 0 }, get nearParked() { return parkedShown.size }, freewayRoutes, freewayRace, get jobRacers() { return job?.racers ?? null }, get race() { return job?.racers ? { place: job.place, step: job.step, gates: job.stops.length, time: job.time, ps: job.ps, len: job.line.len, racers: job.racers.map((r) => ({ name: r.rival.name, crew: r.rival.crew, s: r.s, live: !!r.car, v: r.car?.speed ?? r.v, done: r.done, damage: r.car?.damage ?? 0, idle: r.idle })) } : null }, get signalText() { return signalText },
+    strike, bringDown, solid, lean, perf, walkers, imagery, scene, neon, cityView, greens,
+    paidAds, zones, boards, ads, marks, drops, slowmo, takedowns, photoMode, stripBoard, nets, netBoard, tipBoard, get netSquad() { return netSquad }, get netAt() { return netAt }, get shot() { return shot }, get photo() { return photo },
+    docket, bent, traps, hide, robots, vip, answer, giveAtRobot, callContact, get bust() { return bust },
+    hotspots, jack, trade, wear, calls, get zone() { return zone }, get jackView() { return !!jackView },
+    endJob: (won = false, why) => end(won, why),
+    get street() { return { corners: cornerViews.size, trap: !!trapView, convoy: vipViews.filter(Boolean).length, offer: offerShown, hidden: !!car.hidden } },
+    info: () => renderer.info.render, arrive, startJob, nextWeather, leave, say,
+    setCamera: (i) => (cam = i), setTime: (h) => { hours = h; weather?.setTime(h) },
+    spawnUnrest: (d = 60) => {
+      const r = city.nearestRoad(car.x + sin(car.h) * d, car.z - cos(car.h) * d, 80)
+      if (!r || !unrest) return null
+      const id = unrest.spawn({ x: r.x, y: r.y, z: r.z, heading: r.h, width: r.e.width, seed: 5 })
+      traffic.stops.push({ id, x: r.x, z: r.z, radius: r.e.width / 2 + 3 })
+      return id
+    },
+  }
+  last = performance.now()
+  frameId = requestAnimationFrame(frame)
+}

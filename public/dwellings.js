@@ -1,0 +1,568 @@
+// The small homes of the townships and informal settlements, drawn as built things instead of
+// extruded boxes: informal shacks of mixed corrugated sheets with tyres and stones on their roofs,
+// backyard rooms, brick outbuildings and garages, and township houses (the 40 m2 subsidised house,
+// the four-room matchbox house, one with a room built on). Models: tools/dwelling_assets.py
+// (public/assets/dwelling-props). Which outline is which comes from the look classifier
+// (public/looks.js, public/map/looks.pack): every outline it calls shack, backyard, outbuilding or
+// township, small enough to be one (drawn() says), is drawn here; city.js leaves out its walls and
+// roof but keeps the outline as a building for collision, collapse and sight lines.
+//
+//   const homes = createDwellings({ scene, low, stamp })
+//   homes.add(tile, city, looks)   after City.add. The look of each building is its b.type (city.js
+//                                  reads looks.pack onto the tile), or looks.looks[i] when a looks.js
+//                                  decode() result is given. Heights: b.h, through looks.js height()
+//                                  (city.js has already done so: it is idempotent)
+//   homes.remove(tile)
+//   homes.update({ x, z, night })  every frame
+//   homes.fell(tile, index)        the building at that record position collapses: it sinks out of
+//                                  sight with the city's own (world.js bringDown)
+//   drawn(look, building)          whether this module draws that building (so city.js skips it)
+//   homes.counts, homes.circle, homes.entries(tile), homes.ready, homes.dispose()
+//
+// Two levels of detail. Within NEAR metres (fewer when that would overflow a model's copies) each
+// home is its Blender model, stretched to its outline's oriented box. Everywhere else in the loaded
+// tiles it is one 14-triangle shape per home, built in the vertex shader from its size and roof
+// (lean-to or gable), one draw per tile. The far shape hides the homes inside the near circle on the
+// GPU (uNear), so moving the car rewrites only the near copies.
+//
+// Face kinds (dwelling_assets.py): 1 corrugated sheet in its own colour, 2 masonry in the copy's wall
+// colour (block, brick, plaster or, far off, sheets), 3 roof sheet in the copy's roof colour, 4 glass
+// (lit in some homes after dark), 6 doors and trim in the copy's trim colour. The ribs, rust, mortar
+// courses and dirt are the shader's.
+//
+// Space: x east, y up, z south. A model's length is its x, its front (door side) +z.
+import * as THREE from './three.module.min.js'
+import { streetPack } from './streetPack.js'
+import { LOOKS, height as lookHeight } from './looks.js'
+
+const { floor, min, max, abs, hypot, sqrt, sin, cos, atan2, PI } = Math
+
+export const LOOK = { shack: LOOKS.indexOf('shack'), backyard: LOOKS.indexOf('backyard'), outbuilding: LOOKS.indexOf('outbuilding'), township: LOOKS.indexOf('township') }
+const MINE = new Set(Object.values(LOOK))
+// Each model's size as drawn in Blender ([length, depth] in metres), its wall height (to the eaves
+// at the front; the pack's heights are walls), and its roof for the far shape: front and back eave
+// and ridge heights as fractions of the wall, the ridge's place across the depth (+0.5 the front).
+export const MODELS = {
+  shack1: { size: [4.4, 3.4], wall: 2.35, roof: [1, 1.95 / 2.35, 1, 0.5] },
+  shack2: { size: [6.4, 4.2], wall: 2.35, roof: [1, 1.95 / 2.35, 1, 0.5] },
+  shack3: { size: [9.6, 5.4], wall: 2.35, roof: [1, 1.95 / 2.35, 1, 0.5] },
+  room: { size: [4.4, 3.4], wall: 2.4, roof: [1, 2.1 / 2.4, 1, 0.5] },
+  outbuild: { size: [6.2, 4.2], wall: 2.5, roof: [1, 2.15 / 2.5, 1, 0.5] },
+  garage: { size: [6.4, 4.2], wall: 2.6, roof: [1, 2.3 / 2.6, 1, 0.5] },
+  town1: { size: [6.8, 6.0], wall: 2.5, roof: [1, 1, 1 + (Math.tan((23 * PI) / 180) * 3.0) / 2.5, 0] },
+  town2: { size: [9.4, 7.0], wall: 2.55, roof: [1, 1, 1 + (Math.tan((17 * PI) / 180) * 3.5) / 2.55, 0] },
+  town3: { size: [12.8, 7.6], wall: 2.55, roof: [1, 1, 1 + (Math.tan((17 * PI) / 180) * 3.5) / 2.55, 0] },
+}
+export const NAMES = Object.keys(MODELS)
+export const NEAR = 140 // metres: the detailed models within this of the car
+export const CAP = 420 // copies of each model at most
+export const BIGGEST = [16, 11] // longer or deeper than this, an outline is not one small home
+
+// Colours (linear). Walls: [r, g, b, finish] with finish 0 plaster, 1 block, 2 face brick, 3 sheets.
+const PLASTER = [[0.72, 0.66, 0.52], [0.75, 0.68, 0.4], [0.5, 0.6, 0.68], [0.78, 0.56, 0.44], [0.55, 0.68, 0.54], [0.78, 0.78, 0.76], [0.66, 0.5, 0.62], [0.8, 0.72, 0.6]]
+const BLOCK = [0.44, 0.44, 0.42], BRICK = [0.42, 0.19, 0.11], SHEETWALL = [0.34, 0.3, 0.27]
+const ROOFS = [[0.45, 0.47, 0.48], [0.38, 0.4, 0.41], [0.3, 0.16, 0.09], [0.4, 0.1, 0.07], [0.13, 0.26, 0.15], [0.32, 0.32, 0.31], [0.16, 0.16, 0.17], [0.15, 0.22, 0.36]]
+const TRIMS = [[0.08, 0.2, 0.5], [0.08, 0.34, 0.14], [0.55, 0.08, 0.05], [0.3, 0.17, 0.08], [0.78, 0.78, 0.76], [0.05, 0.05, 0.05], [0.7, 0.45, 0.05], [0.4, 0.06, 0.2]]
+
+function hash(...v) {
+  let h = 2166136261
+  for (const x of v) {
+    h ^= Math.round(x * 10) | 0
+    h = Math.imul(h, 16777619)
+    h ^= h >>> 13
+  }
+  return ((h >>> 0) % 100000) / 100000
+}
+
+// The smallest-area rectangle round an outline, over its own edge directions: centre, length (the
+// longer side) and depth, and the unit vector along the length.
+export function box(pts) {
+  const n = pts.length / 2
+  let best = null
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, ex = pts[2 * j] - pts[2 * i], ez = pts[2 * j + 1] - pts[2 * i + 1], l = hypot(ex, ez)
+    if (l < 0.2) continue
+    const ux = ex / l, uz = ez / l
+    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity
+    for (let k = 0; k < n; k++) {
+      const a = pts[2 * k] * ux + pts[2 * k + 1] * uz, b = -pts[2 * k] * uz + pts[2 * k + 1] * ux
+      if (a < a0) a0 = a; if (a > a1) a1 = a; if (b < b0) b0 = b; if (b > b1) b1 = b
+    }
+    const area = (a1 - a0) * (b1 - b0)
+    if (!best || area < best.area) best = { area, a0, a1, b0, b1, ux, uz }
+  }
+  if (!best) return null
+  const { a0, a1, b0, b1, ux, uz } = best, am = (a0 + a1) / 2, bm = (b0 + b1) / 2
+  const x = am * ux - bm * uz, z = am * uz + bm * ux
+  return a1 - a0 >= b1 - b0 ? { x, z, L: a1 - a0, D: b1 - b0, ux, uz } : { x, z, L: b1 - b0, D: a1 - a0, ux: -uz, uz: ux }
+}
+
+// Whether a building with this look is drawn here: one of the small-home looks, on the ground, not
+// carried over a street, and small enough to be one home.
+export function drawn(look, b, bx = b?.pts ? box(b.pts) : null) {
+  if (!MINE.has(look) || !b || b.over || (b.base ?? 0) > 0.5 || !bx) return false
+  return bx.L <= BIGGEST[0] && bx.D <= BIGGEST[1] && bx.D >= 1.6
+}
+
+// The model for an outline: by look and length, a little at random where both would do.
+export function pickModel(look, L, u) {
+  if (look === LOOK.township) return L < 8.2 ? 'town1' : L < 11.2 ? 'town2' : 'town3'
+  if (look === LOOK.outbuilding) return L < 5 ? 'room' : u < 0.7 ? 'outbuild' : 'garage'
+  if (look === LOOK.backyard && u < 0.45 && L < 7.5) return L < 5.4 ? 'room' : 'outbuild'
+  return L < 5.4 ? 'shack1' : L < 8.2 ? 'shack2' : 'shack3'
+}
+
+const pick = (list, u) => list[floor(u * list.length) % list.length]
+// The copy's wall [r, g, b, finish], roof [r, g, b, rust] and trim [r, g, b, seed] colours.
+function paints(model, look, u, v, w) {
+  if (model.startsWith('shack')) return [[...SHEETWALL, 3], [...pick(ROOFS.slice(0, 4), u), 0.35 + 0.6 * v], [...pick(TRIMS, w), u]]
+  let wall
+  if (model === 'outbuild' || model === 'garage') wall = v < 0.55 ? [...BRICK, 2] : v < 0.8 ? [...BLOCK, 1] : [...pick(PLASTER, u), 0]
+  else if (model === 'room') wall = v < 0.6 ? [...BLOCK, 1] : [...pick(PLASTER, u), 0]
+  else wall = v < 0.28 ? [...BLOCK, 1] : v < 0.38 ? [...BRICK, 2] : [...pick(PLASTER, u), 0]
+  const roof = look === LOOK.township ? pick(ROOFS, w) : pick(ROOFS.slice(0, 6), w)
+  return [wall, [...roof, model === 'room' ? 0.5 : 0.15 + 0.3 * u], [...pick(TRIMS, (u * 7.31 + w) % 1), v]]
+}
+
+// One tile's homes: [{ i, model, x, y, z, angle, L, D, h, wall, roof, trim, key }] in record order.
+export function planDwellings(tile, looks = null, city = null) {
+  const out = []
+  if (!tile?.buildings) return out
+  const road = (e) => e.kind < 10 && !e.lift
+  tile.buildings.forEach((b, i) => {
+    const look = looks?.looks ? looks.looks[i] : b.type
+    if (!MINE.has(look)) return
+    const bx = box(b.pts)
+    if (!drawn(look, b, bx)) return
+    const u = hash(bx.x, bx.z, 1), v = hash(bx.x, bx.z, 2), w = hash(bx.x, bx.z, 3)
+    const model = pickModel(look, bx.L, u)
+    // The length along x; the front to the nearest street for a house, either side for the rest.
+    let angle = atan2(-bx.uz, bx.ux)
+    let flip = w < 0.5
+    if (look === LOOK.township && city?.nearestRoad) {
+      const r = city.nearestRoad(bx.x, bx.z, 30, road)
+      if (r) flip = (r.x - bx.x) * -bx.uz + (r.z - bx.z) * bx.ux < 0
+    }
+    if (flip) angle += PI
+    // city.js has already given a typed building a believable height, which collision uses too.
+    const h = min(6, max(1.8, b.type === look ? b.h : lookHeight(look, b.h ?? 3, { seed: v })))
+    const [wall, roof, trim] = paints(model, look, u, v, w)
+    out.push({ i, key: b.key, model, x: bx.x, y: b.g ?? 0, z: bx.z, angle, L: bx.L, D: bx.D, h, wall, roof, trim, down: !!b.down, sink: b.down ? 99 : 0, fell: 0 })
+  })
+  return out
+}
+
+// ---- the far shape --------------------------------------------------------------------------------
+// Four walls, two roof slopes and the two gable ends, every corner given as (x share, z share, level
+// 0 ground / 1 eave / 2 ridge, face). Faces: 0 front, 1 back, 2 left, 3 right, 4 front slope, 5 back
+// slope, 6 left end, 7 right end.
+function farBase() {
+  const corner = [], paint = [], index = []
+  const enc = (c, kind) => [round255(sqrt(c)), round255(sqrt(c)), round255(sqrt(c)), round255(kind / 7)]
+  const quad = (vs, face, kind, tri = false) => {
+    const o = corner.length / 4
+    for (const [sx, sz, lev] of vs) {
+      corner.push(sx, sz, lev, face)
+      paint.push(...enc(lev === 0 ? 0.62 : 1, kind))
+    }
+    index.push(o, o + 1, o + 2)
+    if (!tri) index.push(o, o + 2, o + 3)
+  }
+  quad([[-0.5, 0.5, 0], [0.5, 0.5, 0], [0.5, 0.5, 1], [-0.5, 0.5, 1]], 0, 2)
+  quad([[0.5, -0.5, 0], [-0.5, -0.5, 0], [-0.5, -0.5, 1], [0.5, -0.5, 1]], 1, 2)
+  quad([[-0.5, -0.5, 0], [-0.5, 0.5, 0], [-0.5, 0.5, 1], [-0.5, -0.5, 1]], 2, 2)
+  quad([[0.5, 0.5, 0], [0.5, -0.5, 0], [0.5, -0.5, 1], [0.5, 0.5, 1]], 3, 2)
+  quad([[-0.5, 0.5, 1], [0.5, 0.5, 1], [0.5, 0, 2], [-0.5, 0, 2]], 4, 3)
+  quad([[0.5, -0.5, 1], [-0.5, -0.5, 1], [-0.5, 0, 2], [0.5, 0, 2]], 5, 3)
+  quad([[-0.5, -0.5, 1], [-0.5, 0.5, 1], [-0.5, 0, 2]], 6, 2, true)
+  quad([[0.5, 0.5, 1], [0.5, -0.5, 1], [0.5, 0, 2]], 7, 2, true)
+  const g = new THREE.InstancedBufferGeometry()
+  const n = corner.length / 4
+  g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(0), 3))
+  g.setAttribute('aCorner', new THREE.Float32BufferAttribute(corner, 4))
+  g.setAttribute('paint', new THREE.BufferAttribute(new Uint8Array(paint), 4, true))
+  g.setIndex(index)
+  return g
+}
+const round255 = (x) => Math.round(max(0, min(1, x)) * 255)
+export const FAR_TRIANGLES = 14
+
+// ---- shading --------------------------------------------------------------------------------------
+const PARS_V = /* glsl */ `
+attribute vec4 paint;
+attribute vec4 aWall;
+attribute vec4 aRoof;
+attribute vec4 aTrim;
+varying vec4 vPaint;
+varying vec4 vWall;
+varying vec4 vRoof;
+varying vec4 vTrim;
+varying vec3 vDwP;
+varying float vDwY;
+varying float vRibU;
+varying float vRibV;
+varying vec3 vRibT;
+`
+const FAR_V = /* glsl */ `
+attribute vec4 aCorner;
+attribute vec4 aPlace;
+attribute vec4 aSize;
+attribute vec4 aShape;
+uniform vec3 uNear;
+`
+// The far shape's corner and normal from its size and roof, in world space (the mesh sits at the origin).
+const FAR_NORMAL = /* glsl */ `
+float dwL = aSize.x, dwD = aSize.y, dwH = aSize.z;
+float eF = aShape.x * dwH, eB = aShape.y * dwH, ridge = aShape.z * dwH, rz = aShape.w * dwD;
+int face = int(aCorner.w + 0.5);
+vec3 dwN = vec3(0.0, 0.0, 1.0);
+if (face == 1) dwN = vec3(0.0, 0.0, -1.0);
+else if (face == 2 || face == 6) dwN = vec3(-1.0, 0.0, 0.0);
+else if (face == 3 || face == 7) dwN = vec3(1.0, 0.0, 0.0);
+else if (face == 4) dwN = normalize(vec3(0.0, max(dwD * 0.5 - rz, 1e-3), ridge - eF));
+else if (face == 5) dwN = normalize(vec3(0.0, max(rz + dwD * 0.5, 1e-3), eB - ridge));
+float ca = cos(aPlace.w), sa = sin(aPlace.w);
+vec3 objectNormal = vec3(ca * dwN.x + sa * dwN.z, dwN.y, -sa * dwN.x + ca * dwN.z);
+#ifdef USE_TANGENT
+vec3 objectTangent = vec3(1.0, 0.0, 0.0);
+#endif
+`
+const FAR_BEGIN = /* glsl */ `
+vec3 lp;
+lp.x = aCorner.x * dwL;
+lp.z = aCorner.z > 1.5 ? rz : aCorner.y * dwD;
+lp.y = aCorner.z < 0.5 ? -0.5 : (aCorner.z < 1.5 ? (aCorner.y > 0.0 ? eF : eB) : ridge);
+vDwY = lp.y;
+vec3 transformed = aPlace.xyz + vec3(ca * lp.x + sa * lp.z, lp.y - aSize.w, -sa * lp.x + ca * lp.z);
+// Inside the near circle the detailed model stands here instead; fallen homes are gone.
+if (length(aPlace.xz - uNear.xy) < uNear.z || aSize.w > dwH + 1.0) transformed = vec3(aPlace.x, -1.0e5, aPlace.z);
+`
+const NEAR_BEGIN = /* glsl */ `
+#include <begin_vertex>
+vDwY = position.y;
+`
+const VARY = /* glsl */ `
+vPaint = paint;
+vWall = aWall;
+vRoof = aRoof;
+vTrim = aTrim;
+{
+#ifdef DW_FAR
+  vec4 dwWorld = vec4(transformed, 1.0);
+  vec3 dwWN = normalize(objectNormal);
+#else
+  vec4 dwWorld = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+  mat3 dwIm = mat3(instanceMatrix);
+  vec3 dwWN = normalize(mat3(modelMatrix) * (dwIm * (objectNormal / vec3(dot(dwIm[0], dwIm[0]), dot(dwIm[1], dwIm[1]), dot(dwIm[2], dwIm[2])))));
+#endif
+  vDwP = dwWorld.xyz;
+  // Across the corrugations: level, along the face.
+  vec3 t = cross(dwWN, vec3(0.0, 1.0, 0.0));
+  t = dot(t, t) < 0.01 ? vec3(1.0, 0.0, 0.0) : normalize(t);
+  vRibU = dot(dwWorld.xyz, t);
+  // Along the ribs: up a wall, down a roof's slope.
+  vRibV = dot(dwWorld.xyz, cross(t, dwWN));
+  vRibT = normalize((viewMatrix * vec4(t, 0.0)).xyz);
+}
+`
+const PARS_F = /* glsl */ `
+uniform float uNight;
+uniform float uLow;
+varying vec4 vPaint;
+varying vec4 vWall;
+varying vec4 vRoof;
+varying vec4 vTrim;
+varying vec3 vDwP;
+varying float vDwY;
+varying float vRibU;
+varying float vRibV;
+varying vec3 vRibT;
+float dwHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float dwNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(dwHash(i), dwHash(i + vec3(1, 0, 0)), f.x), mix(dwHash(i + vec3(0, 1, 0)), dwHash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(dwHash(i + vec3(0, 0, 1)), dwHash(i + vec3(1, 0, 1)), f.x), mix(dwHash(i + vec3(0, 1, 1)), dwHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+// Sheets off other buildings: galvanised, dull, rusted and painted.
+vec3 dwSheet(float h) {
+  return h < 0.22 ? vec3(0.42, 0.44, 0.45) : h < 0.4 ? vec3(0.3, 0.31, 0.31) : h < 0.55 ? vec3(0.26, 0.13, 0.065)
+    : h < 0.66 ? vec3(0.34, 0.2, 0.11) : h < 0.74 ? vec3(0.07, 0.15, 0.3) : h < 0.82 ? vec3(0.09, 0.21, 0.11)
+    : h < 0.9 ? vec3(0.3, 0.06, 0.045) : vec3(0.55, 0.5, 0.38);
+}
+`
+const COLOUR_F = /* glsl */ `
+#include <color_fragment>
+float dwKind = floor(vPaint.a * 7.0 + 0.5);
+vec3 dwC = vPaint.rgb * vPaint.rgb;
+float dwRough = 0.88, dwMetal = 0.0, dwRib = 0.0;
+vec3 dwGlow = vec3(0.0);
+float dwFade = 1.0 - uLow;
+bool sheetWall = dwKind > 1.5 && dwKind < 2.5 && vWall.a > 2.5;
+if (dwKind > 0.5 && dwKind < 1.5 || dwKind > 2.5 && dwKind < 3.5 || sheetWall) {
+  // Corrugated iron: 76 mm ribs, faded out before they shimmer; lapped sheets of different paint and rust.
+  float ph = vRibU / 0.076;
+  float rib = cos(6.2831853 * ph);
+  float f = dwFade * (1.0 - smoothstep(0.35, 0.8, fwidth(ph)));
+  dwRib = rib * 0.36 * f;
+  float strip = floor(vRibU / 0.78), across = fract(vRibU / 0.78);
+  if (dwKind > 2.5) dwC *= vRoof.rgb;
+  if (sheetWall) dwC *= dwSheet(dwHash(vec3(strip, vTrim.a * 91.0, 3.0))) * 2.2;
+  // Rust: each sheet its own age (a roof's from the copy), in streaks that run along the ribs,
+  // heavier at the laps, at the foot of a wall and where water runs off a roof's low edge.
+  float age = dwKind > 2.5 ? vRoof.a : dwHash(vec3(strip, 11.0, vTrim.a * 53.0));
+  float streak = dwNoise(vec3(vRibU * 2.6, vRibV * 0.4, strip * 1.7)) * 0.6 + dwNoise(vec3(vRibU * 11.0, vRibV * 1.6, 5.0)) * 0.4;
+  float lap = 1.0 - smoothstep(0.0, 0.07, min(across, 1.0 - across));
+  float low = 1.0 - smoothstep(0.0, 0.6, vDwY);
+  float r = smoothstep(0.62, 0.92, age * 0.55 + streak * 0.5 + lap * 0.22 + low * 0.25 - 0.08);
+  dwC = mix(dwC, mix(vec3(0.17, 0.07, 0.03), vec3(0.34, 0.13, 0.045), streak), r * 0.9);
+  // The rib valleys hold shade and dust.
+  dwC *= 0.86 + 0.14 * rib * f;
+  // Zinc goes dull within a few years: a soft sheen, not a mirror of the sky.
+  dwMetal = mix(0.3, 0.0, r);
+  dwRough = mix(0.6, 0.95, r);
+} else if (dwKind > 1.5 && dwKind < 2.5) {
+  dwC *= vWall.rgb;
+  float y = vDwP.y, u = vRibU;
+  float fin = vWall.a;
+  if (fin > 0.5) {
+    // Block (390 x 190 mm) or face brick (222 x 73 mm), half bond, with mortar joints.
+    float ch = fin < 1.5 ? 0.2 : 0.085, cl = fin < 1.5 ? 0.4 : 0.232;
+    float row = floor(y / ch);
+    float along = (u + mod(row, 2.0) * cl * 0.5) / cl;
+    float id = dwHash(vec3(floor(along), row, 1.0));
+    vec2 g = vec2(fract(along) * cl, fract(y / ch) * ch);
+    float w = fwidth(y) * 1.5 + 0.004;
+    float joint = 1.0 - smoothstep(0.004, 0.004 + w, min(min(g.x, cl - g.x), min(g.y, ch - g.y)));
+    float jf = dwFade * (1.0 - smoothstep(0.02, 0.06, fwidth(y)));
+    dwC *= mix(1.0, fin < 1.5 ? 0.78 : 1.35, joint * jf);
+    dwC *= fin < 1.5 ? 0.94 + 0.12 * id : 0.82 + 0.36 * id;
+  } else {
+    dwC *= 0.93 + 0.1 * dwNoise(vDwP * 3.0);
+  }
+  // Rain splash and dust low on the wall.
+  dwC *= mix(0.72, 1.0, smoothstep(0.0, 0.6, vDwY));
+} else if (dwKind > 5.5) {
+  dwC *= vTrim.rgb;
+  dwRough = 0.6;
+} else if (dwKind > 3.5 && dwKind < 4.5) {
+  dwRough = 0.12;
+  // A bulb behind a curtain in a little over half the homes.
+  if (fract(vTrim.a * 7.13) > 0.42) dwGlow = vec3(1.0, 0.6, 0.28) * 0.45 * uNight;
+}
+diffuseColor.rgb = dwC;
+`
+const ROUGH_F = /* glsl */ `
+#include <metalnessmap_fragment>
+roughnessFactor = dwRough;
+metalnessFactor = dwMetal;
+`
+const NORMAL_F = /* glsl */ `
+#include <normal_fragment_maps>
+normal = normalize(normal + vRibT * dwRib);
+`
+const GLOW_F = /* glsl */ `
+#include <emissivemap_fragment>
+totalEmissiveRadiance += dwGlow;
+`
+
+function material(far, uniforms) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0 })
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, uniforms)
+    if (far) s.defines = { ...(s.defines ?? {}), DW_FAR: '' }
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\n' + PARS_V + (far ? FAR_V : ''))
+      .replace('#include <beginnormal_vertex>', far ? FAR_NORMAL : '#include <beginnormal_vertex>')
+      .replace('#include <begin_vertex>', far ? FAR_BEGIN : NEAR_BEGIN)
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\n' + VARY)
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + PARS_F)
+      .replace('#include <color_fragment>', COLOUR_F)
+      .replace('#include <metalnessmap_fragment>', ROUGH_F)
+      .replace('#include <normal_fragment_maps>', NORMAL_F)
+      .replace('#include <emissivemap_fragment>', GLOW_F)
+  }
+  m.customProgramCacheKey = () => 'kassie-dwelling-' + (far ? 'far' : 'near')
+  return m
+}
+
+export function createDwellings({ scene = null, low = false, stamp = '', base, load = typeof document !== 'undefined' } = {}) {
+  const group = new THREE.Group()
+  group.name = 'dwellings'
+  scene?.add(group)
+  const uniforms = { uNear: { value: new THREE.Vector3(0, 0, -1) }, uNight: { value: 0 }, uLow: { value: low ? 1 : 0 } }
+  const nearMaterial = material(false, uniforms), farMaterial = material(true, uniforms)
+  const reach = low ? NEAR * 0.6 : NEAR, cap = low ? CAP >> 1 : CAP
+  const tiles = new Map() // tile -> { entries, byIndex, far }
+  const counts = { homes: 0, near: 0, far: 0 }
+  let gone = false, stale = true, lastX = 1e9, lastZ = 1e9, falling = 0
+
+  // Near: one InstancedMesh per model, with its copies' colours.
+  const near = {}
+  function dress(name, geometry) {
+    const old = near[name]
+    for (const [k, n] of [['aWall', 4], ['aRoof', 4], ['aTrim', 4]]) geometry.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(cap * n), n).setUsage(THREE.DynamicDrawUsage))
+    const mesh = new THREE.InstancedMesh(geometry, nearMaterial, cap)
+    Object.assign(mesh, { name: 'dwelling-' + name, frustumCulled: false, count: 0 })
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
+    mesh.castShadow = !low
+    mesh.receiveShadow = true
+    group.add(mesh)
+    if (old) { group.remove(old); old.geometry.dispose() }
+    near[name] = mesh
+    stale = true
+  }
+  // Until the pack is in, each model is a plain box of its size, so nothing is missing.
+  for (const name of NAMES) {
+    const { size, wall } = MODELS[name]
+    const g = new THREE.BoxGeometry(size[0], wall, size[1]).translate(0, wall / 2, 0)
+    const n = g.attributes.position.count
+    g.setAttribute('paint', new THREE.BufferAttribute(new Uint8Array(n * 4).map((_, i) => (i % 4 === 3 ? round255(2 / 7) : 230)), 4, true))
+    dress(name, g)
+  }
+  const ready = (async () => {
+    if (!load) return false
+    try {
+      const pack = await streetPack('dwelling-props', base, stamp ? '?v=' + stamp : '')
+      for (const g of pack) {
+        if (gone || !MODELS[g.name]) { g.dispose(); continue }
+        dress(g.name, g)
+      }
+      return true
+    } catch {
+      return false
+    }
+  })()
+
+  const far = farBase()
+  function farMesh(entries) {
+    const n = entries.length
+    const g = new THREE.InstancedBufferGeometry()
+    for (const k of ['position', 'normal', 'aCorner', 'paint']) g.setAttribute(k, far.attributes[k])
+    g.setIndex(far.index)
+    const place = new Float32Array(n * 4), size = new Float32Array(n * 4), shape = new Float32Array(n * 4)
+    const wall = new Float32Array(n * 4), roof = new Float32Array(n * 4), trim = new Float32Array(n * 4)
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity
+    entries.forEach((e, k) => {
+      e.slot = k
+      place.set([e.x, e.y, e.z, e.angle], 4 * k)
+      size.set([e.L, e.D, e.h, e.sink], 4 * k)
+      shape.set(MODELS[e.model].roof, 4 * k)
+      wall.set(e.wall, 4 * k); roof.set(e.roof, 4 * k); trim.set(e.trim, 4 * k)
+      x0 = min(x0, e.x); x1 = max(x1, e.x); z0 = min(z0, e.z); z1 = max(z1, e.z); y0 = min(y0, e.y); y1 = max(y1, e.y)
+    })
+    const set = (k, a) => g.setAttribute(k, new THREE.InstancedBufferAttribute(a, 4))
+    set('aPlace', place); set('aSize', size); set('aShape', shape); set('aWall', wall); set('aRoof', roof); set('aTrim', trim)
+    g.instanceCount = n
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), hypot(x1 - x0, z1 - z0, y1 - y0) / 2 + 20)
+    const mesh = new THREE.Mesh(g, farMaterial)
+    Object.assign(mesh, { name: 'dwellings-far', frustumCulled: true, matrixAutoUpdate: false })
+    mesh.receiveShadow = true
+    return mesh
+  }
+
+  function add(tile, city, looks) {
+    if (gone || tiles.has(tile)) return
+    const entries = planDwellings(tile, looks, city)
+    const byIndex = new Map(entries.map((e) => [e.i, e]))
+    const entry = { entries, byIndex, far: entries.length ? farMesh(entries) : null }
+    if (entry.far) group.add(entry.far)
+    tiles.set(tile, entry)
+    counts.homes += entries.length
+    stale = true
+  }
+  function remove(tile) {
+    const entry = tiles.get(tile)
+    if (!entry) return
+    if (entry.far) {
+      group.remove(entry.far)
+      for (const k of ['aPlace', 'aSize', 'aShape', 'aWall', 'aRoof', 'aTrim']) entry.far.geometry.deleteAttribute(k)
+      entry.far.geometry.dispose()
+    }
+    counts.homes -= entry.entries.length
+    tiles.delete(tile)
+    stale = true
+  }
+  // A home whose building collapses sinks into its dust over three seconds, like the city's.
+  function fell(tile, index) {
+    const e = tiles.get(tile)?.byIndex.get(index)
+    if (!e || e.down) return false
+    e.down = true
+    e.fell = performance.now() / 1000
+    falling++
+    return true
+  }
+
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3()
+  function update({ x = 0, z = 0, night = 0 } = {}) {
+    uniforms.uNight.value = night
+    const now = performance.now() / 1000
+    if (falling) {
+      falling = 0
+      for (const { entries, far: mesh } of tiles.values())
+        for (const e of entries) {
+          if (!e.down || e.sink >= e.h + 1.5) continue
+          e.sink = min(e.h + 1.5, ((now - e.fell) / 3) * (e.h + 1.5))
+          if (e.sink < e.h + 1.5) falling++
+          if (mesh) {
+            const a = mesh.geometry.attributes.aSize
+            a.array[4 * e.slot + 3] = e.sink
+            a.needsUpdate = true
+          }
+        }
+      stale = true
+    }
+    if (!stale && hypot(x - lastX, z - lastZ) < 8) return
+    stale = false
+    lastX = x
+    lastZ = z
+    // The near circle: NEAR, or less where one model would have more copies than it can draw.
+    const close = Object.fromEntries(NAMES.map((n) => [n, []]))
+    for (const { entries } of tiles.values())
+      for (const e of entries) {
+        if (e.sink >= e.h + 1.5) continue
+        const d = hypot(e.x - x, e.z - z)
+        if (d < reach) close[e.model].push([d, e])
+      }
+    let r = reach
+    for (const list of Object.values(close))
+      if (list.length > cap) {
+        list.sort((a, b) => a[0] - b[0])
+        r = min(r, list[cap - 1][0])
+      }
+    uniforms.uNear.value.set(x, z, r)
+    counts.near = 0
+    for (const name of NAMES) {
+      const mesh = near[name], g = mesh.geometry, { size, wall } = MODELS[name]
+      const aw = g.attributes.aWall.array, ar = g.attributes.aRoof.array, at = g.attributes.aTrim.array
+      let k = 0
+      for (const [d, e] of close[name]) {
+        if (d >= r || k >= cap) continue
+        q.setFromAxisAngle(up, e.angle)
+        m4.compose(pos.set(e.x, e.y - e.sink, e.z), q, scl.set(e.L / size[0], e.h / wall, e.D / size[1]))
+        mesh.setMatrixAt(k, m4)
+        aw.set(e.wall, 4 * k); ar.set(e.roof, 4 * k); at.set(e.trim, 4 * k)
+        k++
+      }
+      mesh.count = k
+      counts.near += k
+      mesh.instanceMatrix.needsUpdate = true
+      g.attributes.aWall.needsUpdate = g.attributes.aRoof.needsUpdate = g.attributes.aTrim.needsUpdate = true
+    }
+    counts.far = counts.homes - counts.near
+  }
+
+  function dispose() {
+    gone = true
+    for (const tile of [...tiles.keys()]) remove(tile)
+    for (const mesh of Object.values(near)) mesh.geometry.dispose()
+    far.dispose()
+    nearMaterial.dispose()
+    farMaterial.dispose()
+    scene?.remove(group)
+  }
+  // circle: (x, z, radius) inside which homes are drawn as models and the far shapes hide.
+  return { group, add, remove, update, fell, counts, ready, dispose, entries: (tile) => tiles.get(tile)?.entries ?? [], get circle() { return uniforms.uNear.value } }
+}

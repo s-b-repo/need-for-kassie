@@ -1,0 +1,10 @@
+{
+  "name": "need-for-kassie-desktop",
+  "version": "0.3.0",
+  "private": true,
+  "description": "Desktop window for Need for Kassie",
+  "main": "main.cjs",
+  "dependencies": {
+    "electron": "45.8.0"
+  }
+}

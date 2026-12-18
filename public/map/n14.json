@@ -1,0 +1,2561 @@
+{
+ "about": "The N14 through the Gauteng map area, Pretoria to the western edge, made by tools/n1_research.py from OpenStreetMap. Lanes are per direction. It is a motorway as far as the R114 and R28 near Krugersdorp and a single carriageway west of there.",
+ "sources": [
+  {
+   "id": "osm",
+   "title": "OpenStreetMap",
+   "licence": "ODbL 1.0",
+   "attribution": "© OpenStreetMap contributors",
+   "extract": "south-africa-261215.osm.pbf",
+   "timestamp": "2026-12-15T21:21:14Z"
+  }
+ ],
+ "pack": "b4379e618f04",
+ "carriageways": {
+  "west": {
+   "km": 165.5,
+   "ways": 122,
+   "km_by_lanes": {
+    "1": 102.5,
+    "2": 54.9,
+    "3": 7.9,
+    "4": 0.1,
+    "6": 0.1,
+    "7": 0.1
+   },
+   "from": [
+    -25.76287,
+    28.18252
+   ],
+   "to": [
+    -26.32816,
+    26.83669
+   ]
+  },
+  "east": {
+   "km": 164.8,
+   "ways": 109,
+   "km_by_lanes": {
+    "1": 100.9,
+    "2": 46.8,
+    "3": 10.0,
+    "4": 7.0
+   },
+   "from": [
+    -26.32816,
+    26.83669
+   ],
+   "to": [
+    -25.7648,
+    28.18295
+   ]
+  }
+ },
+ "gantries": [
+  {
+   "exit": "335",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -25.773352,
+    28.19191
+   ],
+   "bearing": 151.8,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "335",
+     "routes": [
+      "M7"
+     ],
+     "to": [
+      "Eeufees Road"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "335",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -25.781888,
+    28.191596
+   ],
+   "bearing": 190.0,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "335",
+     "routes": [
+      "M7"
+     ],
+     "to": [
+      "Eeufees Road"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "332",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -25.802374,
+    28.180514
+   ],
+   "bearing": 173.9,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "332",
+     "routes": [
+      "M24"
+     ],
+     "to": [
+      "Trichard Road",
+      "Lyttelton"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "332",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -25.811094,
+    28.181531
+   ],
+   "bearing": 175.0,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "332",
+     "routes": [
+      "M24"
+     ],
+     "to": [
+      "Trichard Road",
+      "Lyttelton"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "329",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -25.823723,
+    28.182972
+   ],
+   "bearing": 174.6,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "329",
+     "routes": [
+      "M34"
+     ],
+     "to": [
+      "Jean Avenue",
+      "Centurion"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "329",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -25.832449,
+    28.183931
+   ],
+   "bearing": 174.2,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "329",
+     "routes": [
+      "M34"
+     ],
+     "to": [
+      "Jean Avenue",
+      "Centurion"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "124",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -25.86006,
+    28.173378
+   ],
+   "bearing": 192.8,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "124",
+     "routes": [
+      "N1"
+     ],
+     "to": [
+      "Krugersdorp",
+      "Polokwane",
+      "Johannesburg"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "124",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -25.868611,
+    28.171224
+   ],
+   "bearing": 192.7,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "124",
+     "routes": [
+      "N1"
+     ],
+     "to": [
+      "Krugersdorp",
+      "Polokwane",
+      "Johannesburg"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "317",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -25.89023,
+    28.124388
+   ],
+   "bearing": 268.1,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "317",
+     "routes": [
+      "R55"
+     ],
+     "to": [
+      "Sandton",
+      "Pretoria"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "317",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -25.89139,
+    28.11474
+   ],
+   "bearing": 256.8,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "317",
+     "routes": [
+      "R55"
+     ],
+     "to": [
+      "Sandton",
+      "Pretoria"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "309",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -25.909544,
+    28.033902
+   ],
+   "bearing": 238.8,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "309",
+     "routes": [
+      "R511"
+     ],
+     "to": [],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "309",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -25.914101,
+    28.025573
+   ],
+   "bearing": 239.9,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "309",
+     "routes": [
+      "R511"
+     ],
+     "to": [],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "305",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -25.924136,
+    28.007108
+   ],
+   "bearing": 238.8,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "305",
+     "routes": [
+      "R114"
+     ],
+     "to": [
+      "Diepsloot",
+      "Eldoraigne"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "305",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -25.928522,
+    27.99867
+   ],
+   "bearing": 243.3,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "305",
+     "routes": [
+      "R114"
+     ],
+     "to": [
+      "Diepsloot",
+      "Eldoraigne"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "295",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -25.975124,
+    27.937879
+   ],
+   "bearing": 232.6,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "295",
+     "routes": [
+      "R512"
+     ],
+     "to": [
+      "Randburg"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "295",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -25.98045,
+    27.930131
+   ],
+   "bearing": 232.6,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "295",
+     "routes": [
+      "R512"
+     ],
+     "to": [
+      "Randburg"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "287",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -26.013464,
+    27.878158
+   ],
+   "bearing": 247.2,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "287",
+     "routes": [
+      "M5"
+     ],
+     "to": [
+      "Zwartkop",
+      "Randburg"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "287",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -26.016862,
+    27.869163
+   ],
+   "bearing": 247.1,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "287",
+     "routes": [
+      "M5"
+     ],
+     "to": [
+      "Zwartkop",
+      "Randburg"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "289",
+   "side": "west",
+   "before": 1000,
+   "at": [
+    -26.02969,
+    27.84908
+   ],
+   "bearing": 203.4,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "289",
+     "routes": [
+      "R114"
+     ],
+     "to": [
+      "Muldersdrift",
+      "Kromdraai"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "289",
+   "side": "west",
+   "before": 0,
+   "at": [
+    -26.03775,
+    27.845239
+   ],
+   "bearing": 202.5,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "289",
+     "routes": [
+      "R114"
+     ],
+     "to": [
+      "Muldersdrift",
+      "Kromdraai"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "289",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -26.047086,
+    27.840615
+   ],
+   "bearing": 22.0,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "289",
+     "routes": [
+      "R114"
+     ],
+     "to": [
+      "Muldersdrift",
+      "Kromdraai"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "289",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -26.039022,
+    27.844446
+   ],
+   "bearing": 23.4,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "289",
+     "routes": [
+      "R114"
+     ],
+     "to": [
+      "Muldersdrift",
+      "Kromdraai"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "287",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -26.027689,
+    27.84991
+   ],
+   "bearing": 25.8,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "287",
+     "routes": [
+      "M5"
+     ],
+     "to": [
+      "Zwartkop",
+      "Randburg"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "287",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -26.021369,
+    27.85645
+   ],
+   "bearing": 56.4,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "287",
+     "routes": [
+      "M5"
+     ],
+     "to": [
+      "Zwartkop",
+      "Randburg"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "295",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -25.991995,
+    27.913387
+   ],
+   "bearing": 47.8,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "295",
+     "routes": [
+      "R512"
+     ],
+     "to": [
+      "Lanseria",
+      "Randburg"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "295",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -25.986322,
+    27.920815
+   ],
+   "bearing": 50.6,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "295",
+     "routes": [
+      "R512"
+     ],
+     "to": [
+      "Lanseria",
+      "Randburg"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "305",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -25.935357,
+    27.980436
+   ],
+   "bearing": 66.3,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "305",
+     "routes": [
+      "R114"
+     ],
+     "to": [
+      "Diepsloot",
+      "Eldoraigne"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "305",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -25.931881,
+    27.989387
+   ],
+   "bearing": 66.7,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "305",
+     "routes": [
+      "R114"
+     ],
+     "to": [
+      "Diepsloot",
+      "Eldoraigne"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "309",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -25.917761,
+    28.018061
+   ],
+   "bearing": 58.9,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "309",
+     "routes": [
+      "R511"
+     ],
+     "to": [
+      "Sandton"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "309",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -25.913231,
+    28.026408
+   ],
+   "bearing": 58.8,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "309",
+     "routes": [
+      "R511"
+     ],
+     "to": [
+      "Sandton"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "317",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -25.89476,
+    28.088355
+   ],
+   "bearing": 75.5,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "317",
+     "routes": [
+      "R55"
+     ],
+     "to": [
+      "Pretoria",
+      "Sandton"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "317",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -25.893526,
+    28.097979
+   ],
+   "bearing": 88.5,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "317",
+     "routes": [
+      "R55"
+     ],
+     "to": [
+      "Pretoria",
+      "Sandton"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "124A",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -25.885496,
+    28.152091
+   ],
+   "bearing": 65.2,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "124A",
+     "routes": [
+      "N14"
+     ],
+     "to": [
+      "Pretoria"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "124A",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -25.881617,
+    28.16083
+   ],
+   "bearing": 63.4,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "124A",
+     "routes": [
+      "N14"
+     ],
+     "to": [
+      "Pretoria"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "329",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -25.850104,
+    28.177961
+   ],
+   "bearing": 36.4,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "329",
+     "routes": [
+      "M34"
+     ],
+     "to": [
+      "Jean Avenue",
+      "Centurion"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "329",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -25.842499,
+    28.182703
+   ],
+   "bearing": 18.9,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "329",
+     "routes": [
+      "M34"
+     ],
+     "to": [
+      "Jean Avenue",
+      "Centurion"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "330",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -25.833029,
+    28.183729
+   ],
+   "bearing": 354.6,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "330",
+     "routes": [
+      "M10"
+     ],
+     "to": [
+      "Wierda Road",
+      "Sunderland Ridge",
+      "Centurion"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "330",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -25.824303,
+    28.182776
+   ],
+   "bearing": 354.3,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "330",
+     "routes": [
+      "M10"
+     ],
+     "to": [
+      "Wierda Road",
+      "Sunderland Ridge",
+      "Centurion"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "335",
+   "side": "east",
+   "before": 1000,
+   "at": [
+    -25.794728,
+    28.181738
+   ],
+   "bearing": 28.6,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "335",
+     "routes": [
+      "M7"
+     ],
+     "to": [
+      "Eeufees Road",
+      "Pretoria"
+     ],
+     "distance": "1 km"
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  },
+  {
+   "exit": "335",
+   "side": "east",
+   "before": 0,
+   "at": [
+    -25.788564,
+    28.188567
+   ],
+   "bearing": 42.1,
+   "boards": [
+    {
+     "kind": "exit",
+     "exit": "335",
+     "routes": [
+      "M7"
+     ],
+     "to": [
+      "Eeufees Road",
+      "Pretoria"
+     ],
+     "distance": ""
+    },
+    {
+     "kind": "through",
+     "routes": [
+      "N14"
+     ],
+     "to": []
+    }
+   ]
+  }
+ ],
+ "exits": [
+  {
+   "ref": "335",
+   "name": "Eeufees Road",
+   "km": 2.57,
+   "at": {
+    "west": [
+     -25.782109,
+     28.191553
+    ],
+    "east": [
+     -25.788397,
+     28.188735
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "M7"
+      ],
+      "to": [
+       "Eeufees Road"
+      ]
+     }
+    ],
+    "east": [
+     {
+      "ref": [
+       "M7"
+      ],
+      "to": [
+       "Eeufees Road",
+       "Pretoria"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "332",
+   "name": "Trichard Road",
+   "km": 6.14,
+   "at": {
+    "west": [
+     -25.811318,
+     28.181553
+    ],
+    "east": [
+     -25.810696,
+     28.181252
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "M24"
+      ],
+      "to": [
+       "Trichard Road",
+       "Lyttelton"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "330",
+   "name": "Centurion",
+   "km": 7.77,
+   "at": {
+    "east": [
+     -25.824079,
+     28.182751
+    ]
+   },
+   "signs": {
+    "east": [
+     {
+      "ref": [
+       "M10"
+      ],
+      "to": [
+       "Wierda Road",
+       "Sunderland Ridge",
+       "Centurion"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "329",
+   "name": "Jean Avenue",
+   "km": 8.59,
+   "at": {
+    "west": [
+     -25.832673,
+     28.183956
+    ],
+    "east": [
+     -25.842286,
+     28.182784
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "M34"
+      ],
+      "to": [
+       "Jean Avenue",
+       "Centurion"
+      ]
+     }
+    ],
+    "east": [
+     {
+      "ref": [
+       "M34"
+      ],
+      "to": [
+       "Jean Avenue",
+       "Centurion"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "124",
+   "name": "Brakfontein Interchange",
+   "km": 12.89,
+   "at": {
+    "west": [
+     -25.868831,
+     28.171169
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "N1"
+      ],
+      "to": [
+       "Krugersdorp",
+       "Polokwane",
+       "Johannesburg"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "124B",
+   "name": "Brakfontein Interchange",
+   "km": 14.44,
+   "at": {
+    "west": [
+     -25.87855,
+     28.168065
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "N14 North"
+      ],
+      "to": [
+       "Pretoria"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "124A",
+   "name": "Brakfontein Interchange",
+   "km": 15.22,
+   "at": {
+    "east": [
+     -25.881516,
+     28.161053
+    ]
+   },
+   "signs": {
+    "east": [
+     {
+      "ref": [
+       "N14"
+      ],
+      "to": [
+       "Pretoria"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "317",
+   "name": "Pretoria West",
+   "km": 20.07,
+   "at": {
+    "west": [
+     -25.891441,
+     28.114497
+    ],
+    "east": [
+     -25.89352,
+     28.098229
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "R55"
+      ],
+      "to": [
+       "Sandton",
+       "Pretoria"
+      ]
+     }
+    ],
+    "east": [
+     {
+      "ref": [
+       "R55"
+      ],
+      "to": [
+       "Pretoria",
+       "Sandton"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "309",
+   "name": "R511 Sandton",
+   "km": 29.31,
+   "at": {
+    "west": [
+     -25.914214,
+     28.025357
+    ],
+    "east": [
+     -25.913115,
+     28.026622
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "R511"
+      ],
+      "to": []
+     }
+    ],
+    "east": [
+     {
+      "ref": [
+       "R511"
+      ],
+      "to": [
+       "Sandton"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "305",
+   "name": "Exit 305",
+   "km": 32.59,
+   "at": {
+    "west": [
+     -25.928623,
+     27.998447
+    ],
+    "east": [
+     -25.931793,
+     27.989617
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "R114"
+      ],
+      "to": [
+       "Diepsloot",
+       "Eldoraigne"
+      ]
+     }
+    ],
+    "east": [
+     {
+      "ref": [
+       "R114"
+      ],
+      "to": [
+       "Diepsloot",
+       "Eldoraigne"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "295",
+   "name": "Randburg",
+   "km": 41.93,
+   "at": {
+    "east": [
+     -25.986179,
+     27.921009
+    ],
+    "west": [
+     -25.980586,
+     27.929932
+    ]
+   },
+   "signs": {
+    "east": [
+     {
+      "ref": [
+       "R512"
+      ],
+      "to": [
+       "Lanseria",
+       "Randburg"
+      ]
+     }
+    ],
+    "west": [
+     {
+      "ref": [
+       "R512"
+      ],
+      "to": [
+       "Randburg"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "287",
+   "name": "Zwartkop",
+   "km": 49.33,
+   "at": {
+    "west": [
+     -26.01695,
+     27.868933
+    ],
+    "east": [
+     -26.021245,
+     27.856658
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "M5"
+      ],
+      "to": [
+       "Zwartkop",
+       "Randburg"
+      ]
+     }
+    ],
+    "east": [
+     {
+      "ref": [
+       "M5"
+      ],
+      "to": [
+       "Zwartkop",
+       "Randburg"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "ref": "289",
+   "name": "R114",
+   "km": 52.86,
+   "at": {
+    "west": [
+     -26.037958,
+     27.845143
+    ],
+    "east": [
+     -26.038815,
+     27.844546
+    ]
+   },
+   "signs": {
+    "west": [
+     {
+      "ref": [
+       "R114"
+      ],
+      "to": [
+       "Muldersdrift",
+       "Kromdraai"
+      ]
+     }
+    ],
+    "east": [
+     {
+      "ref": [
+       "R114"
+      ],
+      "to": [
+       "Muldersdrift",
+       "Kromdraai"
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "sections": [
+  {
+   "from": "Eeufees Road",
+   "to": "Trichard Road",
+   "exit_from": "335",
+   "exit_to": "332",
+   "km": 3.57,
+   "start": [
+    -25.78211,
+    28.19155
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 3.57
+     }
+    },
+    "east": {
+     "lanes": 4,
+     "min": 4,
+     "max": 4,
+     "km_by_lanes": {
+      "4": 3.57
+     }
+    }
+   },
+   "osm": [
+    4218738,
+    4615974,
+    7797234,
+    687841341
+   ]
+  },
+  {
+   "from": "Trichard Road",
+   "to": "Centurion",
+   "exit_from": "332",
+   "exit_to": "330",
+   "km": 1.63,
+   "start": [
+    -25.81132,
+    28.18155
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 1.63
+     }
+    },
+    "east": {
+     "lanes": 4,
+     "min": 4,
+     "max": 4,
+     "km_by_lanes": {
+      "4": 1.63
+     }
+    }
+   },
+   "osm": [
+    4218738,
+    7797234
+   ]
+  },
+  {
+   "from": "Centurion",
+   "to": "Jean Avenue",
+   "exit_from": "330",
+   "exit_to": "329",
+   "km": 0.82,
+   "start": [
+    -25.82408,
+    28.18275
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 0.82
+     }
+    },
+    "east": {
+     "lanes": 4,
+     "min": 4,
+     "max": 4,
+     "km_by_lanes": {
+      "4": 0.82
+     }
+    }
+   },
+   "osm": [
+    7797234,
+    630772580,
+    630772581
+   ]
+  },
+  {
+   "from": "Jean Avenue",
+   "to": "Brakfontein Interchange",
+   "exit_from": "329",
+   "exit_to": "124",
+   "km": 4.3,
+   "start": [
+    -25.83267,
+    28.18396
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 4.3
+     }
+    },
+    "east": {
+     "lanes": 3,
+     "min": 3,
+     "max": 4,
+     "km_by_lanes": {
+      "3": 3.8,
+      "4": 0.51
+     }
+    }
+   },
+   "osm": [
+    4218739,
+    4304747,
+    4304748,
+    7797234,
+    37909442,
+    37909443,
+    37909445,
+    37909446,
+    55766082,
+    630772582,
+    630772585,
+    630772586
+   ]
+  },
+  {
+   "from": "Brakfontein Interchange",
+   "to": "Brakfontein Interchange",
+   "exit_from": "124",
+   "exit_to": "124B",
+   "km": 1.55,
+   "start": [
+    -25.86883,
+    28.17117
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 1,
+     "min": 1,
+     "max": 3,
+     "km_by_lanes": {
+      "1": 1.28,
+      "2": 0.13,
+      "3": 0.14
+     }
+    },
+    "east": {
+     "lanes": 2,
+     "min": 2,
+     "max": 3,
+     "km_by_lanes": {
+      "2": 1.38,
+      "3": 0.17
+     }
+    }
+   },
+   "osm": [
+    4218740,
+    4218742,
+    4225043,
+    55766082,
+    88836421,
+    88836428,
+    625363278,
+    630370872,
+    687811262
+   ]
+  },
+  {
+   "from": "Brakfontein Interchange",
+   "to": "Brakfontein Interchange",
+   "exit_from": "124B",
+   "exit_to": "124A",
+   "km": 0.78,
+   "start": [
+    -25.87855,
+    28.16806
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 0.78
+     }
+    },
+    "east": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 0.78
+     }
+    }
+   },
+   "osm": [
+    4225043,
+    37881010,
+    37881011,
+    88836430
+   ]
+  },
+  {
+   "from": "Brakfontein Interchange",
+   "to": "Pretoria West",
+   "exit_from": "124A",
+   "exit_to": "317",
+   "km": 4.85,
+   "start": [
+    -25.88152,
+    28.16105
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 3,
+     "km_by_lanes": {
+      "2": 4.19,
+      "3": 0.66
+     }
+    },
+    "east": {
+     "lanes": 2,
+     "min": 2,
+     "max": 3,
+     "km_by_lanes": {
+      "2": 4.19,
+      "3": 0.66
+     }
+    }
+   },
+   "osm": [
+    26389771,
+    37881010,
+    164598999,
+    164599000,
+    164600665,
+    246800964,
+    625363279,
+    766312699,
+    766312700,
+    766312701,
+    766312702,
+    1571471615
+   ]
+  },
+  {
+   "from": "Pretoria West",
+   "to": "R511 Sandton",
+   "exit_from": "317",
+   "exit_to": "309",
+   "km": 9.24,
+   "start": [
+    -25.89144,
+    28.1145
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 3,
+     "min": 2,
+     "max": 3,
+     "km_by_lanes": {
+      "2": 4.03,
+      "3": 5.21
+     }
+    },
+    "east": {
+     "lanes": 3,
+     "min": 2,
+     "max": 3,
+     "km_by_lanes": {
+      "2": 4.18,
+      "3": 5.05
+     }
+    }
+   },
+   "osm": [
+    4225044,
+    26389771,
+    75500723,
+    164600664,
+    1223246301
+   ]
+  },
+  {
+   "from": "R511 Sandton",
+   "to": "Exit 305",
+   "exit_from": "309",
+   "exit_to": "305",
+   "km": 3.28,
+   "start": [
+    -25.91421,
+    28.02536
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 3.28
+     }
+    },
+    "east": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 3.28
+     }
+    }
+   },
+   "osm": [
+    70795085,
+    75500704,
+    75500712,
+    75500729
+   ]
+  },
+  {
+   "from": "Exit 305",
+   "to": "Randburg",
+   "exit_from": "305",
+   "exit_to": "295",
+   "km": 9.34,
+   "start": [
+    -25.92862,
+    27.99845
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 9.34
+     }
+    },
+    "east": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 9.34
+     }
+    }
+   },
+   "osm": [
+    63530140,
+    70795077,
+    70795085,
+    70795093,
+    70795107,
+    75500704,
+    1082382421,
+    1082382422
+   ]
+  },
+  {
+   "from": "Randburg",
+   "to": "Zwartkop",
+   "exit_from": "295",
+   "exit_to": "287",
+   "km": 7.4,
+   "start": [
+    -25.98618,
+    27.92101
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 7.4
+     }
+    },
+    "east": {
+     "lanes": 2,
+     "min": 2,
+     "max": 2,
+     "km_by_lanes": {
+      "2": 7.4
+     }
+    }
+   },
+   "osm": [
+    63530134,
+    63530136,
+    63530137,
+    63530138,
+    63530139,
+    63530140,
+    63530142,
+    63530143,
+    70795077,
+    633415050,
+    633432380,
+    728790808,
+    728790809,
+    728790810,
+    728790811,
+    728790812,
+    728790813,
+    728790814,
+    728790815
+   ]
+  },
+  {
+   "from": "Zwartkop",
+   "to": "R114",
+   "exit_from": "287",
+   "exit_to": "289",
+   "km": 3.53,
+   "start": [
+    -26.01695,
+    27.86893
+   ],
+   "lanes": {
+    "west": {
+     "lanes": 2,
+     "min": 2,
+     "max": 3,
+     "km_by_lanes": {
+      "2": 3.49,
+      "3": 0.04
+     }
+    },
+    "east": {
+     "lanes": 2,
+     "min": 2,
+     "max": 3,
+     "km_by_lanes": {
+      "2": 3.49,
+      "3": 0.04
+     }
+    }
+   },
+   "osm": [
+    63530134,
+    70795074,
+    70795079,
+    70795081,
+    70795086,
+    78815209,
+    78815221,
+    78815230,
+    78815234,
+    78819084,
+    633415049,
+    633415050,
+    633415054,
+    633415055,
+    1370050614,
+    1370050615,
+    1370051505
+   ]
+  }
+ ],
+ "corrections": [],
+ "routes": [
+  {
+   "id": "brakfontein-lanseria",
+   "name": "Brakfontein to Lanseria",
+   "direction": "west",
+   "from": "Brakfontein Interchange",
+   "to": "Randburg",
+   "exits": [
+    "124",
+    "295"
+   ],
+   "metres": 30128,
+   "par": 725,
+   "gates": [
+    [
+     -25.868831,
+     28.171169
+    ],
+    [
+     -25.879028,
+     28.169727
+    ],
+    [
+     -25.882055,
+     28.160364
+    ],
+    [
+     -25.886747,
+     28.149513
+    ],
+    [
+     -25.889548,
+     28.137898
+    ],
+    [
+     -25.890188,
+     28.125888
+    ],
+    [
+     -25.891549,
+     28.11396
+    ],
+    [
+     -25.893681,
+     28.10217
+    ],
+    [
+     -25.894722,
+     28.090203
+    ],
+    [
+     -25.89841,
+     28.078898
+    ],
+    [
+     -25.902065,
+     28.067593
+    ],
+    [
+     -25.903557,
+     28.055659
+    ],
+    [
+     -25.905307,
+     28.043779
+    ],
+    [
+     -25.91004,
+     28.03299
+    ],
+    [
+     -25.915666,
+     28.022691
+    ],
+    [
+     -25.921291,
+     28.012392
+    ],
+    [
+     -25.926867,
+     28.002059
+    ],
+    [
+     -25.931556,
+     27.991205
+    ],
+    [
+     -25.935888,
+     27.980158
+    ],
+    [
+     -25.940199,
+     27.969101
+    ],
+    [
+     -25.946077,
+     27.959164
+    ],
+    [
+     -25.955633,
+     27.953539
+    ],
+    [
+     -25.965412,
+     27.948344
+    ],
+    [
+     -25.973383,
+     27.940412
+    ],
+    [
+     -25.979966,
+     27.930835
+    ],
+    [
+     -25.986538,
+     27.921248
+    ]
+   ]
+  },
+  {
+   "id": "lanseria-krugersdorp",
+   "name": "Lanseria to Krugersdorp",
+   "direction": "west",
+   "from": "Randburg",
+   "to": "R114",
+   "exits": [
+    "295",
+    "289"
+   ],
+   "metres": 9840,
+   "par": 235,
+   "gates": [
+    [
+     -25.986538,
+     27.921248
+    ],
+    [
+     -25.993687,
+     27.911872
+    ],
+    [
+     -26.001123,
+     27.902762
+    ],
+    [
+     -26.007833,
+     27.893054
+    ],
+    [
+     -26.012129,
+     27.881713
+    ],
+    [
+     -26.016407,
+     27.870363
+    ],
+    [
+     -26.020671,
+     27.859005
+    ],
+    [
+     -26.0278,
+     27.850015
+    ],
+    [
+     -26.037958,
+     27.845143
+    ]
+   ]
+  },
+  {
+   "id": "pitori-krugersdorp",
+   "name": "Pretoria to Krugersdorp",
+   "direction": "west",
+   "from": "Eeufees Road",
+   "to": "R114",
+   "exits": [
+    "335",
+    "289"
+   ],
+   "metres": 50295,
+   "par": 1205,
+   "gates": [
+    [
+     -25.782109,
+     28.191553
+    ],
+    [
+     -25.791053,
+     28.185724
+    ],
+    [
+     -25.800214,
+     28.180359
+    ],
+    [
+     -25.810929,
+     28.181515
+    ],
+    [
+     -25.821642,
+     28.182738
+    ],
+    [
+     -25.832358,
+     28.183921
+    ],
+    [
+     -25.842981,
+     28.182781
+    ],
+    [
+     -25.852145,
+     28.176605
+    ],
+    [
+     -25.862276,
+     28.172818
+    ],
+    [
+     -25.872819,
+     28.170405
+    ],
+    [
+     -25.878951,
+     28.16716
+    ],
+    [
+     -25.883848,
+     28.1565
+    ],
+    [
+     -25.887983,
+     28.145469
+    ],
+    [
+     -25.889988,
+     28.133732
+    ],
+    [
+     -25.890392,
+     28.121776
+    ],
+    [
+     -25.892469,
+     28.110049
+    ],
+    [
+     -25.893844,
+     28.098209
+    ],
+    [
+     -25.895651,
+     28.086453
+    ],
+    [
+     -25.899751,
+     28.075387
+    ],
+    [
+     -25.902525,
+     28.063889
+    ],
+    [
+     -25.904018,
+     28.052033
+    ],
+    [
+     -25.90637,
+     28.040394
+    ],
+    [
+     -25.911676,
+     28.029987
+    ],
+    [
+     -25.917266,
+     28.019754
+    ],
+    [
+     -25.922838,
+     28.009507
+    ],
+    [
+     -25.92829,
+     27.999183
+    ],
+    [
+     -25.932697,
+     27.98826
+    ],
+    [
+     -25.937004,
+     27.977285
+    ],
+    [
+     -25.941287,
+     27.966297
+    ],
+    [
+     -25.948284,
+     27.957482
+    ],
+    [
+     -25.957994,
+     27.952302
+    ],
+    [
+     -25.967637,
+     27.946982
+    ],
+    [
+     -25.974884,
+     27.938227
+    ],
+    [
+     -25.981424,
+     27.92871
+    ],
+    [
+     -25.987938,
+     27.91917
+    ],
+    [
+     -25.995059,
+     27.910188
+    ],
+    [
+     -26.002302,
+     27.901321
+    ],
+    [
+     -26.008418,
+     27.891566
+    ],
+    [
+     -26.012576,
+     27.880513
+    ],
+    [
+     -26.016748,
+     27.869465
+    ],
+    [
+     -26.020893,
+     27.858405
+    ],
+    [
+     -26.028066,
+     27.849882
+    ],
+    [
+     -26.037958,
+     27.845143
+    ]
+   ]
+  }
+ ]
+}

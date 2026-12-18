@@ -1,0 +1,24 @@
+# Raw downloads, caches, map builds and backups (about 20 GB). MAP.md and tools/ rebuild them; the audit stays.
+/data/*
+!/data/audit/
+
+# Too big for git (over GitHub's 100 MB limit per file). It is attached to the GitHub Release named after
+# the map pack's stamp; `sh tools/get-map.sh` downloads it and checks it against tiles.pack.sha256.
+/public/map/tiles.pack
+/public/map/*.part
+
+# Paid adverts: view logs (data/ads/, already out with data/) and sponsors' pictures, which belong to the
+# advertisers and are only published with the project owner's say-so.
+/public/assets/sponsor-*
+
+# Packaged builds and their checksums.
+*.zip
+*.zip.sha256
+
+# Installed packages.
+node_modules/
+
+# Python and editor leftovers.
+__pycache__/
+*.pyc
+.DS_Store

@@ -1,0 +1,266 @@
+// The blue-light brigade: a minister's motorcade. An invented minister of an invented department, with a
+// KSS escort, doing 140 on the main roads, through red robots, with everyone else told to get out of the way.
+// Nobody in it is a real person, party or office.
+//
+// Now and then, with no chase on and the player on a main road, a convoy comes up from behind on the same
+// road: a KSS Metro hatch in front, two KSS Ghost coupés and the principal's car between them. It keeps to
+// the main roads, choosing the straightest way on at every junction, and leaves after about 4 km.
+//
+//   const vip = createBlueLights(city, { random })
+//   vip.frame(dt, car, heat)   every frame. car { x, z, h, speed }. Returns news (below).
+//   vip.cars                   [{ x, z, h, speed, role: 'lead' | 'escort' | 'principal', build }] to draw, with
+//                              blue lights on the escorts; empty when there is no convoy
+//   vip.siren                  { x, z, distance } of the lead car for the soundstage (unit kind 'vip'), or null
+//   vip.draft                  true while the player is tucked in behind it at speed: no speeding offences
+//   vip.clearAhead             { x, z, h, reach } traffic in front of the lead car should pull left (host)
+//   vip.plough, vip.shove(x, z) the box the lead car drives people out of, and for a traffic car at (x, z)
+//                              inside it the spot on the verge to push it to: { x, z, h, side }, else null (host)
+//   vip.contact(x, z, vx, vz)  the host's collision check for the player's car (centre x, z, velocity vx, vz):
+//                              { shove, push: [dvx, dvz], spin, damage } when the convoy runs it off the road
+//                              (news 'vip-shoved'), { role, rel } when the player hits a convoy car, else null
+//   news: 'vip-coming' (blue lights in the mirror), 'vip-hoot' (the lead car wants past), 'vip-obstructed'
+//   (raise heat 2; docket note 'convoy' { level: 1 }), 'vip-rammed' { role } (heat 2 for an escort, 4 for the
+//   principal; docket 'convoy' { level: 2 } for the principal), 'vip-shoved' { role } (run off the road;
+//   no offence), 'vip-draft', 'vip-gone'
+//
+// Collisions are the host's: the convoy cars are moved along their path and not pushed by anything.
+
+export const EVERY = [120, 300] // seconds between convoys
+export const SPEED = { fast: 39, main: 31, turn: 14 } // m/s: kind 0-1, kind 2-3, a sharp turn
+export const GAP = 13 // metres between the cars
+export const TRIP = 4000 // metres a convoy drives before it leaves
+export const BEHIND = 320 // where it starts, metres behind the player along the road
+export const MAIN = 3 // road kinds up to this are main roads (motorway, trunk, primary, secondary)
+// The escort does not wait for anyone. A car in the way is run off the road: the lead car comes on at
+// `closing` m/s over the car's own speed and, on contact, shoves it sideways (`side` m/s, a `spin` in
+// rad/s and a little `damage`). Traffic in the `reach` metres ahead, within `width` of its line, is
+// pushed off the carriageway onto the verge (shove(x, z) says where to).
+export const SHOVE = { closing: 4, side: 7, spin: 1.4, damage: 0.05, reach: 45, width: 3.4, verge: 2.5 }
+const ONEWAY = 1
+const BUILDS = {
+  lead: { vehicle: 6, paint: 7, glow: 4, graphics: 0, rims: 0, finish: 0, wing: 0, engine: 1, tyres: 0, boost: 0 },
+  escort: { vehicle: 7, paint: 7, glow: 4, graphics: 0, rims: 0, finish: 1, wing: 0, engine: 1, tyres: 0, boost: 0 },
+  principal: { vehicle: 2, paint: 7, glow: 0, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 0, tyres: 0, boost: 0, coat: 1, tint: 2 },
+}
+const ROLES = ['lead', 'escort', 'principal', 'escort']
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
+
+// The points of an edge in the direction of travel from `node` (a node key).
+function along(e, key) {
+  const p = e.pts, n = p.length / 2, out = []
+  if (e.a === key) for (let i = 0; i < n; i++) out.push(p[2 * i], p[2 * i + 1])
+  else for (let i = n - 1; i >= 0; i--) out.push(p[2 * i], p[2 * i + 1])
+  return out
+}
+const heading = (ax, az, bx, bz) => Math.atan2(bx - ax, -(bz - az))
+
+export function createBlueLights(city, { random = Math.random } = {}) {
+  let wait = EVERY[0] + random() * (EVERY[1] - EVERY[0])
+  let path = null // { xs, zs, cum, edge, node, h }
+  let s = 0, v = 0, gone = 0, blocked = 0, hoot = 0, drafted = false, told = false, rammed = 0
+  const cars = []
+  const vip = {
+    cars,
+    siren: null,
+    draft: false,
+    clearAhead: null,
+    plough: null,
+    get on() { return !!path },
+    clear() {
+      path = null
+      cars.length = 0
+      vip.siren = vip.clearAhead = vip.plough = null
+      vip.draft = false
+      wait = EVERY[0] + random() * (EVERY[1] - EVERY[0])
+    },
+    // Start a convoy on the main road the player is on, BEHIND metres back. Returns true when it could.
+    spawn(car) {
+      const r = city.nearestRoad(car.x, car.z, 25, (e) => e.kind <= MAIN && !e.dead)
+      if (!r) return false
+      // Travel the way the player is facing along the edge.
+      const forward = Math.cos(wrap(r.h - car.h)) > 0
+      if (!forward && r.e.flags & ONEWAY) return false
+      const from = forward ? r.e.a : r.e.b
+      // This edge in the direction of travel, then back from its start junction by junction, along
+      // the straightest main road leading in (as extend() grows the path forward), until the convoy
+      // can start BEHIND metres back. City main roads are broken at every junction, so one edge is
+      // seldom long enough on its own.
+      const xs = [], zs = [], ks = [], ow = []
+      const pts = along(r.e, from)
+      for (let i = 0; i < pts.length; i += 2) { xs.push(pts[i]); zs.push(pts[i + 1]); ks.push(r.e.kind); ow.push(!!(r.e.flags & ONEWAY)) }
+      let behind = forward ? r.s : r.e.len - r.s, key = from, edge = r.e, guard = 0
+      while (behind < BEHIND + GAP * 3 + 20 && guard++ < 24) {
+        const node = city.nodes.get(key)
+        if (!node) break
+        const h = heading(xs[0], zs[0], xs[1], zs[1])
+        let best = null, score = -Infinity
+        for (const e of node.edges) {
+          if (e === edge || e.a === e.b || e.kind > MAIN || e.dead) continue
+          if (e.flags & ONEWAY && e.b !== key) continue // a one-way must lead into this junction
+          const p = along(e, e.a === key ? e.b : e.a), n = p.length
+          if (n < 4) continue
+          const turn = Math.abs(wrap(h - heading(p[n - 4], p[n - 3], p[n - 2], p[n - 1])))
+          if (turn > 1.2) continue
+          const sc = -turn - (e.kind <= 1 ? 0 : 0.15)
+          if (sc > score) { score = sc; best = { e, p } }
+        }
+        if (!best) break
+        const n = best.p.length
+        for (let i = n - 4; i >= 0; i -= 2) { xs.unshift(best.p[i]); zs.unshift(best.p[i + 1]); ks.unshift(best.e.kind); ow.unshift(!!(best.e.flags & ONEWAY)) }
+        behind += best.e.len
+        edge = best.e
+        key = best.e.a === key ? best.e.b : best.e.a
+      }
+      // Too little main road behind the player to come up from far enough back: try again later.
+      if (behind < BEHIND + GAP * 3 + 20) return false
+      const cum = [0]
+      for (let i = 1; i < xs.length; i++) cum.push(cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]))
+      const at = cum[cum.length - 1] - (forward ? r.e.len - r.s : r.s)
+      path = { xs, zs, cum, ks, ow, edge: r.e, node: forward ? r.e.b : r.e.a }
+      s = Math.max(GAP * 3 + 20, at - BEHIND)
+      v = SPEED.main
+      gone = blocked = hoot = rammed = 0
+      drafted = told = false
+      extend()
+      return true
+    },
+    frame(dt, car, heat = 0) {
+      dt = Math.max(0, Math.min(0.25, +dt || 0))
+      const news = []
+      if (!path) {
+        if (heat > 0) return news
+        if ((wait -= dt) > 0) return news
+        if (!vip.spawn(car)) { wait = 6; return news }
+      }
+      extend()
+      // Speed: fast on the big roads, slower on the rest and into sharp bends; held up by a car in front.
+      const lead = point(s)
+      const ahead = point(s + 40)
+      const bend = Math.abs(wrap(ahead.h - lead.h))
+      let want = bend > 0.6 ? SPEED.turn : lead.kind <= 1 ? SPEED.fast : SPEED.main
+      const dx = car.x - lead.x, dz = car.z - lead.z, d = Math.hypot(dx, dz)
+      const inFront = d < 30 && Math.sin(lead.h) * dx - Math.cos(lead.h) * dz > 2 && Math.abs(Math.cos(lead.h) * dx + Math.sin(lead.h) * dz) < 3.5
+      // Somebody in the way is not waited for: the lead car comes on, a little faster than they go.
+      if (inFront) want = Math.min(want, Math.max(car.speed + SHOVE.closing, 8))
+      v += Math.max(-9 * dt, Math.min(4 * dt, want - v))
+      s += v * dt
+      gone += v * dt
+      // Lay out the cars behind the lead one.
+      cars.length = 0
+      ROLES.forEach((role, i) => {
+        const p = point(s - i * GAP)
+        cars.push({ x: p.x, z: p.z, h: p.h, speed: v, role, build: BUILDS[role] })
+      })
+      vip.siren = { x: lead.x, z: lead.z, distance: d }
+      vip.clearAhead = { x: lead.x, z: lead.z, h: lead.h, reach: 90 }
+      vip.plough = { x: lead.x, z: lead.z, h: lead.h, width: SHOVE.width, reach: SHOVE.reach }
+      if (!told && d < 260) { told = true; news.push({ name: 'vip-coming' }) }
+      // In the way: the lead car hoots, and after a while it is an offence.
+      if (inFront && v < want + 6 && car.speed < SPEED.main - 4) {
+        blocked += dt
+        if ((hoot -= dt) <= 0) { hoot = 2.5; news.push({ name: 'vip-hoot' }) }
+        if (blocked > 7) { blocked = -20; news.push({ name: 'vip-obstructed' }) }
+      } else blocked = Math.max(0, blocked - dt)
+      // Tucked in behind the last car at speed: drafting the motorcade.
+      const tail = cars[cars.length - 1]
+      const tx = car.x - tail.x, tz = car.z - tail.z, td = Math.hypot(tx, tz)
+      vip.draft = td < 35 && car.speed > 22 && Math.cos(wrap(car.h - tail.h)) > 0.94 && -(Math.sin(tail.h) * tx - Math.cos(tail.h) * tz) > 3
+      if (vip.draft && !drafted) { drafted = true; news.push({ name: 'vip-draft' }) }
+      rammed = Math.max(0, rammed - dt)
+      if (gone > TRIP || d > 1100) { news.push({ name: 'vip-gone' }); vip.clear() }
+      return news
+    },
+    // The player's car touching a convoy car. Either the convoy is running the player off the road
+    // (the player ahead of it and slower): { shove: true, push: [dvx, dvz], spin, damage, news 'vip-shoved' },
+    // to add to the player's velocity and yaw rate; no offence, the player was in the way. Or the player
+    // hit the convoy: { role, rel, news 'vip-rammed' }. Null when nothing touches, or too gently.
+    contact(x, z, vx = 0, vz = 0) {
+      if (!path || rammed > 0) return null
+      for (const c of cars) {
+        const dx = x - c.x, dz = z - c.z
+        const lon = Math.sin(c.h) * dx - Math.cos(c.h) * dz, lat = Math.cos(c.h) * dx + Math.sin(c.h) * dz
+        if (Math.abs(lon) > 4.4 || Math.abs(lat) > 1.9) continue
+        const fx = Math.sin(c.h), fz = -Math.cos(c.h), closing = c.speed - (vx * fx + vz * fz)
+        if (lon > 0 && closing > 1) {
+          // To the side the player is on, or to the left kerb when dead ahead (South Africa drives on the left).
+          const side = lat > 0.3 ? 1 : -1, rx = Math.cos(c.h) * side, rz = Math.sin(c.h) * side
+          rammed = 1.2
+          return {
+            role: c.role, rel: closing, shove: true,
+            push: [rx * SHOVE.side + fx * closing * 0.6, rz * SHOVE.side + fz * closing * 0.6],
+            spin: side * SHOVE.spin, damage: SHOVE.damage, news: { name: 'vip-shoved', role: c.role },
+          }
+        }
+        const rel = Math.hypot(vx - Math.sin(c.h) * c.speed, vz + Math.cos(c.h) * c.speed)
+        if (rel < 3) return null
+        rammed = 3
+        return { role: c.role, rel, news: { name: 'vip-rammed', role: c.role } }
+      }
+      return null
+    },
+  }
+  // A traffic car at (x, z) in the lead car's way: where to push it, off the carriageway onto the verge
+  // on its side of the convoy's line ({ x, z, h, side }), or null when it is not in the way.
+  vip.shove = (x, z) => {
+    const p = vip.plough
+    if (!p) return null
+    const dx = x - p.x, dz = z - p.z
+    const lon = Math.sin(p.h) * dx - Math.cos(p.h) * dz, lat = Math.cos(p.h) * dx + Math.sin(p.h) * dz
+    if (lon < 2 || lon > p.reach || Math.abs(lat) > p.width) return null
+    const road = city.nearestRoad(x, z, 15)
+    if (!road) return null
+    // The road's own right-hand normal, turned to point the way the car is to go.
+    const side = lat > 0.3 ? 1 : -1
+    let nx = Math.cos(road.h), nz = Math.sin(road.h)
+    if (nx * Math.cos(p.h) + nz * Math.sin(p.h) < 0) { nx = -nx; nz = -nz }
+    const out = road.e.width / 2 + SHOVE.verge
+    return { x: road.x + nx * side * out, z: road.z + nz * side * out, h: road.h, side }
+  }
+  // The path ahead of the lead car is grown junction by junction: the straightest main road on, never back.
+  function extend() {
+    if (!path) return
+    let guard = 0
+    while (path.cum[path.cum.length - 1] < s + 260 && guard++ < 20) {
+      const node = city.nodes.get(path.node)
+      if (!node) break
+      const n = path.xs.length
+      const h = heading(path.xs[n - 2], path.zs[n - 2], path.xs[n - 1], path.zs[n - 1])
+      let best = null, score = -Infinity
+      for (const e of node.edges) {
+        if (e === path.edge || e.kind > MAIN || e.dead) continue
+        if (e.flags & ONEWAY && e.a !== node.key) continue
+        const p = along(e, node.key)
+        if (p.length < 4) continue
+        const turn = Math.abs(wrap(heading(p[0], p[1], p[2], p[3]) - h))
+        if (turn > 1.9) continue
+        const sc = -turn - (e.kind <= 1 ? 0 : 0.15)
+        if (sc > score) { score = sc; best = { e, p } }
+      }
+      if (!best) break
+      for (let i = 2; i < best.p.length; i += 2) {
+        const x = best.p[i], z = best.p[i + 1], k = path.xs.length - 1
+        path.cum.push(path.cum[k] + Math.hypot(x - path.xs[k], z - path.zs[k]))
+        path.xs.push(x); path.zs.push(z)
+        path.ks.push(best.e.kind); path.ow.push(!!(best.e.flags & ONEWAY))
+      }
+      path.edge = best.e
+      path.node = best.e.a === node.key ? best.e.b : best.e.a
+    }
+    // A dead end of the main roads: the convoy stops at it and leaves once the player is away.
+    const end = path.cum[path.cum.length - 1]
+    if (s > end - 2) s = end - 2
+  }
+  // A point `at` metres along the path, in the fast lane (left of the centre line on a two-way road).
+  function point(at) {
+    const { xs, zs, cum } = path
+    at = Math.max(0, Math.min(cum[cum.length - 1], at))
+    let i = 1
+    while (i < cum.length - 1 && cum[i] < at) i++
+    const t = (at - cum[i - 1]) / (cum[i] - cum[i - 1] || 1)
+    const h = heading(xs[i - 1], zs[i - 1], xs[i], zs[i])
+    const x = xs[i - 1] + (xs[i] - xs[i - 1]) * t, z = zs[i - 1] + (zs[i] - zs[i - 1]) * t
+    const off = path.ow[i] ? 0 : -1.7
+    return { x: x + Math.cos(h) * off, z: z + Math.sin(h) * off, h, kind: path.ks[i] }
+  }
+  return vip
+}

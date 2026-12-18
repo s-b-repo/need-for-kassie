@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="/mark.svg" />
+    <title>Need for Kassie · Gauteng</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="story.css" />
+  </head>
+  <body>
+    <main>
+      <output id="now-playing" aria-live="polite" hidden></output>
+      <section id="garage">
+        <canvas id="bay" width="1600" height="900"></canvas>
+        <header>
+          <div class="brand"><img src="/mark.svg" alt="" />Need <span>for Kassie</span></div>
+          <nav>
+            <button class="active" id="home">Garage</button><button id="story">Story</button
+            ><button id="records">Records</button><button id="controls">Controls</button>
+          </nav>
+          <div class="tools">
+            <button id="cash" title="Wallet" aria-label="Wallet"></button>
+            <button id="music" title="Music (P)" aria-label="Music">
+              <svg viewBox="0 0 24 24">
+                <path d="M9 17V5L21 3V15M9 9L21 7" />
+                <ellipse cx="6" cy="17" rx="3" ry="2.5" />
+                <ellipse cx="18" cy="15" rx="3" ry="2.5" />
+              </svg>
+            </button>
+            <button id="next-track" title="Kassie FM · Next track (O)" aria-label="Next track">
+              <svg viewBox="0 0 24 24"><path d="M5 5L16 12L5 19Z M19 5V19" /></svg>
+            </button>
+            <button id="audio" title="Toggle sound (M)" aria-label="Sound"></button
+            ><button id="full" title="Fullscreen (F)" aria-label="Fullscreen">
+              <svg viewBox="0 0 24 24"><path d="M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15" /></svg>
+            </button>
+          </div>
+        </header>
+        <div id="title">
+          <label><em></em> Gauteng &nbsp; / &nbsp; <span id="bodytype"></span><span id="owner"></span></label>
+          <h1 id="name"></h1>
+          <div id="spec"></div>
+        </div>
+        <div id="coupe"></div>
+        <div id="fleet" role="group" aria-label="Choose vehicle"></div>
+        <aside>
+          <div class="tabs">
+            <button class="active" id="looks">Appearance</button><button id="tune">Performance</button>
+          </div>
+          <div id="parts"></div>
+          <div class="save">
+            <button id="reset">↺ &nbsp;Reset build</button><span id="save">✓ &nbsp;Auto-saved</span>
+          </div>
+        </aside>
+        <footer>
+          <button id="course">
+            <canvas width="300" height="140" id="preview"></canvas>
+            <div><label id="distance"></label><strong id="track"></strong></div>
+            <b>›</b>
+          </button>
+          <div class="modes">
+            <button class="selected" id="solo">
+              <svg viewBox="0 0 24 24">
+                <path d="M5 21V18Q5 14 12 14T19 18V21Z" />
+                <circle cx="12" cy="7" r="4" /></svg
+              >Solo
+            </button>
+            <button id="multi">
+              <svg viewBox="0 0 24 24">
+                <path d="M2 21V18Q2 14 9 14T16 18V21ZM16 4Q23 7 16 11M18 14Q22 15 22 20" />
+                <circle cx="9" cy="7" r="4" /></svg
+              >Peer race
+            </button>
+            <button id="roam">
+              <svg viewBox="0 0 24 24">
+                <path d="M9 4L3 6V20L9 18L15 20L21 18V4L15 6ZM9 4V18M15 6V20" /></svg
+              >Free roam
+            </button>
+          </div>
+          <button id="race">Start race <i></i></button>
+        </footer>
+      </section>
+      <section id="drive" hidden>
+        <canvas width="1440" height="810" id="view"></canvas>
+        <div id="feedback"></div>
+      </section>
+      <section id="overlay" hidden>
+        <article>
+          <button id="close" aria-label="Close">×</button><label id="caption"></label>
+          <h2></h2>
+          <div id="dialogContent"></div>
+        </article>
+      </section>
+    </main>
+    <script type="module" src="game.js"></script>
+  </body>
+</html>

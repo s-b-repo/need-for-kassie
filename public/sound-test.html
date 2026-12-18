@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="/mark.svg" />
+    <title>Need for Kassie · Sound test</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      body { margin: 0; padding: 1.5rem 2rem 8rem; background: #0b1625; color: #e9eef5; font: 15px/1.5 system-ui, sans-serif; }
+      h1 { font-size: 1.5rem; margin: 0 0 .2rem; } h2 { font-size: 1.05rem; margin: 1.6rem 0 .5rem; color: #ffc93c; }
+      p { margin: .3rem 0; max-width: 60rem; color: #b9c4d3; }
+      button { font: inherit; color: inherit; background: #1b2c44; border: 1px solid #36506f; border-radius: .35rem; padding: .35rem .7rem; margin: .15rem; cursor: pointer; }
+      button:hover { background: #26405f; } button[aria-pressed="true"] { background: #ffc93c; color: #0b1625; border-color: #ffc93c; }
+      label { margin-right: 1.2rem; white-space: nowrap; } input[type="range"] { vertical-align: middle; width: 12rem; }
+      table { border-collapse: collapse; width: 100%; max-width: 76rem; } td, th { text-align: left; padding: .25rem .6rem; border-bottom: 1px solid #1f3149; vertical-align: top; }
+      td.strong { color: #ff8a80; } td.mild { color: #ffd180; } small { color: #8fa0b5; }
+      #state { color: #8fd18f; } #stage-line { position: fixed !important; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Sound test</h1>
+      <p>Everything the sound stage can play, outside the game. Press <b>Start sound</b> first: browsers keep audio off until a click.</p>
+      <p><button id="start">Start sound</button> <span id="state">loading…</span></p>
+      <h2>Swearing</h2>
+      <p id="ratings"></p>
+      <p><small>Saved in this browser and used by the game too. “strong” turns on the five strongest lines.</small></p>
+      <h2>Chase simulator</h2>
+      <p>
+        <label>Heat <input type="range" id="heat" min="0" max="5" step="0.1" value="0" /> <b id="heat-value">0</b></label>
+        <label>Speed <input type="range" id="speed" min="0" max="60" step="1" value="20" /> <b id="speed-value">20</b> m/s</label>
+        <label>Tyre slip <input type="range" id="slip" min="0" max="1" step="0.05" value="0" /></label>
+      </p>
+      <p>
+        <label><input type="checkbox" id="near" /> police close</label>
+        <label><input type="checkbox" id="air" /> air unit overhead</label>
+        <label><input type="checkbox" id="scanner" /> scanner on</label>
+        <label><input type="checkbox" id="chase-music" /> chase track</label>
+      </p>
+      <p><small>Raise the heat from 0 to start a chase: sting, loudhailer line, then the drone. From heat 3 the heartbeat joins. Units talk every 12 to 21 seconds. KSS and the private firms are only heard through the scanner: switch it off and only the loudhailer is left.</small></p>
+      <h2>Events</h2>
+      <p id="events"></p>
+      <h2>Effects</h2>
+      <p id="effects"></p>
+      <h2>Voice lines</h2>
+      <p><small>Click a line to hear it. Lines without a recording show their subtitle only.</small></p>
+      <table id="lines"></table>
+    </main>
+    <script type="module" src="sound-test.js"></script>
+  </body>
+</html>

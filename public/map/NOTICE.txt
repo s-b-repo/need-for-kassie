@@ -1,0 +1,110 @@
+Need for Kassie map data: sources, licences and required notices
+==================================================================
+
+These notices cover the files in this folder (index.json, overview.json, tiles.idx.json,
+tiles.pack, heights.bin). Keep this file with them.
+
+OpenStreetMap
+  Used for: streets, railways, water, land cover, places and most buildings
+  Licence: ODbL 1.0  https://opendatacommons.org/licenses/odbl/1-0/
+  Attribution: © OpenStreetMap contributors
+  Source: https://www.openstreetmap.org/copyright
+
+Copernicus DEM GLO-30 (digital surface model, one arc-second)
+  Used for: terrain elevation, filtered to an approximate bare-earth surface
+  Licence: Licence for Copernicus DEM instance COP-DEM-GLO-30-F Global 30m Full, Free & Open  https://docs.sentinel-hub.com/api/latest/static/files/data/dem/resources/license/License-COPDEM-30.pdf
+  Attribution: Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+  Source: https://registry.opendata.aws/copernicus-dem/
+
+Microsoft GlobalMLBuildingFootprints
+  Used for: building outlines where OpenStreetMap has none
+  Licence: CDLA-Permissive-2.0  https://cdla.dev/permissive-2-0/
+  Attribution: Building footprints © Microsoft, GlobalMLBuildingFootprints, CDLA-Permissive-2.0
+  Source: https://github.com/microsoft/GlobalMLBuildingFootprints
+
+Google Open Buildings v3 (polygons)
+  Used for: building outlines where neither OpenStreetMap nor Microsoft has one within 2 m, at confidence 0.7 or more
+  Licence: CC BY 4.0 or ODbL 1.0, at the user's option  https://creativecommons.org/licenses/by/4.0/legalcode
+  Attribution: Building outlines: Google Open Buildings v3, CC BY 4.0
+  Source: https://sites.research.google/gr/open-buildings/
+
+Google Open Buildings 2.5D Temporal Dataset v1 (building_height, epoch 2023-06-30)
+  Used for: building heights where OpenStreetMap has no height or storey tag
+  Licence: CC BY 4.0 or ODbL 1.0, at the user's choice (dual-licensed by Google); used here under ODbL 1.0, the licence of the tile database, with the attribution both licences require  https://sites.research.google/gr/open-buildings/temporal/
+  Attribution: Building heights derived from the Open Buildings 2.5D Temporal Dataset © Google (W. Sirko et al., High-Resolution Building and Road Detection from Sentinel-2, arXiv:2310.11622, 2023), CC BY 4.0 / ODbL 1.0. Contains modified Copernicus Sentinel data (2016-2023) processed by the European Space Agency.
+  Source: https://sites.research.google/gr/open-buildings/temporal/
+
+The tile database (tiles.pack, tiles.idx.json, overview.json, index.json) is a database derived from
+OpenStreetMap and is made available under the Open Database Licence 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+
+heights.bin was adapted from the Copernicus DEM (filtered and resampled). The organisations in charge
+of the Copernicus programme by law or by delegation do not incur any liability for any use of the
+Copernicus WorldDEM-30. This game is not endorsed by them.
+
+Building records with height source 3 or 5 take their height from a model whose main input is the
+building_height raster of the Open Buildings 2.5D Temporal Dataset (Google Research), epoch 2023-06-30.
+Google shares that dataset under CC BY 4.0 and under ODbL 1.0, at the user's choice:
+https://creativecommons.org/licenses/by/4.0/legalcode  https://opendatacommons.org/licenses/odbl/1-0/
+It is used here under ODbL 1.0, the licence of the tile database. The heights were changed: summarised
+per building outline and recalibrated against OpenStreetMap tags. They are model estimates from
+Copernicus Sentinel-2 imagery, not surveyed heights. The licensors accept no liability for any use of
+the dataset (see the disclaimer on the dataset page). This game is not endorsed by Google.
+
+Optional scenery beside the tile database, when present in this folder:
+
+ground/ (satellite ground colour) contains modified Copernicus Sentinel data 2026. Source: Copernicus
+Sentinel-2 Level-2A true-colour imagery (Sentinel-2B, 11 March 2026; Sentinel-2C, 9 March 2026; cloud
+patches from 2 and 9 February, 8 March and 10 April 2026), obtained from the Earth Search open-data
+catalogue on AWS (https://earth-search.aws.element84.com/v1, collection sentinel-2-c1-l2a). Licence: Legal
+notice on the use of Copernicus Sentinel Data and Service Information (free, full and open access;
+reproduction, distribution, communication to the public, adaptation, modification and combination with
+other data are permitted): https://sentinels.copernicus.eu/documents/247904/690755/Sentinel_Data_Legal_Notice
+Changes made: mosaicked, colour-balanced between orbits, cloud-patched, reprojected, tone-adjusted and
+compressed. The scene list and checksums are in ground/index.json. This game is not endorsed by the
+European Union or the European Space Agency.
+
+landmarks.json lists published heights of well-known buildings. Each entry names its source and address
+(CTBUH Skyscraper Center, Wikidata or Wikipedia). The heights are facts quoted with their source; no
+text, picture or model was copied.
+
+Building records with height source 4 or 5 are simplified outlines from Microsoft GlobalMLBuildingFootprints,
+shared under the Community Data License Agreement - Permissive - Version 2.0, whose text follows.
+
+------------------------------------------------------------------
+Community Data License Agreement - Permissive - Version 2.0
+
+This is the Community Data License Agreement - Permissive, Version 2.0 (the "agreement"). Data Provider(s) and Data Recipient(s) agree as follows:
+
+1. Provision of the Data
+
+1.1. A Data Recipient may use, modify, and share the Data made available by Data Provider(s) under this agreement if that Data Recipient follows the terms of this agreement.
+
+1.2. This agreement does not impose any restriction on a Data Recipient's use, modification, or sharing of any portions of the Data that are in the public domain or that may be used, modified, or shared under any other legal exception or limitation.
+
+2. Conditions for Sharing Data
+
+2.1. A Data Recipient may share Data, with or without modifications, so long as the Data Recipient makes available the text of this agreement with the shared Data.
+
+3. No Restrictions on Results
+
+3.1. This agreement does not impose any restriction or obligations with respect to the use, modification, or sharing of Results.
+
+4. No Warranty; Limitation of Liability
+
+4.1. All Data Recipients receive the Data subject to the following terms:
+
+THE DATA IS PROVIDED ON AN "AS IS" BASIS, WITHOUT REPRESENTATIONS, WARRANTIES OR CONDITIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED INCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR CONDITIONS OF TITLE, NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
+
+NO DATA PROVIDER SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING WITHOUT LIMITATION LOST PROFITS), HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE DATA OR RESULTS, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+5. Definitions
+
+5.1. "Data" means the material received by a Data Recipient under this agreement.
+
+5.2. "Data Provider" means any person who is the source of Data provided under this agreement and in reliance on a Data Recipient's agreement to its terms.
+
+5.3. "Data Recipient" means any person who receives Data directly or indirectly from a Data Provider and agrees to the terms of this agreement.
+
+5.4. "Results" means any outcome obtained by computational analysis of Data, including for example machine learning models and models' insights.
+------------------------------------------------------------------
