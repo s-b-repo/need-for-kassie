@@ -51,7 +51,10 @@ export const PARTS = Object.keys(parts).filter((k) => k !== 'vehicle')
 
 // The price class of a car: 1 for the cheapest, about 5 for the Highveld RS. A car with no price (a new one
 // before career.js lists it) is priced as a mid-range car.
-export const classOf = (car) => 1 + Math.sqrt(Math.max(0, carPrices[car] ?? 40000) / 40000)
+// The reward cars (model.js 13 to 16) are never sold; their parts are priced as if they were, by what
+// they would be worth.
+export const WORTH = { 13: 95000, 14: 600000, 15: 900000, 16: 320000 }
+export const classOf = (car) => 1 + Math.sqrt(Math.max(0, carPrices[car] ?? WORTH[car] ?? 40000) / 40000)
 const round50 = (n) => Math.round(n / 50) * 50
 const memory = () => {
   const m = new Map()

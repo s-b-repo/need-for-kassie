@@ -85,6 +85,20 @@ const ICONS = {
     g.fillRect(30, 54, 40, 16)
     for (const [x, y] of [[36, 44], [62, 78], [38, 82], [64, 48]]) disc(g, x, y, 2.2, 'rgba(255,255,255,0.75)')
   },
+  quart(g) {
+    // A tall brown quart bottle with a gold label and a crown cap, beaded with cold.
+    g.beginPath()
+    g.moveTo(45, 8); g.lineTo(55, 8); g.lineTo(55, 26); g.quadraticCurveTo(68, 34, 68, 46)
+    g.lineTo(68, 88); g.quadraticCurveTo(68, 92, 64, 92); g.lineTo(36, 92); g.quadraticCurveTo(32, 92, 32, 88)
+    g.lineTo(32, 46); g.quadraticCurveTo(32, 34, 45, 26); g.closePath()
+    fill(g, '#5a3410')
+    g.fillStyle = '#c9a23a'
+    g.fillRect(43, 5, 14, 6)
+    g.fillRect(32, 56, 36, 20)
+    g.fillStyle = '#8c1d18'
+    g.fillRect(32, 62, 36, 6)
+    for (const [x, y] of [[38, 44], [62, 82], [40, 84], [63, 50]]) disc(g, x, y, 2.2, 'rgba(255,255,255,0.7)')
+  },
   tape(g) {
     // A roll of grey tape and a cable tie.
     disc(g, 46, 50, 30, '#9aa1a6')
@@ -208,6 +222,177 @@ const ICONS = {
     g.textAlign = 'center'
     g.textBaseline = 'middle'
     g.fillText('?', 50, 54)
+  },
+  vetkoek(g) {
+    // A round golden vetkoek split open, mince inside.
+    g.beginPath()
+    g.ellipse(50, 60, 34, 20, 0, 0, TAU)
+    fill(g, '#c7893f')
+    g.beginPath()
+    g.ellipse(50, 52, 30, 10, 0, 0, TAU)
+    fill(g, '#7a3b22')
+    for (const [x, y] of [[38, 51], [50, 49], [61, 53], [45, 55], [56, 56]]) disc(g, x, y, 3, '#9c4f2c')
+    g.beginPath()
+    g.ellipse(50, 42, 33, 16, 0, Math.PI, TAU)
+    fill(g, '#e0a552')
+    g.beginPath()
+    g.ellipse(44, 34, 10, 3, -0.2, 0, TAU)
+    fill(g, 'rgba(255,240,200,0.5)')
+  },
+  hoodie(g) {
+    // A dark hoodie with a cap on top.
+    g.beginPath()
+    g.moveTo(22, 86); g.lineTo(26, 44); g.quadraticCurveTo(50, 28, 74, 44); g.lineTo(78, 86); g.closePath()
+    fill(g, '#2d3440')
+    g.beginPath()
+    g.moveTo(38, 44); g.quadraticCurveTo(50, 66, 62, 44); g.closePath()
+    fill(g, '#1b2028')
+    g.fillStyle = '#9aa4b2'
+    g.fillRect(44, 50, 2, 16); g.fillRect(54, 50, 2, 16)
+    g.beginPath()
+    g.ellipse(50, 30, 20, 12, 0, Math.PI, TAU)
+    fill(g, '#c23b3b')
+    g.fillStyle = '#9e2c2c'
+    g.fillRect(48, 28, 28, 5)
+  },
+  spare(g) {
+    // A tyre on a steel rim.
+    disc(g, 50, 52, 36, '#222428')
+    disc(g, 50, 52, 22, '#9aa1a8')
+    disc(g, 50, 52, 8, '#5d646b')
+    g.fillStyle = '#3a3e44'
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * TAU
+      disc(g, 50 + Math.cos(a) * 14, 52 + Math.sin(a) * 14, 2.5, '#3a3e44')
+    }
+    g.strokeStyle = '#33363b'
+    g.lineWidth = 3
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * TAU
+      g.beginPath()
+      g.moveTo(50 + Math.cos(a) * 30, 52 + Math.sin(a) * 30)
+      g.lineTo(50 + Math.cos(a) * 35, 52 + Math.sin(a) * 35)
+      g.stroke()
+    }
+  },
+  slimjim(g) {
+    // A long flat bar with a hook, and a screwdriver across it.
+    g.save()
+    g.translate(50, 50)
+    g.rotate(-0.6)
+    g.fillStyle = '#b7bcc2'
+    g.fillRect(-36, -4, 66, 8)
+    g.beginPath()
+    g.moveTo(30, -4); g.lineTo(38, -12); g.lineTo(42, -8); g.lineTo(34, 4); g.closePath()
+    fill(g, '#b7bcc2')
+    g.restore()
+    g.save()
+    g.translate(50, 54)
+    g.rotate(0.7)
+    round(g, -34, -6, 26, 12, 5)
+    fill(g, '#e2b33a')
+    g.fillStyle = '#8a9096'
+    g.fillRect(-8, -2.5, 40, 5)
+    g.restore()
+  },
+  jammer(g) {
+    // A black box with four short aerials and a red light.
+    round(g, 22, 44, 56, 38, 6)
+    fill(g, '#1f2226')
+    g.strokeStyle = '#4b5056'
+    g.lineWidth = 4
+    for (const x of [30, 43, 57, 70]) {
+      g.beginPath(); g.moveTo(x, 44); g.lineTo(x + (x - 50) * 0.25, 18); g.stroke()
+    }
+    disc(g, 34, 63, 5, '#ff3b3b')
+    g.fillStyle = '#5a6068'
+    g.fillRect(46, 58, 24, 4); g.fillRect(46, 66, 24, 4)
+  },
+  pistol(g) {
+    // A plain dark pistol side on: slide, frame, trigger guard and grip, no maker's marks.
+    g.fillStyle = '#2b2f35'
+    round(g, 16, 30, 64, 16, 3)
+    g.fill()
+    g.fillStyle = '#3a3f46'
+    g.fillRect(20, 33, 56, 4)
+    g.fillStyle = '#23262b'
+    g.beginPath()
+    g.moveTo(46, 46); g.lineTo(78, 46); g.lineTo(80, 50); g.lineTo(70, 84); g.lineTo(56, 84); g.lineTo(60, 56); g.lineTo(46, 56)
+    g.closePath(); g.fill()
+    g.strokeStyle = '#23262b'; g.lineWidth = 4
+    g.beginPath(); g.moveTo(58, 56); g.quadraticCurveTo(46, 58, 47, 66); g.lineTo(58, 64); g.stroke()
+    g.fillStyle = '#4a5059'
+    for (const y of [62, 68, 74]) g.fillRect(60, y, 14, 2)
+  },
+  rounds(g) {
+    // A small card box, its lid open on rows of brass.
+    round(g, 18, 40, 64, 42, 4)
+    fill(g, '#5c4a32')
+    g.fillStyle = '#3d3122'
+    g.fillRect(18, 40, 64, 8)
+    for (let i = 0; i < 6; i++) {
+      const x = 24 + i * 9.5
+      g.fillStyle = '#c9a24a'; g.fillRect(x, 26, 7, 16)
+      g.fillStyle = '#8f7a5a'; g.beginPath(); g.arc(x + 3.5, 26, 3.5, Math.PI, 0); g.fill()
+    }
+    g.fillStyle = '#e9dcc0'
+    g.fillRect(30, 58, 40, 12)
+  },
+  bluelight(g) {
+    // A dash light: a blue dome on a black base, with its glow.
+    disc(g, 50, 48, 34, 'rgba(70,140,255,0.18)')
+    round(g, 24, 62, 52, 14, 4)
+    fill(g, '#1b1d21')
+    g.beginPath()
+    g.ellipse(50, 62, 22, 26, 0, Math.PI, TAU)
+    fill(g, '#2f6bff')
+    g.beginPath()
+    g.ellipse(43, 50, 6, 10, -0.3, 0, TAU)
+    fill(g, 'rgba(220,235,255,0.7)')
+  },
+  phones(g) {
+    // Three phones fanned out.
+    for (const [a, c] of [[-0.35, '#2b2e33'], [0, '#3a3f46'], [0.35, '#24272b']]) {
+      g.save()
+      g.translate(50, 60)
+      g.rotate(a)
+      round(g, -13, -40, 26, 48, 5)
+      fill(g, c)
+      round(g, -10, -36, 20, 38, 3)
+      fill(g, '#5b8cc9')
+      g.restore()
+    }
+  },
+  cats(g) {
+    // A catalytic converter: a steel body with a pipe at each end, cut off clean.
+    g.fillStyle = '#8d939a'
+    g.fillRect(10, 46, 18, 10)
+    g.fillRect(72, 46, 18, 10)
+    round(g, 26, 34, 48, 34, 14)
+    fill(g, '#a9b0b7')
+    g.strokeStyle = '#7c838a'
+    g.lineWidth = 2
+    for (const x of [38, 50, 62]) { g.beginPath(); g.moveTo(x, 36); g.lineTo(x, 66); g.stroke() }
+    disc(g, 10, 51, 5, '#5c6268')
+    disc(g, 90, 51, 5, '#5c6268')
+  },
+  cash(g) {
+    // A zipped bag with notes showing.
+    g.beginPath()
+    g.moveTo(16, 82); g.lineTo(22, 40); g.quadraticCurveTo(50, 30, 78, 40); g.lineTo(84, 82); g.closePath()
+    fill(g, '#2e3a2c')
+    g.fillStyle = '#7fb069'
+    g.fillRect(30, 30, 18, 14); g.fillRect(46, 28, 18, 14)
+    g.fillStyle = '#4e7a3e'
+    g.fillRect(34, 34, 10, 6); g.fillRect(50, 32, 10, 6)
+    g.strokeStyle = '#c9b46a'
+    g.lineWidth = 3
+    g.beginPath(); g.moveTo(24, 46); g.quadraticCurveTo(50, 38, 76, 46); g.stroke()
+    g.fillStyle = '#e8d690'
+    g.font = 'bold 22px sans-serif'
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillText('R', 50, 64)
   },
 }
 export const DRAWN = Object.keys(ICONS)

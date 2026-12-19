@@ -19,6 +19,11 @@ The story lives in `public/saga.js`, and `public/story.js` plays it. Every perso
 | Koos Venter | Jackal Recovery (repo firm) | Enemy in Act II. Ally or enemy in Act III, depending on the player's choice. |
 | Captain Thandi Mokoena | KSS Kestrels (fictional police) | A lieutenant with a photo in Act I. Hunts Sbu in Act II. Ally or obstacle in Act III. |
 | Colonel Dlamini | Task Force Ndlovu (fictional army unit) | Loses Sbu at eight stars, then calls him for help against the convoy. |
+| Magistrate Mthembu | Regional court, Courtroom 4 | Hears Sbu's case if he is caught at the first race. Does not like taxis. |
+| Prosecutor Mahlangu | For the State | Reads the charges; withdraws them if Sbu takes the deal. |
+| Mr Seabi | Legal Aid | Sbu's lawyer. "My client means that he regrets the whole morning." |
+| Mama Sugar | Lekker Lekker Sweets, Orlando West | Runs a sweet shop with a back room. Sweets on top. |
+| Lucky | Mama Sugar's lookout | Watches the street from the corner, on his phone. |
 
 ## The acts
 
@@ -75,6 +80,20 @@ Each choice is asked once, after a chapter's closing scene, and is saved under `
 
 There are four endings, one for each pair of choices. The title comes from the trust choice: **Clean hands** (KSS) or **Kasi legend** (street). The Koos choice changes a further paragraph. Every ending closes on Sbu's line: "That first forty rand? Best money I ever spent."
 
+## The court branch and the blue side
+
+These are not chapters: they never move the chapter count, and they play as 3D cut scenes (`public/cutscene.js`) on three sets built in Blender (a courtroom, a KSS interview room and a sweet shop) or round the player's car.
+
+- **The raid.** The KSS raids the first race ('fare') with two units (`court.raid`). A narration line at the end of its intro warns of a new lieutenant asking about the morning races.
+- **Caught.** A bust there goes to court instead of "Try again": the interview room with Lieutenant Mokoena, then Courtroom 4 (`courtCase`).
+  - **Every unit of the raid on him** (max stars): Mokoena asks for ten minutes and, under the court, offers a deal. **Take the deal**: the charges are withdrawn and Sbu drives for the KSS (`blueside.js`). **Refuse**: R5,000 and six months suspended.
+  - **Caught earlier:** a first offence, R3,000 and three months suspended. Auntie Palesa pays what he cannot ("A loaf at a time").
+  - **Caught again:** R6,000, or on the blue side the lieutenant makes it go away, once.
+  - The chapter is then retried as before.
+- **The blue side.** KSS jobs in free roam (raid rides, runner stops, witness escorts, cable bakkies, dawn raids, the boss car). Six ranks from Informant to Task force liaison, with a cut scene at each promotion (`blue-rank-1..5`). Mokoena is a captain from Kestrel on, as in Act II. Failing three of the first five jobs ends the deal (`blue-ended`, R6,000).
+- **The sweet shop.** Mama Sugar's front for the candy-shop network: the first run, getting paid, a box seized at a search, and the KSS raid on the shop (`sweets-*`).
+- **Wiring:** story.js plays the court scenes after a bust; game.js raids the first race and reports the bust; world.js plays the rank and sweet-shop scenes.
+
 ## How it plays
 
 - Before each chapter, an intro scene plays, opening with a title card on the first chapter of an act. A won chapter plays an outro scene, then any choice it asks, then the result card.
@@ -88,6 +107,7 @@ There are four endings, one for each pair of choices. The title comes from the t
 ## Editing the story
 
 - **Chapters, scenes, choices and endings:** edit `public/saga.js`. Its header explains the fields.
+- **The court branch and cut scenes:** `court`, `scenes`, `courtCase`, `dealOutcome`, `rankScene` and `sceneOf` at the end of `public/saga.js`. A scene names a cutscene.js set, and its lines may name one of that set's shots; the shot and mark ids are listed in the cutscene.js header.
 - **Drives:** these are in the `missions` export of `public/saga.js`, and `world.js` merges them into its own `MISSIONS`.
   - Every start and stop must lie within 22 m of a drivable street.
   - Every leg must plan with `navigation.js` `planLeg`, which refuses legs whose area is too big (keep each leg under about 5 km).
@@ -106,7 +126,8 @@ There are four endings, one for each pair of choices. The title comes from the t
 - **Voice lines:** each chapter has three, `story-<id>-1..3`, in `AI Music/voice/build-npc-lines.py`.
   - Line 1 is the card quote, word for word, and the test checks this.
   - After editing, rebuild with `python3 -I build-npc-lines.py`, then `python3 -I ../install-game-audio.py`.
-  - The scenes themselves are text only.
+  - The chapter scenes themselves are text only.
+  - Cut-scene lines (`scenes` in saga.js) have voice ids from `sceneOf()`: the scene's id and the line's place in it, such as `court-hearing-3`. Narration has none. Append new lines to a scene; never insert or reorder them, or the recorded clips no longer match.
 - **Tests:** `tests/saga.test.mjs` covers the cast, the choices, variants, the endings, banned names, the voice lines and the drive legs. The Act I test is in `tests/career.test.mjs`.
 - **Content rules:**
   - The police force is the fictional KSS.

@@ -1,6 +1,7 @@
 // The Blender storefront atlas and street kit use their own paint channels and seed.
 // Adding detail must not change existing signs, street lights or their random sequence.
 import * as THREE from './three.module.min.js'
+import { loadAtlas } from './textures.js'
 import { streetPack } from './streetPack.js'
 
 const { floor, sin, min, max, abs } = Math
@@ -89,11 +90,10 @@ export async function loadFronts(base, query, uniforms, anisotropy, add, texture
   if (gone()) { for (const g of pack) g.dispose(); kit.dispose(); return }
   for (const g of pack) add(g.name, g, kit)
   if (typeof document === 'undefined') return
-  const loader = new THREE.TextureLoader()
-  const [map, emissiveMap] = await Promise.all(['facade-bays', 'facade-glow'].map(async file => {
-    const t = await loader.loadAsync(new URL(file + '.webp' + query, base).href)
+  // GPU-compressed when this GPU can take it (textures.js), the .webp otherwise.
+  const [map, emissiveMap] = await Promise.all(['facade-bays', 'facade-glow'].map(async name => {
+    const t = await loadAtlas(base, name, { query, colour: true })
     if (gone()) { t.dispose(); return }
-    t.colorSpace = THREE.SRGBColorSpace
     t.anisotropy = anisotropy
     textures.push(t)
     return t

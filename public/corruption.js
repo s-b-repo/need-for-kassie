@@ -12,7 +12,12 @@
 //   bent.quote('dispatcher', { heat, level })  ->  { ok, price, wait, why }   a call costs more the hotter it is
 //   bent.use('dispatcher', { heat, level, pay }) ->  { ok, price, stars, blind } the caller drops `stars` and
 //       keeps the units blind for `blind` seconds (chase.heat, chase.unseen)
-//   bent.quote('clerk', { level }) / bent.use('clerk', { level, pay })  ->  the caller calls wanted.drop()
+//   bent.quote('clerk', { level, marked }) / bent.use('clerk', { level, marked, pay })  ->  the caller calls
+//       wanted.drop(). marked: wanted.js docket.marked; a level a shooting marked cannot be lost, so he won't take it
+//   bent.quote('dispatcher-tail', { level }) / bent.use('dispatcher-tail', { level, pay, tipoff })
+//       ->  { ok, price, tail, line }: who is following the car with no chase on. tipoff is investigation.js
+//       inv.tipoff() ({ tail: { vehicle, paint, name } | null, line }); the host shows `line` as his subtitle.
+//       Cheaper than the blind, and no sting: nobody is arrested for asking
 //   bent.tick(dt)       played time, for the contacts' cool-downs
 //   bent.record         { paid, bribes, refused, stings, calls, dockets } for the docket card
 //
@@ -63,6 +68,14 @@ export const contacts = {
     wait: 600,
     price: (heat, level) => [0, 8000, 20000, 45000, 90000, 160000][lv(level)],
   },
+  // The same dispatcher, asked who is on Sbu's tail (investigation.js undercover tails).
+  'dispatcher-tail': {
+    name: 'The dispatcher',
+    number: 'dispatcher', // the black-market number it needs (reputation.js); the others need their own id
+    text: 'The same private number, asked a different question: is anybody following you who should not be?',
+    wait: 120,
+    price: (heat, level) => round50(800 * Math.max(1, lv(level))),
+  },
 }
 
 const key = 'need-for-kassie:corruption:1'
@@ -75,7 +88,7 @@ function memory() {
 export function createCorruption(storage = memory()) {
   const record = { paid: 0, bribes: 0, refused: 0, stings: 0, calls: 0, dockets: 0 }
   let played = 0
-  const last = { dispatcher: -Infinity, clerk: -Infinity }
+  const last = { dispatcher: -Infinity, clerk: -Infinity, 'dispatcher-tail': -Infinity }
   try {
     const s = JSON.parse(storage.getItem(key) ?? 'null')
     if (s) {
@@ -103,7 +116,7 @@ export function createCorruption(storage = memory()) {
       else if (outcome === 'sting') record.stings++
       save()
     },
-    quote(id, { heat = 0, level = 0 } = {}) {
+    quote(id, { heat = 0, level = 0, marked = 0 } = {}) {
       const c = contacts[id]
       if (!c) return { ok: false, why: 'unknown' }
       const wait = Math.max(0, Math.ceil(last[id] + c.wait - played))
@@ -113,19 +126,21 @@ export function createCorruption(storage = memory()) {
         if (heat >= 8) return { ok: false, why: 'The army has its own radio net. The dispatcher cannot touch it.' }
       }
       if (id === 'clerk' && lv(level) === 0) return { ok: false, why: 'There is no docket to lose.' }
+      if (id === 'clerk' && lv(level) <= marked) return { ok: false, why: 'A shooting stays on file. Not even I can lose that one.' }
       return { ok: true, price: c.price(heat, level), wait: 0 }
     },
     // pay(amount, label) -> true when the wallet paid. The caller applies the result.
-    use(id, { heat = 0, level = 0, pay } = {}) {
-      const q = bent.quote(id, { heat, level })
+    use(id, { heat = 0, level = 0, marked = 0, pay, tipoff = null } = {}) {
+      const q = bent.quote(id, { heat, level, marked })
       if (!q.ok) return q
       if (!pay?.(q.price, contacts[id].name)) return { ok: false, why: 'cash', price: q.price }
       last[id] = played
       record.paid += q.price
-      if (id === 'dispatcher') record.calls++
-      else record.dockets++
+      if (id === 'clerk') record.dockets++
+      else record.calls++
       save()
       if (id === 'dispatcher') return { ok: true, price: q.price, stars: Math.min(2, Math.max(0, Math.floor(heat) - 1)), blind: 10 }
+      if (id === 'dispatcher-tail') return { ok: true, price: q.price, tail: tipoff?.tail ?? null, line: tipoff?.line ?? 'Nothing on the board with your plates. Today.' }
       return { ok: true, price: q.price }
     },
     save,

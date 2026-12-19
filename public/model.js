@@ -35,10 +35,18 @@ export const vehicles = [
   { name: 'Kasi Turbo', body: 'Hot hatch', top: 1, acc: 2, grip: 0.12, response: 12.5, voice: 1.2 },
   { name: 'Bhubesi SS', body: 'Muscle saloon', top: 4, acc: 3, grip: -0.04, response: 8.5, voice: 0.68 },
   { name: 'Ingwe X1', body: 'Supercar', top: 7, acc: 2, grip: 0.18, response: 13, voice: 1.35 },
+  // 13 to 16 are won, never bought (rewards.js): no price in career.js. shisa is isiZulu for hot,
+  // inkosi for king, phezulu for up high, inyathi for buffalo. tough scales the speed a wall hit takes
+  // off (lower is tougher): the Inyathi shrugs off more than the Veld 4×4.
+  { name: 'Shisa Spinner', body: 'Spinner', top: 0, acc: 2, grip: -0.1, response: 11, voice: 1.05 },
+  { name: 'Inkosi Royale', body: 'Luxury saloon', top: 5, acc: 1, grip: 0.02, response: 8, voice: 0.6 },
+  { name: 'Phezulu TA', body: 'Time-attack coupé', top: 6, acc: 3, grip: 0.24, response: 14, voice: 1.4 },
+  { name: 'Inyathi Armour', body: 'Armoured bakkie', top: -4, acc: 1, grip: 0.04, response: 7.5, voice: 0.7, tough: 0.35 },
 ]
 // The cars a player can own and drive, by vehicle number; 5 to 8 are the KSS units. playable is the
-// count of the first five, kept for code that predates the later cars.
-export const drivable = [0, 1, 2, 3, 4, 9, 10, 11, 12]
+// count of the first five, kept for code that predates the later cars. 13 to 16 are reward cars:
+// drivable once won (rewards.js owned()).
+export const drivable = [0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16]
 export const playable = 5
 export const parts = {
   vehicle: vehicles.map((v) => v.name),
@@ -97,6 +105,8 @@ export const garageNames = {
     exhaust: ['Standard', 'Turbo tips', 'Big bore'],
   },
 }
+// The Inyathi is a bakkie too.
+garageNames[16] = garageNames[3]
 export const stock = {
   vehicle: 0,
   paint: 7,
@@ -134,6 +144,12 @@ export const factory = [
   { ...stock, vehicle: 10, paint: 6, glow: 3, graphics: 1, rims: 1, wing: 1, tyres: 1 },
   { ...stock, vehicle: 11, paint: 0, glow: 1, graphics: 3, rims: 2, finish: 1, wing: 0, engine: 1 },
   { ...stock, vehicle: 12, paint: 2, glow: 5, graphics: 0, rims: 0, finish: 1, wing: 2, engine: 2 },
+  // The reward cars. Their own looks (the TA's wing and splitter, the Inyathi's bull bar, plates and light
+  // bar) are drawn by cars3d.js while these slots stay 0.
+  { ...stock, vehicle: 13, paint: 1, glow: 4, graphics: 2, rims: 1, finish: 0, wing: 0 },
+  { ...stock, vehicle: 14, paint: 7, glow: 0, graphics: 0, rims: 0, finish: 2, wing: 0 },
+  { ...stock, vehicle: 15, paint: 6, glow: 3, graphics: 1, rims: 2, finish: 1, wing: 0, tyres: 1 },
+  { ...stock, vehicle: 16, paint: 3, glow: 2, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1 },
 ]
 // Any build the game can draw, including KSS units.
 export const known = (b) =>

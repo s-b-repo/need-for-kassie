@@ -6,7 +6,9 @@ import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { Peer, addresses } from './peer.mjs'
-import { createCollector } from './tools/ad-collector.mjs'
+import { MeshPeer, compatOf } from './net/bridge.mjs'
+import { createCollector, check as checkReport, LIMITS as REPORT } from './tools/ad-collector.mjs'
+import { checkVersion, createAdSource } from './online.mjs'
 
 const ticket = randomBytes(24).toString('hex')
 const files = {
@@ -18,6 +20,8 @@ const files = {
   json: 'application/json',
   bin: 'application/octet-stream',
   webp: 'image/webp',
+  ktx2: 'image/ktx2', // GPU-compressed textures (Basis Universal), transcoded in a worker
+  wasm: 'application/wasm', // the Basis transcoder
   ogg: 'audio/ogg',
   txt: 'text/plain', // the map pack's notices, linked from the README
 }
@@ -60,16 +64,59 @@ async function tile(key, name = 'tiles') {
   return data
 }
 let address
+// Online (online.mjs): the version check against the project's GitHub releases, and the paid adverts from
+// cybersec.org.za. play.mjs fetches both and serves them here, so the page itself only ever talks to
+// this address. --offline or KASSIE_OFFLINE=1 keeps the game off the internet altogether.
+const online = !process.argv.includes('--offline') && !/^(1|true|yes|on)$/i.test(process.env.KASSIE_OFFLINE ?? '')
+const own = JSON.parse(await readFile(new URL('package.json', import.meta.url), 'utf8'))
+let release = { version: own.version, state: online ? 'checking' : 'offline' }
+checkVersion({ version: own.version, online }).then((r) => { release = r })
+const adSource = createAdSource({ online })
 // Advert views for the paid boards (public/adslots.js, tools/ad-collector.mjs), kept in data/ads. Made on
-// the first report, so nothing is written until sponsors.json books an advert. Only the game's own page
-// may send a report (the Origin check; adslots.js posts JSON, so the browser always sends its origin).
+// the first report, so nothing is written until an advert is booked. Only the game's own page may send a
+// report (the Origin check; adslots.js posts JSON, so the browser always sends its origin).
 let adViews = null
+const counter = () => (adViews ??= createCollector({ dir: fileURLToPath(new URL('data/ads/', import.meta.url)), key: process.env.KASSIE_ADS_KEY || null }))
+const sendJson = (res, body) => res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(JSON.stringify(body))
+function readBody(req, cap) {
+  return new Promise((done) => {
+    const parts = []
+    let size = 0
+    req.on('data', (c) => { size += c.length; if (size > cap) { req.destroy(); done(null) } else parts.push(c) })
+    req.on('end', () => done(size > cap ? null : Buffer.concat(parts).toString('utf8')))
+    req.on('error', () => done(null))
+  })
+}
 const local = http.createServer(async (req, res) => {
   try {
-    if (req.url.startsWith('/ads/')) {
+    const at = req.url.split('?')[0]
+    if (at === '/version.json' || at.startsWith('/ads/')) {
       if (req.headers.host !== address || (req.method !== 'GET' && req.headers.origin !== 'http://' + address)) throw Error()
-      adViews ??= createCollector({ dir: fileURLToPath(new URL('data/ads/', import.meta.url)), key: process.env.KASSIE_ADS_KEY || null })
-      if (adViews.handle(req, res)) return
+      if (at === '/version.json' && req.method === 'GET') return sendJson(res, release)
+      // The advert list: cybersec.org.za's, checked; without it the one shipped in public/assets.
+      if (at === '/ads/sponsors.json' && req.method === 'GET') {
+        const list = await adSource.sponsors()
+        if (list) return sendJson(res, list)
+        const shipped = await readFile(new URL('public/assets/sponsors.json', import.meta.url), 'utf8').catch(() => '{"creatives":[]}')
+        return res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(shipped)
+      }
+      const picture = at.match(/^\/ads\/([\w-]{1,64}\.webp)$/)
+      if (picture && req.method === 'GET') {
+        const bytes = (await adSource.image(picture[1])) ?? (await readFile(new URL('public/assets/' + picture[1], import.meta.url)).catch(() => null))
+        if (!bytes) throw Error()
+        return res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(bytes)
+      }
+      // A view report: counted here, and sent on to cybersec.org.za when its list asks for the counts.
+      if (at === '/ads/impressions' && req.method === 'POST') {
+        const text = await readBody(req, REPORT.bytes)
+        let body = null
+        try { body = JSON.parse(text) } catch {}
+        const r = checkReport(body)
+        if (!r || !counter().accept(body)) return res.writeHead(400, { 'Content-Type': 'text/plain' }).end('not a report')
+        adSource.report({ v: 1, game: 'need-for-kassie', version: own.version, session: r.session, day: r.day, counts: r.counts })
+        return res.writeHead(204).end()
+      }
+      if (counter().handle(req, res)) return
     }
     const [route, version] = req.url.split('?')
     const path = route === '/' ? '/index.html' : route
@@ -79,7 +126,7 @@ const local = http.createServer(async (req, res) => {
       req.headers.host !== address ||
       req.method !== 'GET' ||
       path.includes('..') ||
-      !/^\/(map\/(ground\/)?|assets\/(music\/)?)?[\w-]+(\.[\w-]+)*\.(html|js|woff2|css|svg|json|bin|webp|ogg|txt)$/.test(path) ||
+      !/^\/(map\/(ground\/)?|assets\/(music\/)?)?[\w-]+(\.[\w-]+)*\.(html|js|woff2|css|svg|json|bin|webp|ktx2|wasm|ogg|txt)$/.test(path) ||
       !mime
     )
       throw Error()
@@ -105,7 +152,10 @@ const local = http.createServer(async (req, res) => {
     } else {
       // Stat before reading: a same-length in-place edit between the two would otherwise pin a
       // stale gzip member under the new timestamp. Statting first makes the cache self-correcting.
-      const { mtimeMs } = await stat(new URL('public' + path, import.meta.url))
+      // A GPU-compressed atlas is optional (tools/ktx2.sh makes them; textures.js falls back to the .webp).
+      const stats = await stat(new URL('public' + path, import.meta.url)).catch((e) => (e.code === 'ENOENT' && path.endsWith('.ktx2') ? null : Promise.reject(e)))
+      if (!stats) return res.writeHead(204, { 'Cache-Control': 'no-store' }).end()
+      const { mtimeMs } = stats
       data = await readFile(new URL('public' + path, import.meta.url))
       if (zipped && mime !== 'font/woff2' && mime !== 'audio/ogg' && data.length > 1400) {
         const key = path + ':' + data.length + ':' + mtimeMs
@@ -121,7 +171,8 @@ const local = http.createServer(async (req, res) => {
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': map && version ? 'private, max-age=604800, immutable' : 'no-store',
       'Content-Security-Policy':
-        "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ws://" +
+        // WebAssembly may be compiled, for Rapier physics; 'wasm-unsafe-eval' allows no JavaScript eval.
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ws://" +
         address +
         "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
       'Referrer-Policy': 'no-referrer',
@@ -132,6 +183,10 @@ const local = http.createServer(async (req, res) => {
   }
 })
 const ws = new WebSocketServer({ noServer: true, maxPayload: 2048 })
+// Online worlds (net/, NETWORK.md): players only of this game version and map pack meet. Never under
+// --offline, and the bridge itself starts nothing until the page sends the player's consent.
+let meshCompat = null
+if (online) try { meshCompat = compatOf(new URL('./', import.meta.url)) } catch {}
 local.on('upgrade', (req, socket, head) => {
   if (
     req.headers.host !== address ||
@@ -145,11 +200,28 @@ local.on('upgrade', (req, socket, head) => {
       if (msg.type === 'state' && !msg.done && w.bufferedAmount > 2048) return
       if (w.readyState === 1) w.send(JSON.stringify(msg))
     })
-    w.on('close', () => p.stop())
+    const m = meshCompat
+      ? new MeshPeer(
+          (msg) => {
+            // Other players' cars come 10-20 times a second; a stalled page skips some rather than queue them.
+            if (msg.type === 'mesh-car' && w.bufferedAmount > 4096) return
+            if (w.readyState === 1) w.send(JSON.stringify(msg))
+          },
+          { compat: meshCompat },
+        )
+      : null
+    w.on('close', () => {
+      p.stop()
+      m?.stop()
+    })
     w.on('error', () => w.terminate())
     w.on('message', (raw) => {
       try {
-        p.command(JSON.parse(raw))
+        const msg = JSON.parse(raw)
+        if (typeof msg?.type === 'string' && msg.type.startsWith('mesh-')) {
+          if (m) m.command(msg)
+          else w.send(JSON.stringify({ type: 'mesh-error', message: 'Online worlds are off in this build or with --offline.' }))
+        } else p.command(msg)
       } catch {
         w.terminate()
       }

@@ -85,19 +85,19 @@ test('vehicles differ in launch, steering and top speed', () => {
   assert.ok(coupe.top > hatch.top && coupe.top > taxi.top)
 })
 
-test('nine cars are drivable and four KSS units are reserved for the game', () => {
-  assert.equal(vehicles.length, 13)
+test('thirteen cars are drivable (four of them won) and four KSS units are reserved for the game', () => {
+  assert.equal(vehicles.length, 17)
   assert.equal(playable, 5)
-  assert.deepEqual(drivable, [0, 1, 2, 3, 4, 9, 10, 11, 12])
-  assert.equal(factory.length, 13)
+  assert.deepEqual(drivable, [0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16])
+  assert.equal(factory.length, 17)
   factory.forEach((b, i) => {
     assert.equal(b.vehicle, i)
     assert.ok(known(b))
     assert.equal(valid(b), drivable.includes(i))
     assert.equal(/^KSS/.test(vehicles[i].name), !drivable.includes(i))
   })
-  assert.equal(new Set(vehicles.map((v) => v.name)).size, 13)
-  assert.ok(!known({ ...stock, vehicle: 13 }) && !known(null) && !valid({ ...stock, vehicle: 2.5 }) && !valid({ ...stock, vehicle: 6 }))
+  assert.equal(new Set(vehicles.map((v) => v.name)).size, 17)
+  assert.ok(!known({ ...stock, vehicle: 17 }) && !known(null) && !valid({ ...stock, vehicle: 2.5 }) && !valid({ ...stock, vehicle: 6 }))
 })
 test('the bakkie launches hardest and shrugs off barriers, the rally hatch grips best', () => {
   const s = factory.slice(0, playable).map((b) => spec({ ...stock, vehicle: b.vehicle }))

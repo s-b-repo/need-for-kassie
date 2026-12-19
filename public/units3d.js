@@ -9,6 +9,9 @@
 //                          'rhino' (the mine-protected truck) or 'military' (Task Force Ndlovu's
 //                          six-wheeled carrier). Null for any other kind: patrol and kestrel cars and
 //                          the firms' bakkies stay with cars3d.js buildCar.
+//                          Also 'cashvan' (FIRM_MODELS): the invented Kluis Cash Carriers' armoured van
+//                          for holdups.js, bottle green and brass, 6.2 x 2.2 m; no blues, an amber roof
+//                          beacon that flashes with update({ siren }) (its alarm) or { hazard }.
 //                          A THREE.Group like buildCar's: nose towards −z, the ground at y = 0, the
 //                          middle of the footprint at the origin. userData as buildCar's:
 //                            update({ speed, steer, lights, siren, brake, hazard, signal, time, dt })
@@ -41,6 +44,8 @@ import { lacquer, dentable, dentUniforms, setDents } from './carPaint.js'
 
 export const UNIT_MODELS = { tactical: 'tactical', rhino: 'rhino', military: 'ndlovu' }
 export const CHOPPER_MODELS = { kss: 'heli-kss', army: 'heli-army' }
+// Vehicles that are not KSS units (roam.js UNIT_BODY may not know them).
+export const FIRM_MODELS = { cashvan: 'cashvan' }
 const KIND = { trim: 0, paint: 1, glass: 2, decal: 3, lamp: 4 }
 
 let pack = null, pending = null
@@ -200,11 +205,79 @@ function lettering() {
   chips('ndlovu', 60, 11)
   elephant(g, pack.cells.emblem)
   chips('emblem', 40, 23)
+  if (pack.cells.kluis) kluis(g, pack.cells, say)
   const map = new THREE.CanvasTexture(canvas)
   map.colorSpace = THREE.SRGBColorSpace
   map.anisotropy = 4
   return (atlas = map)
 }
+// Kluis Cash Carriers (invented; kluis is Afrikaans for a vault): brass lettering on the bottle green,
+// a vault door for a badge, a fleet number, a warning on the back doors and an ordinary Gauteng plate.
+function kluis(g, cells, say) {
+  {
+    const [x, y, w, h] = cells.kluis
+    say('kluis', 'KLUIS', '#d1a64b', 'italic 800', 92, { dy: -16, spacing: 10 })
+    g.save()
+    g.fillStyle = '#d1a64b'
+    g.fillRect(x + 40, y + h - 40, w - 80, 4)
+    g.restore()
+    g.save()
+    g.beginPath()
+    g.rect(x, y + h - 34, w, 34)
+    g.clip()
+    g.font = '600 24px Barlow, "Barlow Condensed", "DejaVu Sans", sans-serif'
+    if ('letterSpacing' in g) g.letterSpacing = '8px'
+    g.textAlign = 'center'
+    g.textBaseline = 'middle'
+    g.fillStyle = '#e8e1cc'
+    g.fillText('CASH  CARRIERS', x + w / 2, y + h - 17)
+    g.restore()
+  }
+  {
+    // The badge: a round vault door, its bolt ring, and the handle wheel's spokes.
+    const [x, y, w, h] = cells.vault
+    const cx = x + w / 2, cy = y + h / 2, R = Math.min(w, h) / 2 - 6
+    g.save()
+    g.strokeStyle = g.fillStyle = '#d1a64b'
+    g.lineWidth = 7
+    g.beginPath()
+    g.arc(cx, cy, R, 0, Math.PI * 2)
+    g.stroke()
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2
+      g.beginPath()
+      g.arc(cx + Math.cos(a) * (R - 11), cy + Math.sin(a) * (R - 11), 3.2, 0, Math.PI * 2)
+      g.fill()
+    }
+    g.lineWidth = 5
+    g.beginPath()
+    g.arc(cx, cy, R * 0.42, 0, Math.PI * 2)
+    g.stroke()
+    g.lineWidth = 6
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI + 0.3
+      g.beginPath()
+      g.moveTo(cx + Math.cos(a) * R * 0.62, cy + Math.sin(a) * R * 0.62)
+      g.lineTo(cx - Math.cos(a) * R * 0.62, cy - Math.sin(a) * R * 0.62)
+      g.stroke()
+    }
+    g.beginPath()
+    g.arc(cx, cy, 8, 0, Math.PI * 2)
+    g.fill()
+    g.restore()
+  }
+  say('kcc', 'KCC 214', '#e8e1cc', '700', 44, { spacing: 5 })
+  say('keepback', 'ARMOURED  ·  KEEP BACK 50 m', '#e8e1cc', '700', 40, { spacing: 4 })
+  {
+    const [x, y, w, h] = cells.gpplate
+    g.fillStyle = '#121418'
+    g.fillRect(x, y, w, h)
+    g.fillStyle = '#f1f1ec'
+    g.fillRect(x + 4, y + 4, w - 8, h - 8)
+    say('gpplate', 'KL 82 VT GP', '#14161a', '600', 42)
+  }
+}
+
 // The badge: a ring with an elephant walking left inside it, trunk down. Drawn here; no real badge.
 function elephant(g, [x, y, w, h]) {
   const cx = x + w / 2, cy = y + h / 2, R = Math.min(w, h) / 2 - 4
@@ -309,7 +382,7 @@ function lampTop(geometry, id) {
 
 // ---- pursuit units ---------------------------------------------------------------------------
 export function buildUnit(kind, opts = {}) {
-  const name = UNIT_MODELS[kind]
+  const name = UNIT_MODELS[kind] ?? FIRM_MODELS[kind]
   if (!pack || !name || !pack.vehicles[name] || !pack.props[name]) return null
   const spec = pack.vehicles[name], model = pack.props[name], wheel = pack.props[spec.wheel]
   const L = Object.fromEntries(pack.lamps.map((n, i) => [n, i]))
@@ -420,6 +493,8 @@ export function buildUnit(kind, opts = {}) {
     g[L.indL] = (s.hazard || signal < 0) && blink ? 4 : 0.4
     g[L.indR] = (s.hazard || signal > 0) && blink ? 4 : 0.4
     g[L.spot] = s.siren && s.lights ? 3.5 : 0.45
+    // An amber beacon (the cash van's): a quick double flash, for its alarm or its hazards.
+    if (spec.amber) g[L.beacon] = (s.siren || s.hazard) && Math.floor(time * 6) % 4 < 2 && Math.floor(time * 12) % 2 === 0 ? 6 : 0.4
   }
   group.userData = {
     kind, model: name, detail: opts.detail ?? 1,

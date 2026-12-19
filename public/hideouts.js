@@ -15,6 +15,8 @@
 //                              | 'burnt'; news: 'hideout-near' { spot }, 'hideout-in', 'hideout-burnt',
 //                              'hideout-clear' (the chase ended while laid low)
 //   hide.burnt(id)             seconds left on a burnt spot (0 when it is usable)
+//   hide.burn(id, seconds)     KSS learnt of a spot some other way (a secret tail followed the car in:
+//                              Blender's investigation.js): burnt for `seconds` (BURN by default)
 //
 // What the host does while `laying` (world.js): set car.hidden = true, so that Pursuit treats the car as out
 // of sight of the air unit and of units further than 45 m; take `cool` times the normal cooling off the heat
@@ -64,6 +66,11 @@ export function createHideouts(world, list = HIDEOUTS) {
   const hide = {
     spots,
     burnt: (id) => Math.max(0, burnt.get(id) ?? 0),
+    burn(id, seconds = BURN) {
+      if (!spots.some((s) => s.id === id)) return false
+      burnt.set(id, Math.max(burnt.get(id) ?? 0, +seconds || BURN))
+      return true
+    },
     nearest(x, z) {
       let best = null, d = Infinity
       for (const s of spots) {

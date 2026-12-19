@@ -27,8 +27,8 @@ const part = (car, name) => car.getObjectByName(name)
 const colours = (car, name) => Array.from(part(car, name).geometry.attributes.color.array)
 const near = (a, b, tolerance) => Math.abs(a - b) <= b * tolerance
 
-test('the fleet table describes thirteen plausible vehicles', () => {
-  assert.equal(bodies.length, 13)
+test('the fleet table describes seventeen plausible vehicles', () => {
+  assert.equal(bodies.length, 17)
   for (const b of bodies) {
     assert.ok(b.length > 3.8 && b.length < 5.5 && b.width >= 1.69 && b.width < 2 && b.height > 1.1 && b.height < 2.4)
     assert.ok(b.wheelbase > 2.4 && b.wheelbase < 3.2 && b.track < b.width && b.wheel > 0.28 && b.wheel < 0.4)
@@ -43,6 +43,12 @@ test('the fleet table describes thirteen plausible vehicles', () => {
   assert.ok(near(saloon.length, 4.4, 0.01) && near(hot.length, 4.05, 0.01) && near(v8.length, 4.95, 0.01) && near(supercar.length, 4.55, 0.01))
   assert.ok(near(v8.wheelbase, 2.95, 0.01) && near(saloon.wheelbase, 2.55, 0.01) && near(hot.wheelbase, 2.5, 0.01) && near(supercar.wheelbase, 2.65, 0.01))
   assert.ok(supercar.height < Math.min(...bodies.slice(0, 12).map((b) => b.height)) && v8.length > saloon.length && supercar.width > v8.width)
+  // The four that are won: a two-door spinner, a long luxury saloon, a time-attack coupe and an
+  // armoured double-cab bakkie, longer in the cab and shorter in the bed than the Veld 4x4.
+  const [spinner, royale, attack, brute] = bodies.slice(13)
+  assert.deepEqual([spinner, royale, attack, brute].map((b) => b.style), ['spinner', 'royale', 'attack', 'brute'])
+  assert.ok(royale.length > v8.length && royale.wheelbase > v8.wheelbase && spinner.length < saloon.length)
+  assert.ok(attack.height < coupe.height && attack.width > coupe.width && brute.height > bakkie.height && brute.wheel > bakkie.wheel)
 })
 
 for (let vehicle = 0; vehicle < bodies.length; vehicle++)
@@ -74,8 +80,8 @@ test('every option combination builds within budget', () => {
     for (let graphics = 0; graphics < 4; graphics++)
       for (let wing = 0; wing < 3; wing++) {
         // Traffic (detail 1) is drawn many times over and keeps the old limit. The player's
-        // car (the default level) is one of a kind and may spend half as much again.
-        for (const [detail, limit] of [[1, 3000], [undefined, 4500]]) {
+        // car and race rivals (the default level) are a handful and may spend more than twice it.
+        for (const [detail, limit] of [[1, 3000], [undefined, 7000]]) {
           const car = buildCar({ ...stock, vehicle, graphics, wing, rims: (graphics + wing) % 3, glow: wing * 3 }, { detail })
           const { size, triangles, draws } = measure(car)
           assert.ok(triangles <= limit && draws <= 8, `${vehicle}/${graphics}/${wing} at detail ${detail}: ${triangles} in ${draws}`)
@@ -87,6 +93,34 @@ test('every option combination builds within budget', () => {
   // Missing or nonsense builds fall back instead of throwing.
   for (const build of [undefined, {}, { vehicle: 99 }, { vehicle: 2, paint: 42, glow: -1 }])
     assert.ok(measure(buildCar(build)).triangles > 500)
+})
+
+test('an undercover car passes for traffic until its hidden strobes flash', () => {
+  for (const vehicle of [1, 3, 9, 11])
+    for (const detail of [1, undefined]) {
+      const plain = buildCar({ ...stock, vehicle, paint: 2, graphics: 2, wing: 2 }, { detail })
+      const car = buildCar({ ...stock, vehicle, paint: 2, graphics: 2, wing: 2 }, { detail, covert: '#5b6068' })
+      const { size, triangles } = measure(car)
+      assert.ok(near(size.z, bodies[vehicle].length, 0.05) && triangles <= (detail ? 3000 : 7000), `${vehicle}: ${triangles}`)
+      // A beacon to light from, and the strobes dark until the siren: then only the siren changes them.
+      assert.ok(car.userData.anchors.beacon, 'a beacon anchor for the host')
+      const { update } = car.userData
+      update({ lights: true })
+      const lit = colours(car, 'lamps')
+      update({ lights: true, siren: true, time: 0 })
+      assert.notDeepEqual(colours(car, 'lamps'), lit, 'strobes flash with the siren')
+      update({ lights: true, siren: false })
+      assert.deepEqual(colours(car, 'lamps'), lit)
+      // Dull paint whatever the build says, no wing.
+      const body = colours(car, 'body'), bright = colours(plain, 'body')
+      const mean = (a) => a.reduce((t, x) => t + x, 0) / a.length
+      assert.ok(mean(body) < mean(bright), 'duller than the bright build')
+      assert.equal(car.userData.anchors.beacon.z < 0, true, 'the beacon is ahead of the middle')
+      plain.userData.dispose()
+      car.userData.dispose()
+    }
+  // KSS units keep their own lights; covert changes nothing on them.
+  assert.equal(measure(buildCar({ ...stock, vehicle: 5 }, { covert: true })).triangles, measure(buildCar({ ...stock, vehicle: 5 })).triangles)
 })
 
 test('wheels sit on their axles, steer right for positive input and roll forward', () => {

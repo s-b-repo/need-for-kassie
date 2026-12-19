@@ -175,7 +175,7 @@ const icons = [
 // KSS units reuse the body outlines with a light bar on the roof.
 // The later cars borrow the outline closest to their body: saloon and muscle car the coupé's, the hot
 // hatch the hatchback's, the supercar the rally hatch's.
-const icon = (i) => (i < playable ? icons[i] : i > 8 ? icons[[2, 1, 2, 4][i - 9]] : icons[i - playable] + 'M19 0H31V2H19Z')
+const icon = (i) => (i < playable ? icons[i] : i > 8 ? icons[[2, 1, 2, 4, 2, 2, 4, 3][i - 9]] : icons[i - playable] + 'M19 0H31V2H19Z')
 function strip() {
   const list = unit ? [5, 6, 7, 8] : drivable
   $('fleet').innerHTML =
@@ -220,7 +220,9 @@ function label() {
           ? 'Pair drivers'
           : kind === 'roam'
             ? 'Drive Gauteng'
-            : 'Start race') + ' <i></i>'
+            : kind === 'online'
+              ? 'Go online'
+              : 'Start race') + ' <i></i>'
 }
 // The car on the garage floor in 3D (garage3d.js) once it has loaded. Until then, and on a machine
 // that should not run it, the 2D art.
@@ -365,12 +367,18 @@ $('reset').onclick = () => {
   Object.assign(b, factory[b.vehicle])
   update()
 }
+// Online world: free roam shared with other players (net/, NETWORK.md). Made here so index.html stays as it is.
+$('roam').insertAdjacentHTML(
+  'afterend',
+  '<button id="online"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" /><path d="M3 12H21M12 3Q17 12 12 21Q7 12 12 3" fill="none" stroke="currentColor" stroke-width="2" /></svg>Online</button>',
+)
 $('solo').onclick =
   $('multi').onclick =
   $('roam').onclick =
+  $('online').onclick =
     (e) => {
       kind = e.currentTarget.id
-      for (const k of ['solo', 'multi', 'roam']) $(k).classList.toggle('selected', k === kind)
+      for (const k of ['solo', 'multi', 'roam', 'online']) $(k).classList.toggle('selected', k === kind)
       label()
     }
 $('full').onclick = () =>
@@ -391,6 +399,12 @@ function unlock(prepare = false) {
   if ((!sound && !prepare) || !window.AudioContext) return
   if (!audio) {
     audio = new AudioContext()
+    // Every part of the game's sound meets in one node before the speakers, so a clip recording
+    // (cliprec.js) can hear all of it: modules connect to audio.destination as before.
+    const speakers = audio.destination, mix = audio.createGain()
+    mix.connect(speakers)
+    Object.defineProperty(audio, 'destination', { value: mix, configurable: true })
+    audio.speakers = speakers
     playMusic = radio(audio, station, (title) => nowPlaying(title, true), n => { station = n; save() })
     playMusic(music && sound)
     gain = audio.createGain()
@@ -662,6 +676,7 @@ socket.onmessage = (e) => {
     ips = m.ips
     return
   }
+  if (typeof m.type === 'string' && m.type.startsWith('mesh-')) return meshMessage(m)
   if (mode !== 'pair' && mode !== 'online') return
   switch (m.type) {
     case 'error':
@@ -786,6 +801,68 @@ function checkout() {
       home()
     }
 }
+// ---- online world ---------------------------------------------------------------------------------
+// Joining publishes this machine's IP address on the public BitTorrent DHT, as any BitTorrent client
+// does, so the player agrees once (kept in localStorage) before anything goes out. play.mjs refuses
+// under --offline; the bridge refuses without consent: true.
+const consentKey = 'need-for-kassie:online-consent:1'
+let meshOn = false,
+  meshPoll = 0
+const meshListeners = new Set()
+function meshPill(text) {
+  let pill = $('mesh-pill')
+  if (!pill) {
+    pill = document.createElement('div')
+    pill.id = 'mesh-pill'
+    pill.setAttribute('aria-live', 'polite')
+    pill.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:60;padding:5px 12px;border-radius:14px;background:#0b1622cc;color:#9fe8ff;font:600 12px/1.4 system-ui,sans-serif;letter-spacing:.04em;pointer-events:none'
+    document.body.append(pill)
+  }
+  pill.hidden = !text
+  pill.textContent = text ?? ''
+}
+function meshMessage(m) {
+  for (const fn of meshListeners) try { fn(m) } catch {}
+  if (!meshOn) return
+  if (m.type === 'mesh-world') meshPill(m.created ? 'Online · your world · waiting for drivers' : 'Online · joined a world · ' + (m.members.length + 1) + ' drivers')
+  else if (m.type === 'mesh-status') {
+    const pings = m.peers.filter((p) => m.members.includes(p.id) && p.rtt != null).map((p) => p.rtt)
+    meshPill(m.online ? 'Online · ' + (m.members.length + 1) + ' driver' + (m.members.length ? 's' : '') + (pings.length ? ' · ' + Math.min(...pings) + ' ms' : '') : null)
+  } else if (m.type === 'mesh-kicked') meshPill('Online · a cheating driver was removed')
+  else if (m.type === 'mesh-error') meshPill('Online · ' + m.message)
+}
+function joinOnline() {
+  meshOn = true
+  meshPill('Online · finding drivers near you…')
+  send({ type: 'mesh-join', consent: true })
+  clearInterval(meshPoll)
+  meshPoll = setInterval(() => meshOn && send({ type: 'mesh-status' }), 3000)
+  explore()
+}
+function leaveOnline() {
+  meshOn = false
+  clearInterval(meshPoll)
+  meshListeners.clear()
+  send({ type: 'mesh-leave' })
+  meshPill(null)
+}
+function goOnline() {
+  let agreed = false
+  try { agreed = localStorage.getItem(consentKey) === 'yes' } catch {}
+  if (agreed) return joinOnline()
+  modal(
+    'Online world',
+    'Drive with other players',
+    '<p>Online worlds put you in Gauteng with other players, with no game server. Players find each other on the public BitTorrent network and drive in the world with the lowest ping. Everything is encrypted, and every car is checked for cheating.</p>' +
+      '<p><b>Your IP address will be visible</b> to the BitTorrent network and to the players you meet, as with any BitTorrent app. Nothing else about you is sent.</p>' +
+      '<button id="mesh-agree" class="action">I agree, go online</button>',
+  )
+  $('mesh-agree').onclick = () => {
+    try { localStorage.setItem(consentKey, 'yes') } catch {}
+    $('overlay').hidden = true
+    joinOnline()
+  }
+}
 // Free roam lives in world.js, which loads on first use together with three.js and the map.
 async function explore(mission = null, after = null, drive = ride(), race = null) {
   unlock(true)
@@ -818,9 +895,12 @@ async function explore(mission = null, after = null, drive = ride(), race = null
       earn: (amount, label) => wallet.earn(amount, label),
       fine: (amount, label) => wallet.fine(amount, label),
       cash: () => wallet.cash,
+      // Online world only: world.js draws the others (meshcars.js) and sends the player's car.
+      online: meshOn ? { send: (u) => send({ type: 'mesh-state', u }), on: (fn) => meshListeners.add(fn), off: (fn) => meshListeners.delete(fn) } : null,
       exit: (result) => {
         if (closed || token !== world) return
         closed = true
+        if (meshOn) leaveOnline()
         watch.disconnect()
         if (!after) return home()
         clear()
@@ -850,7 +930,7 @@ $('race').onclick = () => {
   if (unpaid(b).length) return checkout()
   // Solo is the chosen course on the real streets of the open world, rivals, traffic and all (sprints.js);
   // the purse is the same, and the player stays in free roam after the finish.
-  kind === 'multi' ? pair() : kind === 'roam' ? explore() : explore(null, null, ride(), { id: solo(id)?.id ?? null, track: id, heat })
+  kind === 'multi' ? pair() : kind === 'roam' ? explore() : kind === 'online' ? goOnline() : explore(null, null, ride(), { id: solo(id)?.id ?? null, track: id, heat })
 }
 function begin(net, delay, chapter = null) {
   mode = net ? 'online' : 'solo'
@@ -942,7 +1022,10 @@ function results(net) {
     clear(true)
     mode = 'story'
     beep(win ? 1040 : 290)
-    return story.finish(win, seconds)
+    // A bust goes to the story too: at the first race it can go to court (saga.js courtCase). stars: the
+    // raid units that joined the chase; top: all of the raid's units.
+    const bust = self.busted ? { busted: true, stars: units.filter((u) => u.mode !== 'wait').length, top: units.length, world: false } : null
+    return story.finish(win, seconds, bust)
   }
   const pb = !net && self.done && (!best()[id] || self.time < best()[id])
   if (pb) {
@@ -1078,8 +1161,10 @@ const story = campaign({
     begin(false, 3400, { police, pace: speed, chapter })
   },
   roam: (mission, vehicle) =>
-    explore(mission, (r) => story.finish(!!r.completed, r.seconds), fleet[vehicle] ? paidOnly(fleet[vehicle]) : ride()),
+    explore(mission, (r) => story.finish(!!r.completed, r.seconds, r.busted ? { busted: true, stars: r.stars ?? 0, top: r.top ?? 8, world: true } : null), fleet[vehicle] ? paidOnly(fleet[vehicle]) : ride()),
   exit: home,
+  // Cut-scene lines are voiced through the sound stage; it returns the clip's length so the line holds.
+  voice: (id) => stage?.scene?.(id),
 })
 // Read-only snapshot for the scripted browser checks in tests/play.py.
 window.kassieProbe = () => ({
@@ -1096,3 +1181,20 @@ update()
 audioIcon()
 route()
 document.fonts.ready.then(() => garage($('bay')))
+
+// This copy's version, and whether a newer one is out on the project's GitHub releases: play.mjs asks
+// GitHub once at start (online.mjs) and answers /version.json. Asked again while its check is running.
+;(async () => {
+  const say = { current: 'up to date', development: 'development build', 'no-release': 'no release yet', offline: 'offline' }
+  for (let i = 0; i < 4; i++) {
+    const v = await fetch('/version.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    if (!v?.version) return
+    const note = v.state === 'outdated' ? `v${v.latest} is out on GitHub` : say[v.state]
+    $('version').textContent = 'v' + v.version + (note ? '  ·  ' + note : '')
+    $('version').classList.toggle('outdated', v.state === 'outdated')
+    if (v.state === 'outdated') $('version').title = v.url
+    if (v.state !== 'checking') return
+    await new Promise((r) => setTimeout(r, 4000))
+  }
+})()
+

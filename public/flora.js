@@ -16,11 +16,18 @@
 //
 // The paintings are generated here, leaf by leaf. Nothing is loaded and nothing is a photograph.
 import * as THREE from './three.module.min.js'
-import { rng } from './roam.js'
+
+// roam.js's generator, copied so the painting worker (floraWorker.js) loads nothing else.
+function rng(seed) {
+  let s = seed >>> 0 || 1
+  return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296)
+}
 
 const { floor, round, min, max, hypot, sin, cos, sqrt, PI } = Math
-const CELL = 256 // side painting, square
-const TOP = 128 // crown seen from above: CELL wide, TOP high, painted stretched so it lands round
+export const CELL = 512 // side painting, square
+export const TOP = 256 // crown seen from above: CELL wide, TOP high, painted stretched so it lands round
+// Sizes given in texels (leafSize) were chosen on a 256 painting; they keep their size on the tree.
+const GRAIN = CELL / 256
 const SLOTS = 6 // species per pool
 const ROW = CELL + TOP
 
@@ -88,31 +95,51 @@ function painter(sp, seed) {
   const side = new Uint8ClampedArray(CELL * CELL * 4), top = new Uint8ClampedArray(CELL * TOP * 4)
   // Transparent texels carry a dark leaf colour, so filtered edges do not lighten or darken.
   for (const buf of [side, top]) for (let i = 0; i < buf.length; i += 4) { buf[i] = sp.leaf[0] * 0.6; buf[i + 1] = sp.leaf[1] * 0.6; buf[i + 2] = sp.leaf[2] * 0.6 }
-  // An ellipse of colour c times k, radii in texels.
-  const dab = (buf, w, h, x, y, rx, ry, c, k) => {
+  // An ellipse of colour c times k, radii in texels, with a soft rim a texel wide so filtered and
+  // magnified edges stay smooth. light: how much the ellipse is shaded as a rounded body lit from
+  // the upper left (a leaf, a limb); grain: bark streaks along y.
+  const dab = (buf, w, h, x, y, rx, ry, c, k, light = 0, grain = 0) => {
     rx = max(0.6, rx); ry = max(0.6, ry)
-    const x0 = max(0, floor(x - rx)), x1 = min(w - 1, floor(x + rx)), y0 = max(0, floor(y - ry)), y1 = min(h - 1, floor(y + ry))
-    const r = min(255, c[0] * k), g = min(255, c[1] * k), b = min(255, c[2] * k)
+    const y0 = max(0, floor(y - ry - 1)), y1 = min(h - 1, floor(y + ry + 1))
+    const r = c[0] * k, g = c[1] * k, b = c[2] * k, soft = 1 / max(0.6, min(rx, ry)), inner = max(0, 1 - 0.5 * soft) ** 2
+    const lx = (-0.55 * light) / rx, ly = -0.35 * light, ld = -0.25 * light
     for (let j = y0; j <= y1; j++) {
-      const dy = (j + 0.5 - y) / ry
+      const dy = (j + 0.5 - y) / ry, dy2 = dy * dy
+      if (dy2 > (1 + 0.5 * soft) ** 2) continue
+      // Only the span of the row the ellipse (and its rim) covers.
+      const half = rx * sqrt(max(0, (1 + 0.5 * soft) ** 2 - dy2)) + 0.5
+      const x0 = max(0, floor(x - half)), x1 = min(w - 1, floor(x + half))
+      const row = 1 + ly * dy, streak = floor(j / (2 * GRAIN)) * 151
       for (let i = x0; i <= x1; i++) {
-        const dx = (i + 0.5 - x) / rx
-        if (dx * dx + dy * dy > 1) continue
+        const ex = i + 0.5 - x, dx = ex / rx, d2 = dx * dx + dy2
+        let a = 1
+        if (d2 > inner) { a = (1 - sqrt(d2)) / soft + 0.5; if (a <= 0) continue; if (a > 1) a = 1 }
+        let l = row + lx * ex + ld * d2
+        if (grain) l += grain * (((i * 73 + streak) % 97) / 97 - 0.5)
         const o = 4 * (j * w + i)
-        buf[o] = r; buf[o + 1] = g; buf[o + 2] = b; buf[o + 3] = 255
+        if (a === 1) {
+          buf[o] = r * l; buf[o + 1] = g * l; buf[o + 2] = b * l; buf[o + 3] = 255
+        } else {
+          const keep = 1 - a
+          buf[o] = buf[o] * keep + min(255, r * l) * a
+          buf[o + 1] = buf[o + 1] * keep + min(255, g * l) * a
+          buf[o + 2] = buf[o + 2] * keep + min(255, b * l) * a
+          if (buf[o + 3] < a * 255) buf[o + 3] = a * 255
+        }
       }
     }
   }
   const ax = 1 / sp.wide
-  const S = { dab: (x, y, rx, ry, c, k) => dab(side, CELL, CELL, x * CELL, (1 - y) * CELL, rx * CELL * ax, ry * CELL, c, k) }
-  const T = { dab: (x, y, rx, ry, c, k) => dab(top, CELL, TOP, x * CELL, (1 - y) * TOP, rx * CELL, ry * TOP, c, k) }
-  // A tapered stroke on the side painting, widths in tree heights; lit from the left.
+  const S = { dab: (x, y, rx, ry, c, k, light = 0.4, grain = 0) => dab(side, CELL, CELL, x * CELL, (1 - y) * CELL, rx * CELL * ax, ry * CELL, c, k, light, grain) }
+  const T = { dab: (x, y, rx, ry, c, k, light = 0.4) => dab(top, CELL, TOP, x * CELL, (1 - y) * TOP, rx * CELL, ry * TOP, c, k, light) }
+  // A tapered stroke on the side painting, widths in tree heights: a limb, round and lit from the
+  // left, its brightness drifting slowly along it (not from one step to the next) with bark grain.
   const stroke = (x0, y0, x1, y1, w0, w1, c, k = 1, bend = 0, lit = true) => {
-    const steps = floor(hypot((x1 - x0) * sp.wide, y1 - y0) * CELL * 1.3) + 1
+    const steps = floor(hypot((x1 - x0) * sp.wide, y1 - y0) * CELL * 1.3) + 1, phase = random() * 6.28, drift = 0.08 + 0.06 * random()
     for (let s = 0; s <= steps; s++) {
       const t = s / steps, w = w0 + (w1 - w0) * t, x = x0 + (x1 - x0) * t + bend * sin(PI * t), y = y0 + (y1 - y0) * t
-      S.dab(x, y, w, w, c, k * (0.66 + 0.16 * random()))
-      if (lit && w * CELL > 1.6) S.dab(x - w * 0.35 * ax, y, w * 0.45, w * 0.45, c, k * (0.95 + 0.15 * random()))
+      const kk = k * (0.82 + drift * sin(phase + t * 9) + 0.04 * sin(phase * 3 + t * 31))
+      S.dab(x, y, w, w, c, kk, lit ? 1 : 0.5, w * CELL > 2 ? 0.22 : 0)
     }
   }
   const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
@@ -146,7 +173,7 @@ function paintCrown(sp, seed) {
     }
   }
   clumps.sort((a, b) => a.y - b.y)
-  const [s0, s1] = sp.leafSize
+  const [s0, s1] = sp.leafSize.map((v) => v * GRAIN)
   const leaves = (c, scale, ox, oy, gain, share, paint, base) => {
     const rpx = c.r * CELL, n = floor(share * 2.1 * rpx * rpx / (s0 * s1) * (1 - sp.airy * 0.5))
     for (let i = 0; i < n; i++) {
@@ -392,11 +419,10 @@ const VERTEX = /* glsl */ `
   transformed += floraMove;
 }`
 
-// Returns { material, depth, kinds: [{ geometry, height: [low, high], name, species }], setWind,
-// wind, dispose }. A tree stands on its origin and is one unit tall: scale an instance by its
-// height in metres.
-export function createFlora({ anisotropy = 4, seed = 7411 } = {}) {
-  const n = KINDS.length, W = CELL * SLOTS, H = ROW * n
+// Every painting in one atlas, RGBA, a row of SLOTS per pool: the side painting over the crown
+// from above. About a second and a half of work, so the game has floraWorker.js do it.
+export function paintAtlas(seed = 7411) {
+  const W = CELL * SLOTS, H = ROW * KINDS.length
   const atlas = new Uint8Array(W * H * 4)
   KINDS.forEach((kind, k) => {
     kind.species.forEach((sp, v) => {
@@ -405,6 +431,18 @@ export function createFlora({ anisotropy = 4, seed = 7411 } = {}) {
       for (let j = 0; j < TOP; j++) atlas.set(top.subarray(j * CELL * 4, (j + 1) * CELL * 4), ((k * ROW + CELL + j) * W + v * CELL) * 4)
     })
   })
+  return atlas
+}
+
+// Returns { material, depth, kinds: [{ geometry, height: [low, high], name, species }], setWind,
+// wind, ready, dispose }. A tree stands on its origin and is one unit tall: scale an instance by its
+// height in metres.
+// worker: paint in floraWorker.js and show the trees when it is done (out.ready resolves then);
+// without a Worker, or if it fails, the atlas is painted here.
+export function createFlora({ anisotropy = 4, seed = 7411, worker = false } = {}) {
+  const n = KINDS.length, W = CELL * SLOTS, H = ROW * n
+  const background = worker && typeof Worker !== 'undefined'
+  const atlas = background ? new Uint8Array(W * H * 4) : paintAtlas(seed)
   const map = new THREE.DataTexture(atlas, W, H, THREE.RGBAFormat)
   map.colorSpace = THREE.SRGBColorSpace
   map.generateMipmaps = true
@@ -412,6 +450,24 @@ export function createFlora({ anisotropy = 4, seed = 7411 } = {}) {
   map.magFilter = THREE.LinearFilter
   map.anisotropy = anisotropy
   map.needsUpdate = true
+  let painter = null
+  const ready = !background ? Promise.resolve() : new Promise((resolve) => {
+    const done = (data) => {
+      painter?.terminate()
+      painter = null
+      map.image.data = data
+      map.needsUpdate = true
+      resolve()
+    }
+    try {
+      painter = new Worker(new URL('./floraWorker.js', import.meta.url), { type: 'module' })
+      painter.onmessage = (e) => done(new Uint8Array(e.data))
+      painter.onerror = () => done(paintAtlas(seed))
+      painter.postMessage({ seed })
+    } catch {
+      done(paintAtlas(seed))
+    }
+  })
 
   const wind = { strength: 0.4, heading: (3 * PI) / 4 }
   const uniforms = {
@@ -472,6 +528,7 @@ export function createFlora({ anisotropy = 4, seed = 7411 } = {}) {
     material,
     depth,
     kinds,
+    ready,
     wind,
     setWind(strength = wind.strength, heading = wind.heading) {
       wind.strength = uniforms.uWind.value = max(0, min(3, strength))
@@ -493,6 +550,7 @@ export function createFlora({ anisotropy = 4, seed = 7411 } = {}) {
       return kind.species[kind.species.length - 1]
     },
     dispose() {
+      painter?.terminate()
       map.dispose()
       material.dispose()
       depth.dispose()

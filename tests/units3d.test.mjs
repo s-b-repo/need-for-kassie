@@ -2,7 +2,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { buildUnit, buildChopper, readUnits, useUnits, unitsReady, UNIT_MODELS, CHOPPER_MODELS } from '../public/units3d.js'
+import { buildUnit, buildChopper, readUnits, useUnits, unitsReady, UNIT_MODELS, CHOPPER_MODELS, FIRM_MODELS } from '../public/units3d.js'
+import { createHoldup } from '../public/holdups.js'
 import { builtFor } from '../public/roam.js'
 
 const meta = JSON.parse(readFileSync(new URL('../public/assets/unit-props.json', import.meta.url), 'utf8'))
@@ -15,7 +16,8 @@ test('the pack holds every model, in budget, its lamps and lettering where they 
   for (const name of names) assert.ok(pack.props[name]?.shell, name + ' has a shell')
   for (const v of Object.values(pack.vehicles)) assert.ok(pack.props[v.wheel]?.shell, v.wheel)
   for (const h of Object.values(pack.helis)) for (const k of ['rotor', 'tail']) assert.ok(pack.props[h[k]]?.shell, h[k])
-  const LIMIT = { tactical: 7000, rhino: 8000, ndlovu: 8000, 'heli-kss': 8000, 'heli-army': 9000 }
+  for (const name of Object.values(FIRM_MODELS)) assert.ok(pack.props[name]?.shell, name + ' has a shell')
+  const LIMIT = { tactical: 7000, rhino: 8000, ndlovu: 8000, 'heli-kss': 8000, 'heli-army': 9000, cashvan: 7000 }
   for (const [name, limit] of Object.entries(LIMIT)) assert.ok(pack.props[name].triangles <= limit, name + ' ' + pack.props[name].triangles)
   const [W, H] = pack.atlas
   for (const p of Object.values(pack.props)) {
@@ -122,4 +124,35 @@ test('buildChopper: both helicopters, rotors that turn, a searchlight for the cr
     assert.equal(d.disc.visible, false)
     d.dispose()
   }
+})
+
+test('the Kluis cash van: holdups.js size, on its wheels, no blues, an amber beacon for its alarm', () => {
+  useUnits(meta, buffer)
+  const pack = readUnits(meta, buffer)
+  const v = pack.vehicles.cashvan, p = pack.props.cashvan
+  // holdups.js's van: 6.2 x 2.2 m.
+  const size = createHoldup('cash', { random: () => 0.5 }).vehicles.find((x) => x.role === 'van')
+  assert.ok(Math.abs(v.hl * 2 - size.length) < 1e-6 && Math.abs(v.hw * 2 - size.width) < 1e-6, 'footprint ' + v.hw + ' x ' + v.hl)
+  assert.ok(p.max[0] <= v.hw + 0.2 && p.min[0] >= -v.hw - 0.2, 'width ' + p.min[0] + '..' + p.max[0])
+  assert.ok(p.max[2] <= v.hl + 0.25 && p.min[2] >= -v.hl - 0.25, 'length ' + p.min[2] + '..' + p.max[2])
+  assert.ok(p.min[1] > 0.3, 'body clears the ground')
+  const w = pack.props[v.wheel]
+  assert.ok(Math.abs(w.max[1] - v.r) < 0.03 && v.track / 2 + w.max[0] <= v.hw + 0.03)
+  assert.ok(v.axles[0][0] < 0 && v.axles[0][1], 'steers at the front')
+  const m = buildUnit('cashvan')
+  assert.ok(m?.isGroup)
+  const d = m.userData, L = Object.fromEntries(d.lampNames.map((n, i) => [n, i]))
+  assert.deepEqual([d.body.hw, d.body.hl], [1.1, 3.1])
+  // Not police: no blue lamps in the model at all.
+  const lamp = p.lamp, ids = new Set()
+  for (let t = 0; t < lamp.index.count; t++) ids.add(lamp.attributes.aLamp.getX(lamp.index.getX(t)))
+  assert.ok(!ids.has(L.blueL) && !ids.has(L.blueR) && ids.has(L.beacon), [...ids].map((i) => d.lampNames[i]).join(','))
+  let lit = 0
+  for (let t = 0; t < 1; t += 1 / 48) { d.update({ siren: true, time: t }); if (d.lamps[L.beacon] > 1) lit++ }
+  assert.ok(lit > 4 && lit < 40, 'the beacon flashes with the alarm: ' + lit)
+  d.update({ siren: false, time: 0 })
+  assert.ok(d.lamps[L.beacon] < 1)
+  d.update({ hazard: true, time: 0 })
+  assert.ok(d.lamps[L.beacon] > 1, 'and with the hazards')
+  d.dispose()
 })

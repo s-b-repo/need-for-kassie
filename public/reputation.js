@@ -9,6 +9,7 @@
 //   street.market               the items, each with { id, name, price, level, text, owned, open }
 //   street.buy(id, wallet)      ->  { ok: true, item }  or  { ok: false, reason: 'unknown' | 'owned' | 'level' | 'cash' }
 //   street.owns(id)
+//   street.lose(id)             a good taken away (a search seized the pistol): it can be bought again
 //   street.scanner              true while the scanner is owned and switched on (pass it to the soundstage)
 //   street.listen(on)           switch an owned scanner on or off; remembered
 //
@@ -54,6 +55,17 @@ export const goods = [
     price: 15000,
     level: 3,
     text: 'A records clerk at KSS Central. For a price, a docket goes missing and your wanted level drops by one.',
+  },
+  // gunplay.js: the host calls gun.give() when it is bought, and puts `give` (inventory.js 'pistol') in the
+  // pockets. Rounds are bought by the box (gun.buyAmmo, with an inventory 'rounds' to match). If a search
+  // seizes it: gun.seize() and street.lose('pistol').
+  {
+    id: 'pistol',
+    name: 'A pistol, no questions',
+    price: 6500,
+    level: 2,
+    text: 'An invented make with the serial filed off, and two magazines. Shooting puts you on the docket for good.',
+    give: 'pistol',
   },
 ]
 
@@ -126,6 +138,13 @@ export function createReputation(storage = memory()) {
       on = true
       save()
       return { ok: true, item: g }
+    },
+    lose(id) {
+      const i = owned.indexOf(id)
+      if (i < 0) return false
+      owned.splice(i, 1)
+      save()
+      return true
     },
     get scanner() { return owned.includes('scanner') && on },
     get listening() { return on },

@@ -301,9 +301,10 @@ test('the scene object fills within its budget, lets a car knock things over and
   for (const _ of extras.furnish(tile, city, city.terrain)) {}
   const standing = extras.counts
   for (const k of KINDS) assert.equal(standing[k], k === 'pothole' ? planned.potholes.length : planned.items[k].length, k)
-  // Twelve batches, and budgets that cannot add up to more than 60,000 triangles however full they are.
+  // Twelve batches, and budgets that cannot add up to more than 64,000 triangles however full they are
+  // (the bags' 10,000 is the user's choice, 18 December).
   assert.ok(Object.keys(PROPS).length <= 14)
-  assert.ok(Object.values(PROPS).reduce((n, p) => n + p.budget, 0) <= 60000)
+  assert.ok(Object.values(PROPS).reduce((n, p) => n + p.budget, 0) <= 64000)
   const state = { x: 250, z: -200, heading: PI / 2, speed: 14, wet: 0 }
   extras.update(0.016, state)
   let most = { triangles: 0, draws: 0 }
@@ -383,7 +384,7 @@ test('the scene object fills within its budget, lets a car knock things over and
   extras.clear(tile)
   extras.update(1, state)
   for (const k of KINDS) assert.equal(extras.counts[k], 0, k)
-  assert.deepEqual(extras.stats(), { props: 0, triangles: 0, tiles: 0, draws: 0, flying: 0 })
+  assert.deepEqual(extras.stats(), { props: 0, triangles: 0, tiles: 0, draws: 0, flying: 0, bodies: 0 })
   for (const name in PROPS) assert.equal(scene.getObjectByName('extras-' + name).count, 0)
   assert.deepEqual(extras.strike(cone.x, cone.z, 400, 0), [])
   assert.equal(extras.works(planned.works[0].e), null)

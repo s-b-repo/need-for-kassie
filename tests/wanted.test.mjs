@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createWanted, ranks, effectsByLevel, TOP, IN_SIGHT, LAY_LOW } from '../public/wanted.js'
 import { offer, attempt, createCorruption, contacts, createTraps, fineFor, ODDS, TRAP } from '../public/corruption.js'
+import { LAWS, createInventory } from '../public/inventory.js'
+import { LAWS as VENUE_LAWS } from '../public/venues.js'
 
 function store() {
   const data = new Map()
@@ -184,4 +186,77 @@ test('a speed trap flags a fast car, waits for it to pull over, and starts a cha
   c4.z = t4.unit.z; run(t4, c4, 0.2); c4.speed = 0; run(t4, c4, 0.2)
   const f = t4.ticket.fine
   assert.deepEqual(t4.settle('bribe', seq(0.99)), { outcome: 'refused', paid: f * 2 })
+})
+
+test('a search goes on the docket: points and charge names from inventory.js LAWS; a personal amount does not', () => {
+  const s = store()
+  const d = createWanted(s)
+  for (const [id, law] of Object.entries(LAWS)) {
+    const before = d.points
+    const r = d.note('charge', { law: id })
+    if (law.warn || !law.points) { assert.equal(r, null, id); continue }
+    assert.equal(r.gained, law.points, id)
+    assert.equal(d.points - before, law.points)
+    assert.equal(d.charges[law.label], 1)
+  }
+  for (const [id, law] of Object.entries(VENUE_LAWS)) assert.equal(d.note('charge', { law: id }).gained, law.points, id)
+  assert.equal(d.charges['Driving under the influence of alcohol'], 1)
+  assert.equal(d.note('charge', { law: 'nonsense' }), null)
+  assert.equal(d.note('charge', { law: '__proto__' }), null)
+  assert.equal(d.note('charge'), null)
+  // The charges survive a reload, under their own names.
+  assert.deepEqual(createWanted(s).charges, d.charges)
+  // What search() returns feeds note() directly.
+  const inv = createInventory()
+  assert.equal(typeof inv.search, 'function')
+})
+
+test('a shooting jumps the docket a level and marks it; the clerk cannot buy it off, and it survives a reload', async () => {
+  const { createWanted, ranks, SHOOTINGS } = await import('../public/wanted.js')
+  const d = {}, storage = { getItem: (k) => d[k] ?? null, setItem: (k, v) => { d[k] = v } }
+  const docket = createWanted(storage)
+  docket.note('speeding'); docket.note('speeding')
+  assert.equal(docket.level, 0)
+  const r = docket.note('shooting')
+  assert.equal(r.level, 1); assert.ok(r.up)
+  docket.note('shot-officer')
+  assert.equal(docket.level, 2); assert.equal(docket.marked, 2)
+  assert.equal(docket.drop(), 2)
+  docket.note('sting') // more points by other means: the clerk may take those back to the mark
+  const again = createWanted(storage)
+  assert.equal(again.marked, 2); assert.equal(again.shootings, 2)
+  assert.ok(again.charges['Attempted murder of a KSS officer'] === 1)
+  for (const k of SHOOTINGS) assert.ok(createWanted().note(k).up, k + ' jumps a level')
+  // At the top a shooting still counts, with nowhere higher to go.
+  const top = createWanted()
+  for (let i = 0; i < 8; i++) top.note('shot-person')
+  assert.equal(top.level, ranks.length - 1); assert.equal(top.drop(), ranks.length - 1)
+})
+
+test('a hideout can be burnt from outside, by a tail that followed the car in', async () => {
+  const { createHideouts, BURN } = await import('../public/hideouts.js')
+  const hide = createHideouts(() => [0, 0])
+  const id = hide.spots[0].id
+  assert.equal(hide.burnt(id), 0)
+  assert.equal(hide.burn(id), true)
+  assert.equal(hide.burnt(id), BURN)
+  assert.equal(hide.burn('nowhere'), false)
+})
+
+test('the dispatcher says who is on your tail; the clerk will not touch a shooting', () => {
+  let cash = 1e6
+  const pay = (n) => (cash >= n ? ((cash -= n), true) : false)
+  const bent = createCorruption()
+  const q = bent.quote('dispatcher-tail', { level: 2 })
+  assert.ok(q.ok); assert.equal(q.price, 1600)
+  const tip = { tail: { vehicle: 9, paint: 6, name: 'Bafana 1.6' }, line: "There's a grey Bafana on you." }
+  const r = bent.use('dispatcher-tail', { level: 2, pay, tipoff: tip })
+  assert.deepEqual([r.ok, r.tail, r.line], [true, tip.tail, tip.line])
+  assert.equal(bent.quote('dispatcher-tail', { level: 2 }).ok, false, 'he needs a while before the next call')
+  assert.equal(bent.quote('dispatcher', { heat: 2 }).ok, true, 'the blind has its own wait')
+  assert.ok(createCorruption().use('dispatcher-tail', { level: 1, pay }).line, 'a line even with no tip-off')
+  assert.equal(contacts['dispatcher-tail'].number, 'dispatcher')
+  // The clerk: a level a shooting marked is not for sale.
+  assert.equal(bent.quote('clerk', { level: 2, marked: 2 }).ok, false)
+  assert.equal(bent.quote('clerk', { level: 3, marked: 2 }).ok, true)
 })

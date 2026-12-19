@@ -17,6 +17,9 @@
 #              yellow line, a searchlight and a camera ball. Main rotor 10.6 m.
 #   heli-army  Task Force Ndlovu's helicopter: a bigger olive twin-engine one on wheels, with sliding
 #              doors and a searchlight. Main rotor 14 m.
+#   cashvan    The invented Kluis Cash Carriers' armoured van (holdups.js): a bottle-green armoured box on a
+#              semi-bonneted cab, a brass band, a vault-door badge, small thick windows, a kerb-side door,
+#              an amber roof beacon. Not police: no blue lamps. 6.2 x 2.2 m (holdups.js van; hw 1.1, hl 3.1).
 # Each rotor and wheel is its own prop, so units3d.js can spin and steer it.
 #
 # Axes here: x right, y forward (the nose), z up; the export turns them to the game's (nose -z, y up).
@@ -57,6 +60,11 @@ OLIVE_DARK = C('#383f24')
 OLIVE_LOW = C('#30351f')
 CANVAS = C('#5e5a42')
 TACT = C('#1e2d4c')
+KLUIS_GREEN = C('#1c4034')
+KLUIS_DARK = C('#132a22')
+BRASS = C('#c39a43')
+CREAM = C('#e8e1cc')
+CHROME_C = C('#c8ced6')
 LENS = C('#d8dde2')
 RED_L, AMBER_L, BLUE_L, WHITE_L = C('#b0121c'), C('#c77812'), C('#1d4fd0'), C('#f4f1e6')
 
@@ -66,6 +74,8 @@ CELLS = {
     'army': [0, 128, 256, 128], 'rhino': [256, 128, 256, 64], 'tactical': [256, 192, 256, 64],
     'ndlovu': [512, 128, 256, 64], 'unit': [512, 192, 256, 64], 'reg': [768, 128, 256, 64],
     'plate': [768, 192, 256, 64], 'armyplate': [0, 256, 256, 64],
+    'kluis': [256, 256, 512, 128], 'vault': [768, 256, 128, 128], 'kcc': [0, 320, 256, 64],
+    'gpplate': [0, 384, 256, 64], 'keepback': [256, 384, 512, 64],
 }
 ATLAS = (1024, 512)
 
@@ -162,13 +172,38 @@ def ring(half):
     return list(half) + [(-x, z) for x, z in reversed(half[1:-1])]
 
 
+def soften(half, r, steps):
+    # Round every inner corner of a half profile: each becomes steps + 1 points on a curve that
+    # leaves the corner r along both edges (less on a short edge). The ends stay on the middle line.
+    out = [half[0]]
+    for j in range(1, len(half) - 1):
+        P, A, B = Vector(half[j]), Vector(half[j - 1]), Vector(half[j + 1])
+        ra = min(r, 0.42 * (A - P).length)
+        rb = min(r, 0.42 * (B - P).length)
+        a = P + (A - P).normalized() * ra if ra > 1e-6 else P.copy()
+        b = P + (B - P).normalized() * rb if rb > 1e-6 else P.copy()
+        for t in range(steps + 1):
+            u = t / steps
+            q = a * (1 - u) ** 2 + P * 2 * u * (1 - u) + b * u * u
+            out.append((q.x, q.y))
+    out.append(half[-1])
+    return out
+
+
 class Hull:
     # A body lofted through cross-sections [(y, half profile)], rear to front, each with as many
     # points. style(i, k, side) gives (colour, kind) of the strip k (0 at the bottom) between
     # sections i and i + 1, on the side 1 (right) or -1 (left); i = -1 or the last for the end caps.
-    def __init__(self, sections):
-        self.s = sections
-        self.n = len(sections[0][1])
+    # soft rounds the corners between strips (see soften); k still counts the strips as given, and
+    # a rounded corner takes the paint of the strip below it, or of the one above if that is trim.
+    def __init__(self, sections, soft=0.0, steps=2):
+        self.steps = steps if soft > 0 else 0
+        self.s = [(y, soften(half, soft, steps)) for y, half in sections] if soft > 0 else sections
+        self.n = len(self.s[0][1])
+
+    def K(self, k):
+        # The strip given as k, among the softened ones.
+        return k * (self.steps + 1)
 
     def build(self, p, style, caps=(True, True)):
         part = bmesh.new()
@@ -181,13 +216,21 @@ class Hull:
             for l in f.loops:
                 l[col] = (*c, 1)
                 l[uvl].uv = (-1, -1)
+        step = self.steps + 1
+
+        def look(i, k, side):
+            if k % step == 0:
+                return style(i, k // step, side)
+            j = (k - 1) // step + 1
+            below, above = style(i, j - 1, side), style(i, j, side)
+            return below if below[1] == PAINT or above[1] != PAINT else above
         for i in range(len(rings) - 1):
             a, b = rings[i], rings[i + 1]
             for j in range(m):
                 jn = (j + 1) % m
                 right = j < n - 1
                 k = j if right else 2 * n - 3 - j
-                paint(part.faces.new((a[j], a[jn], b[jn], b[j])), *style(i, k, 1 if right else -1))
+                paint(part.faces.new((a[j], a[jn], b[jn], b[j])), *look(i, k, 1 if right else -1))
         if caps[0]:
             paint(part.faces.new(rings[0][::-1]), *style(-1, -1, 0))
         if caps[1]:
@@ -201,6 +244,7 @@ class Hull:
 
     def at(self, i, k, side, u, v, off=0.0):
         # The point u of the way from section i to i + 1 and v up the strip k, lifted off it by off.
+        k = self.K(k)
         a, b = self.corner(i, k, side), self.corner(i, k + 1, side)
         c, d = self.corner(i + 1, k, side), self.corner(i + 1, k + 1, side)
         pt = a.lerp(c, u).lerp(b.lerp(d, u), v)
@@ -312,6 +356,33 @@ def lathe(p, profile, sides, colour_of, at=(0, 0, 0), notch=None, caps=True):
     merge(p, part)
 
 
+def lamp_pod(p, at, r, lamp, facing=1, rim=BLACK, depth=0.06):
+    # A round lamp as it is built, facing along y: a housing, a chrome bowl, and the lens that lights.
+    x, y, z = at
+    cyl(p, (x, y - facing * depth / 2, z), r * 1.22, depth, rim, sides=16)
+    cyl(p, (x, y + facing * 0.004, z), r * 1.02, 0.012, CHROME_C, sides=16)
+    cyl(p, (x, y + facing * 0.012, z), r * 0.62, 0.012, LENS, sides=12, lamp=lamp)
+
+
+def bolt_row(p, a, b, n, colour=GUN, size=0.03):
+    # n bolt heads evenly from a to b (both included).
+    a, b = Vector(a), Vector(b)
+    for t in range(n):
+        q = a.lerp(b, t / max(1, n - 1))
+        box(p, (size, size, size), tuple(q), colour)
+
+
+def jerrycan(p, at, colour, across=False):
+    # A jerrycan standing upright, its handles on top (0.17 x 0.34 x 0.47 m), in a bracket strap.
+    # Its broad face looks sideways, or with across, fore and aft (on a vehicle's back).
+    x, y, z = at
+    w, d = (0.34, 0.17) if across else (0.17, 0.34)
+    box(p, (w, d, 0.44), (x, y, z), colour, PAINT, bevel=0.02)
+    for t in (-0.09, 0.0, 0.09):
+        box(p, (0.03, 0.04, 0.05) if across else (0.04, 0.03, 0.05), (x + t, y, z + 0.24) if across else (x, y + t, z + 0.24), colour, PAINT)
+    box(p, (w + 0.02, d + 0.02, 0.03), (x, y, z - 0.08), GUN)
+
+
 def oval(w, h, zc, n=13, e=2.6):
     # A rounded section: half profile from the bottom middle to the top middle.
     out = []
@@ -332,7 +403,7 @@ def make_wheel(name, r, width, rim_r, tread=True, beadlock=False, colour=STEEL):
     sh = min(0.06, r * 0.12)
     prof = [(-w + 0.02, rim_r * 0.9), (-w, rim_r + 0.02), (-w, r - sh), (-w + sh * 0.6, r - sh * 0.2), (-w + sh, r),
             (w - sh, r), (w - sh * 0.6, r - sh * 0.2), (w, r - sh), (w, rim_r + 0.02), (w - 0.02, rim_r * 0.92)]
-    sides = 32
+    sides = 40
 
     def notch(j, s):
         # Chunky blocks: every other pair of segments sits lower on the crown and shoulders.
@@ -366,7 +437,7 @@ def tactical():
         (2.48, [(0, 0.46), (0.84, 0.46), (0.91, 0.53), (0.93, 0.89), (0.92, 1.11), (0.86, 1.14), (0, 1.16)]),
         (2.62, [(0, 0.52), (0.8, 0.52), (0.86, 0.57), (0.88, 0.86), (0.87, 1.05), (0.8, 1.08), (0, 1.1)]),
     ]
-    hull = Hull(S)
+    hull = Hull(S, soft=0.075)
 
     def style(i, k, side):
         if k < 0:
@@ -396,11 +467,21 @@ def tactical():
             hull.rect(p, 1, 3, side, u, u + 0.004, 0.0, 1.0, 0.003, BLACK)
             hull.rect(p, 1, 2, side, u, u + 0.004, 0.0, 1.0, 0.003, BLACK)
         for y in (-0.55, 0.42):
-            box(p, (0.03, 0.18, 0.035), (side * 0.955, y, 1.06), BLACK)
+            box(p, (0.03, 0.18, 0.035), (side * 0.955, y, 1.06), BLACK, bevel=0.01)
+            box(p, (0.012, 0.05, 0.02), (side * 0.972, y + 0.05, 1.04), GUN)
+        # The bonnet's shut lines, the wing's vent and the fuel flap.
+        hull.rect(p, 3, 5, side, 0.02, 0.98, 0.07, 0.078, 0.003, BLACK)
+        for dz in (0.0, 0.035, 0.07):
+            hull.rect(p, 3, 3, side, 0.18, 0.42, 0.28 + dz * 2.2, 0.32 + dz * 2.2, 0.004, BLACK)
+        if side < 0:
+            hull.rect(p, 1, 3, side, 0.08, 0.16, 0.35, 0.75, 0.004, BLACK)
+            hull.rect(p, 1, 3, side, 0.086, 0.154, 0.38, 0.72, 0.006, TACT, PAINT)
         # Wheel flares round each wheel, a side step and a mirror.
         for ya in (1.7, -1.6):
-            for k in range(7):
-                a0, a1 = math.pi * k / 7, math.pi * (k + 1) / 7
+            # A mud flap behind the wheel.
+            box(p, (0.3, 0.015, 0.2), (side * 0.8, ya - 0.56, 0.42), RUBBER)
+            for k in range(10):
+                a0, a1 = math.pi * k / 10, math.pi * (k + 1) / 10
                 pa = (ya + 0.5 * math.cos(a0), 0.4 + 0.5 * math.sin(a0))
                 pb = (ya + 0.5 * math.cos(a1), 0.4 + 0.5 * math.sin(a1))
                 qa = (ya + 0.58 * math.cos(a0), 0.4 + 0.58 * math.sin(a0))
@@ -408,21 +489,40 @@ def tactical():
                 prism(p, [pa, qa, qb, pb], side * 0.93, side * 1.06, BLACK)
             # The dark well behind the tyre.
             quad(p, [(side * 0.935, ya - 0.48, 0.42), (side * 0.935, ya + 0.48, 0.42), (side * 0.935, ya + 0.48, 0.88), (side * 0.935, ya - 0.48, 0.88)], UNDER, outward=(side, 0, 0))
-        box(p, (0.16, 2.0, 0.05), (side * 1.0, -0.35, 0.44), BLACK)
+        # A side step with a ribbed tread, on two hangers.
+        box(p, (0.16, 2.0, 0.05), (side * 1.0, -0.35, 0.44), BLACK, bevel=0.012)
+        for k in range(12):
+            box(p, (0.12, 0.025, 0.012), (side * 1.0, -1.25 + k * 0.165, 0.47), GUN)
         for y in (-1.2, 0.5):
             box(p, (0.05, 0.05, 0.12), (side * 0.95, y, 0.49), BLACK)
+        # A towing mirror on two arms: a deep housing with its glass set in the back.
         rod(p, (side * 0.92, 0.75, 1.2), (side * 1.02, 0.82, 1.24), 0.015, BLACK)
-        box(p, (0.07, 0.17, 0.13), (side * 1.04, 0.84, 1.27), BLACK, bevel=0.01)
-        # Lamps: headlamps, indicators and the tail lamps up the rear corners.
-        box(p, (0.3, 0.04, 0.13), (side * 0.66, 2.63, 0.95), LENS, lamp='headR' if side > 0 else 'headL')
+        rod(p, (side * 0.92, 0.78, 1.32), (side * 1.02, 0.84, 1.34), 0.012, BLACK)
+        box(p, (0.08, 0.17, 0.2), (side * 1.05, 0.85, 1.29), BLACK, bevel=0.03)
+        box(p, (0.06, 0.01, 0.16), (side * 1.05, 0.762, 1.29), GLASS_C, GLASS)
+        # Lamps: twin round headlamps in a housing, indicators, fog lamps in the bumper, and the
+        # tail lamps up the rear corners with a reverse lamp under each.
+        box(p, (0.34, 0.05, 0.17), (side * 0.66, 2.615, 0.95), BLACK, bevel=0.015)
+        for dx in (-0.085, 0.085):
+            lamp_pod(p, (side * 0.66 + dx, 2.64, 0.95), 0.058, 'headR' if side > 0 else 'headL')
         box(p, (0.1, 0.04, 0.05), (side * 0.78, 2.6, 0.8), AMBER_L, lamp='indR' if side > 0 else 'indL')
-        box(p, (0.09, 0.03, 0.34), (side * 0.85, -2.645, 1.0), RED_L, lamp='tailR' if side > 0 else 'tailL')
+        lamp_pod(p, (side * 0.7, 2.7, 0.56), 0.045, 'headR' if side > 0 else 'headL', depth=0.04)
+        box(p, (0.11, 0.04, 0.36), (side * 0.85, -2.635, 1.0), BLACK)
+        box(p, (0.09, 0.03, 0.22), (side * 0.85, -2.645, 1.06), RED_L, lamp='tailR' if side > 0 else 'tailL')
+        box(p, (0.09, 0.03, 0.06), (side * 0.85, -2.645, 0.9), WHITE_L)
         box(p, (0.08, 0.03, 0.08), (side * 0.85, -2.64, 0.76), AMBER_L, lamp='indR' if side > 0 else 'indL')
-    # Grille with blue strobes, bumper and push bar.
-    box(p, (0.95, 0.04, 0.22), (0, 2.62, 0.9), BLACK)
+        # Tow hooks under the bumper.
+        box(p, (0.06, 0.12, 0.06), (side * 0.55, 2.7, 0.43), GUN)
+    # Grille: a frame with five slats and the blue strobes behind it; bumper and push bar.
+    box(p, (0.95, 0.04, 0.24), (0, 2.6, 0.9), BLACK)
+    box(p, (0.97, 0.05, 0.02), (0, 2.63, 1.02), GUN)
+    box(p, (0.97, 0.05, 0.02), (0, 2.63, 0.78), GUN)
+    for k in range(5):
+        box(p, (0.92, 0.03, 0.018), (0, 2.63, 0.81 + k * 0.042), GUN)
     for side in (1, -1):
         box(p, (0.1, 0.03, 0.04), (side * 0.3, 2.645, 0.93), BLUE_L, lamp='blueR' if side > 0 else 'blueL')
     box(p, (1.82, 0.14, 0.22), (0, 2.62, 0.56), BLACK, bevel=0.03)
+    box(p, (1.2, 0.03, 0.05), (0, 2.695, 0.47), GUN)
     for x in (-0.48, 0.48):
         rod(p, (x, 2.66, 0.48), (x, 2.73, 0.98), 0.03, BLACK)
     for z in (0.62, 0.95):
@@ -447,7 +547,13 @@ def tactical():
         rod(p, (side * 0.7, -2.2, 1.95), (side * 0.7, 0.0, 1.95), 0.02, BLACK)
         for y in (-2.2, -1.1, 0.0):
             box(p, (0.04, 0.04, 0.07), (side * 0.7, y, 1.92), BLACK)
+    for y in (-2.2, -1.5, -0.8):
+        rod(p, (-0.7, y, 1.97), (0.7, y, 1.97), 0.016, BLACK)
     rod(p, (0.4, -1.9, 1.9), (0.42, -2.0, 2.6), 0.006, BLACK, sides=4)
+    # A wiper on the rear window and a tow ball.
+    rod(p, (0.0, -2.645, 1.3), (-0.5, -2.645, 1.42), 0.008, BLACK, sides=4)
+    rod(p, (0.0, -2.7, 0.5), (0.0, -2.82, 0.5), 0.025, GUN)
+    ball(p, (0.0, -2.84, 0.55), 0.04, CHROME_C, segs=8, rings=6)
     # Axles under the body.
     for ya in (1.7, -1.6):
         rod(p, (-0.78, ya, 0.4), (0.78, ya, 0.4), 0.05, UNDER)
@@ -467,7 +573,7 @@ def rhino():
         (2.95, [(0, 0.68), (0.58, 0.86), (1.0, 1.12), (1.04, 1.2), (1.04, 1.66), (0.94, 1.74), (0, 1.77)]),
         (3.12, [(0, 0.72), (0.55, 0.88), (0.95, 1.12), (0.99, 1.2), (0.99, 1.6), (0.9, 1.68), (0, 1.7)]),
     ]
-    hull = Hull(S)
+    hull = Hull(S, soft=0.06)
 
     def style(i, k, side):
         if k < 0:
@@ -488,10 +594,27 @@ def rhino():
         hull.rect(p, 1, 3, side, 0.06, 0.235, 0.38, 0.82, 0.008, (1, 1, 1), cell='kss')
         hull.rect(p, 1, 3, side, 0.27, 0.52, 0.45, 0.76, 0.008, (1, 1, 1), cell='rhino')
         hull.rect(p, 1, 3, side, 0.7, 0.86, 0.04, 0.25, 0.008, (1, 1, 1), cell='unit')
-        # Small thick windows high in the sloped sides, in rubber frames; the cab's are bigger.
+        # Bolt rows where the armour plates meet: over the band and along the sill.
+        for v in (0.94, 0.14):
+            a, _ = hull.at(1, 3, side, 0.02, v, 0.012)
+            b, _ = hull.at(1, 3, side, 0.98, v, 0.012)
+            bolt_row(p, a, b, 15)
+        # Plate seams down the body.
+        for u in (0.3, 0.56):
+            hull.rect(p, 1, 3, side, u, u + 0.003, 0.88, 1.0, 0.005, GUN)
+            hull.rect(p, 1, 4, side, u, u + 0.003, 0.0, 0.1, 0.005, GUN)
+        # Small thick windows high in the sloped sides, in rubber frames, each behind a grille of
+        # three bars; the cab's are bigger. Grab handles under them.
         for uc in (0.18, 0.42, 0.66):
             hull.rect(p, 1, 4, side, uc - 0.085, uc + 0.085, 0.16, 0.78, 0.006, BLACK)
             hull.rect(p, 1, 4, side, uc - 0.07, uc + 0.07, 0.22, 0.72, 0.012, ARMOUR_GLASS, GLASS)
+            for du in (-0.04, 0.0, 0.04):
+                a, _ = hull.at(1, 4, side, uc + du, 0.14, 0.035)
+                b, _ = hull.at(1, 4, side, uc + du, 0.8, 0.035)
+                rod(p, tuple(a), tuple(b), 0.009, GUN, sides=4)
+            a, _ = hull.at(1, 3, side, uc - 0.05, 0.97, 0.04)
+            b, _ = hull.at(1, 3, side, uc + 0.05, 0.97, 0.04)
+            rod(p, tuple(a), tuple(b), 0.014, GUN)
         hull.rect(p, 2, 4, side, 0.08, 0.92, 0.1, 0.85, 0.006, BLACK)
         hull.rect(p, 2, 4, side, 0.13, 0.87, 0.16, 0.79, 0.012, ARMOUR_GLASS, GLASS)
         # The cab door: seams, hinges and a handle; steps under it.
@@ -508,10 +631,12 @@ def rhino():
         prism(p, [(1.38, 1.25), (2.0, 1.3), (2.72, 1.24), (2.85, 1.05), (2.76, 1.02), (2.65, 1.18), (2.0, 1.22), (1.45, 1.17)], side * 0.8, side * 1.29, UNDER)
         box(p, (0.42, 0.02, 0.36), (side * 1.02, 1.42, 0.98), RUBBER)
         box(p, (0.42, 0.02, 0.42), (side * 1.02, -2.4, 0.9), RUBBER)
-        # Mirrors on arms.
+        # Mirrors on arms, with a wide-angle mirror under each.
         rod(p, (side * 1.27, 1.6, 2.1), (side * 1.42, 1.7, 2.18), 0.02, GUN)
         rod(p, (side * 1.27, 1.6, 1.82), (side * 1.42, 1.7, 1.94), 0.02, GUN)
-        box(p, (0.08, 0.2, 0.34), (side * 1.44, 1.72, 2.06), BLACK, bevel=0.015)
+        box(p, (0.08, 0.2, 0.34), (side * 1.44, 1.72, 2.06), BLACK, bevel=0.03)
+        box(p, (0.06, 0.01, 0.28), (side * 1.44, 1.615, 2.06), GLASS_C, GLASS)
+        box(p, (0.07, 0.16, 0.14), (side * 1.44, 1.72, 1.8), BLACK, bevel=0.03)
         # Lamps in wire guards, indicators; tail lamps and blues at the back.
         cyl(p, (side * 0.68, 3.13, 1.42), 0.11, 0.05, LENS, sides=12, lamp='headR' if side > 0 else 'headL')
         cyl(p, (side * 0.68, 3.11, 1.42), 0.13, 0.04, GUN, sides=12)
@@ -542,7 +667,19 @@ def rhino():
     cyl(p, (0, -3.315, 1.58), 0.3, 0.02, STEEL, sides=16)
     box(p, (0.1, 0.1, 0.1), (0, -3.05, 1.58), GUN)
     box(p, (1.4, 0.26, 0.05), (0, -3.12, 0.72), GUN)
+    for k in range(6):
+        box(p, (1.3, 0.025, 0.012), (0, -3.22 + k * 0.042, 0.75), STEEL)
     box(p, (2.2, 0.16, 0.2), (0, -3.04, 0.95), BLACK)
+    # The rear door's hinges and handle, jerrycans on the left, a ladder to the roof on the right.
+    for z in (1.3, 2.3):
+        box(p, (0.06, 0.05, 0.12), (-0.6, -3.03, z), GUN)
+    box(p, (0.05, 0.05, 0.2), (0.5, -3.035, 1.7), GUN)
+    for z in (1.45, 1.95):
+        jerrycan(p, (-0.95, -3.1, z), BLACK, across=True)
+    for x in (0.86, 1.14):
+        rod(p, (x, -3.06, 1.1), (x, -3.06, 2.74), 0.02, GUN)
+    for k in range(7):
+        rod(p, (0.86, -3.06, 1.25 + k * 0.22), (1.14, -3.06, 1.25 + k * 0.22), 0.016, GUN)
     end_decal(p, 'plate', -1, -0.26, 0.26, 0.9, 1.0, -3.125)
     # Roof: the light bar, two hatches, rails and aerials.
     box(p, (1.5, 0.3, 0.1), (0, 1.05, 2.72), BLACK, bevel=0.02)
@@ -559,11 +696,20 @@ def rhino():
     for x in (-0.8, 0.8):
         rod(p, (x, -2.75, 2.76), (x * 1.02, -2.85, 3.9), 0.007, BLACK, sides=4)
         cyl(p, (x, -2.75, 2.8), 0.04, 0.08, BLACK, sides=8, axis='z')
-    # Underneath: axles and the drive line.
+    # Underneath: axles and the drive line; a fuel tank on the left, the exhaust stack up the right
+    # of the body behind the cab, with its heat shield and rain cap.
     for ya in (2.05, -1.75):
         rod(p, (-0.82, ya, 0.58), (0.82, ya, 0.58), 0.07, UNDER)
         box(p, (0.34, 0.3, 0.3), (0, ya, 0.6), UNDER)
     rod(p, (0, 1.9, 0.62), (0, -1.6, 0.62), 0.05, UNDER)
+    cyl(p, (-1.0, -0.55, 0.98), 0.2, 1.1, GUN, sides=14)
+    for y in (-0.9, -0.2):
+        box(p, (0.44, 0.04, 0.03), (-1.0, y, 1.19), BLACK)
+    rod(p, (1.38, 0.62, 1.15), (1.38, 0.62, 2.95), 0.055, GUN, sides=10)
+    box(p, (0.04, 0.16, 0.7), (1.45, 0.62, 2.2), STEEL)
+    for z in (1.5, 2.0):
+        rod(p, (1.28, 0.62, z), (1.38, 0.62, z), 0.012, GUN)
+    box(p, (0.14, 0.14, 0.02), (1.38, 0.62, 2.97), BLACK)
     return p
 
 
@@ -578,7 +724,7 @@ def ndlovu():
         (2.6, [(0, 0.74), (0.66, 0.96), (1.2, 1.2), (1.26, 1.25), (1.26, 1.68), (1.0, 1.92), (0, 1.95)]),
         (3.3, [(0, 0.9), (0.6, 1.0), (1.1, 1.16), (1.16, 1.2), (1.16, 1.4), (0.96, 1.46), (0, 1.48)]),
     ]
-    hull = Hull(S)
+    hull = Hull(S, soft=0.05)
 
     def style(i, k, side):
         if k < 0:
@@ -605,6 +751,24 @@ def ndlovu():
         box(p, (0.05, 0.18, 0.05), (side * 1.31, 0.4, 1.55), GUN)
         hull.rect(p, 1, 3, side, 0.08, 0.221, 0.15, 0.8, 0.008, (1, 1, 1), cell='army')
         hull.rect(p, 1, 3, side, 0.86, 0.946, 0.1, 0.9, 0.008, (1, 1, 1), cell='emblem')
+        # Bolt rows along the top of the side plate and the foot of the sloped one; a plate seam.
+        for k, v in ((3, 0.92), (4, 0.1)):
+            a, _ = hull.at(1, k, side, 0.02, v, 0.01)
+            b, _ = hull.at(1, k, side, 0.98, v, 0.01)
+            bolt_row(p, a, b, 18, OLIVE_DARK)
+        hull.rect(p, 1, 3, side, 0.33, 0.333, 0.1, 1.0, 0.005, OLIVE_DARK, PAINT)
+        # Grab rails along the roof edge, on stand-offs.
+        for k in range(3):
+            y0 = -0.9 + k * 0.95
+            rod(p, (side * 0.94, y0, 2.46), (side * 0.94, y0 + 0.75, 2.46), 0.016, OLIVE_DARK)
+            for y in (y0, y0 + 0.75):
+                rod(p, (side * 0.94, y, 2.37), (side * 0.94, y, 2.46), 0.014, OLIVE_DARK)
+        # Pioneer tools in brackets on the side plate: a shovel and a long bar.
+        rod(p, (side * 1.33, -2.8, 1.5), (side * 1.33, -1.95, 1.5), 0.02, CANVAS)
+        box(p, (0.02, 0.26, 0.2), (side * 1.33, -1.8, 1.5), OLIVE_DARK)
+        rod(p, (side * 1.33, -2.85, 1.34), (side * 1.33, -1.75, 1.34), 0.016, GUN)
+        for y in (-2.6, -2.0):
+            box(p, (0.03, 0.04, 0.22), (side * 1.32, y, 1.42), GUN)
         # Stowage boxes on the ledge between the wheels, and a step.
         box(p, (0.3, 0.9, 0.4), (side * 1.12, -1.55, 1.04), OLIVE_DARK, PAINT, bevel=0.02)
         box(p, (0.3, 0.6, 0.35), (side * 1.12, 1.15, 1.02), OLIVE_DARK, PAINT, bevel=0.02)
@@ -637,6 +801,23 @@ def ndlovu():
         quad(p, [(x - 0.06, -3.315, 1.8), (x + 0.06, -3.315, 1.8), (x + 0.06, -3.315, 1.95), (x - 0.06, -3.315, 1.95)], ARMOUR_GLASS, GLASS, outward=(0, -1, 0))
     box(p, (1.6, 0.14, 0.06), (0, -3.36, 0.78), GUN)
     end_decal(p, 'armyplate', -1, -0.22, 0.22, 1.18, 1.27, -3.316)
+    # Door hinges and handles; jerrycans in brackets either side of the doors; a towing pintle.
+    for x in (-0.72, 0.72):
+        for z in (1.3, 1.95):
+            box(p, (0.07, 0.05, 0.1), (x, -3.33, z), OLIVE_DARK)
+    for x in (-0.12, 0.12):
+        box(p, (0.04, 0.05, 0.16), (x, -3.335, 1.55), GUN)
+    for side in (1, -1):
+        jerrycan(p, (side * 0.98, -3.4, 1.42), OLIVE_DARK, across=True)
+    box(p, (0.16, 0.2, 0.12), (0, -3.38, 0.95), GUN)
+    cyl(p, (0, -3.45, 0.95), 0.06, 0.05, GUN, sides=10, axis='z')
+    # The exhaust on the left flank under a perforated guard.
+    box(p, (0.12, 0.9, 0.2), (-1.36, 0.5, 1.95), GUN, bevel=0.02)
+    for k in range(6):
+        box(p, (0.02, 0.05, 0.12), (-1.425, 0.15 + k * 0.14, 1.95), BLACK)
+    # Lifting eyes at the corners of the roof.
+    for x, y in ((-0.85, 1.75), (0.85, 1.75), (-0.85, -3.05), (0.85, -3.05)):
+        cyl(p, (x, y, 2.43), 0.05, 0.02, GUN, sides=10, axis='x')
     end_decal(p, 'army', -1, 0.75, 1.1, 1.8, 2.0, -3.315)
     # Roof: the commander's cupola with a searchlight, a two-leaf hatch, rolled tarpaulins in a
     # basket, and two whip aerials.
@@ -869,6 +1050,151 @@ def make_tail_rotor(name, blades, radius, chord, colour, tip):
     return p
 
 
+# ---- Kluis Cash Carriers ------------------------------------------------------------------------
+def cashvan():
+    p = Prop('cashvan', 'floor')
+
+    def prof(w, zr, zb=0.55):
+        # Bottom middle, the sill's chamfer, the waist (the brass band's line), the top of the side,
+        # the roof's edge, the roof's middle.
+        zw = min(1.2, zr - 0.22)
+        return [(0, zb), (w - 0.06, zb), (w, zb + 0.12), (w, zw), (w - 0.012, zr - 0.13), (w - 0.09, zr), (0, zr + 0.025)]
+    S = [
+        (-3.08, prof(0.99, 2.53, 0.6)),
+        (-3.0, prof(1.04, 2.6)),
+        (1.3, prof(1.04, 2.6)),
+        (1.4, prof(1.01, 2.38)),
+        (2.2, prof(1.01, 2.38)),
+        (2.8, prof(0.99, 1.52)),
+        (3.02, prof(0.95, 1.44, 0.58)),
+        (3.09, prof(0.88, 1.38, 0.64)),
+    ]
+    hull = Hull(S, soft=0.06)
+
+    def style(i, k, side):
+        if k < 0:
+            return (KLUIS_GREEN, PAINT)
+        if k == 0:
+            return (UNDER, TRIM)
+        if k == 1:
+            return (KLUIS_DARK, PAINT)
+        if i == 4 and k == 5:
+            return (GLASS_C, GLASS)       # the windscreen
+        if i in (1, 2) and k == 5:
+            return (WHITE, PAINT)         # the box's roof, white against the sun
+        return (KLUIS_GREEN, PAINT)
+    hull.build(p, style)
+    for side in (1, -1):
+        # The brass band along the waist, and a fine line over the sill.
+        for i in (1, 2, 3, 4, 5):
+            hull.rect(p, i, 3, side, 0.0, 1.0, 0.0, 0.07 if i < 4 else 0.08, 0.004, BRASS, PAINT)
+            hull.rect(p, i, 2, side, 0.0, 1.0, 0.9, 0.93, 0.004, BRASS, PAINT)
+        # The box: the name, the fleet number, two small vision ports, and its seams.
+        hull.rect(p, 1, 3, side, 0.2, 0.74, 0.2, 0.74, 0.006, (1, 1, 1), cell='kluis')
+        hull.rect(p, 1, 3, side, 0.04, 0.15, 0.62, 0.78, 0.006, (1, 1, 1), cell='kcc')
+        for u in (0.86, 0.93):
+            hull.rect(p, 1, 3, side, u, u + 0.03, 0.56, 0.68, 0.008, BLACK)
+            hull.rect(p, 1, 3, side, u + 0.004, u + 0.026, 0.575, 0.665, 0.011, ARMOUR_GLASS, GLASS)
+        for u in (0.0, 0.25, 0.5, 0.75, 0.995):
+            hull.rect(p, 1, 3, side, u, u + 0.004, 0.08, 1.0, 0.003, KLUIS_DARK)
+        bolt_row(p, (side * 1.045, -2.9, 2.38), (side * 1.045, 1.2, 2.38), 14, KLUIS_DARK, size=0.025)
+        # The cab: a small thick side window, the door's seams, its badge, a step and a handle.
+        hull.rect(p, 4, 3, side, 0.06, 0.62, 0.14, 0.9, 0.006, BLACK)
+        hull.rect(p, 4, 3, side, 0.08, 0.6, 0.18, 0.86, 0.01, ARMOUR_GLASS, GLASS)
+        hull.rect(p, 4, 2, side, 0.12, 0.62, 0.08, 0.86, 0.006, (1, 1, 1), cell='vault')
+        for u in (0.02, 0.7):
+            hull.rect(p, 4, 2, side, u, u + 0.005, 0.0, 1.0, 0.003, BLACK)
+            hull.rect(p, 4, 3, side, u, u + 0.005, 0.0, 1.0, 0.003, BLACK)
+        box(p, (0.03, 0.16, 0.035), (side * 1.025, 1.95, 1.12), BLACK, bevel=0.01)
+        box(p, (0.22, 0.46, 0.04), (side * 0.98, 1.85, 0.42), BLACK, bevel=0.01)
+        for k in range(5):
+            box(p, (0.18, 0.02, 0.012), (side * 0.98, 1.66 + k * 0.095, 0.445), GUN)
+        # Wheel flares and dark wells, as on the Tactical.
+        for ya in (2.25, -1.75):
+            box(p, (0.3, 0.015, 0.22), (side * 0.86, ya - 0.58, 0.5), RUBBER)
+            for k in range(10):
+                a0, a1 = math.pi * k / 10, math.pi * (k + 1) / 10
+                pa = (ya + 0.5 * math.cos(a0), 0.42 + 0.5 * math.sin(a0))
+                pb = (ya + 0.5 * math.cos(a1), 0.42 + 0.5 * math.sin(a1))
+                qa = (ya + 0.56 * math.cos(a0), 0.42 + 0.56 * math.sin(a0))
+                qb = (ya + 0.56 * math.cos(a1), 0.42 + 0.56 * math.sin(a1))
+                prism(p, [pa, qa, qb, pb], side * 1.02, side * 1.08, BLACK)
+            quad(p, [(side * 1.0, ya - 0.48, 0.55), (side * 1.0, ya + 0.48, 0.55), (side * 1.0, ya + 0.48, 0.9), (side * 1.0, ya - 0.48, 0.9)], UNDER, outward=(side, 0, 0))
+        # The fuel tank and the battery box under the box, and amber side markers along the sill.
+        box(p, (0.34, 0.9, 0.32), (side * 0.78, -0.2, 0.53), GUN, bevel=0.04)
+        box(p, (0.36, 0.5, 0.26), (side * 0.78, 0.75, 0.53), BLACK, bevel=0.02)
+        for y in (-2.6, -1.0, 0.6):
+            box(p, (0.02, 0.09, 0.04), (side * 1.05, y, 0.72), AMBER_L)
+        # A big mirror on two arms, ahead of the cab door.
+        rod(p, (side * 1.0, 2.35, 1.6), (side * 1.17, 2.42, 1.66), 0.014, BLACK)
+        rod(p, (side * 1.0, 2.38, 1.95), (side * 1.17, 2.44, 1.94), 0.012, BLACK)
+        box(p, (0.07, 0.14, 0.36), (side * 1.2, 2.45, 1.8), BLACK, bevel=0.025)
+        box(p, (0.05, 0.01, 0.31), (side * 1.2, 2.379, 1.8), GLASS_C, GLASS)
+        # Front: headlamps, indicators and a fog lamp. Rear: tall tail lamps, a reverse and an indicator.
+        box(p, (0.36, 0.05, 0.16), (side * 0.66, 3.06, 1.08), BLACK, bevel=0.015)
+        lamp_pod(p, (side * 0.58, 3.085, 1.08), 0.055, 'headR' if side > 0 else 'headL')
+        lamp_pod(p, (side * 0.75, 3.085, 1.08), 0.05, 'headR' if side > 0 else 'headL')
+        box(p, (0.12, 0.04, 0.05), (side * 0.8, 3.07, 0.94), AMBER_L, lamp='indR' if side > 0 else 'indL')
+        lamp_pod(p, (side * 0.68, 3.13, 0.62), 0.04, 'headR' if side > 0 else 'headL', depth=0.04)
+        box(p, (0.14, 0.04, 0.62), (side * 0.86, -3.085, 1.12), BLACK)
+        box(p, (0.11, 0.03, 0.3), (side * 0.86, -3.1, 1.24), RED_L, lamp='tailR' if side > 0 else 'tailL')
+        box(p, (0.11, 0.03, 0.09), (side * 0.86, -3.1, 1.02), WHITE_L)
+        box(p, (0.11, 0.03, 0.09), (side * 0.86, -3.1, 0.9), AMBER_L, lamp='indR' if side > 0 else 'indL')
+        box(p, (0.3, 0.015, 0.22), (side * 0.86, -3.0, 0.5), RUBBER)
+    # The kerb-side door into the box (the left: South Africa drives on the left), with heavy hinges.
+    hull.rect(p, 1, 3, -1, 0.765, 0.77, 0.0, 0.9, 0.003, BLACK)
+    hull.rect(p, 1, 2, -1, 0.765, 0.77, 0.0, 1.0, 0.003, BLACK)
+    hull.rect(p, 1, 3, -1, 0.975, 0.98, 0.0, 0.9, 0.003, BLACK)
+    hull.rect(p, 1, 2, -1, 0.975, 0.98, 0.0, 1.0, 0.003, BLACK)
+    hull.rect(p, 1, 3, -1, 0.765, 0.98, 0.9, 0.905, 0.003, BLACK)
+    for z in (0.95, 1.75):
+        box(p, (0.05, 0.1, 0.16), (-1.055, 0.27, z), GUN, bevel=0.01)
+    box(p, (0.04, 0.2, 0.05), (-1.06, 1.12, 1.3), CHROME_C, bevel=0.01)
+    # Front: grille with slats, bumper, plate, tow hooks.
+    box(p, (1.0, 0.04, 0.3), (0, 3.06, 0.92), BLACK)
+    for k in range(6):
+        box(p, (0.96, 0.03, 0.02), (0, 3.085, 0.8 + k * 0.048), GUN)
+    box(p, (1.9, 0.16, 0.24), (0, 3.08, 0.6), BLACK, bevel=0.03)
+    end_decal(p, 'gpplate', 1, -0.26, 0.26, 0.55, 0.66, 3.165)
+    for x in (-0.55, 0.55):
+        box(p, (0.06, 0.12, 0.06), (x, 3.16, 0.46), GUN)
+    # Rear: the double doors, their hinges and a locking bar, a bumper with a step, the warning.
+    for x in (-0.002, 0.002):
+        quad(p, [(x - 0.003, -3.085, 0.66), (x + 0.003, -3.085, 0.66), (x + 0.003, -3.085, 2.42), (x - 0.003, -3.085, 2.42)], BLACK, outward=(0, -1, 0))
+    for side in (1, -1):
+        for z in (0.9, 1.6, 2.25):
+            box(p, (0.06, 0.05, 0.14), (side * 0.93, -3.105, z), GUN, bevel=0.01)
+        box(p, (0.05, 0.05, 0.2), (side * 0.1, -3.105, 1.5), CHROME_C)
+    rod(p, (-0.6, -3.115, 1.62), (0.6, -3.115, 1.62), 0.02, GUN)
+    end_decal(p, 'keepback', -1, -0.62, 0.62, 1.82, 1.98, -3.086)
+    end_decal(p, 'vault', -1, -0.18, 0.18, 2.03, 2.39, -3.086)
+    box(p, (1.96, 0.18, 0.22), (0, -3.12, 0.56), BLACK, bevel=0.03)
+    box(p, (0.8, 0.26, 0.04), (0, -3.18, 0.5), GUN)
+    for k in range(6):
+        box(p, (0.76, 0.02, 0.012), (0, -3.28 + k * 0.04, 0.525), BLACK)
+    end_decal(p, 'gpplate', -1, -0.26, 0.26, 0.7, 0.81, -3.086)
+    # Roof: an amber beacon at the front of the box, a hatch, a camera dome and two short aerials.
+    box(p, (0.5, 0.2, 0.06), (0, 1.05, 2.64), BLACK, bevel=0.015)
+    box(p, (0.42, 0.16, 0.1), (0, 1.05, 2.71), AMBER_L, lamp='beacon', bevel=0.02)
+    box(p, (0.8, 0.8, 0.05), (0, -1.2, 2.635), KLUIS_DARK, bevel=0.02)
+    for x in (-0.38, 0.38):
+        box(p, (0.06, 0.14, 0.04), (x, -1.2, 2.67), GUN)
+    cyl(p, (0, -2.7, 2.64), 0.1, 0.04, BLACK, sides=14, axis='z')
+    ball(p, (0, -2.7, 2.66), 0.085, GLASS_C, GLASS, segs=12, rings=6)
+    for x in (-0.6, 0.6):
+        rod(p, (x, 0.2, 2.62), (x, 0.18, 3.05), 0.006, BLACK, sides=4)
+    # The windscreen's wipers and a sun visor over it.
+    for x in (-0.4, 0.3):
+        rod(p, (x, 2.78, 1.56), (x - 0.25, 2.55, 1.95), 0.008, BLACK, sides=4)
+    box(p, (1.9, 0.18, 0.03), (0, 2.28, 2.36), KLUIS_DARK, bevel=0.01)
+    # Chassis rails and axles.
+    for x in (-0.45, 0.45):
+        rod(p, (x, -3.0, 0.52), (x, 2.9, 0.52), 0.06, UNDER)
+    for ya in (2.25, -1.75):
+        rod(p, (-0.86, ya, 0.42), (0.86, ya, 0.42), 0.055, UNDER)
+    return p
+
+
 # ---- export -------------------------------------------------------------------------------------
 def g(v):
     # Blender (x, y, z) to the game's (x, y up, z = -y), rounded.
@@ -885,6 +1211,9 @@ VEHICLES = {
     'ndlovu': {'kind': 'military', 'wheel': 'ndlovu-wheel', 'r': 0.6, 'track': 2.1, 'axles': [[2.2, 1], [-0.9, 0], [-2.3, 0]],
                'hw': 1.3, 'hl': 3.3, 'height': 2.6,
                'head': [(-0.74, 3.36, 1.31), (0.74, 3.36, 1.31)], 'tail': [(-1.0, -3.34, 1.6), (1.0, -3.34, 1.6)], 'beacon': (0.85, 2.1, 2.56)},
+    'cashvan': {'kind': 'cashvan', 'wheel': 'cashvan-wheel', 'r': 0.42, 'track': 1.84, 'axles': [[2.25, 1], [-1.75, 0]],
+                'hw': 1.1, 'hl': 3.1, 'height': 2.76, 'amber': True,
+                'head': [(-0.66, 3.1, 1.08), (0.66, 3.1, 1.08)], 'tail': [(-0.86, -3.11, 1.24), (0.86, -3.11, 1.24)], 'beacon': (0, 1.05, 2.76)},
 }
 HELIS = {
     'heli-kss': {'kind': 'kss', 'rotor': 'heli-kss-rotor', 'tail': 'heli-kss-tail', 'hub': (0, -0.3, 1.55), 'tailHub': (-0.2, -6.78, 1.12),
@@ -893,8 +1222,9 @@ HELIS = {
                   'light': (1.35, 0.19, -1.0), 'camera': (0, 3.6, -1.02), 'bottom': -1.75, 'radius': 7.0},
 }
 BUILDERS = [
-    tactical, rhino, ndlovu, heli_kss, heli_army,
+    tactical, rhino, ndlovu, heli_kss, heli_army, cashvan,
     lambda: make_wheel('tactical-wheel', 0.4, 0.3, 0.24, tread=True),
+    lambda: make_wheel('cashvan-wheel', 0.42, 0.28, 0.25, tread=False, colour=C('#9aa0a6')),
     lambda: make_wheel('rhino-wheel', 0.58, 0.42, 0.3, tread=True, colour=WHITE),
     lambda: make_wheel('ndlovu-wheel', 0.6, 0.42, 0.32, tread=True, beadlock=True, colour=OLIVE),
     lambda: make_rotor('heli-kss-rotor', 3, 5.3, 0.28, GUN, YELLOW, 0.22),
@@ -902,7 +1232,7 @@ BUILDERS = [
     lambda: make_rotor('heli-army-rotor', 4, 7.0, 0.45, GUN, YELLOW, 0.32),
     lambda: make_tail_rotor('heli-army-tail', 4, 1.35, 0.2, GUN, YELLOW),
 ]
-LIMITS = {'tactical': 7000, 'rhino': 8000, 'ndlovu': 8000, 'heli-kss': 8000, 'heli-army': 9000,
+LIMITS = {'tactical': 7000, 'rhino': 8000, 'ndlovu': 8000, 'heli-kss': 8000, 'heli-army': 9000, 'cashvan': 7000, 'cashvan-wheel': 1600,
           'tactical-wheel': 1600, 'rhino-wheel': 1600, 'ndlovu-wheel': 1800,
           'heli-kss-rotor': 300, 'heli-kss-tail': 200, 'heli-army-rotor': 400, 'heli-army-tail': 300}
 

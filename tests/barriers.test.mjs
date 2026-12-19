@@ -395,9 +395,10 @@ test('barrier props: every one present, within its triangle budget and the size 
   for (const n of [1, 2, 3]) {
     const f = byName['forecourt' + n]
     assert.ok(abs(f.max[0] - f.min[0] - FUEL.long) < 0.1 && abs(f.max[2] - f.min[2] - FUEL.deep) < 0.1, `forecourt${n}`)
-    assert.ok(f.triangles <= 440 && byName['totem' + n].triangles <= 80)
+    // Eight dispensers with screens, nozzles and hoses under each canopy.
+    assert.ok(f.triangles <= 1500 && byName['totem' + n].triangles <= 80)
   }
-  assert.ok(abs(byName.pumps.max[0] - byName.pumps.min[0] - FUEL.island[0]) < 0.1 && byName.pumps.triangles <= 110)
+  assert.ok(abs(byName.pumps.max[0] - byName.pumps.min[0] - FUEL.island[0]) < 0.1 && byName.pumps.triangles <= 400)
   // Masts as tall as barriers.js stretches them from; bus stops within budget.
   assert.deepEqual(meta.masts, MASTS)
   for (const [name, h] of Object.entries(MASTS)) assert.ok(byName[name].max[1] >= h && byName[name].max[1] <= h + 2.5, `${name}: ${byName[name].max[1]}`)

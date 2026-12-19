@@ -9,6 +9,8 @@
 //   docket.tick(dt, { heat, seen, hidden })   every frame: time in sight and time at large
 //   docket.lay(dt)             time laid low in a hideout: the bar drains towards the level's floor
 //   docket.drop()              a bought level: back to the floor of the level below  ->  the new level
+//                              (never below `marked`: a shooting stays)
+//   docket.marked              the level shootings have marked the docket at; docket.shootings: how many
 //   docket.level, .title, .bar (0..1 within the level), .points, .next ({ title, need } or null)
 //   docket.charges             { charge: count } for the docket card
 //   docket.effects             what the level changes in a chase (see `effects` below)
@@ -24,6 +26,20 @@
 //   'bribe' / 'bribe-refused' / 'sting'    see corruption.js
 //   'convoy' { level }         got in the way of a VIP convoy (1) or hit the principal's car (2)
 //   'evaded-trap'              drove off from a speed trap without stopping
+//   'charge' { law }           a charge from a search of the car (inventory.js search() -> charges[].law).
+//                              Points and the charge's name come from inventory.js LAWS. A warning (a
+//                              personal amount of dagga: points 0, warn) is not a docket entry.
+//                              venues.js LAWS add 'drunk-driving', 'drug-driving' and 'paying-for-sex'.
+//   'shooting'                 shots fired in public (gunplay.js charges: once an incident)
+//   'shot-unit'                shots into a KSS vehicle
+//   'shot-person'              a person shot down
+//   'shot-officer'             a KSS officer shot down
+// A shooting puts the docket up at least one level, and marks it: `marked` is a level only a shooting
+// raises, and the bent clerk cannot take the docket below it (drop() stops there). The player asked for
+// shooting to be on record for good.
+
+import { LAWS } from './inventory.js'
+import { LAWS as VENUE_LAWS } from './venues.js'
 
 export const ranks = [
   { title: 'Clean', points: 0 },
@@ -50,7 +66,15 @@ const events = {
   sting: [() => 40, 'Bribing an undercover officer'],
   convoy: [(d) => (+d.level >= 2 ? 45 : 15), 'Obstructing a VIP convoy'],
   'evaded-trap': [() => 10, 'Failing to stop'],
+  // Shootings (gunplay.js). Each jumps the docket at least one level (SHOOTINGS) and marks it.
+  shooting: [() => 40, 'Discharging a firearm in public'],
+  'shot-unit': [() => 120, 'Shooting at a KSS vehicle'],
+  'shot-person': [() => 200, 'Attempted murder'],
+  'shot-officer': [() => 260, 'Attempted murder of a KSS officer'],
 }
+export const SHOOTINGS = ['shooting', 'shot-unit', 'shot-person', 'shot-officer']
+const SHOT_CHARGES = SHOOTINGS.map((k) => events[k][1])
+for (const [id, law] of Object.entries({ ...VENUE_LAWS, ...LAWS })) if (law.points > 0 && !law.warn) events['law:' + id] = [() => law.points, law.label]
 // In sight of a unit: points per second per star. At large: points per second per level, from level 2.
 export const IN_SIGHT = 0.18
 export const AT_LARGE = 0.004
@@ -79,21 +103,23 @@ function memory() {
 }
 
 export function createWanted(storage = memory()) {
-  // floor: the level reached, which the bar never drops below. Only drop() lowers it.
-  let points = 0, floor = 0, charges = {}, since = 0
+  // floor: the level reached, which the bar never drops below. Only drop() lowers it, and never below
+  // marked, the level the last shooting left it at.
+  let points = 0, floor = 0, marked = 0, charges = {}, since = 0
   try {
     const s = JSON.parse(storage.getItem(key) ?? 'null')
     if (s) {
       points = whole(s.points)
       floor = Math.max(0, Math.min(TOP, Number.isInteger(s.floor) ? s.floor : levelOf(points)))
+      marked = Math.max(0, Math.min(TOP, Number.isInteger(s.marked) ? s.marked : 0))
       if (s.charges && typeof s.charges === 'object')
         for (const [k, v] of Object.entries(s.charges)) if (Object.values(events).some((e) => e[1] === k) && Number.isInteger(v) && v > 0) charges[k] = Math.min(v, 9999)
     }
   } catch {}
-  floor = Math.max(floor, levelOf(points))
+  floor = Math.max(floor, levelOf(points), marked)
   function save() {
     since = 0
-    try { storage.setItem(key, JSON.stringify({ points: Math.round(points * 10) / 10, floor, charges })) } catch {}
+    try { storage.setItem(key, JSON.stringify({ points: Math.round(points * 10) / 10, floor, marked, charges })) } catch {}
   }
   // Points move; the level follows them up and stays when they go down.
   function add(gain) {
@@ -116,12 +142,21 @@ export function createWanted(storage = memory()) {
       return n ? { title: n.title, need: Math.ceil(n.points - points) } : null
     },
     get charges() { return { ...charges } },
+    // The level shootings marked the docket at: drop() cannot go below it.
+    get marked() { return marked },
+    // How many shootings are on the docket, of any kind.
+    get shootings() { return SHOT_CHARGES.reduce((n, c) => n + (charges[c] ?? 0), 0) },
     get effects() { return { ...effectsByLevel[floor] } },
     note(name, detail = {}) {
+      if (name === 'charge') name = 'law:' + String(detail?.law)
       const e = Object.hasOwn(events, name) ? events[name] : null
       if (!e) return null
-      const gained = e[0](detail ?? {})
+      let gained = e[0](detail ?? {})
+      // A shooting: at least up to the next level, and the docket is marked there.
+      const shot = SHOOTINGS.includes(name)
+      if (shot && floor < TOP) gained = Math.max(gained, ranks[floor + 1].points - points)
       const up = add(gained)
+      if (shot) marked = Math.max(marked, floor)
       charges[e[1]] = Math.min(9999, (charges[e[1]] ?? 0) + 1)
       save()
       return { level: floor, points, gained, up, title: ranks[floor].title }
@@ -148,7 +183,7 @@ export function createWanted(storage = memory()) {
     },
     // A level taken off the docket: back to the floor of the level below. Returns the new level.
     drop() {
-      if (floor === 0) return 0
+      if (floor <= marked) return floor
       floor -= 1
       points = ranks[floor].points
       save()

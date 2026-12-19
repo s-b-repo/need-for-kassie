@@ -62,23 +62,53 @@ def extra_cctv():
     p.rod(at + aim @ Vector((0, 0.15, -0.02)), (0, -0.02, -0.07), 0.008, BLACK, sides=3, caps=False)
     return p
 
+GLOSS = 1  # face kind: shiny plastic (streetExtras.js draws it with a low roughness)
+
+def bag(p, rnd, x, y, r, squash, colour, lean=0.0):
+    # One black refuse bag: a soft, lumpy body sagging onto the pavement, gathered at the top into a
+    # neck and tied off in a knot with two ears. Smooth all over, so it reads as plastic, not stone.
+    part = bmesh.new()
+    bmesh.ops.create_uvsphere(part, u_segments=10, v_segments=5, radius=r)
+    lumps = [(Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-0.3, 0.8))).normalized(), rnd.uniform(0.05, 0.12)) for _ in range(3)]
+    top_z = max(v.co.z for v in part.verts)
+    for v in part.verts:
+        d = v.co.normalized()
+        bulge = 1 + sum(k * max(0.0, d.dot(a)) ** 3 for a, k in lumps) + rnd.uniform(-0.025, 0.025)
+        v.co *= bulge
+        # The bottom sags flat on the ground and spreads a little.
+        if v.co.z < -r * 0.45:
+            v.co.x *= 1.08; v.co.y *= 1.08
+        v.co.z = max(v.co.z * squash, -r * 0.5)
+    # The gathered neck: the pole and the ring under it drawn in and up.
+    ring = sorted({round(v.co.z, 4) for v in part.verts})
+    for v in part.verts:
+        if v.co.z >= ring[-1] - 1e-4:
+            v.co = Vector((0, 0, r * squash + 0.1))
+        elif v.co.z >= ring[-2] - 1e-4:
+            v.co.x *= 0.32; v.co.y *= 0.32; v.co.z += 0.035
+    low = min(v.co.z for v in part.verts)
+    bmesh.ops.delete(part, geom=[f for f in part.faces if all(v.co.z < low + 0.01 for v in f.verts)], context='FACES')
+    # Leaning on its neighbours, and lifted so its lowest point stays on the pavement.
+    tilt = turn_z(rnd.uniform(0, 360)) @ turn_x(lean)
+    m = Matrix.Translation((x, y, -min((tilt @ v.co).z for v in part.verts))) @ tilt
+    p.take(part, colour, GLOSS, m)
+    # The knot and its two ears.
+    top = r * squash + 0.1
+    knot = bmesh.new()
+    bmesh.ops.create_icosphere(knot, subdivisions=0, radius=0.034)
+    p.take(knot, colour, GLOSS, m @ Matrix.Translation((0, 0, top)) @ Matrix.Diagonal((1, 0.8, 0.85, 1)))
+    for side in (-1, 1):
+        ear = bmesh.new()
+        bmesh.ops.create_cone(ear, cap_ends=False, segments=3, radius1=0.028, radius2=0.004, depth=0.09)
+        p.take(ear, colour, GLOSS, m @ Matrix.Translation((side * 0.035, 0, top + 0.03)) @ turn_y(side * 55) @ Matrix.Translation((0, 0, 0.04)) @ Matrix.Diagonal((1, 0.35, 1, 1)))
+
 def extra_bags():
-    # Rubbish put out for collection: black bags, a carton and a crate. About 1.2 m across.
+    # Rubbish put out for collection: three black bags, a carton and a couple of scraps. About 1.2 m across.
     p = Prop('bags', 'street')
     rnd = random.Random(41)
-    for x, y, r, squash in ((-0.3, -0.05, 0.32, 0.8), (0.28, 0.08, 0.3, 0.72), (0.02, -0.34, 0.26, 0.7)):
-        part = bmesh.new()
-        bmesh.ops.create_icosphere(part, subdivisions=1, radius=r)
-        low = min(v.co.z for v in part.verts)
-        bmesh.ops.delete(part, geom=[f for f in part.faces if all(v.co.z < low + 0.01 for v in f.verts)], context='FACES')
-        top = max(part.verts, key=lambda v: v.co.z)
-        for v in part.verts:
-            v.co *= rnd.uniform(0.86, 1.12)
-            v.co.z = max(v.co.z * squash, -r * 0.55)
-        # The neck, tied off.
-        top.co = Vector((rnd.uniform(-0.05, 0.05), rnd.uniform(-0.05, 0.05), r * squash + 0.09))
-        tone = rnd.uniform(0.8, 1.5)
-        p.take(part, tuple(c * tone for c in BAG), PLAIN, Matrix.Translation((x, y, r * 0.55)) @ turn_z(rnd.uniform(0, 360)))
+    for x, y, r, squash, lean in ((-0.3, -0.05, 0.32, 0.82, 4), (0.28, 0.08, 0.3, 0.74, -8), (0.02, -0.34, 0.26, 0.72, 12)):
+        tone = rnd.uniform(0.9, 1.6)
+        bag(p, rnd, x, y, r, squash, tuple(c * tone for c in BAG), lean)
     tub(p, (0.36, 0.28, 0.24), (0.5, -0.38, 0.12), (0.5, 0.38, 0.24), turn=turn_z(24))
     flat(p, [(-0.62, -0.5, 0.012), (-0.38, -0.56, 0.012), (-0.33, -0.36, 0.012), (-0.57, -0.3, 0.012)], (0.8, 0.8, 0.76))
     flat(p, [(0.12, -0.66, 0.012), (0.3, -0.62, 0.012), (0.27, -0.52, 0.012), (0.09, -0.56, 0.012)], (0.2, 0.45, 0.7))
@@ -244,11 +274,11 @@ def extra_brickstack():
     return p
 
 EXTRAS = [extra_cctv, extra_bags, extra_litter, extra_skip, extra_cone, extra_barrier, extra_sign_works, extra_scaffold, extra_sandpile, extra_brickstack]
-LIMITS = {'cctv': 120, 'bags': 90, 'litter': 16, 'skip': 120, 'cone': 80, 'barrier': 80, 'sign_works': 80, 'scaffold': 140, 'sandpile': 60, 'brickstack': 60}
+LIMITS = {'cctv': 120, 'bags': 340, 'litter': 16, 'skip': 120, 'cone': 80, 'barrier': 80, 'sign_works': 80, 'scaffold': 140, 'sandpile': 60, 'brickstack': 60}
 
 def make_extras():
     listing = sa.export_props(EXTRAS, 'extras-props', {
-        'kinds': ['plain'],
+        'kinds': ['plain', 'gloss'],
         'faces': '+z',
         # Where each one goes. Offsets are in the game's axes (x right, y up, z forward).
         'place': {

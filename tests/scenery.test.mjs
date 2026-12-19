@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from '../public/three.module.min.js'
 import { City } from '../public/roam.js'
-import { createFlora, KINDS } from '../public/flora.js'
+import { createFlora, KINDS, CELL, TOP } from '../public/flora.js'
 import { createWalkers } from '../public/walkers.js'
 
 // A residential street running east along 100 m north, a side street crossing it at x = 150 m,
@@ -90,16 +90,18 @@ test('tree cards: one painted atlas, every kind a unit tall and standing on its 
   const flora = createFlora()
   assert.equal(flora.kinds.length, KINDS.length)
   const image = flora.material.map.image
-  // A row per pool, a slot per species: the side painting (256 square) over the crown from above (256 x 128).
-  assert.equal(image.width, 256 * 6)
-  assert.equal(image.height, 384 * KINDS.length)
+  // A row per pool, a slot per species: the side painting (CELL square) over the crown from above (CELL x TOP).
+  assert.ok(CELL >= 256 && TOP === CELL / 2)
+  const ROW = CELL + TOP
+  assert.equal(image.width, CELL * 6)
+  assert.equal(image.height, ROW * KINDS.length)
   // Each painting has leaves and clear space around them.
   KINDS.forEach((kind, k) => kind.species.forEach((sp, v) => {
     let solid = 0, top = 0
-    for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) if (image.data[4 * ((k * 384 + j) * image.width + v * 256 + i) + 3] > 127) solid++
-    for (let j = 0; j < 128; j++) for (let i = 0; i < 256; i++) if (image.data[4 * ((k * 384 + 256 + j) * image.width + v * 256 + i) + 3] > 127) top++
-    assert.ok(solid / 65536 > 0.12 && solid / 65536 < 0.8, `${sp.name}: ${solid / 65536}`)
-    assert.ok(top / 32768 > 0.12 && top / 32768 < 0.8, `${sp.name} from above: ${top / 32768}`)
+    for (let j = 0; j < CELL; j++) for (let i = 0; i < CELL; i++) if (image.data[4 * ((k * ROW + j) * image.width + v * CELL + i) + 3] > 127) solid++
+    for (let j = 0; j < TOP; j++) for (let i = 0; i < CELL; i++) if (image.data[4 * ((k * ROW + CELL + j) * image.width + v * CELL + i) + 3] > 127) top++
+    assert.ok(solid / (CELL * CELL) > 0.12 && solid / (CELL * CELL) < 0.8, `${sp.name}: ${solid / (CELL * CELL)}`)
+    assert.ok(top / (CELL * TOP) > 0.12 && top / (CELL * TOP) < 0.8, `${sp.name} from above: ${top / (CELL * TOP)}`)
   }))
   for (const k of flora.kinds) {
     k.geometry.computeBoundingBox()

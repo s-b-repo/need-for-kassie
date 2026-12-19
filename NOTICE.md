@@ -30,11 +30,12 @@ README.md explains how each source is used and where it is known to be wrong. `d
 
 ## Voices
 
-The spoken voice lines (`public/assets/voice-*.ogg`) were generated with [ElevenLabs](https://elevenlabs.io) text-to-speech, using its stock voices. They were made on the free plan, which allows non-commercial use with this attribution. Lines without a recording are shown as subtitles only.
+The spoken voice lines (`public/assets/voice-*.ogg`) were generated with [ElevenLabs](https://elevenlabs.io) text-to-speech, using its stock voices and the Eleven v3 model. All 485 lines were recorded on 2026-12-18 on a paid plan, whose licence allows commercial use; the credit is kept anyway. Lines without a recording are shown as subtitles only.
 
 ## Everything else
 
 - The game code, its art (made with Blender scripts in `tools/`), the synthesised music and sound effects, and the story are original to this project.
 - No downloaded models, textures or photographs are used.
 - Every business, brand, police unit, firm, gang, paper, station and politician in the game is invented.
-- Bundled libraries and fonts keep their own licences: three.js (MIT, `public/three-LICENSE.txt`), ws (MIT), Barlow Condensed and Space Grotesk (SIL Open Font Licence).
+- Bundled libraries and fonts keep their own licences: three.js (MIT, `public/three-LICENSE.txt`), ws (MIT), Barlow Condensed and Space Grotesk (SIL Open Font Licence). The rendering libraries in `public/vendor-render.js`, `vendor-pathtracer.js` and `vendor-media.js` are pmndrs postprocessing (Zlib), N8AO (CC0), takram three-atmosphere and three-geospatial (MIT, with Eric Bruneton's BSD-licensed scattering code), three-mesh-bvh and three-gpu-pathtracer (MIT) and Mediabunny (MPL-2.0); `public/vendor-physics.js` is Rapier (Apache-2.0). Their notices are in `public/vendor-LICENSES.txt`, and Mediabunny ships unminified so its source stays readable.
+- Sky panoramas: ten HDRIs from Poly Haven (polyhaven.com), CC0, by Greg Zaal, Dimitrios Savva, Jarod Guest, Dario Barresi and Jenelle van Heerden.

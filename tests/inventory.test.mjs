@@ -35,7 +35,7 @@ test('every item is whole: a kind, a size, a law that exists, an effect or event
     if (it.law) assert.ok(LAWS[it.law], `${id}: law ${it.law}`)
     if (it.use?.effect) assert.ok(EFFECTS[it.use.effect], id)
     if (it.kind === 'cargo') assert.ok(it.value > 0 && !it.buy && !it.use && !it.pocket, `${id}: cargo is handed over, delivered, never used`)
-    else assert.ok(it.buy > 0, `${id}: for sale`)
+    else assert.ok(it.buy > 0 || it.issued === 'blue', `${id}: for sale, or issued by the KSS`)
     if (it.pocket) assert.equal(it.size, 1, `${id}: pocket things are small`)
   }
   // Every product and place is invented: no brand names in the catalogue.
@@ -220,4 +220,100 @@ test('the blue side opens only through the deal, ranks up, pays once and can be 
     if (j.kind === 'run') assert.match(j.text, /\{place\}/, j.id)
     if (j.kind === 'stop') assert.ok(j.pay > 0 && j.limit > 0 && vehicles[j.vehicle], j.id)
   }
+})
+
+test('the street kit: a spare, a slim jim, a jammer, a hoodie, and the KSS dash light only for the KSS', () => {
+  const inv = createInventory(store())
+  for (const id of ['spare', 'hoodie', 'bluelight', 'vetkoek', 'shrooms']) assert.equal(inv.add(id, 1, 3), 1, id)
+  for (const id of ['slimjim', 'jammer']) assert.equal(inv.add(id, 2, 3), 2, id)
+  assert.equal(inv.use('spare', {}).ok, false)
+  assert.deepEqual(inv.use('spare', { wheel: true }), { ok: true, event: 'wheel', text: 'Spare' })
+  assert.equal(inv.use('slimjim', {}).text, 'No parked car alongside')
+  assert.equal(inv.use('slimjim', { parked: true }).event, 'unlock')
+  assert.equal(inv.use('jammer', { tracked: true }).event, 'jam')
+  assert.equal(inv.use('bluelight', {}).text, 'Only KSS drivers may use it')
+  assert.equal(inv.use('hoodie', {}).ok, false)
+  assert.equal(inv.use('hoodie', { hidden: true }).effect, 'disguise')
+  // A disguise lowers recognition; food sobers up the drugs but takes nothing off the disguise.
+  assert.equal(inv.use('shrooms').effect, 'trip')
+  const before = Object.fromEntries(inv.effects().map((e) => [e.id, e.left]))
+  assert.equal(inv.use('vetkoek').sober, true)
+  const after = Object.fromEntries(inv.effects().map((e) => [e.id, e.left]))
+  assert.ok(after.trip < before.trip && after.disguise === before.disguise)
+  const f = feel(inv.effects().map((e) => ({ ...e, age: FADE_IN })), 0)
+  assert.ok(f.seen < 1 && f.seen >= EFFECTS.disguise.seen)
+  // The dash light is police gear to anyone but a KSS driver; it cannot be bought.
+  assert.equal(inv.buy('bluelight', 1, purse(1e6), { vehicle: 3 }).reason, 'Not for sale')
+  const issued = createInventory(store())
+  issued.add('bluelight', 1, 3)
+  const kss = issued.search({ random: () => 0, thorough: 1, blue: true })
+  assert.ok(!kss.found.length && issued.has('bluelight'))
+  const plain = inv.search({ random: () => 0, thorough: 1 })
+  assert.ok(plain.charges.some((c) => c.law === 'police-gear') && plain.charges.some((c) => c.law === 'break-in-tools') && plain.charges.some((c) => c.law === 'jammer'))
+  // Stolen goods go to court.
+  const hot = createInventory(store())
+  hot.add('cats', 1, 3)
+  assert.equal(hot.search({ random: () => 0 }).court, true)
+})
+
+test('the blue side hands over the dash light at Pursuit driver, and every job it offers exists once', () => {
+  const side = createBlueSide(store())
+  side.join('court')
+  let issued = []
+  for (let i = 0; i < 5; i++) issued.push(...side.done('kss-ride').issue)
+  assert.deepEqual(issued, ['bluelight'])
+  assert.ok(ITEMS.bluelight.issued === 'blue')
+  const offered = BLUE.ranks.flatMap((r) => r.offers ?? [])
+  assert.deepEqual([...new Set(offered)].sort(), BLUE_JOBS.map((j) => j.id).sort())
+  assert.equal(new Set(BLUE_JOBS.map((j) => j.id)).size, BLUE_JOBS.length)
+  for (const j of BLUE_JOBS) {
+    assert.ok(j.police && ['run', 'stop'].includes(j.kind), j.id)
+    if (j.kind === 'run') assert.ok(j.text.includes('{place}') && j.per > 0 && j.base > 0 && j.pace > 0, j.id)
+    else assert.ok(j.pay > 0 && j.limit > 0 && Number.isInteger(j.vehicle), j.id)
+    if (j.against && j.against !== 'any') assert.ok(['ghost', 'ledger', 'copper', 'line', 'silk'].includes(j.against), j.id)
+  }
+})
+
+test('drink, from venues.js, blurs and sways the screen and makes the steering late, and only time ends it', () => {
+  const at = (level, age = FADE_IN, left = 600) => ({ id: 'drunk', level, left, age, seconds: 0, effect: EFFECTS.drunk })
+  assert.equal(EFFECTS.drunk.drug, false, 'sobering food does not clear it')
+  const sober = feel([], 2)
+  assert.equal(sober.lag, 0)
+  assert.equal(sober.ghost, 0)
+  let last = { steer: 1, lag: 0, drunk: 0 }
+  for (const L of [1, 2, 3]) {
+    const f = feel([at(L)], 2)
+    assert.match(f.filter, /blur\(/)
+    assert.ok(f.steer < last.steer && f.lag > last.lag && f.drunk > last.drunk, `level ${L} is worse than the one before`)
+    assert.ok(f.ghost > 0 && f.ghost < 10)
+    assert.ok(f.cool === 1 && f.hustle === 1, 'drink earns nothing')
+    last = f
+  }
+  // It sways: the roll changes over time, and it fades in rather than snapping.
+  assert.notEqual(feel([at(2)], 1).roll, feel([at(2)], 4).roll)
+  assert.ok(feel([at(3, 1)], 2).drunk < feel([at(3)], 2).drunk)
+  // With dagga as well, both looks are in the filter.
+  const both = feel([at(1), { id: 'mellow', level: 1, left: 60, age: FADE_IN, seconds: 90, effect: EFFECTS.mellow }], 2)
+  assert.match(both.filter, /sepia\(.*blur\(/)
+})
+
+test('start() runs an effect with no item spent, stacking as use() does, and never drink', () => {
+  const inv = createInventory()
+  const before = inv.count?.('dagga') ?? 0
+  const a = inv.start('mellow')
+  assert.ok(a.ok && a.effect === 'mellow' && a.level === 1)
+  const b = inv.start('mellow')
+  assert.equal(b.level, 2)
+  const e = inv.effects().find((x) => x.id === 'mellow')
+  assert.ok(e.level === 2 && e.left > EFFECTS.mellow.seconds && e.left <= EFFECTS.mellow.seconds * 2)
+  // Stacked the same way as smoking a bankie.
+  const smoked = createInventory()
+  smoked.add('dagga', 2)
+  smoked.use('dagga'); smoked.use('dagga')
+  assert.deepEqual(smoked.effects().map((x) => [x.id, x.level, x.left]), inv.effects().map((x) => [x.id, x.level, x.left]))
+  assert.equal(inv.count?.('dagga') ?? 0, before, 'nothing was taken from the pockets')
+  // A disguise does not stack: starting it again restarts it, still at level 1.
+  inv.start('disguise'); assert.equal(inv.start('disguise').level, 1)
+  for (const bad of ['drunk', 'nothing', 'constructor', '__proto__']) assert.equal(inv.start(bad).ok, false, bad)
+  assert.ok(!inv.effects().some((x) => x.id === 'drunk'))
 })

@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { acts, cast, chapters, choices, missions, resolve, needs, shown, spoken, ending, flagKeys } from '../public/saga.js'
+import { acts, cast, chapters, choices, missions, resolve, needs, shown, spoken, ending, flagKeys, court, scenes, courtCase, dealOutcome, rankScene, sceneOf } from '../public/saga.js'
+import { SETS, plan, stage } from '../public/cutscene.js'
+import { BLUE } from '../public/blueside.js'
 import { pickLine } from '../public/soundstage.js'
 import { projection } from '../public/geo.js'
 import { City } from '../public/roam.js'
@@ -208,4 +210,98 @@ test('every story route can be driven in time, starting the right way round', as
     assert.ok(r.time < 0.7 * m.limit, `${id}: ${r.time} s of ${m.limit}`)
     assert.ok(r.damage < 0.5, `${id}: damage ${r.damage}`)
   }
+})
+
+// ---- the court branch and the blue side (cut scenes) ----
+test('court: every scene is on a real set, with real shots and marks, spoken by the cast', () => {
+  const all = []
+  for (const [id, sc] of Object.entries(scenes)) {
+    const S = SETS[sc.set]
+    assert.ok(S, `${id}: set ${sc.set}`)
+    assert.ok(sc.lines.length >= 3, id)
+    if (sc.title) assert.ok(sc.title.title && sc.title.sub, id)
+    for (const [who, mark] of Object.entries(sc.cast ?? {})) {
+      assert.ok(cast[who], `${id}: ${who} is in the cast`)
+      assert.ok(S.marks[mark], `${id}: mark ${mark}`)
+    }
+    for (const [who, text, opt = {}] of sc.lines) {
+      assert.ok(who === null || cast[who], `${id}: ${who} is in the cast`)
+      assert.ok(typeof text === 'string' && text.length > 3 && text.length < 260, `${id}: ${text}`)
+      assert.ok(Object.keys(opt).every((k) => ['shot', 'pose', 'wait', 'strong'].includes(k)), id)
+      if (opt.shot) assert.ok(S.shots[opt.shot], `${id}: shot ${opt.shot}`)
+      if (opt.pose) assert.ok(['talk', 'fold', 'phone', 'still'].includes(opt.pose), id)
+      all.push(text, opt.strong ?? '')
+    }
+    // Everyone who speaks has a mark of their own, and the set's own people never stand on the same one.
+    for (const captain of [false, true]) {
+      const r = sceneOf(id, { captain })
+      const steps = plan(r.set, r.lines, r.cast)
+      for (const st of steps) if (st.speaker) assert.ok(st.mark, `${id}: ${st.speaker} has no mark`)
+      const on = stage(r.set, r.lines, r.cast)
+      assert.equal(new Set(on.map((f) => f.mark)).size, on.length, `${id}: two people on one mark`)
+      const named = on.map((f) => f.who).filter((w) => cast[w])
+      assert.equal(new Set(named).size, named.length, `${id}: someone stands in two places`)
+    }
+    all.push(sc.title?.title ?? '', sc.title?.sub ?? '')
+  }
+  all.push(court.deal.prompt, ...court.deal.options.flatMap((o) => [o.label, o.hint]), ...Object.values(court.result))
+  for (const text of all) assert.ok(!BANNED.test(text), text)
+})
+
+test('court: a bust at the first race goes to court, and only every unit on Sbu earns the deal', () => {
+  assert.equal(court.from, chapters[0].id)
+  assert.equal(courtCase({ chapter: 'fare', busted: false, stars: 2, top: 2 }), null)
+  assert.equal(courtCase({ chapter: 'cut', busted: true, stars: 2, top: 2 }), null)
+  const deal = courtCase({ chapter: 'fare', busted: true, stars: court.raid, top: court.raid })
+  assert.equal(deal.verdict, 'deal')
+  assert.ok(deal.deal && deal.fine === 0)
+  assert.deepEqual(deal.scenes, ['court-cell', 'court-hearing', 'court-recess', 'court-offer'])
+  const fine = courtCase({ chapter: 'fare', busted: true, stars: 1, top: court.raid })
+  assert.equal(fine.verdict, 'fine')
+  assert.ok(!fine.deal && fine.fine === court.fine && fine.scenes.at(-1) === 'court-fine')
+  assert.equal(courtCase({ chapter: 'fare', busted: true, stars: 0, top: 0 }).verdict, 'fine')
+  // In the open world the arrest at the car comes first.
+  assert.equal(courtCase({ chapter: 'fare', busted: true, stars: 8, top: 8, world: true }).scenes[0], 'court-arrest')
+  // A second case: the lieutenant again, with a bigger fine, or nothing to pay on the blue side.
+  assert.equal(courtCase({ chapter: 'fare', busted: true, stars: 2, top: 2, record: { cases: 1 } }).fine, court.again)
+  const blue = courtCase({ chapter: 'fare', busted: true, stars: 2, top: 2, record: { cases: 1, joined: true } })
+  assert.deepEqual([blue.verdict, blue.fine, blue.scenes], ['blue', 0, ['court-again-blue']])
+  for (const o of court.deal.options) assert.ok(scenes[o.scene], o.scene)
+  assert.deepEqual(dealOutcome('taken'), { scene: 'court-taken', join: true, fine: 0, result: court.result.deal })
+  assert.equal(dealOutcome('refused').fine, court.refused)
+  assert.equal(dealOutcome('maybe'), null)
+  for (const c of [deal, fine]) for (const id of c.scenes) assert.ok(scenes[id], id)
+  // The amounts said in the scenes are the amounts taken.
+  const said = (id) => scenes[id].lines.map((l) => l[1]).join(' ')
+  const rand = (n) => 'R' + n.toLocaleString('en-US')
+  assert.ok(said('court-fine').includes(rand(court.fine)))
+  assert.ok(said('court-refused').includes(rand(court.refused)))
+  assert.ok(said('court-again').includes(rand(court.again)))
+  assert.ok(said('blue-ended').includes(rand(court.ended)))
+  assert.ok(court.result.fine.includes(rand(court.fine)) && court.result.refused.includes(rand(court.refused)) && court.result.again.includes(rand(court.again)))
+})
+
+test('court: every blue-side rank has its scene, and Mokoena is a captain from Kestrel on', () => {
+  for (let r = 1; r < BLUE.ranks.length; r++) {
+    const id = rankScene(r)
+    assert.ok(id, `rank ${r}`)
+    assert.ok(scenes[id].title.title === BLUE.ranks[r].title, id)
+    const officer = scenes[id].lines.map((l) => l[0]).filter((w) => w && w !== 'Sbu')
+    const kestrel = BLUE.ranks.findIndex((k) => k.title === 'Kestrel')
+    for (const w of officer) assert.equal(w, r >= kestrel ? 'Captain Thandi Mokoena' : 'Lieutenant Thandi Mokoena', id)
+  }
+  assert.equal(rankScene(0), null)
+  assert.equal(rankScene(BLUE.ranks.length), null)
+  // The lines come out at the voice rating, with the lieutenant promoted on request.
+  const raid = sceneOf('sweets-raid', { captain: true })
+  assert.ok(raid.lines.some((l) => l[0] === 'Captain Thandi Mokoena') && !raid.lines.some((l) => l[0] === 'Lieutenant Thandi Mokoena'))
+  assert.equal(raid.cast['Captain Thandi Mokoena'], 'buyer')
+  assert.equal(sceneOf('nothing'), null)
+  // Every spoken line has a voice id; narration has none.
+  const hearing = sceneOf('court-hearing')
+  assert.equal(hearing.lines[2][2].id, 'court-hearing-3')
+  assert.equal(hearing.lines[7][0], null)
+  assert.equal(hearing.lines[7][2].id, undefined)
+  const ids = Object.keys(scenes).flatMap((id) => sceneOf(id).lines.map((l) => l[2].id).filter(Boolean))
+  assert.equal(new Set(ids).size, ids.length)
 })

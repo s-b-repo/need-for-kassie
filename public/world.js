@@ -4,7 +4,7 @@ import { planLeg, guidance } from './navigation.js'
 // OpenStreetMap data (c) OpenStreetMap contributors, ODbL 1.0. See map/index.json for limits.
 import * as THREE from './three.module.min.js'
 import { projection } from './geo.js'
-import { City, Traffic, Pursuit, makeCar, drive, recover, street, along, inside, clamp, wrap, rng, TILE, flags as F, trafficLength, HEAVY, builtFor, RUB } from './roam.js'
+import { City, Traffic, Pursuit, makeCar, drive, recover, street, along, inside, clamp, wrap, rng, TILE, flags as F, trafficLength, builtFor, RUB } from './roam.js'
 import { mend, dent, overlap, collide, apply as impact } from './impacts.js'
 import { createDamage, faceOf } from './carDamage.js'
 import { createCloseCalls, scrape } from './closecalls.js'
@@ -23,7 +23,7 @@ import { createCommuters, palette as CAR_COLOURS, KIND_VEHICLE, paintFor } from 
 import { roadside, robotGeometry, junctionDetails, stopSign } from './junctions.js'
 import { createStreetDebris } from './streetDebris.js'
 import { createMarshal } from './marshals.js'
-import { createPost } from './post.js'
+import { createRenderer, createLook } from './look.js'
 import { createFlora } from './flora.js'
 import { openGround } from './ground.js'
 import { createWalkers } from './walkers.js'
@@ -32,11 +32,16 @@ import { createHighway } from './highway.js'
 import { createBarriers } from './barriers.js'
 import { createDwellings } from './dwellings.js'
 import { createGrass } from './grass.js'
+import { createFarland } from './farland.js'
+import { createIslands } from './roundabouts.js'
+import { createClipRecorder, save as saveClip } from './cliprec.js'
+import { pathShot } from './pathshot.js'
+import { createSatnav, SIGNS as GPS_SIGNS, roundedDistance } from './satnav.js'
 import { createZones } from './zones.js'
 import { createSlowmo } from './slowmo.js'
 import { createTakedowns } from './takedowns.js'
 import { createBoards } from './boards.js'
-import { createBreakers, NAMES as DROP_NAMES } from './breakers.js'
+import { createBreakers } from './breakers.js'
 import { createAdBoards } from './adboards.js'
 import { createZoneMarks } from './zonemarks.js'
 import { openPhotoMode } from './photomode.js'
@@ -253,13 +258,15 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       <div id="rw-goal" hidden><small id="rw-goal-title"></small><strong id="rw-goal-text"></strong><span id="rw-goal-meta"></span></div>
       <div id="rw-status"><span id="rw-clock"></span><span id="rw-cash"></span><div id="rw-heat" aria-label="Heat"></div><span id="rw-fame"></span><span id="rw-bounty"></span><span id="rw-turf"></span><div id="rw-hustle" hidden><b id="rw-hustle-score"></b><span id="rw-hustle-line"></span><i id="rw-hustle-bar"></i></div><div id="rw-docket" hidden><small id="rw-docket-title"></small><b id="rw-docket-pips"></b><div><i id="rw-docket-bar"></i></div></div></div></div>
     <div id="rw-route" hidden><span>↑</span></div>
+    <div id="rw-rec" hidden>REC</div>
+    <div id="rw-gps" hidden><b id="rw-gps-sign"></b><span><strong id="rw-gps-dist"></strong><small id="rw-gps-name"></small></span><p id="rw-gps-line"></p></div>
     <canvas id="rw-map" width="232" height="232"></canvas>
     <div id="rw-dash"><div id="rw-bars"><label>Boost</label><div><i id="rw-tank"></i></div><label>Body</label><div><i id="rw-body"></i></div><label>Slow</label><div><i id="rw-slow"></i></div></div>
       <div id="rw-speed"><strong>0</strong><small>km/h</small><em id="rw-limit"></em></div></div>
     <div id="rw-signal" hidden></div>
     <div id="rw-offer" hidden></div>
     <div id="rw-toast" aria-live="polite"></div><div id="rw-flash"></div>
-    <div id="rw-hint">W A S D drive · Space handbrake · Shift boost · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · Tab map · R recover · Esc pause</div>
+    <div id="rw-hint">W A S D drive · Space handbrake · Shift boost · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · F9 record · Tab map · R recover · Esc pause</div>
     <a id="rw-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>
     <div id="rw-panel" hidden></div>
     <div id="rw-loading"><label>Gauteng &nbsp; / &nbsp; South Africa</label><strong>Loading streets…</strong><span>Reading the local map</span></div>`
@@ -275,12 +282,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // With many sources the line would run under the key tips: OpenStreetMap stays, the rest are a key away.
   if ((manifest.sources?.length ?? 0) + (imagery.on ? 1 : 0) > 3) $('credit').textContent = '© OpenStreetMap contributors · Copernicus · all sources: Esc'
   const canvas = $('view')
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !low, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(low ? 1 : min(window.devicePixelRatio || 1, 1.5))
-  renderer.shadowMap.enabled = !low
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
-  renderer.outputColorSpace = THREE.SRGBColorSpace
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  const renderer = createRenderer({ canvas, low })
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.3, 6000)
   let weather = null
@@ -388,6 +390,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const homes = createDwellings({ scene, low, stamp: manifest.stamp })
   // Swaying grass round the car, and the bushes (roam.js shrubs) a car can hide in.
   const greens = createGrass({ scene, city, ground, imagery, low })
+  // The land past the streamed tiles, out to the horizon (farland.js): ridges and mountains.
+  const farland = createFarland({ scene, terrain, low })
   let inCover = false
   // Free-roam extras (dev-tools' logic, Blender's drawing): drift and flat-out strips on real streets,
   // ad boards to smash and collect, drops to bring down on a chase, slow motion, takedown bounties and
@@ -415,56 +419,19 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const nets = createNetworks({ places: manifest.places.map((p) => ({ name: p[0], x: p[2], z: -p[3] })), world: (lat, lon) => proj.world(lat, lon), storage: storage ?? undefined })
   const NET = Object.fromEntries(NETWORKS.map((n) => [n.id, n]))
   let netSquad = null, netIn = 0, netAt = null, netSaid = -99
-  city.mapped = barriers
+  // Roundabout islands (roundabouts.js): a kerbed mound in every mapped roundabout, which a car can
+  // jump. Their lift adds to the speed humps' in the one hook handling.js and the traffic read.
+  const islands = createIslands({ scene, city, ground })
+  city.mapped = Object.assign(Object.create(barriers), { rise: (x, z, h) => barriers.rise(x, z, h) + islands.rise(x, z, h) })
   // Modelled heaps of brick and bent steel that stand where a building came down (rubbleHeap.js).
   const heaps = createHeaps(scene, { low, stamp: manifest.stamp })
   const cityView = createCity(scene, { anisotropy: min(8, renderer.capabilities.getMaxAnisotropy()), terrain, low, clear: pierClear, joined: deckJoined, imagery, neon })
   const settings = { traffic: low ? 500 : 2500, radius: low ? 1 : 2, unrest: true, effects: low ? 0 : 2 }
-  // Camera effects: 0 off, 1 lens, bloom and grain, 2 adds contact shading. Dropped a step if frames run long.
-  // wanted: the level the player chose. calm: seconds of smooth frames. patience: how long to wait before trying a step up again.
-  let post = null, lag = 0, calm = 0, patience = 20, wanted = settings.effects
   const perf = { tiles: 0, sim: 0, scene: 0, draw: 0, worst: 0 }
   renderer.info.autoReset = false
-  // Sky light: a small image of the sky as the weather has it, which every surface reflects
-  // according to how glossy it is. Wet tar, glass and paint pick up the sky; dry tar barely does.
-  let skyLight = () => {}, endSkyLight = () => {}
-  if (!low && weather?.ambient) {
-    const pmrem = new THREE.PMREMGenerator(renderer)
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 24, 12), new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false, toneMapped: false }))
-    const around = new THREE.Scene()
-    around.add(dome)
-    const pos = dome.geometry.attributes.position, tint = new Float32Array(pos.count * 3)
-    dome.geometry.setAttribute('color', new THREE.BufferAttribute(tint, 3))
-    const zenith = new THREE.Color(), horizon = new THREE.Color(), soil = new THREE.Color(), mixed = new THREE.Color()
-    let key = '', target = null
-    skyLight = () => {
-      const now = round(weather.night * 30) + weather.kind + round((weather.cover ?? 0) * 6) + (weather.flash > 0.2 ? 'f' : '')
-      if (now === key) return
-      key = now
-      const level = weather.ambient.intensity
-      zenith.copy(weather.ambient.color).multiplyScalar(level * 0.8)
-      horizon.copy(scene.fog?.color ?? zenith).multiplyScalar(0.55 + 0.45 * level)
-      soil.copy(weather.ambient.groundColor).multiplyScalar(level * 0.22)
-      for (let i = 0; i < pos.count; i++) {
-        const up = pos.getY(i) / 10
-        if (up >= 0) mixed.copy(horizon).lerp(zenith, sqrt(up))
-        else mixed.copy(horizon).lerp(soil, min(1, -up * 5))
-        tint[3 * i] = mixed.r; tint[3 * i + 1] = mixed.g; tint[3 * i + 2] = mixed.b
-      }
-      dome.geometry.attributes.color.needsUpdate = true
-      const next = pmrem.fromScene(around, 0, 0.1, 50)
-      target?.dispose()
-      target = next
-      scene.environment = next.texture
-      scene.environmentIntensity = 0.5
-    }
-    endSkyLight = () => { scene.environment = null; target?.dispose(); pmrem.dispose(); dome.geometry.dispose(); dome.material.dispose() }
-  }
-  try {
-    if (!low) post = createPost(renderer)
-  } catch (e) {
-    console.error('post', e)
-  }
+  // Camera effects: 0 off, 1 lens, bloom and grain, 2 adds contact shading. The look (look.js) holds the
+  // sun shadows, the sky, the sky light and post-processing, and sheds stages when frames run long.
+  const look = createLook({ renderer, scene, camera, weather, low, settings })
   const traffic = new Traffic(city, 4000)
   // Traffic moves over for the strips that roadworks close.
   traffic.closed = extras.works
@@ -578,7 +545,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // ---- street furniture: knocked loose on impact -----------------------------------------------
   const propMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, metalness: 0.2 })
   // Trees are painted cards (flora.js), one pool per kind.
-  const flora = createFlora({ anisotropy: min(4, renderer.capabilities.getMaxAnisotropy()) })
+  const flora = createFlora({ anisotropy: min(4, renderer.capabilities.getMaxAnisotropy()), worker: true })
   const PROPS = [
     { name: 'lamp', r: 0.22, loose: true, cap: 7000, geo: merged([[0.17, 7.6, 0.17, 0, 3.8, 0, 0x6f7479], [1.9, 0.12, 0.12, 0.9, 7.5, 0, 0x6f7479], [0.6, 0.14, 0.26, 1.7, 7.42, 0, 0xd9d4c4]]) },
     { name: 'signal', r: 0.24, loose: true, cap: 2200, geo: robotGeometry() },
@@ -845,6 +812,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         extras.clear(tile)
         highway.remove(tile)
         barriers.remove(tile)
+        islands.remove(tile)
         drops.remove(tile)
         homes.remove(tile)
         greens.remove(tile)
@@ -873,6 +841,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         const tile = city.add(x, y, data)
         highway.add(tile, city)
         barriers.add(tile, city)
+        islands.add(tile)
         drops.add(tile, city)
         homes.add(tile, city)
         making = { id, tile, it: cityView.parts(tile) }
@@ -1272,7 +1241,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
     return best
   }
-  async function routeToStop() {
+  async function routeToStop(again = false) {
     const current = job, i = current.step
     // A freeway race routed every leg before the start.
     if (current.legs?.[i]) { current.route = current.legs[i]; current.routing = false; return }
@@ -1295,7 +1264,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
     current.route = leg
     current.stops[i] = leg.stop
-    if (!current.story && !current.race) current.limit = max(current.limit, 30 + leg.metres / current.pace)
+    if (!current.story && !current.race && !again) current.limit = max(current.limit, 30 + leg.metres / current.pace)
   }
   // Street sprint: gates about 400 m apart at the corners of a block, the last one back here.
   // Every leg is routed before the start, so the par time is known and the lap is possible.
@@ -1511,6 +1480,77 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const q = best.e.pts, i = best.forward ? 1 : q.length / 2 - 2
     return { x: q[2 * i], z: q[2 * i + 1] }
   }
+  // A sat-nav trip to a place picked on the Tab map, outside jobs. Past about 4.5 km it is planned a
+  // stretch at a time (planLeg reads at most a 12-tile square), each stretch ending ~4 km on.
+  async function gpsPlan() {
+    const d = gpsDest
+    if (!d || d.routing) return
+    d.routing = true
+    const dist = hypot(d.x - car.x, d.z - car.z)
+    let leg = null
+    for (const reach of dist > 4500 ? [4000, 2800, 1800] : [Infinity]) {
+      const k = min(1, reach / dist)
+      leg = await planLeg({ x: car.x, z: car.z }, [d.name, car.x + (d.x - car.x) * k, car.z + (d.z - car.z) * k], readTile).catch(() => null)
+      if (gpsDest !== d || !running) return
+      if (leg) { leg.partial = k < 1; break }
+    }
+    d.routing = false
+    if (leg) { d.route = leg; return }
+    if (!d.route) { gpsDest = null; say('No street route to ' + d.name + ' from here', 4) }
+  }
+  function gpsFrame(dt, road) {
+    const route = job?.stops ? job.route : !job && gpsDest ? gpsDest.route : null
+    if (route !== gpsSeen) {
+      gpsSeen = route
+      satnav.route(route)
+      if (route) {
+        // A new trip gets her opening remark; a plan made again after getting lost, perhaps a word on that.
+        const trip = job ?? gpsDest, fresh = trip !== gpsJob
+        gpsJob = trip
+        if (!racing()) gpsSay(satnav.event(fresh && !(job && job.step > 0) ? 'start' : gpsReplanned ? 'rerouted' : null))
+        gpsReplanned = false
+      }
+    }
+    const box = $('gps')
+    if (!route || gpsMode === 'off') {
+      box.hidden = true
+      if (!job && !gpsDest) $('gps-line').textContent = ''
+      if (!job && gpsDest) $('route').hidden = true
+      return
+    }
+    const nav = guidance(car, route.points), total = route.metres, along = total - (nav.left - nav.distance)
+    if (islands.riseAt(car.x, car.z) > 0.2) islandAt = clock
+    gpsSay(satnav.update({
+      along, off: nav.distance, speed: car.speed, dt, heat: chase.heat, air: car.air,
+      limit: road?.e?.speed ?? 0, stopped: car.speed < 0.5, island: clock - islandAt < 1.5,
+    }))
+    box.hidden = false
+    const n = satnav.next(along)
+    $('gps-sign').textContent = n ? GPS_SIGNS[n.sign] ?? '↑' : '↑'
+    $('gps-dist').textContent = !n ? '' : n.sign === 'arrive' && n.distance < 15 ? 'Here' : roundedDistance(n.distance)
+    $('gps-name').textContent = !n ? '' : n.sign === 'arrive' ? n.name : n.name ? 'onto ' + n.name : route.partial && gpsDest ? 'towards ' + gpsDest.name : ''
+    if (clock > gpsLineUntil) $('gps-line').textContent = ''
+    // Lost: plan again from here (a race's gates are fixed; it waits for the player to come back).
+    if (satnav.lost) {
+      if (job?.stops && !job.legs && !job.routing) { gpsReplanned = true; routeToStop(true) }
+      else if (!job && gpsDest && !gpsDest.routing && clock - (gpsDest.planned ?? -99) > 6) { gpsDest.planned = clock; gpsReplanned = true; gpsPlan() }
+    }
+    if (job || !gpsDest) return
+    // The free-roam trip: the arrow and the beacon, the next stretch planned before this one runs out,
+    // and the end of it.
+    const d = gpsDest, far = hypot(d.x - car.x, d.z - car.z)
+    beacon.visible = far < 2500
+    beacon.position.set(d.x, ground(d.x, d.z) + 60, d.z)
+    $('route').hidden = false
+    $('route').firstChild.style.transform = 'rotate(' + nav.angle + 'rad)'
+    if (route.partial && nav.left < 350 && !d.routing) gpsPlan()
+    if (!route.partial && nav.left < 25 && car.speed < 12) {
+      gpsDest = null
+      beacon.visible = false
+      $('route').hidden = true
+      say('Arrived  ·  ' + d.name, 3)
+    }
+  }
   function runJob(dt) {
     if (!job) return
     if (!job.routing) job.time += dt
@@ -1655,7 +1695,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         stage.scanner = fame.listen(!fame.listening)
         pauseMenu()
       })] : []),
-      ...(post ? [button('Camera effects: ' + ['off', 'lens and bloom', 'full'][settings.effects], () => { settings.effects = wanted = (settings.effects + 2) % 3; lag = calm = 0; patience = 20; pauseMenu() })] : []),
+      ...(look.post ? [button('Camera effects: ' + ['off', 'lens and bloom', 'full'][settings.effects], () => { look.choose((settings.effects + 2) % 3); pauseMenu() })] : []),
+      ...(weather && !low ? [button('Sun shadows: ' + (look.sunShadows ? 'far (three cascades)' : 'near the car only'), () => { look.castShadows(!look.sunShadows); pauseMenu() })] : []),
       button('Street unrest: ' + (settings.unrest ? 'on' : 'off'), () => { settings.unrest = !settings.unrest; if (!settings.unrest) { unrest?.clear(); traffic.stops.length = 0 } pauseMenu() }),
       button(mission ? 'Back to story' : 'Leave free roam', () => { if (mission) return leave(); closePanel(); headlines(() => leave()) }),
       el('p', '', `Street name: ${fame.title}` + (fame.next ? `, ${fame.next.need} points short of ${fame.next.title}.` : '.') + ' Escapes, hot jobs, forced roadblocks, crew ranks and story wins raise it; a bust lowers it.'),
@@ -1786,7 +1827,31 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const pin = el('div', 'rw-pin')
     const map = el('div', 'rw-overview')
     map.append(c, pin)
-    sidebar.append(label, search, list)
+    // Two ways to use a place: go there now, or have the sat-nav take you (a click on the map works too).
+    let navMode = !!(job || mission)
+    const modes = el('div', 'rw-modes'), fast = button('Fast travel', () => mode(false)), sat = button('Sat-nav', () => mode(true))
+    const clear = button('Clear sat-nav route', () => { gpsDest = null; beacon.visible = !!job && beacon.visible; if (!job) $('route').hidden = true; closePanel() })
+    clear.hidden = !gpsDest
+    modes.append(fast, sat)
+    function mode(on) {
+      navMode = on
+      fast.setAttribute('aria-pressed', String(!on)); sat.setAttribute('aria-pressed', String(on))
+      for (const b of list.querySelectorAll('button')) b.setAttribute('aria-disabled', String(!on && (!!job || !!mission)))
+      label.textContent = on ? (job || mission ? 'The sat-nav takes you there after this job' : 'Choose a place, or click the map, for the sat-nav') : job || mission ? 'Travel is locked during a job' : 'Choose a place to fast travel'
+    }
+    mode(navMode)
+    function guide(name, x, z) {
+      gpsDest = { name, x, z }
+      gpsPlan()
+      closePanel()
+      say('Sat-nav  ·  ' + name, 3)
+    }
+    c.onclick = (e) => {
+      if (!navMode) return
+      const px = (e.offsetX * c.width) / c.clientWidth, py = (e.offsetY * c.height) / c.clientHeight
+      guide('the pin on the map', px / k + x0, -((c.height - py) / k + y0))
+    }
+    sidebar.append(modes, label, search, list, clear)
     async function travel(p) {
       if (job || mission || travelling) return
       travelling = true
@@ -1807,8 +1872,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       for (const p of (q ? manifest.places.concat(manifest.pois) : manifest.places)) {
         if (!p[0] || !p[0].toLowerCase().includes(q) || seen.has(p[0])) continue
         seen.add(p[0])
-        const item = button(p[0], () => travel(p))
-        item.setAttribute('aria-disabled', String(!!job || !!mission))
+        const item = button(p[0], () => (navMode ? guide(p[0], p[2], -p[3]) : travel(p)))
+        item.setAttribute('aria-disabled', String(!navMode && (!!job || !!mission)))
         item.onmouseenter = item.onfocus = () => {
           pin.hidden = false
           pin.style.left = (X(p[2]) * 100 / c.width) + '%'
@@ -1905,6 +1970,30 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     g.fill()
   }
   const clockOf = (h) => String(floor(h)).padStart(2, '0') + ':' + String(floor((h % 1) * 60)).padStart(2, '0')
+  // F9 records a clip of the game with its sound (cliprec.js), up to three minutes, saved as an MP4.
+  let clip = null, clipRun = 0
+  async function recordClip() {
+    if (clip?.recording) {
+      const run = clipRun
+      say('Saving the clip…', 2)
+      const file = await clip.stop()
+      if (run !== clipRun) return
+      $('rec').hidden = true
+      if (file) { saveClip(file); say(`Clip saved: ${Math.round(file.seconds)} s, ${(file.blob.size / 1048576).toFixed(1)} MB`, 4) }
+      else say('The clip could not be saved', 3)
+      return
+    }
+    clip ??= createClipRecorder({ canvas: renderer.domElement, audio, onLimit: () => recordClip() })
+    try {
+      if (!(await clip.start())) return say('This machine cannot record video', 3)
+    } catch (e) {
+      console.warn('clip', e)
+      return say('This machine cannot record video', 3)
+    }
+    clipRun++
+    $('rec').hidden = false
+    say('Recording: F9 again to stop', 2.5)
+  }
   function nextWeather(kind) {
     if (!weather) return
     weather.set(kind ?? WEATHER[(WEATHER.indexOf(weather.kind) + 1) % WEATHER.length])
@@ -1918,6 +2007,35 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // nothing; it decides what the black market sells, and the scanner bought there is what puts KSS
   // and the private firms' radio traffic on the air.
   const stage = createSoundstage({ audio, sound, host: root, scanner: fame.scanner, rep: fame.level })
+  // The sat-nav (satnav.js): Mavis reads out the turns of whatever route is up (a job's, a race's, or a
+  // place picked on the Tab map) and has views on the driving. Her recorded clips are soundstage lines
+  // gps-*; where one is missing the system's speech voice reads it, and the box shows it either way.
+  // localStorage kassie-satnav: 'off' silences her and hides the box, 'quiet' keeps the box only.
+  const gpsMode = (() => { try { return localStorage.getItem('kassie-satnav') || 'on' } catch { return 'on' } })()
+  const satnav = createSatnav({ rating: (() => { try { return localStorage.getItem('kassie-voice-rating') || 'strong' } catch { return 'strong' } })() })
+  const speech = typeof speechSynthesis !== 'undefined' ? speechSynthesis : null
+  let gpsSeen = null, gpsJob = null, gpsLineUntil = 0, gpsDest = null, gpsReplanned = false, islandAt = -9
+  function gpsSpeak(text) {
+    if (!speech || !sound() || gpsMode !== 'on') return
+    const voices = speech.getVoices()
+    if (!voices.length) return
+    const british = voices.filter((v) => /en[-_]GB/i.test(v.lang))
+    const v = british.find((v) => /female|fiona|kate|serena|libby|sonia|hazel|susan|martha/i.test(v.name)) ?? british[0] ?? voices.find((v) => /^en/i.test(v.lang))
+    const u = new SpeechSynthesisUtterance(text)
+    if (v) u.voice = v
+    u.lang = v?.lang ?? 'en-GB'
+    // Prim and a touch high, a little brisk: the voice she would have if she had one.
+    u.pitch = 1.3; u.rate = 1.04; u.volume = 0.9
+    speech.cancel()
+    speech.speak(u)
+  }
+  function gpsSay(line) {
+    if (!line || gpsMode === 'off' || !gpsSeen) return
+    $('gps-line').textContent = line.text
+    gpsLineUntil = clock + max(3.5, line.text.length * 0.075)
+    if (gpsMode !== 'on') return
+    if (stage.scene(line.id) === undefined) gpsSpeak(line.text)
+  }
   // Something the street hears about. Returns the result, after saying any change of name.
   function noted(name, detail) {
     const r = fame.note(name, detail)
@@ -2016,6 +2134,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
   function bump(strength) {
     cue('crash', { strength })
+    if (strength > 7) gpsSay(satnav.event('crash'))
     shake = min(1, shake + strength * 0.05)
     if (strength > 3) thump(strength)
   }
@@ -2099,6 +2218,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     else if (e.code === 'KeyQ') callContact('dispatcher', 'Q')
     else if (e.code === 'KeyE') callContact('clerk', 'E')
     else if (e.code === 'KeyK') nextWeather()
+    else if (e.code === 'F9') recordClip()
     else if (e.code === 'KeyT') { hours = (hours + 3) % 24; weather?.setTime(hours); say('Time ' + clockOf(hours)) }
     else if (e.code === 'KeyR') { recover(car, city); say('Back on the street') }
     else if (e.code === 'KeyH') $('hint').hidden = !$('hint').hidden
@@ -2364,7 +2484,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       if (text && sig?.kind === 'metro' && marshals.some((m) => m.node === sig.node)) cue('marshal')
     }
     if (!sig?.event || job?.kind === 'dash') return
-    if (sig.event === 'missed') { if (sig.kind === 'live') hustleOnly('red-light'); say(sig.kind === 'live' ? 'Ran a red light' : sig.kind === 'sign' ? 'Ran a stop sign' : 'Did not stop at a dead signal', 3); offence(1, 150) }
+    if (sig.event === 'missed') { if (sig.kind === 'live') { hustleOnly('red-light'); gpsSay(satnav.event('red')) } say(sig.kind === 'live' ? 'Ran a red light' : sig.kind === 'sign' ? 'Ran a stop sign' : 'Did not stop at a dead signal', 3); offence(1, 150) }
     else if (sig.event === 'ignored') { say('Ignored the marshal', 3); offence(1, 150) }
     else if (sig.event === 'bonus' && !mission) pay(150, 'Three clean stops')
     else if (sig.event === 'clean') say('Clean stop  ' + sig.stamps + ' / 3', 2)
@@ -2768,6 +2888,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (zone && clock - (zoneSaid.get(zone.station) ?? -1e9) > 600) {
       zoneSaid.set(zone.station, clock)
       say('Carjacking hotspot  ·  ' + zone.note + '. Do not stop for long', 7)
+      gpsSay(satnav.event('hotspot'))
     }
     // A try only out of a chase, in free roam or an ordinary job; never in a race or a story drive.
     if (racing() || bust || mission || chase.heat > 0 || car.hidden || traps.state === 'stopped') { if (jack.state !== 'none') jack.clear() }
@@ -3108,6 +3229,18 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     $('panel').dataset.board = 'tip'
   }
   // Photo mode (photomode.js): the world holds still and photo mode draws until it is closed.
+  // A path-traced studio picture of the car under the sky photo (pathshot.js), from the camera as it stands.
+  async function studioShot(options = {}) {
+    const sky = look.photos?.photo
+    // The tracer draws into the game's canvas: the world holds still and draws nothing meanwhile.
+    const held = paused
+    paused = true
+    try {
+      return await pathShot({ renderer, car: mesh, camera, photo: sky, rotation: sky ? look.photos.rotation.y : 0, ground: ground(car.x, car.z), level: weather ? weather.ambient.intensity * 0.45 : 1, ...options })
+    } finally {
+      paused = held
+    }
+  }
   function photoMode() {
     if (photo || travelling || gogga) return
     closePanel()
@@ -3115,7 +3248,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     keys.clear()
     const night = weather?.night ?? 0
     photo = openPhotoMode({
-      renderer, scene, camera, target: mesh, post, ground,
+      renderer, scene, camera, target: mesh, post: look.post, ground,
       hud: [...root.children].filter((n) => n.id !== 'rw-view'),
       effects: { shade: settings.effects > 1 ? 0.85 : 0, bloom: 0.35 + 0.4 * night, grain: 0.014 * (1 + 1.4 * night), vignette: 0.26, night: settings.effects > 0 ? night : 0, time: clock },
       onClose: () => { photo = null; paused = !$('panel').hidden; keys.clear(); camPos.set(0, 0, 0) },
@@ -3590,6 +3723,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     shoveTraffic()
     streetLife(dt, road)
     runJob(dt)
+    gpsFrame(dt, road)
   }
 
   // ---- drawing ----------------------------------------------------------------------------------
@@ -3958,6 +4092,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         lean.pitch += (hole.front ? -0.04 : 0.03) * hard
         bump(1.5 + 5 * hard)
         cue('pothole', { depth: hole.depth })
+        if (hole.depth > 0.08) gpsSay(satnav.event('pothole'))
         potholes++
       }
       drawDust(dt, weather?.night ?? 0)
@@ -4091,10 +4226,12 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const flat = hypot(focus.x, focus.z), ahead = flat > 0.25 ? (low ? 30 : 60) / flat : 0
     focus.set(car.x + focus.x * ahead, car.y, car.z + focus.z * ahead)
     weather?.update(dt, focus)
+    look.frame()
     focus.set(car.x, car.y, car.z)
-    skyLight()
     // Fade the edge of the resident street grid as the next tiles stream.
-    if (scene.fog?.isFogExp2) scene.fog.density = max(scene.fog.density, low ? .00185 : .00125)
+    const naturalFog = scene.fog?.isFogExp2 ? scene.fog.density : undefined
+    // (Thinner since farland.js draws the land beyond the tiles: 0.00125 made everything past 800 m sky blue.)
+    if (scene.fog?.isFogExp2) scene.fog.density = max(scene.fog.density, low ? .0013 : .0009)
     if (unrest && dt) {
       // The player and the police can drive into the crowd; other traffic stops short of it.
       const cars = [{ x: car.x, z: car.z, vx: car.vx, vz: car.vz, r: 1.6, strikes: car.deck < 2.5 }]
@@ -4120,6 +4257,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       if (ms > 0.1) { const k = max(0.25, ms / 6.5), hd = atan2(w.x, -w.z); flora.setWind(k, hd); greens.setWind(k, hd) }
     }
     greens.update({ x: car.x, z: car.z, speed: car.speed, snow: weather?.snow ?? 0, wet: weather?.wetness ?? 0 })
+    {
+      const R = settings.radius, tx = floor(car.x / TILE), ty = floor(-car.z / TILE)
+      farland.update({ x: car.x, z: car.z, density: naturalFog, box: [(tx - R) * TILE, -(ty + R + 1) * TILE, (tx + R + 1) * TILE, -(ty - R) * TILE] })
+    }
     // Stopped in a bush, or under a tree with the helicopter up, during a chase: say so once.
     const covered = chase.heat > 0 && car.speed < 2.5 && (!!city.coverAt(car.x, car.z) || (!!chase.air?.on && !!city.coverAt(car.x, car.z, true)))
     if (covered && !inCover) say(city.coverAt(car.x, car.z) ? 'In the bushes. Stay still and let them pass' : 'Under the trees: the helicopter has lost you', 3)
@@ -4133,24 +4274,11 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // time. Nothing to do until sponsors.json books one.
     paidAds.measure(camera, { dt: realDt, blocked: (x0, z0, x1, z1) => city.blocked(x0, z0, x1, z1, 2.2, false) })
     const t3 = performance.now()
-    if (post && settings.effects) {
-      try {
-        post.render(scene, camera, { shade: settings.effects > 1 ? 0.85 : 0, bloom: 0.35 + 0.4 * night, lens: cam === 1 ? 0.42 : 0, rush: settings.effects > 1 ? clamp((abs(car.speed) - 22) / 45, 0, 1) * (cam === 1 ? 0.075 : 0.05) : 0, grain: (cam === 1 ? 0.035 : 0.014) * (1 + 1.4 * night), vignette: cam === 1 ? 0.5 : 0.26, night: settings.effects > 0 ? night : 0, time: clock })
-      } catch (e) {
-        console.error('post', e)
-        post.dispose()
-        post = null
-        renderer.setRenderTarget(null)
-      }
-      // Hold the frame rate before the look: shed a stage after two seconds of long frames.
-      // Frames that are long because streets are being built say little about what the effects cost, so they count for a quarter.
-      lag = dt > 0.024 ? lag + dt * (making || ready.length ? 0.25 : 1) : max(0, lag - dt * 0.5)
-      calm = dt < 0.019 ? calm + dt : max(0, calm - 1)
-      // Long frames drop a level. Smooth running brings it back, more cautiously each time it fails.
-      if (lag > 3 && settings.effects) { settings.effects--; lag = calm = 0; patience = min(320, patience * 2) }
-      else if (calm > patience && settings.effects < wanted) { settings.effects++; lag = calm = 0 }
-    } else renderer.render(scene, camera)
-    // The front page's photo is taken straight after a frame is drawn (the canvas keeps no copy).
+    // Effects off still draws through post, plainly; the look sheds stages when frames run long. Frames
+    // that are long because streets are being built say little about what the look costs.
+    look.draw({ shade: settings.effects > 1 ? 0.85 : 0, bloom: 0.35 + 0.4 * night, lens: cam === 1 ? 0.42 : 0, rush: settings.effects > 1 ? clamp((abs(car.speed) - 22) / 45, 0, 1) * (cam === 1 ? 0.075 : 0.05) : 0, grain: (cam === 1 ? 0.035 : 0.014) * (1 + 1.4 * night), vignette: cam === 1 ? 0.5 : 0.26, night: settings.effects > 0 ? night : 0, time: clock }, { dt, busy: !!(making || ready.length) })
+    // The front page's photo and a recording clip take the frame straight after it is drawn (the canvas keeps no copy).
+    clip?.frame()
     if (snap) { let photo = null; try { photo = grabFrame(renderer.domElement) } catch {} ; snap(photo) }
     // Rolling cost of each part of a frame in milliseconds, for the self-test.
     const t4 = performance.now(), mixk = 0.05
@@ -4258,7 +4386,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     for (const p of [...pools, glow]) { p.mesh.geometry.dispose(); scene.remove(p.mesh) }
     for (const f of fleet) f.geometry.dispose()
     propMat.dispose(); paintMat.dispose(); glowMat.dispose()
-    flora.dispose(); imagery.dispose(); neon.dispose(); extras.dispose(); highway.dispose(); barriers.dispose(); homes.dispose(); greens.dispose(); drops.dispose(); ads.dispose(); marks.dispose(); photo?.close?.(); chopper?.userData.dispose?.(); heaps.dispose()
+    flora.dispose(); imagery.dispose(); neon.dispose(); extras.dispose(); highway.dispose(); barriers.dispose(); homes.dispose(); greens.dispose(); farland.dispose(); islands.dispose(); speech?.cancel(); look.dispose(); clipRun++; clip?.stop().then(saveClip); drops.dispose(); ads.dispose(); marks.dispose(); photo?.close?.(); chopper?.userData.dispose?.(); heaps.dispose()
     scene.remove(rubble); rubble.dispose(); rubbleMat.dispose()
     for (const c of clouds) { c.points.geometry.dispose(); c.points.material.dispose() }
     dustMap.dispose()
@@ -4266,8 +4394,6 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     parkedNear.dispose()
     for (const m of marshals) { m.group.userData.dispose(); m.unit?.userData.dispose?.() }
     junctionArt.dispose()
-    endSkyLight()
-    post?.dispose()
     renderer.dispose()
     renderer.forceContextLoss()
     root.remove()
@@ -4347,7 +4473,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     get job() { return job }, get earned() { return earned }, get fined() { return fined }, get views() { return views.size },
     get falling() { return falling.length }, get detailed() { return detailed?.size ?? 0 }, get nearParked() { return parkedShown.size }, freewayRoutes, freewayRace, get jobRacers() { return job?.racers ?? null }, get race() { return job?.racers ? { place: job.place, step: job.step, gates: job.stops.length, time: job.time, ps: job.ps, len: job.line.len, racers: job.racers.map((r) => ({ name: r.rival.name, crew: r.rival.crew, s: r.s, live: !!r.car, v: r.car?.speed ?? r.v, done: r.done, damage: r.car?.damage ?? 0, idle: r.idle })) } : null }, get signalText() { return signalText },
     strike, bringDown, solid, lean, perf, walkers, imagery, scene, neon, cityView, greens,
-    paidAds, zones, boards, ads, marks, drops, slowmo, takedowns, photoMode, stripBoard, nets, netBoard, tipBoard, get netSquad() { return netSquad }, get netAt() { return netAt }, get shot() { return shot }, get photo() { return photo },
+    paidAds, farland, islands, get post() { return look.post }, get sunShadows() { return look.sunShadows }, castShadows: look.castShadows, get air() { return look.air }, look, get clip() { return clip }, recordClip, studioShot, renderer, satnav, get gps() { return gpsDest }, setGps(name, x, z) { gpsDest = { name, x, z }; gpsPlan() }, camera, zones, boards, ads, marks, drops, slowmo, takedowns, photoMode, stripBoard, nets, netBoard, tipBoard, get netSquad() { return netSquad }, get netAt() { return netAt }, get shot() { return shot }, get photo() { return photo },
     docket, bent, traps, hide, robots, vip, answer, giveAtRobot, callContact, get bust() { return bust },
     hotspots, jack, trade, wear, calls, get zone() { return zone }, get jackView() { return !!jackView },
     endJob: (won = false, why) => end(won, why),

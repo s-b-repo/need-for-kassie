@@ -212,26 +212,30 @@ function grassPainting() {
 }
 
 // Bushes: the left half is the leafy core (opaque), the right half a leaf card with a ragged edge.
+// Painted at twice the size it was first drawn at (K), so a bush beside the car keeps its leaves.
+const BUSH = [512, 256]
 function bushPainting() {
-  const W = 256, H = 128, random = rng(9127), p = canvas(W, H)
-  for (let y = 0; y < H; y++) for (let x = 0; x < 128; x++) { p.L[y * W + x] = 0.2; p.A[y * W + x] = 1 }
-  const leaf = (x, y, light, flower) => p.dab(x, y, 3.4 + random() * 2.2, 1.6 + random() * 1.1, random() * PI, (0.36 + 0.6 * random()) * light, flower)
+  const K = BUSH[0] / 256, W = BUSH[0], H = BUSH[1], random = rng(9127), p = canvas(W, H)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W / 2; x++) { p.L[y * W + x] = 0.2; p.A[y * W + x] = 1 }
+  const leaf = (x, y, light, flower) => p.dab(x * K, y * K, (3.4 + random() * 2.2) * K, (1.6 + random() * 1.1) * K, random() * PI, (0.36 + 0.6 * random()) * light, flower)
   const clusters = Array.from({ length: 14 }, () => [random() * 256, random() * 128])
   const bloom = (x, y) => clusters.some(([cx, cy]) => (x - cx) ** 2 + (y - cy) ** 2 < 90)
   for (let i = 0; i < 2600; i++) {
     const x = random() * 124 + 2, y = random() * 124 + 2
-    leaf(x, y, 0.75 + 0.35 * (y / H), bloom(x, y) && random() < 0.7 ? 1 : 0)
+    leaf(x, y, 0.75 + 0.35 * (y / 128), bloom(x, y) && random() < 0.7 ? 1 : 0)
   }
   for (let i = 0; i < 2600; i++) {
     // A rounded crown over a few stems, thinning to a ragged edge.
     const a = random() * PI * 2, r = sqrt(random()) * (random() < 0.85 ? 1 : 1.15)
     const x = 192 + cos(a) * r * 58, y = 66 + sin(a) * r * 54
     if (y < 4 || x < 132 || x > 252 || y > 124) continue
-    leaf(x, y, 0.7 + 0.4 * (y / H), bloom(x, y) && random() < 0.7 ? 1 : 0)
+    // Lit from above and the left, darker in the heart of the crown, so each clump reads as round.
+    const lit = 0.62 + 0.3 * (y / 128) + 0.12 * (192 - x) / 58 - 0.12 * (1 - r)
+    leaf(x, y, lit, bloom(x, y) && random() < 0.7 ? 1 : 0)
   }
   for (let i = 0; i < 5; i++) {
     let x = 180 + random() * 24, y = 0
-    while (y < 40) { p.dab(x, y, 1.1, 1.1, 0, 0.22, 0); y += 0.8; x += (random() - 0.5) * 0.9 }
+    while (y < 40) { p.dab(x * K, y * K, 1.1 * K, 1.1 * K, 0, 0.22, 0); y += 0.8; x += (random() - 0.5) * 0.9 }
   }
   return p.texture(0.5)
 }
@@ -251,28 +255,42 @@ function tuftShape(rows) {
   return { pos, uv, nor, idx }
 }
 
-// One bush, radius 1 and height 1: a lumpy core and three leaf cards through it.
+// One bush, radius 1 and height 1: a small dark core hidden under a dome of overlapping leaf clumps.
+// Every clump is a card cut from the painting's ragged crown, and every vertex takes the normal of
+// the dome at that point, so the bush is lit as one rounded mass and its outline is soft, never
+// the facets of a polyhedron. detail 1: near bushes (14 clumps), 0: far ones (8).
 function bushShape(detail) {
   const ico = new THREE.IcosahedronGeometry(1, detail), p = ico.attributes.position
   const pos = [], uv = [], nor = [], idx = []
   const hash = (x, y, z) => { const h = sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return h - floor(h) }
+  const CY = 0.46 // the dome's centre height
   for (let i = 0; i < p.count; i++) {
-    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), bump = 0.8 + 0.32 * hash(round3(x), round3(y), round3(z))
-    pos.push(x * 0.86 * bump, max(-0.05, 0.46 + y * 0.5 * bump), z * 0.86 * bump)
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), bump = 0.9 + 0.12 * hash(round3(x), round3(y), round3(z))
+    pos.push(x * 0.62 * bump, max(-0.05, CY + y * 0.36 * bump), z * 0.62 * bump)
     uv.push(0.26 + 0.11 * (x + z) * 0.7 + 0.05 * y, 0.5 + 0.46 * y)
     const l = hypot(x, y * 1.3, z) || 1
     nor.push(x / l, (y * 1.3) / l, z / l)
     idx.push(i)
   }
   ico.dispose()
-  for (let q = 0; q < 3; q++) {
-    const c = cos((q * PI) / 3 + 0.3), s = sin((q * PI) / 3 + 0.3), base = pos.length / 3
+  const n = detail ? 14 : 8
+  for (let k = 0; k < n; k++) {
+    // Clump centres spread over the dome (a Fibonacci spiral, none under the ground).
+    const h = 1 - (k + 0.5) / n * 1.15, ring = sqrt(max(0, 1 - h * h)), a = k * 2.39996
+    const dx = cos(a) * ring, dy = h, dz = sin(a) * ring
+    const cx = dx * 0.62, cy = max(0.3, CY + dy * 0.42), cz = dz * 0.62
+    // The card faces out of the dome, turned a little each way, and stands roughly upright.
+    const turn = (hash(k, 1.7, 3.1) - 0.5) * 1.2, yaw = atan2(dz, dx) + PI / 2 + turn
+    const tx = cos(yaw), tz = sin(yaw), tilt = 0.25 + 0.5 * max(0, dy)
+    const nx = -tz * sin(tilt), ny = cos(tilt), nz = tx * sin(tilt)
+    const size = 0.78 + 0.22 * hash(k, 9.2, 4.4), base = pos.length / 3
     for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
-      const lx = (u - 0.5) * 2.1
-      pos.push(lx * c, v * 1.1, lx * s)
-      uv.push(0.5 + u * 0.5, v)
-      const l = hypot(lx, 0.7) || 1
-      nor.push((lx * c) / l, 0.7 / l, (lx * s) / l)
+      const lx = (u - 0.5) * size * 1.15, ly = (v - 0.5) * size
+      const x = cx + tx * lx + nx * ly, y = cy + ny * ly, z = cz + tz * lx + nz * ly
+      pos.push(x, max(0, y), z)
+      uv.push(0.52 + u * 0.46, 0.1 + v * 0.84)
+      const ox = x, oy = (y - CY) * 1.2 + 0.25, oz = z, l = hypot(ox, oy, oz) || 1
+      nor.push(ox / l, oy / l, oz / l)
     }
     idx.push(base, base + 1, base + 3, base, base + 3, base + 2)
   }
@@ -402,8 +420,8 @@ export function createGrass({ scene, city, ground, imagery = null, low = false }
   tufts.name = 'grass'
   scene.add(tufts)
 
-  const bushMat = shade(new THREE.MeshStandardMaterial({ map: bushTex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 }), bushUniforms, { bush: true, size: [256, 128] })
-  const bushDepth = shade(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: bushTex, alphaTest: 0.5, side: THREE.DoubleSide }), bushUniforms, { bush: true, size: [256, 128], depth: true })
+  const bushMat = shade(new THREE.MeshStandardMaterial({ map: bushTex, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.85, metalness: 0 }), bushUniforms, { bush: true, size: BUSH })
+  const bushDepth = shade(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: bushTex, alphaTest: 0.5, side: THREE.DoubleSide }), bushUniforms, { bush: true, size: BUSH, depth: true })
   const layers = []
   for (const near of low ? [false] : [true, false]) {
     const geo = instanced(bushShape(near ? 1 : 0), near ? 1200 : bushCap)

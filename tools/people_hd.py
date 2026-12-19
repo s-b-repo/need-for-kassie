@@ -2,13 +2,22 @@
 # chin, ears, eyes and eyebrows; hands with a thumb; shoes with soles; collars, belts and cuffs;
 # a dozen hair styles and headwear; and twelve figures instead of eight.
 #
-#   blender -b --factory-startup -P tools/people_hd.py -- [--out DIR] [--only NAME]
+#   blender -b --factory-startup -P tools/people_hd.py -- [--out DIR] [--only NAME] [--cast]
+#
+# --cast writes people3c.bin/json instead: the same figures, skeleton, parts and limbs, with a face
+# lofted about three times as finely (so the nose, lips and brow read in a close-up) and hands with
+# four fingers. Only the cut scenes (public/cutscene.js) draw it: a handful of people, seen close.
 #
 # Output (default public/assets/): people3.bin/json, in the layout of people2 (tools/street_extras.py),
 # so public/walkers.js draws them with the same pose shader: limbs straight down, joints on z = 0,
 # facing the game's +z. part: 0 top, 1 trousers or skirt, 2 skin, 3 hair, shoes and eyes.
 # limb: 0 none, 1 and 2 legs, 3 and 4 arms. A skirt or coat below the hips is limb 0.
 # Everything is generic: no real person, uniform, badge or brand.
+#
+# Bodies vary as people do: curvy and plus-size women, muscular, heavy-set and scrawny men. A figure
+# may carry bust and seat shapes (bust_lobe, glute) and muscle (pecs, biceps, neck), all clothed. soft
+# (two bytes a vertex: chest or belly, then seat; 0..255) says how much each body vertex moves with the
+# stride; public/softbody.js turns it into motion. Rigid parts (limbs, hair, shoes) are 0.
 import bpy, bmesh, sys, os, json, math
 from mathutils import Vector, Matrix
 import numpy as np
@@ -16,11 +25,13 @@ import numpy as np
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 OUT = argv[argv.index('--out') + 1] if '--out' in argv else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'public', 'assets')
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None
+CAST = '--cast' in argv
+PACK = 'people3c' if CAST else 'people3'
 
 TOP, LEGS, SKIN, DARK = 0, 1, 2, 3
 JOINTS = {'hip': 0.86, 'knee': 0.47, 'shoulder': 1.38, 'elbow': 1.10, 'legX': 0.10}
 NECK = 1.47
-TRIANGLES = (1500, 2300)
+TRIANGLES = (2500, 4800) if CAST else (1500, 2700)
 g = lambda x, s: math.exp(-(x / s) ** 2)
 wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
 # Blender: x to the figure's side, −y forward (the game's +z), z up.
@@ -103,6 +114,20 @@ SKULL = [
 # Finer round the face than round the back of the head.
 FACE_ANGLES = [math.pi / 2 + d for d in (-1.3, -0.95, -0.66, -0.4, -0.2, 0, 0.2, 0.4, 0.66, 0.95, 1.3)]
 HEAD_ANGLES = FACE_ANGLES + [math.pi / 2 + 1.3 + (2 * math.pi - 2.6) * k / 5 for k in range(1, 5)]
+# The cast's face: twice the angles across the front, and rings between chin and brow every 5-8 mm.
+CAST_FACE = [math.pi / 2 + d for d in (-1.3, -1.12, -0.95, -0.8, -0.66, -0.53, -0.4, -0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3, 0.4, 0.53, 0.66, 0.8, 0.95, 1.12, 1.3)]
+CAST_ANGLES = CAST_FACE + [math.pi / 2 + 1.3 + (2 * math.pi - 2.6) * k / 6 for k in range(1, 6)]
+
+
+def cast_skull():
+    rows = []
+    for (z0, *a), (z1, *b) in zip(SKULL, SKULL[1:]):
+        rows.append((z0, *a))
+        n = 3 if 1.5 <= z0 < 1.68 else 1
+        for k in range(1, n):
+            t = k / n
+            rows.append((z0 + (z1 - z0) * t, *(p + (q - p) * t for p, q in zip(a, b))))
+    return rows + [SKULL[-1]]
 
 
 def skull_at(z):
@@ -136,10 +161,11 @@ def head(b, look, hs):
     # hs scales the head about the neck (a child's head is bigger for its body).
     H = lambda z: NECK + (z - NECK) * hs
     rings = []
-    for z, cf, rx, rf in SKULL[:-1]:
+    skull = cast_skull() if CAST else SKULL
+    for z, cf, rx, rf in skull[:-1]:
         rings.append((H(z), 0, cf * hs, rx * hs, rf * hs))
     push = lambda zz, a: face_push(NECK + (zz - NECK) / hs, a, look) * hs
-    b.loft(rings + [(H(SKULL[-1][0]), 0, SKULL[-1][1] * hs, SKULL[-1][2] * hs, SKULL[-1][3] * hs)], 0, SKIN, cap_bottom=False, angles=HEAD_ANGLES, push=push)
+    b.loft(rings + [(H(skull[-1][0]), 0, skull[-1][1] * hs, skull[-1][2] * hs, skull[-1][3] * hs)], 0, SKIN, cap_bottom=False, angles=CAST_ANGLES if CAST else HEAD_ANGLES, push=push)
 
 
 def surface(z, a, hs, look, out=0.0, radial=False):
@@ -175,8 +201,9 @@ def hairline(a, front=1.685, side=1.615, back=1.575):
     return front + (side - front) * min(1, d * 2) if d < 0.5 else side + (back - side) * (d - 0.5) * 2
 
 
-def cover(b, hs, look, code, thick, low=None, bumps=0.0, steps=5):
-    # A shell over the skull from a hairline (by angle) up to the crown.
+def cover(b, hs, look, code, thick, low=None, bumps=0.0, steps=5, by_angle=None):
+    # A shell over the skull from a hairline (by angle) up to the crown. by_angle(a) scales its
+    # thickness round the head (a hood is thin at the face and full behind).
     low = low or hairline
     n = len(HEAD_ANGLES)
     rows = []
@@ -187,7 +214,7 @@ def cover(b, hs, look, code, thick, low=None, bumps=0.0, steps=5):
             z0 = low(a)
             z = z0 + (1.762 - z0) * (1 - (1 - t) ** 1.6)
             lump = bumps * (0.5 + 0.5 * math.sin(a * 7 + z * 90) * math.cos(a * 5 - z * 70))
-            row.append(b.bm.verts.new(surface(z, a, hs, look, thick(t) + lump, radial=True)))
+            row.append(b.bm.verts.new(surface(z, a, hs, look, thick(t) * (by_angle(a) if by_angle else 1) + lump, radial=True)))
         rows.append(row)
     top = b.bm.verts.new(Vector((0, -0.004 * hs, NECK + (1.768 + thick(1) - NECK) * hs)))
     for r0, r1 in zip(rows, rows[1:]):
@@ -245,9 +272,107 @@ def hair(b, style, hs, look):
     if style == 'hat':
         b.loft([(NECK + (1.712 - NECK) * hs, 0, 0.008 * hs, 0.15 * hs, 0.165 * hs), (NECK + (1.722 - NECK) * hs, 0, 0.008 * hs, 0.15 * hs, 0.165 * hs)], 14, DARK)
         b.loft([(NECK + (1.716 - NECK) * hs, 0, 0.008 * hs, 0.086 * hs, 0.102 * hs), (NECK + (1.782 - NECK) * hs, 0, 0.008 * hs, 0.08 * hs, 0.094 * hs), (NECK + (1.794 - NECK) * hs, 0, 0.008 * hs, 0.06 * hs, 0.07 * hs)], 12, DARK, cap_bottom=False)
+    if style == 'hoodup':
+        # A hood pulled up: a thick shell round the face opening, over the crown and down the sides
+        # and back to the neck, where it gathers into the hoodie's collar. No hair shows.
+        def low(a):
+            d = abs(wrap(a - math.pi / 2))
+            t = min(1, max(0, (d - 0.9) / 0.35))
+            return 1.7 + (1.47 - 1.7) * t * t * (3 - 2 * t)
+        def full(a):
+            d = abs(wrap(a - math.pi / 2))
+            t = min(1, max(0, (d - 0.6) / 1.0))
+            return 0.3 + 0.7 * t * t * (3 - 2 * t)
+        cover(b, hs, look, TOP, lambda t: 0.034 + 0.01 * t, low=low, steps=6 if CAST else 4, by_angle=full)
+        # The hood's gathered back, from the shoulders up into the hood: open at both ends.
+        b.loft([(1.39, 0, -0.02, 0.13, 0.095), (1.45, 0, -0.035, 0.11, 0.085), (1.51, 0, -0.04, 0.085, 0.068)], 12, TOP, cap_top=False, cap_bottom=False)
+    if style == 'long':
+        # Long hair, straightened or a weave: close over the crown, falling past the shoulders.
+        cover(b, hs, look, DARK, lambda t: 0.009 + 0.008 * t, low=lambda a: hairline(a, 1.69, 1.6, 1.53), steps=5)
+        # A sheet down the back to between the shoulder blades, and a lock either side of the face.
+        H = lambda z: NECK + (z - NECK) * hs
+        b.loft([(H(1.3), 0, -0.118 * hs, 0.1 * hs, 0.014 * hs), (H(1.4), 0, -0.108 * hs, 0.112 * hs, 0.022 * hs),
+                (H(1.5), 0, -0.088 * hs, 0.1 * hs, 0.032 * hs), (H(1.6), 0, -0.07 * hs, 0.088 * hs, 0.045 * hs)], 10, DARK, cap_top=False)
+        for side in (-1, 1):
+            top = surface(1.6, math.pi / 2 - side * 1.25, hs, look, 0.012)
+            b.loft([(top.z - 0.2 * hs, top.x * 1.02, -top.y - 0.012, 0.012 * hs, 0.02 * hs), (top.z - 0.1 * hs, top.x * 1.05, -top.y - 0.008, 0.015 * hs, 0.024 * hs),
+                    (top.z + 0.02, top.x, -top.y, 0.014 * hs, 0.022 * hs)], 6, DARK, cap_top=False)
     if style == 'grey':
         # Close-cropped and thinning: a low shell round the back and sides only.
         cover(b, hs, look, DARK, lambda t: 0.004, low=lambda a: hairline(a, 1.705, 1.615, 1.575), steps=3)
+
+
+# ---- body shape ---------------------------------------------------------------------------------
+TRUNK_ANGLES = [math.pi / 2 + 2 * math.pi * k / (28 if CAST else 16) for k in range(28 if CAST else 16)]
+
+
+def bust_rise(z):
+    # The bust's height profile: a firm crease underneath, a gentler slope up to the collarbone.
+    return g(z - 1.225, 0.034) if z < 1.225 else g(z - 1.225, 0.062)
+
+
+def seat_rise(z):
+    # The seat's: a crease where it meets the thigh, a long slope up to the small of the back.
+    return g(z - 0.87, 0.052) if z < 0.87 else g(z - 0.87, 0.088)
+
+
+def refine(rings, zs):
+    # The rings with more put in at heights zs (each between two given ones, by straight lines), so
+    # a shape pushed out there is round and every shell over it has rings at the same heights.
+    out = list(rings)
+    for z in zs:
+        for i in range(len(out) - 1):
+            a, b = out[i], out[i + 1]
+            if a[0] < z < b[0]:
+                t = (z - a[0]) / (b[0] - a[0])
+                out.insert(i + 1, tuple([z] + [p + (q - p) * t for p, q in zip(a[1:], b[1:])]))
+                break
+    return out
+
+
+def body_push(f):
+    # How far the trunk and its clothes stand out at height z and ring angle a (from +x towards the front).
+    bust, glute, pecs = f.get('bust_lobe', 0), f.get('glute', 0), f.get('pecs', 0)
+
+    def push(z, a):
+        d = abs(wrap(a - math.pi / 2))       # 0 dead ahead, pi behind
+        back = math.pi - d
+        out = 0.0
+        if bust:
+            out += bust * g(d - 0.42, 0.3) * bust_rise(z)
+        if pecs:
+            out += pecs * g(d - 0.4, 0.38) * g(z - 1.275, 0.045)
+        if glute:
+            out += glute * g(back - 0.4, 0.36) * seat_rise(z)
+            # The hip's own curve at the side, below the waist.
+            out += glute * 0.35 * g(d - math.pi / 2, 0.5) * g(z - 0.86, 0.07)
+        belly = f.get('belly', 0)
+        if belly >= 0.04:
+            # A big belly is round, not a ridge.
+            out += belly * 0.35 * g(d, 1.0) * g(z - 1.0, 0.09)
+        return out
+    return push
+
+
+def soft_weights(f, P, part, limb):
+    # Per vertex (game axes: x side, y up, z forward): (chest or belly, seat), 0..1. Only the trunk
+    # and its clothes move; never a child (no shaping params), limbs, hair or shoes.
+    bust, glute, belly = f.get('bust_lobe', 0), f.get('glute', 0), f.get('belly', 0)
+    out = np.zeros((len(P), 2), np.float32)
+    body = (limb == 0) & (part != DARK)
+    d = np.abs(np.angle(np.exp(1j * (np.arctan2(P[:, 2], P[:, 0]) - math.pi / 2))))
+    y = P[:, 1]
+    if bust:
+        rise = np.where(y < 1.225, np.exp(-((y - 1.225) / 0.04) ** 2), np.exp(-((y - 1.225) / 0.07) ** 2))
+        out[:, 0] = np.minimum(1, bust / 0.035) * np.exp(-((d - 0.42) / 0.4) ** 2) * rise
+    if belly >= 0.04:
+        out[:, 0] = np.maximum(out[:, 0], min(1, belly / 0.08) * np.exp(-(d / 0.9) ** 2) * np.exp(-((y - 1.02) / 0.08) ** 2))
+    if glute:
+        back = math.pi - d
+        rise = np.where(y < 0.875, np.exp(-((y - 0.875) / 0.05) ** 2), np.exp(-((y - 0.875) / 0.085) ** 2))
+        out[:, 1] = np.minimum(1, glute / 0.04) * np.exp(-((back - 0.4) / 0.45) ** 2) * rise
+    out[~body] = 0
+    return np.clip(out, 0, 1)
 
 
 # ---- the figure ---------------------------------------------------------------------------------
@@ -273,13 +398,27 @@ def figure(name, f):
         (1.34, 0, 0.002, sh * 1.0, ch * 0.96),
         (1.385, 0, -0.002, sh * 0.96, ch * 0.88),
         (1.42, 0, -0.004, sh * 0.78, ch * 0.76),
-        (1.45, 0, -0.005, sh * 0.42, ch * 0.62),
-        (NECK, 0, -0.005, 0.062, 0.064),
+        (1.45, 0, -0.005, sh * (0.42 + f.get('traps', 0)), ch * 0.62),
+        (NECK, 0, -0.005, 0.062 * f.get('neck', 1), 0.064 * f.get('neck', 1)),
     ]
     if not hem:
         # The hem turns under, so the open edge of the top never shows from below.
         trunk.insert(0, (0.855, 0, -0.006, hipw * 0.99, max(hd, th * 1.07) * 1.0))
-    b.loft(trunk, 12, TOP, cap_top=False, cap_bottom=False)
+    shaped = any(f.get(k) for k in ('bust_lobe', 'glute', 'pecs')) or f.get('belly', 0) >= 0.04
+    push = body_push(f) if shaped else None
+    SEAT = [0.82, 0.86, 0.9] if f.get('glute') else []
+    trunk = refine(trunk, (SEAT[1:] if not hem else []) + ([1.16, 1.245] if f.get('bust_lobe') else []) + ([1.0, 1.085] if f.get('belly', 0) >= 0.04 else []))
+    loft_body = lambda rings, code, **kw: b.loft(rings, 12, code, angles=TRUNK_ANGLES if shaped else None, push=push, **kw)
+    if f.get('crop'):
+        # A crop top: bare from the waistband up to under the bust.
+        # The bare part starts inside the waistband, a little narrower than the trousers there.
+        cut = next(i for i, r in enumerate(trunk) if r[0] >= 1.12)
+        low = next(i for i, r in enumerate(trunk) if r[0] >= 0.95)
+        loft_body([grow(r, 0.97) if r[0] < 1.0 else r for r in trunk[low:cut + 1]], SKIN, cap_top=False, cap_bottom=False)
+        edge = trunk[cut]
+        loft_body([(edge[0] - 0.012, edge[1], edge[2], edge[3] * 1.035, edge[4] * 1.035)] + trunk[cut:], TOP, cap_top=False, cap_bottom=False)
+    else:
+        loft_body(trunk, TOP, cap_top=False, cap_bottom=False)
     # A collar: a shirt's turned down, or a crew neck's ribbed edge.
     collar = f.get('collar', 'crew')
     if collar == 'shirt':
@@ -288,6 +427,15 @@ def figure(name, f):
         b.loft([(1.41, 0, -0.03, 0.12, 0.1), (1.45, 0, -0.05, 0.11, 0.085), (1.5, 0, -0.075, 0.08, 0.05)], 10, TOP)
     else:
         b.loft([(1.448, 0, -0.005, 0.066, 0.068), (1.462, 0, -0.005, 0.066, 0.068)], 12, TOP, cap_top=False, cap_bottom=False)
+    if f.get('hoodie'):
+        # A hoodie: a ribbed band at the hem over the trousers, a pouch pocket across the front and
+        # the two drawstrings hanging from the neck.
+        band = max(hd, th * 1.07) * 1.13
+        b.loft(refine([(0.79, 0, -0.006, hipw * 1.11, band), (0.845, 0, -0.006, hipw * 1.11, band), (0.92, 0, -0.005, hipw * 1.06, hd * 1.08)], SEAT[1:2]), 12, TOP, push=push, cap_top=False, cap_bottom=False)
+        front = (wd + ch) / 2 + belly * 0.5 + f.get('bust_lobe', 0) * 0.3
+        b.blob((0, -(wd + belly * 0.9 + 0.004), 1.02), (wa * 0.78, 0.011, 0.058), math.pi / 2, TOP, (10, 3))
+        for s in (-1, 1):
+            b.loft([(1.27, s * 0.036, front + 0.01, 0.0045, 0.0045), (1.44, s * 0.042, ch * 0.72, 0.0045, 0.0045)], 4, DARK)
     if f.get('jacket'):
         # A jacket hanging open below the waist, outside the trousers.
         b.loft([(0.8, 0, -0.004, hipw * 1.1, max(hd, th * 1.07) * 1.12), (0.9, 0, -0.002, hipw * 1.07, hd * 1.08), grow(waist, 0.98)], 12, TOP, cap_top=False, cap_bottom=False)
@@ -296,8 +444,20 @@ def figure(name, f):
         b.loft([(coat, 0, -0.01, hipw + 0.08, hd + 0.12), ((coat + 0.86) / 2, 0, -0.008, hipw + 0.05, hd + 0.07), (0.86, 0, -0.004, hipw * 1.08, hd * 1.1), grow(waist, 0.98)], 12, TOP, cap_top=False)
 
     # Trousers to the waistband with a belt, or a skirt to its hem.
-    if hem:
-        b.loft([(hem, 0, 0, hipw + 0.065, hd + 0.12), ((hem + 0.86) / 2, 0, 0, hipw + 0.032, hd + 0.062), (0.86, 0, 0, hipw * 1.05, hd * 1.08), grow(waist, 1.07)], 12, LEGS, cap_top=False)
+    if hem and f.get('fitted'):
+        # A fitted dress: it follows the hips and the seat down to the hem.
+        loft_body(refine([(hem, 0, 0, hipw * 0.78, hd * 0.86), ((hem + 0.86) / 2, 0, 0, hipw * 0.93, hd * 0.98), (0.84, 0, -0.004, hipw * 1.03, hd * 1.05),
+                   (0.9, 0, -0.004, hipw * 1.02, hd * 1.04), grow(waist, 1.04)], [0.8, 0.87]), LEGS, cap_top=False)
+    elif hem:
+        loft_body([(hem, 0, 0, hipw + 0.065, hd + 0.12), ((hem + 0.86) / 2, 0, 0, hipw + 0.032, hd + 0.062), (0.86, 0, 0, hipw * 1.05, hd * 1.08), grow(waist, 1.07)], LEGS, cap_top=False)
+    elif shaped:
+        # Under a top that hangs over them, the trousers stay inside it above its hem; a crop top
+        # shows them to the waistband. Under a hoodie's band the seat is hidden anyway.
+        seat = refine([(0.765, 0, -0.004, hipw * 0.45, th * 0.8), (0.8, 0, -0.008, hipw * 0.99, th * 1.1), (0.84, 0, -0.008, hipw * 0.99, (th * 1.1 + hd * 0.98) / 2),
+                       (0.88, 0, -0.008, hipw * 0.97, hd * 0.98), grow(waist, 0.95)], [0.92] + ([] if f.get('hoodie') else SEAT))
+        if not f.get('crop'):
+            seat = [grow(r, 0.94) if r[0] > 0.85 else r for r in seat]
+        loft_body(seat, LEGS, cap_top=False)
     else:
         b.loft([(0.765, 0, -0.004, hipw * 0.45, th * 0.8), (0.8, 0, -0.008, hipw * 0.99, th * 1.1), (0.88, 0, -0.008, hipw * 0.97, hd * 0.98), grow(waist, 0.95)], 12, LEGS, cap_top=False)
         if f.get('belt', True) and not f.get('jacket') and not coat:
@@ -318,6 +478,9 @@ def figure(name, f):
             (0.34, lx, -0.014, cr * 1.02, cr * 1.14), (0.2, lx, -0.006, cr * 0.76, cr * 0.82), (0.1, lx, 0, cr * 0.58, cr * 0.64),
         ]
         cloth = bone[:5] + [(0.42, lx, 0, th * 0.7, th * 0.75), (0.34, lx, -0.008, cr * 1.08, cr * 1.18), (0.2, lx, -0.003, cr * 1.02, cr * 1.08), (0.1, lx, 0.004, cr * 1.06, cr * 1.1)]
+        if f.get('tight'):
+            # Leggings or skinny jeans: the cloth follows the leg, with a little room.
+            cloth = [grow(r, 1.04) for r in bone]
         if hem or coat and f.get('bare_legs'):
             b.loft([r for r in bone if r[0] <= (hem or coat) + 0.13], 8, L(leg) + SKIN, cap_bottom=False)
         elif f.get('shorts'):
@@ -332,11 +495,16 @@ def figure(name, f):
 
         # The arm: shoulder cap, upper arm, rings about the elbow, forearm, wrist; a sleeve over it.
         x = s * ax
+        bi, dl = f.get('biceps', 0), f.get('delt', 0)
         arm_rings = [
             (1.425, x - s * 0.03, 0, ar * 0.45, ar * 0.55), (1.395, x - s * 0.008, 0, ar * 0.95, ar * 1.06), (1.33, x + s * 0.002, 0, ar * 1.02, ar * 1.1), (1.24, x + s * 0.004, 0, ar * 0.96, ar * 1.02),
             (1.15, x + s * 0.006, 0, ar * 0.9, ar * 0.95), (1.1, x + s * 0.008, 0, ar * 0.86, ar * 0.9), (1.05, x + s * 0.008, 0.004, ar * 0.86, ar * 0.9), (0.97, x + s * 0.008, 0.008, ar * 0.76, ar * 0.82),
             (0.9, x + s * 0.008, 0.011, ar * 0.6, ar * 0.68), (0.875, x + s * 0.008, 0.012, ar * 0.52, ar * 0.6),
         ]
+        if bi or dl:
+            # Muscle: the shoulder cap rounder, the biceps fuller in front, the forearm thicker.
+            arm_rings = [(z, cx, cf + (bi * ar * 0.35 * g(z - 1.25, 0.05)), rx * (1 + dl * g(z - 1.39, 0.03) + bi * 0.5 * g(z - 1.25, 0.06) + bi * 0.25 * g(z - 1.0, 0.05)),
+                          rf * (1 + dl * 0.8 * g(z - 1.39, 0.03) + bi * g(z - 1.25, 0.05) + bi * 0.3 * g(z - 1.0, 0.05))) for z, cx, cf, rx, rf in arm_rings]
         if f.get('sleeve', 'short') == 'long':
             b.loft([grow(r, 1.08) for r in arm_rings[:-1]] + [(0.88, x + s * 0.008, 0.012, ar * 0.72, ar * 0.8)], 8, L(arm) + TOP)
         else:
@@ -344,8 +512,17 @@ def figure(name, f):
             b.loft([(1.235, x + s * 0.005, 0, ar * 0.98, ar * 1.03)] + arm_rings[4:], 8, L(arm) + SKIN, cap_top=False)
         # A hand: palm and fingers in one, the thumb forward of it.
         hx = x + s * 0.008
-        b.loft([(0.7, hx, 0.03, 0.008, 0.026), (0.72, hx, 0.028, 0.012, 0.037), (0.76, hx, 0.024, 0.014, 0.042), (0.8, hx, 0.02, 0.016, 0.044),
-                (0.845, hx, 0.016, 0.017, 0.038), (0.885, hx, 0.012, 0.019, 0.024)], 7, L(arm) + SKIN, cap_top=False)
+        if CAST:
+            # The palm down to the knuckles, then four fingers, curling a little towards the thigh.
+            b.loft([(0.79, hx, 0.022, 0.013, 0.04), (0.8, hx, 0.02, 0.016, 0.044),
+                    (0.845, hx, 0.016, 0.017, 0.038), (0.885, hx, 0.012, 0.019, 0.024)], 7, L(arm) + SKIN, cap_top=False)
+            for off, length, r in ((0.029, 0.072, 0.0078), (0.01, 0.082, 0.0084), (-0.009, 0.077, 0.008), (-0.026, 0.061, 0.007)):
+                top, f0 = 0.802, 0.021 + off
+                b.loft([(top - length, hx - s * 0.009, f0 + 0.002, r * 0.7, r * 0.75), (top - length * 0.55, hx - s * 0.004, f0 + 0.001, r * 0.95, r),
+                        (top, hx, f0, r * 1.05, r * 1.1)], 5, L(arm) + SKIN, cap_top=False)
+        else:
+            b.loft([(0.7, hx, 0.03, 0.008, 0.026), (0.72, hx, 0.028, 0.012, 0.037), (0.76, hx, 0.024, 0.014, 0.042), (0.8, hx, 0.02, 0.016, 0.044),
+                    (0.845, hx, 0.016, 0.017, 0.038), (0.885, hx, 0.012, 0.019, 0.024)], 7, L(arm) + SKIN, cap_top=False)
         b.loft([(0.775, hx - s * 0.006, 0.058, 0.007, 0.008), (0.8, hx - s * 0.005, 0.054, 0.009, 0.01), (0.835, hx - s * 0.003, 0.04, 0.011, 0.012)], 5, L(arm) + SKIN)
 
     if f.get('pack'):
@@ -376,11 +553,15 @@ def figure(name, f):
     N = np.stack([nrm[:, 0], nrm[:, 2], -nrm[:, 1]], 1)
     rows = np.concatenate([np.round(P, 4), np.round(N, 2), per[:, None]], 1)
     uniq, inverse = np.unique(rows, axis=0, return_inverse=True)
+    part = (uniq[:, 6].astype(np.int32) % 4).astype(np.uint8)
+    limb = (uniq[:, 6].astype(np.int32) // 4).astype(np.uint8)
+    soft = soft_weights(f, uniq[:, 0:3], part, limb)
     return {
         'position': uniq[:, 0:3].astype(np.float32),
         'normal': np.clip(np.round(uniq[:, 3:6] * 127), -127, 127).astype(np.int8),
-        'part': (uniq[:, 6].astype(np.int32) % 4).astype(np.uint8),
-        'limb': (uniq[:, 6].astype(np.int32) // 4).astype(np.uint8),
+        'part': part,
+        'limb': limb,
+        'soft': np.round(soft * 255).astype(np.uint8).reshape(-1),
         'index': inverse.reshape(-1).astype(np.uint16),
     }, round(ax, 3)
 
@@ -399,6 +580,29 @@ PEOPLE3 = {
     'braids': dict(shoulder=0.164, chest=0.09, bust=0.026, waist=0.128, waist_deep=0.086, hip=0.172, hip_deep=0.112, thigh=0.083, calf=0.051, arm=0.039, head=0.97, hair='braids', sleeve='long', look=dict(nose=0.85, lips=1.15)),
     'locs': dict(shoulder=0.183, chest=0.1, waist=0.145, waist_deep=0.098, hip=0.155, hip_deep=0.102, thigh=0.083, calf=0.054, arm=0.045, hair='locs', look=dict(jaw=0.3)),
     'jogger': dict(shoulder=0.178, chest=0.098, waist=0.138, waist_deep=0.09, hip=0.15, hip_deep=0.098, thigh=0.08, calf=0.056, arm=0.043, hair='grey', shorts=True, belt=False, collar='hood', look=dict(nose=1.0)),
+    # Curvy: a full bust, a small waist, wide hips and a full seat, in a fitted dress, or in a crop top
+    # and high-waisted jeans.
+    'baddie': dict(shoulder=0.163, chest=0.09, bust=0.015, bust_lobe=0.042, waist=0.118, waist_deep=0.082, hip=0.2, hip_deep=0.128, glute=0.052, thigh=0.094, calf=0.055, arm=0.039, head=0.97,
+                   hair='long', skirt=0.6, fitted=True, look=dict(nose=0.8, lips=1.3)),
+    'curvy': dict(shoulder=0.165, chest=0.092, bust=0.012, bust_lobe=0.036, waist=0.122, waist_deep=0.084, hip=0.205, hip_deep=0.13, glute=0.052, thigh=0.096, calf=0.056, arm=0.04, head=0.97,
+                  hair='bun', crop=True, tight=True, look=dict(nose=0.85, lips=1.25)),
+    # Plus-size, in leggings and a long top.
+    'thick': dict(shoulder=0.178, chest=0.105, bust=0.02, bust_lobe=0.046, waist=0.165, waist_deep=0.112, belly=0.035, hip=0.225, hip_deep=0.145, glute=0.042, thigh=0.106, calf=0.066, arm=0.052, head=0.98,
+                  hair='braids', sleeve='long', tight=True, belt=False, look=dict(nose=0.95, lips=1.2)),
+    # Strong: broad shoulders, a deep chest, thick arms and neck, in a fitted tee.
+    'strong': dict(shoulder=0.228, chest=0.128, pecs=0.02, waist=0.158, waist_deep=0.104, hip=0.168, hip_deep=0.108, thigh=0.1, calf=0.066, arm=0.06, biceps=0.32, delt=0.22,
+                   neck=1.25, traps=0.12, hair='short', look=dict(jaw=1.0, nose=1.05)),
+    # Big all over, the belly that moves with every step: a bouncer or a taxi marshal.
+    'heavy': dict(shoulder=0.215, chest=0.13, waist=0.19, waist_deep=0.135, belly=0.062, hip=0.19, hip_deep=0.125, thigh=0.105, calf=0.066, arm=0.058, neck=1.2, traps=0.08,
+                  hair='bald', collar='shirt', look=dict(jaw=0.9, nose=1.15)),
+    # Scrawny: narrow shoulders, thin arms and legs, in a hoodie a size too big, skinny jeans.
+    'scrawny': dict(shoulder=0.158, chest=0.083, waist=0.119, waist_deep=0.078, hip=0.133, hip_deep=0.088, thigh=0.06, calf=0.04, arm=0.031, head=1.03,
+                    hair='short', sleeve='long', hoodie=True, collar='hood', tight=True, belt=False, look=dict(nose=1.05, jaw=0.2)),
+    # Hood up, hands down: a man and a woman.
+    'hoodie': dict(shoulder=0.185, chest=0.104, waist=0.148, waist_deep=0.098, hip=0.158, hip_deep=0.104, thigh=0.084, calf=0.055, arm=0.046,
+                   hair='hoodup', sleeve='long', hoodie=True, collar='crew', belt=False, look=dict(jaw=0.6)),
+    'hoodgirl': dict(shoulder=0.162, chest=0.09, bust=0.008, bust_lobe=0.03, waist=0.125, waist_deep=0.085, hip=0.19, hip_deep=0.12, glute=0.046, thigh=0.09, calf=0.053, arm=0.039, head=0.97,
+                     hair='hoodup', sleeve='long', hoodie=True, collar='crew', tight=True, belt=False, look=dict(nose=0.85, lips=1.2)),
 }
 
 
@@ -429,9 +633,9 @@ def make_people3():
     if ONLY:
         print('--only: nothing written', flush=True)
         return listing
-    with open(os.path.join(OUT, 'people3.bin'), 'wb') as fh:
+    with open(os.path.join(OUT, PACK + '.bin'), 'wb') as fh:
         fh.write(bytes(blob))
-    with open(os.path.join(OUT, 'people3.json'), 'w') as fh:
+    with open(os.path.join(OUT, PACK + '.json'), 'w') as fh:
         json.dump({
             'figures': listing, 'parts': ['top', 'trousers', 'skin', 'hair, shoes and eyes'], 'limbs': ['none', 'left leg', 'right leg', 'left arm', 'right arm'],
             'joints': JOINTS, 'pivots': {'legs': JOINTS['hip'], 'arms': JOINTS['shoulder']}, 'faces': '+z',
@@ -442,4 +646,4 @@ def make_people3():
 
 if __name__ == '__main__':
     make_people3()
-    print('people3 done', OUT, flush=True)
+    print(PACK, 'done', OUT, flush=True)

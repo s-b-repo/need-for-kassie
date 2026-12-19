@@ -8,16 +8,19 @@
 // second in a row. One board counts again only after it has been out of sight for two seconds and
 // ten seconds have passed since its last view. Seconds in view are counted too.
 //
-// The sponsors are listed in public/assets/sponsors.json (served from /assets/):
+// The sponsors are listed at /ads/sponsors.json, which play.mjs takes from the ad server (and serves
+// from public/assets/sponsors.json when that cannot be reached); a host without play.mjs serves the
+// shipped file, which is tried next (SOURCES). The list:
 //   { "report": "/ads/impressions" | null,   where views are sent (same site: the game's CSP allows
 //                                            no other), or null to keep the count on this machine
 //     "rotate": 0,                           seconds before a board changes advert (0: fixed per run)
 //     "creatives": [{ "id": "acme-jan", "advertiser": "Acme", "image": "sponsor-acme-jan.webp",
 //                     "weight": 1, "start": "2027-01-01", "end": "2027-03-31",
 //                     "places": ["billboard", "board"] }] }
-//   Images are 2:1 (best 1024 x 512) .webp files beside it in public/assets/ (play.mjs serves no
-//   sub-folders there and no .png). places: billboard (the drops' billboards, the default) and board
-//   (the ad boards that are smashed and collected; only for adverts that ask for it).
+//   Images are 2:1 (best 1024 x 512) .webp files, looked for beside the list it came from (/ads/<image>
+//   or public/assets/<image>; play.mjs serves no sub-folders in /assets/ and no .png).
+//   places: billboard (the drops' billboards, the default) and board (the ad boards that are smashed
+//   and collected; only for adverts that ask for it).
 //   With no creatives every board shows the game's own invented ads, as before.
 //
 // Players can stop the sending (not the ads) with localStorage 'kassie-ads-report' = 'off'.
@@ -165,7 +168,10 @@ export function createTally() {
   }
 }
 
-export function createAdSlots({ manifest = null, url = new URL('./assets/sponsors.json', import.meta.url).href, base = null, storage = globalThis.localStorage ?? null, send = null, now = () => performance.now() / 1000, load = typeof document !== 'undefined', clock = Date.now } = {}) {
+// Where the sponsor list is looked for, in order: play.mjs's /ads/ (which takes it from the ad server
+// and falls back to the shipped file), then the shipped file itself, for a host without play.mjs.
+export const SOURCES = ['/ads/sponsors.json', new URL('./assets/sponsors.json', import.meta.url).href]
+export function createAdSlots({ manifest = null, url = SOURCES, base = null, storage = globalThis.localStorage ?? null, send = null, now = () => performance.now() / 1000, load = typeof document !== 'undefined', clock = Date.now } = {}) {
   let creatives = [], rotate = 0, report = null
   const shown = new Map() // key -> { place, corners, normal, id }
   const listeners = new Set()
@@ -173,6 +179,8 @@ export function createAdSlots({ manifest = null, url = new URL('./assets/sponsor
   const session = Math.random().toString(36).slice(2, 10)
   const cells = new Map() // creative id -> cell index
   let canvas = null, ctx = null, sent = new Map(), flushIn = 30, gone = false
+  // The address the list came from: its pictures are looked for beside it.
+  let from = new URL([url].flat()[0], globalThis.location?.href ?? 'http://localhost/').href
   // The atlas the boards sample for a paid advert: 8 cells of 512 x 256.
   if (typeof document !== 'undefined') {
     canvas = document.createElement('canvas')
@@ -201,7 +209,7 @@ export function createAdSlots({ manifest = null, url = new URL('./assets/sponsor
         try {
           const img = new Image()
           img.decoding = 'async'
-          img.src = new URL(c.image, base ?? url).href
+          img.src = new URL(c.image, base ?? from).href
           await img.decode()
           const x = (k % ATLAS.cols) * ATLAS.w, y = floor(k / ATLAS.cols) * ATLAS.h
           const s = max(ATLAS.w / img.naturalWidth, ATLAS.h / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s
@@ -227,13 +235,18 @@ export function createAdSlots({ manifest = null, url = new URL('./assets/sponsor
   const ready = (async () => {
     if (manifest) return take(manifest)
     if (!load) return 0
-    try {
-      const r = await fetch(url, { cache: 'no-store' })
-      if (!r.ok) return 0
-      return gone ? 0 : take(await r.json())
-    } catch {
-      return 0
+    for (const where of [url].flat()) {
+      try {
+        const at = new URL(where, globalThis.location?.href).href
+        const r = await fetch(at, { cache: 'no-store' })
+        if (!r.ok) continue
+        const json = await r.json()
+        if (gone) return 0
+        from = at
+        return take(json)
+      } catch {}
     }
+    return 0
   })()
   // aspect: the face's width over its height. The 2:1 picture is cropped to it, never stretched.
   function assign(key, place, aspect = 2) {

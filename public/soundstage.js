@@ -4,6 +4,7 @@
 //   const stage = createSoundstage({ audio, sound })
 //   stage.frame({ on, heat, speed, near, distance, seen, skid, slip, air, scanner, firm, rep, units, crowd, scrape, leak, dt })   // every frame
 //   stage.event('crash', { strength })                                  // when something happens
+//   stage.scene(id) -> seconds | undefined    // a cut-scene line by voice id (story.js); stage.scene(null) stops it
 //   stage.dispose()
 //
 // Who is heard when: a unit's loudhailer and officers on foot only while a unit is `near`, quieter with
@@ -95,6 +96,32 @@ export const EVENTS = {
   'slowmo-on': { sfx: 'slowmo-in', gain: 0.8, wait: 0.2 },
   'slowmo-off': { sfx: 'slowmo-out', gain: 0.6, wait: 0.2 },
   takedown: { sfx: 'takedown', gain: 0.95, wait: 0.3 },
+  // Guns (gunplay.js): Sbu's shots, enemy fire (gun-far { distance }), a round that bulletproof glass or
+  // armour turned away, and KSS control on the scanner when shots are fired.
+  'gun-fire': { sfx: 'gunshot', gain: 0.9, wait: 0.05 },
+  'gun-far': { sfx: 'gunshot-far', gain: 0.7, wait: 0.08 },
+  'gun-incoming': { me: 'sbu-gun-incoming', meSay: 0.5, wait: 8 },
+  'gun-held': { sfx: 'ricochet', gain: 0.8, wait: 0.1, me: 'sbu-gun-held', meSay: 0.3 },
+  'gun-empty': { sfx: 'dry-fire', gain: 0.8, wait: 0.3, me: 'sbu-gun-empty', meSay: 0.6 },
+  'gun-reload': { sfx: 'reload', gain: 0.8, wait: 0.5, me: 'sbu-gun-reload', meSay: 0.25 },
+  'gun-flat': { sfx: 'tyre-burst', gain: 0.8, wait: 0.5, me: 'sbu-gun-flat', meSay: 0.6 },
+  'gun-bailed': { me: 'sbu-gun-bailed', meSay: 0.7, wait: 4 },
+  'gun-down': { sfx: 'crowd-scream', gain: 0.7, wait: 2 },
+  'shots-fired': { cue: 'kss-shots', via: RADIO, rank: 2, wait: 20 },
+  // Hold-ups (holdups.js): the crew or the guards beside the car, and the cash firm's control on the scanner.
+  'holdup-taunt': { cue: 'holdup-crew-taunt', rank: 1, wait: 10 },
+  'holdup-crew-giveup': { cue: 'holdup-crew-giveup', rank: 2 },
+  'holdup-guard-giveup': { cue: 'holdup-guard-giveup', rank: 2 },
+  'holdup-alarm': { sfx: 'riser', gain: 0.6, cue: 'holdup-radio-alarm', via: RADIO, rank: 2 },
+  'holdup-grab': { me: 'sbu-holdup-grab', meSay: 0.8, wait: 10 },
+  'holdup-done': { sfx: 'kaching', gain: 0.9, me: 'sbu-holdup-done', meSay: 0.9 },
+  'holdup-lost': { me: 'sbu-holdup-lost', meSay: 0.8 },
+  // Dancing (dance.js): the street crews and the dance-off MC.
+  'dance-thanks': { cue: 'dance-crew-thanks', rank: 1, wait: 3 },
+  'dance-challenge': { cue: 'dance-crew-challenge', rank: 2 },
+  'dance-start': { sfx: 'airhorn', gain: 0.4, cue: 'dance-mc-start', rank: 2 },
+  'dance-win': { sfx: 'kaching', gain: 0.7, cue: 'dance-mc-win', rank: 3, me: 'sbu-dance-win', meSay: 0.7 },
+  'dance-lose': { sfx: 'trombone', gain: 0.4, cue: 'dance-mc-lose', rank: 3, me: 'sbu-dance-lose', meSay: 0.7 },
   bounty: { sfx: 'kaching', gain: 0.9, wait: 0.5 },
   board: { sfx: 'board', gain: 1, wait: 0.15 },
   'zone-start': { sfx: 'riser', gain: 0.5, wait: 2 },
@@ -199,7 +226,7 @@ export const SIRENS = {
 const HEARD = 420 // metres at which a siren fades out
 
 const label = (line, via) =>
-  via === RADIO ? 'Scanner  ·  ' + (line.speaker.startsWith('security') ? 'private security' : line.speaker.startsWith('army') ? 'Task Force Ndlovu' : 'KSS')
+  via === RADIO ? 'Scanner  ·  ' + ((line.speaker.startsWith('security') || line.speaker.startsWith('Kluis')) ? 'private security' : line.speaker.startsWith('army') ? 'Task Force Ndlovu' : 'KSS')
     : line.speaker === 'police' ? 'KSS' : line.speaker === 'soldier' ? 'Task Force Ndlovu' : line.speaker.replace(/ \d+$/, '')
 
 export function createSoundstage({
@@ -400,6 +427,34 @@ export function createSoundstage({
       if (via === RADIO) src.onended = () => { if (!gone) play('radio-off', 0.5) }
     }).catch(() => {}) // an audio context closed mid-load: the caption is skipped, never an error in the game
     return line
+  }
+
+  // A cut-scene line (story.js hands cutscene.js onLine here): the clip with this id, straight to the
+  // voice bus, with no caption, since the scene shows its own subtitles. Returns the clip's length in
+  // seconds (soundstage.json `seconds`) so the scene can hold the line that long, or undefined when the
+  // line has no recording. scene(null) stops it: the scene ended or was skipped.
+  function scene(id) {
+    const cut = talkSource
+    talkSource = null
+    try { cut?.stop?.() } catch {}
+    if (cut) cut.onended = null
+    if (gone || !id) { talkingUntil = 0; return undefined }
+    const line = lines.find((l) => l.id === id)
+    if (!line?.audio) return undefined
+    recent.push(line.id)
+    if (recent.length > 6) recent.shift()
+    const seconds = Number.isFinite(line.seconds) && line.seconds > 0 ? line.seconds : undefined
+    talkingUntil = now() + (seconds ?? 3)
+    talkingRank = 9 // nothing in the world talks over a scene
+    if (audio && sound()) load('voice:' + line.id, line.file).then((buffer) => {
+      if (!buffer || gone || !sound() || recent.at(-1) !== line.id) return
+      const src = audio.createBufferSource()
+      src.buffer = buffer
+      src.connect(voiceChain(SELF, 1))
+      src.start()
+      talkSource = src
+    }).catch(() => {})
+    return seconds
   }
 
   // ---- events -------------------------------------------------------------------------------------
@@ -686,6 +741,7 @@ export function createSoundstage({
     frame,
     event,
     speak,
+    scene,
     play,
     get lines() { return lines },
     get sounds() { return [...sounds.keys()] },

@@ -15,7 +15,7 @@ const meta = (name) => JSON.parse(readFileSync(new URL(`../public/assets/${name}
 // name: [most triangles, least and most width, height and depth in metres]
 const EXTRAS = {
   cctv: [120, [0.1, 0.2], [0.2, 0.4], [0.4, 0.7]],
-  bags: [90, [1, 1.5], [0.3, 0.7], [0.8, 1.3]],
+  bags: [340, [1, 1.5], [0.3, 0.7], [0.8, 1.3]],
   litter: [16, [0.6, 1.2], [0, 0.02], [0.6, 1.2]],
   skip: [120, [3, 3.4], [1.1, 1.4], [1.6, 1.9]],
   cone: [80, [0.3, 0.45], [0.6, 0.8], [0.3, 0.45]],

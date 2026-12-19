@@ -103,7 +103,7 @@ test('the street name and the scanner survive a reload and a damaged save', () =
 
 test('the black market sells the bent contacts’ numbers, each once, the clerk only to the better known', async () => {
   const { contacts } = await import('../public/corruption.js')
-  for (const id of Object.keys(contacts)) assert.ok(goods.some((g) => g.id === id), id + ' is sold')
+  for (const [id, c] of Object.entries(contacts)) assert.ok(goods.some((g) => g.id === (c.number ?? id)), id + ' is sold')
   const dispatcher = goods.find((g) => g.id === 'dispatcher'), clerk = goods.find((g) => g.id === 'clerk')
   assert.ok(clerk.level > dispatcher.level && clerk.price > dispatcher.price)
   const street = createReputation()
@@ -115,4 +115,19 @@ test('the black market sells the bent contacts’ numbers, each once, the clerk 
   assert.equal(street.buy('clerk', wallet).reason, 'owned')
   assert.ok(street.owns('dispatcher') && street.owns('clerk'))
   assert.equal(street.scanner, false, 'a number is not a scanner')
+})
+
+test('a seized pistol can be bought again', async () => {
+  const street = createReputation()
+  while (street.level < 2) street.note('escaped', { peak: 5 })
+  const wallet = { spend: () => true }
+  const r = street.buy('pistol', wallet)
+  assert.ok(r.ok); assert.equal(r.item.give, 'pistol')
+  assert.equal(street.buy('pistol', wallet).reason, 'owned')
+  assert.equal(street.lose('pistol'), true)
+  assert.ok(street.buy('pistol', wallet).ok)
+  const { createGun } = await import('../public/gunplay.js')
+  const gun = createGun(); gun.give(); gun.seize()
+  assert.equal(gun.owned, false); assert.equal(gun.ammo, 0)
+  assert.equal(gun.fire({ x: 0, z: 0, aim: 0 }).reason, 'no gun')
 })

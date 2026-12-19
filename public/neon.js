@@ -16,6 +16,7 @@
 //
 // Space: x east, y up, z south, metres. Signs are fictional, as in public/city.js.
 import * as THREE from './three.module.min.js'
+import { loadAtlas } from './textures.js'
 import { FRONTS, dressWall, loadFronts } from './streetFronts.js'
 
 const { floor, min, max, abs, hypot, sqrt, PI, sin, cos, round } = Math
@@ -626,12 +627,11 @@ export function createNeon({ scene, low = false, density = 1, anisotropy = 4, ba
     holo.mesh.renderOrder = 5
     halo = instanced('halo', new THREE.PlaneGeometry(1, 1), haloMaterial, HALO.cap, 2)
     halo.mesh.renderOrder = 4
-    const loader = new THREE.TextureLoader()
-    const picture = async (file, key, colour) => {
-      const t = await loader.loadAsync(new URL(file + query, base).href)
+    // GPU-compressed when this GPU can take it (textures.js), the .webp otherwise.
+    const picture = async (name, key, colour) => {
+      const t = await loadAtlas(base, name, { query, colour })
       if (gone) return t.dispose()
-      if (colour) t.colorSpace = THREE.SRGBColorSpace
-      else t.wrapS = t.wrapT = THREE.RepeatWrapping
+      if (!colour) t.wrapS = t.wrapT = THREE.RepeatWrapping
       t.anisotropy = anisotropy
       textures.push(t)
       uniforms[key].value = t
@@ -642,7 +642,7 @@ export function createNeon({ scene, low = false, density = 1, anisotropy = 4, ba
       meshes[name] = instanced(name, g, mat, FRONTS[name].cap, g.index.count / 3)
       stale = true
     }, textures, () => gone)
-    const loaded = await Promise.allSettled([fronts, picture('neon-signs.webp', 'uNeonSigns', true), picture('neon-glow.webp', 'uNeonGlow', true), picture('neon-tar.webp', 'uNeonTar', false)])
+    const loaded = await Promise.allSettled([fronts, picture('neon-signs', 'uNeonSigns', true), picture('neon-glow', 'uNeonGlow', true), picture('neon-tar', 'uNeonTar', false)])
     for (const l of loaded) if (l.status === 'rejected' && typeof document !== 'undefined') console.error('neon', l.reason)
     stale = true
     return true

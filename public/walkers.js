@@ -124,7 +124,9 @@ vec3 wkLeg(vec3 f, float hipY) {
   float reach = clamp(sqrt(dy * dy + dz * dz), 0.1, WK_LT + WK_LS - 0.0004);
   float bend = WK_PI - acos(clamp((WK_LT * WK_LT + WK_LS * WK_LS - reach * reach) / (2.0 * WK_LT * WK_LS), -1.0, 1.0));
   float fore = acos(clamp((WK_LT * WK_LT + reach * reach - WK_LS * WK_LS) / (2.0 * WK_LT * reach), -1.0, 1.0));
-  float hip = atan(dz, dy) + fore;
+  // dz + 0.000001: standing, the foot's forward offset is a signed zero, and atan(+0, dy) gave π on some
+  // drivers (SwiftShader), throwing a standing figure's leg up behind it.
+  float hip = atan(dz + 0.000001, dy) + fore;
   return vec3(hip, bend, f.z - hip + bend);
 }
 // <core

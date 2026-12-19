@@ -11,6 +11,8 @@
 // The chapter quote is the chapter's voiced intro line (story-intro-<id> in the sound stage), word for word.
 //
 // Act I is the first release's eight chapters, in the same order, so saved progress still counts from them.
+// The court branch and the blue side (at the end of this file) are not chapters: a bust at the first race opens
+// them, they play as cut scenes (cutscene.js) and they never move the chapter count.
 // Everyone and everything here is invented: the KSS and its Kestrels, Task Force Ndlovu, Jackal Recovery, the
 // Copper Kings and every person named. No real unit, company, gang or person is meant. The places are real.
 
@@ -38,6 +40,14 @@ export const cast = {
   'security radio': { tag: 'Jackal Recovery radio', colour: '#ffd93b' },
   'protest leader': { tag: 'Orlando', colour: '#ff6b5f' },
   Steel: { tag: 'Copper Kings', colour: '#8fa3b5' },
+  // The court branch and the blue side. Mokoena is a lieutenant at the first race (see 'tail').
+  'Lieutenant Thandi Mokoena': { tag: 'KSS', colour: '#5fb4ff' },
+  'Magistrate Mthembu': { tag: 'Regional court', colour: '#e9d08a' },
+  'Prosecutor Mahlangu': { tag: 'For the State', colour: '#c9c4b8' },
+  'Mr Seabi': { tag: 'Legal Aid', colour: '#d9a066' },
+  'Court clerk': { tag: 'Courtroom 4', colour: '#f0a56b' },
+  'Mama Sugar': { tag: 'Lekker Lekker Sweets', colour: '#ff7fb0' },
+  Lucky: { tag: 'Lookout', colour: '#7fd36b' },
 }
 
 // The two choices. Each is asked once, after the outro of its chapter, and kept with the save.
@@ -79,6 +89,7 @@ export const chapters = [
       ['Auntie Palesa', 'And the taxi fare to work?'],
       ['Sbu', 'I’ll walk. I’ll run if I have to. I just need a car.'],
       ['Auntie Palesa', 'Hhayi… The keys are on the nail. Bring the car back in one piece. And bring bread.'],
+      [null, 'Word at the rank: a new KSS lieutenant has been asking about the morning races.'],
     ],
     outro: [
       [null, 'The Vaya 16 comes home without a scratch. The bread comes home slightly squashed.'],
@@ -735,4 +746,285 @@ export function ending(flags = {}) {
     quote: '“That first forty rand? Best money I ever spent.”',
     speaker: 'Sbu',
   }
+}
+
+// ---- The court branch: busted at the first race ---------------------------------------------------------
+// The KSS raids the rank race of chapter 'fare' with `court.raid` units. A bust there does not just say
+// "Try again": Sbu goes to the cells and to court. If every unit of the raid was on him when he was caught
+// (max stars: he ran from all of it), Lieutenant Mokoena offers a deal, the one choice of `court.deal`: drive
+// for the KSS (blueside.js) and the charges are withdrawn, or refuse and take the magistrate's fine. A bust
+// with units still to come is a first offence: a fine and a suspended sentence. Either way the chapter is
+// replayed as before; the court never moves the chapter count, and a case is kept with blueside.js.
+//
+// The host (game.js, world.js) works out `stars` and `top` its own way:
+//   arcade sprint   stars: raid units that have joined the chase (mode no longer 'wait'); top: the raid's units
+//   open world      stars: the chase's stars; top: the most the race allows (roam.js Pursuit TOP)
+// courtCase() picks the scenes; the deal's choice adds its own; story.js plays them with cutscene.js.
+//
+// Scenes are cut scenes: { set, title, cast, lines }. set is a cutscene.js set (court, cell, sweetshop,
+// world: the game's own scene round the car, only where there is one). Lines are [speaker, text, opts] as
+// in the chapters, with opts { shot, pose, wait, strong }: shot is one of the set's shot ids.
+// Fines are taken with wallet.fine(), which never takes more than Sbu has: the aunt pays the rest.
+export const court = {
+  from: 'fare',
+  raid: 2,
+  fine: 3000,
+  refused: 5000,
+  again: 6000,
+  ended: 6000,
+  deal: {
+    prompt: 'Lieutenant Mokoena offers a deal: drive for the KSS, and the charges go away.',
+    options: [
+      { value: 'taken', label: 'Take the deal', hint: 'Five KSS jobs on probation. The charges are withdrawn.', scene: 'court-taken' },
+      { value: 'refused', label: 'Take your chances upstairs', hint: 'A fine and a suspended sentence. The street stays yours.', scene: 'court-refused' },
+    ],
+  },
+  // The card story.js shows after the last scene.
+  result: {
+    deal: 'The charges are withdrawn. The KSS expects Sbu in Marshalltown on Monday at six.',
+    refused: 'Fined R5,000, six months suspended. The street is still his, for now.',
+    fine: 'Fined R3,000, three months suspended. The rank race goes on without the KSS knowing his name. Yet.',
+    again: 'Fined R6,000. The magistrate knows his name now.',
+    blue: 'The lieutenant makes it go away. Once.',
+  },
+}
+
+const LT = 'Lieutenant Thandi Mokoena', CPT = 'Captain Thandi Mokoena'
+export const scenes = {
+  // Only where the bust happens in the open world: the arrest at the car.
+  'court-arrest': {
+    set: 'world', title: { title: 'The rank, Orlando', sub: '05:31' }, cast: { [LT]: 'officer' },
+    lines: [
+      [null, 'Two KSS units, one minibus taxi, and nowhere left to drive.', { shot: 'high' }],
+      [LT, 'Engine off. Hands on the wheel where I can see them. Slowly.'],
+      ['Sbu', 'It’s my aunt’s taxi, Lieutenant. Please don’t scratch it.'],
+      [LT, 'You put two of my units in a ditch, and you are worried about the paint?'],
+    ],
+  },
+  'court-cell': {
+    set: 'cell', title: { title: 'KSS station, Orlando', sub: 'Interview room 2 • 06:40' }, cast: { [LT]: 'officer' },
+    lines: [
+      [null, 'Auntie Palesa’s Vaya 16 stands in the KSS yard, with a ticket under the wiper.', { shot: 'cctv' }],
+      [LT, 'Sbu Maseko. Twenty-four. Mechanic, Orlando. No record, until this morning.'],
+      ['Sbu', 'It was one race, Lieutenant. Forty rand to enter.'],
+      [LT, 'One race. Two units. A minibus taxi through Orlando at twice the limit, at half past five in the morning.'],
+      ['Sbu', 'The Vaya doesn’t do twice the limit. Not uphill.'],
+      [LT, 'Tell it to the magistrate. You are on the roll at nine.', { pose: 'fold' }],
+      [null, 'She leaves a folder on the table. Sbu does not touch it. The camera in the corner watches him not touching it.', { shot: 'mirror' }],
+    ],
+  },
+  'court-hearing': {
+    set: 'court', title: { title: 'Regional court', sub: 'Courtroom 4 • 09:00' }, cast: { [LT]: 'captain', 'Auntie Palesa': 'gallery1' },
+    lines: [
+      ['Court clerk', 'All rise. The court is in session, Magistrate Mthembu presiding.'],
+      ['Magistrate Mthembu', 'Be seated. Case four on the roll: the State against Sbu Maseko. Reckless driving, and failing to stop for the KSS.'],
+      ['Prosecutor Mahlangu', 'Your worship, the accused raced a minibus taxi on a public road and led two KSS units through Orlando before he was boxed in at the rank.'],
+      ['Mr Seabi', 'My client has no previous convictions, your worship. He works. He supports his aunt. And the taxi came back without a scratch.'],
+      ['Magistrate Mthembu', 'Without a scratch. The KSS vehicles were less fortunate, I read.'],
+      ['Sbu', 'They drove into me, your worship.', { pose: 'still' }],
+      ['Mr Seabi', 'My client means that he regrets the whole morning, your worship.'],
+      [null, 'In the gallery, Auntie Palesa holds a loaf of bread on her lap like a handbag.', { shot: 'gallery' }],
+    ],
+  },
+  'court-fine': {
+    set: 'court', title: null, cast: { 'Auntie Palesa': 'gallery1' },
+    lines: [
+      ['Magistrate Mthembu', 'A first offence. And when the KSS boxed you in, Mr Maseko, you stopped. That counts for something.'],
+      ['Magistrate Mthembu', 'A fine of R3,000, and three months suspended for a year. Race at a track, Mr Maseko. Not at a taxi rank.'],
+      ['Sbu', 'I don’t have R3,000, your worship. I had forty rand this morning.'],
+      ['Auntie Palesa', 'I will pay it, your worship. He will pay me back. A loaf at a time.'],
+      ['Magistrate Mthembu', 'The court thanks the aunt. Next case.'],
+    ],
+  },
+  // Every unit was on him: the lieutenant asks for ten minutes.
+  'court-recess': {
+    set: 'court', title: null, cast: { [LT]: 'captain-up' },
+    lines: [
+      [LT, 'Your worship, before sentence: may the KSS speak to the accused? Ten minutes.'],
+      ['Prosecutor Mahlangu', 'The State has no objection, your worship.'],
+      ['Magistrate Mthembu', 'Ten minutes, Lieutenant. Not eleven.'],
+      [null, 'Down the stairs, into a room with one table and no windows.', { shot: 'door' }],
+    ],
+  },
+  'court-offer': {
+    set: 'cell', title: { title: 'Under the court', sub: '09:40' }, cast: { [LT]: 'officer' },
+    lines: [
+      [null, 'The lieutenant puts a folder on the table and does not open it.', { shot: 'wide' }],
+      [LT, 'Two units on you, and you ran from both of them in a taxi. I have drivers with ten years who could not do that.'],
+      ['Sbu', 'Is this the part where you say well done?'],
+      [LT, 'This is the part where I make an offer, once. The State withdraws the charges. You drive for the KSS.'],
+      ['Sbu', 'Drive what?'],
+      [LT, 'Raid teams to the door before the stock moves. Runners off the road before they reach a front. Five jobs on probation. Fail three and we go back upstairs.'],
+      ['Sbu', 'And if I say no?'],
+      [LT, 'Then Magistrate Mthembu decides. He has a long roll today, and he does not like taxis.', { pose: 'fold' }],
+    ],
+  },
+  'court-taken': {
+    set: 'court', title: null, cast: { [LT]: 'captain-up', 'Auntie Palesa': 'gallery1' },
+    lines: [
+      ['Prosecutor Mahlangu', 'Your worship, by agreement with the KSS, the State withdraws the charges against the accused.'],
+      ['Magistrate Mthembu', 'By agreement. I hope the KSS knows what it is getting. Mr Maseko, you are free to go. Do not come back.'],
+      ['Sbu', 'Yes, your worship. Thank you, your worship.'],
+      [LT, 'Monday, six o’clock, Marshalltown. Bring your own car. My drivers are never late.'],
+      ['Auntie Palesa', 'The police? You? Hhayi. Wait until the rank hears about this.'],
+      ['Sbu', 'The rank will not hear about this, Auntie.', { shot: 'dock-close' }],
+    ],
+  },
+  'court-refused': {
+    set: 'court', title: null, cast: { [LT]: 'captain-up', 'Auntie Palesa': 'gallery1' },
+    lines: [
+      [LT, 'Your worship, the KSS has nothing further. The accused prefers your judgement to mine.'],
+      ['Magistrate Mthembu', 'Brave. Reckless driving and failing to stop: a fine of R5,000, and six months suspended for three years.'],
+      ['Magistrate Mthembu', 'If I see you in this court again, Mr Maseko, those six months will not be suspended.'],
+      ['Auntie Palesa', 'I will pay it, your worship. He will pay me back. A loaf at a time.'],
+      [LT, 'The offer was once, Maseko. I hope the rank is worth it.'],
+    ],
+  },
+  // A second bust at the rank race, off the blue side.
+  'court-again': {
+    set: 'cell', title: { title: 'KSS station, Orlando', sub: 'Interview room 2' }, cast: { [LT]: 'officer-up' },
+    lines: [
+      [LT, 'Maseko. Again. Same rank, same taxi, same lieutenant.'],
+      ['Sbu', 'Different morning.'],
+      [LT, 'And a bigger fine: R6,000, and the magistrate knows your name now. Go home and fix tyres.', { pose: 'fold' }],
+    ],
+  },
+  // A bust at the rank race while on the blue side.
+  'court-again-blue': {
+    set: 'cell', title: { title: 'KSS station, Orlando', sub: 'Interview room 2' }, cast: { [LT]: 'officer-up' },
+    lines: [
+      [LT, 'One of my drivers, boxed in at a street race. By my own units.'],
+      ['Sbu', 'In my defence, they’re very good. Somebody trained them.'],
+      [LT, 'I will make this go away, once. The next time, you explain it to the magistrate yourself.', { pose: 'fold' }],
+    ],
+  },
+  // Probation failed: three KSS jobs lost before the fifth was done.
+  'blue-ended': {
+    set: 'cell', title: { title: 'KSS, Marshalltown', sub: 'The deal' }, cast: { [LT]: 'officer' },
+    lines: [
+      [LT, 'Three jobs on probation, three failures. I put my name on you, Maseko.'],
+      ['Sbu', 'The runner had a head start…'],
+      [LT, 'The deal is off. The charges are back, and the fine is R6,000. The next time a race calls you, let it ring.', { pose: 'fold' }],
+    ],
+  },
+  // The blue side's ranks (blueside.js BLUE.ranks 1 to 5), after the job that earns each. In the open world,
+  // round the car. From Kestrel on, the lieutenant is a captain.
+  'blue-rank-1': {
+    set: 'world', title: { title: 'Driver', sub: 'KSS • the blue side' }, cast: { [LT]: 'officer' },
+    lines: [
+      [LT, 'Two jobs and no complaints. The raid team says you drive like you are late for your own wedding.'],
+      ['Sbu', 'Is that good?'],
+      [LT, 'For them, yes. You get a radio now. Listen more than you talk.'],
+    ],
+  },
+  'blue-rank-2': {
+    set: 'world', title: { title: 'Pursuit driver', sub: 'KSS • probation over' }, cast: { [LT]: 'officer' },
+    lines: [
+      [LT, 'Five jobs. Probation is over, and the charges stay withdrawn for good.'],
+      ['Sbu', 'So I can go back to the rank?'],
+      [LT, 'You can. Or you can chase cable bakkies at night for better money. Your choice, Maseko. It always was.'],
+    ],
+  },
+  'blue-rank-3': {
+    set: 'world', title: { title: 'Kestrel', sub: 'KSS • the blue side' }, cast: { [CPT]: 'officer' },
+    lines: [
+      [null, 'There are new pips on the lieutenant’s shoulders.', { shot: 'officer' }],
+      [CPT, 'Captain, Maseko. Your raids did that. Don’t let it go to your head.'],
+      ['Sbu', 'Too late. Does this make me a Kestrel?'],
+      [CPT, 'It makes the Kestrels drive with you. Some of them are not happy about it.'],
+    ],
+  },
+  'blue-rank-4': {
+    set: 'world', title: { title: 'Tactical driver', sub: 'KSS • the blue side' }, cast: { [CPT]: 'officer' },
+    lines: [
+      [CPT, 'Tactical wants you for the counting rooms. Big doors, heavy cars, and people who do not like visitors.'],
+      ['Sbu', 'And my aunt thinks I fix tyres in Marshalltown.'],
+      [CPT, 'You do. Ours. Every one you have burst.'],
+    ],
+  },
+  'blue-rank-5': {
+    set: 'world', title: { title: 'Task force liaison', sub: 'KSS • the blue side' }, cast: { [CPT]: 'officer' },
+    lines: [
+      [CPT, 'Colonel Dlamini asked for you by name. Task Force Ndlovu needs a driver who knows the streets the maps forget.'],
+      ['Sbu', 'The army? Captain, a year ago I was racing for forty rand.'],
+      [CPT, 'And now the army is asking. That forty rand was the best bet you ever made, Maseko. Even though you lost it.'],
+    ],
+  },
+  // The candy-shop front (networks.js): the street side's sweet runs, and the blue side's raid on the shop.
+  'sweets-first': {
+    set: 'sweetshop', title: { title: 'Lekker Lekker Sweets', sub: 'Orlando West • 16:20' },
+    lines: [
+      [null, 'A sweet shop with a hand-painted sign, a fridge that hums too loud and a back room behind a curtain.', { shot: 'front' }],
+      ['Mama Sugar', 'You are the new driver? Lucky says you drive fast and talk slow.'],
+      ['Sbu', 'Lucky says a lot of things, Mama.'],
+      ['Mama Sugar', 'Take the box. Do not open it. Deliver it where the paper says, and come straight back.'],
+      [null, 'Sweets on top.', { shot: 'jars' }],
+      ['Mama Sugar', 'If the KSS stops you, you bought sweets for a party. A very big party.', { pose: 'fold' }],
+    ],
+  },
+  'sweets-paid': {
+    set: 'sweetshop', title: { title: 'Lekker Lekker Sweets', sub: 'Orlando West' },
+    lines: [
+      ['Mama Sugar', 'Three boxes, three parties, no questions. Here. Count it outside, not in my shop.'],
+      ['Lucky', 'Mama, a KSS car went past twice. Slowly.', { shot: 'street' }],
+      ['Mama Sugar', 'Then the next box goes out the back, and the sweets go on top of the sweets.'],
+    ],
+  },
+  'sweets-lost': {
+    set: 'sweetshop', title: { title: 'Lekker Lekker Sweets', sub: 'Orlando West' },
+    lines: [
+      ['Mama Sugar', 'The KSS has my box, and you still have your car. That is the wrong way round.'],
+      ['Sbu', 'They searched the whole boot, Mama. The sweets did not fool them.'],
+      ['Mama Sugar', 'Then you owe me a box. Drive two more for nothing, and we are square.', { pose: 'fold' }],
+    ],
+  },
+  'sweets-raid': {
+    set: 'sweetshop', title: { title: 'Lekker Lekker Sweets', sub: 'KSS raid • 06:00' }, cast: { [LT]: 'buyer', Sbu: 'street' },
+    lines: [
+      [null, 'Four officers, one warrant, and a sweet shop that opens early for once.', { shot: 'front' }],
+      [LT, 'KSS. We have a warrant for the back room. Step away from the counter, please.'],
+      ['Mama Sugar', 'For sweets? You bring a warrant for sweets?'],
+      [LT, 'For what is under the sweets.', { shot: 'curtain' }],
+      ['Mama Sugar', 'And you, driver. I know that car. You will never get a sweet from me again.'],
+      ['Sbu', 'I never liked your sweets, Mama.'],
+    ],
+  },
+}
+
+// What a bust means. chapter: the chapter's id; busted; stars and top as above; world: the host can play a
+// 'world' scene (an open-world bust); record: blueside.js summary() plus its `cases`. Returns null when the
+// court has nothing to do with it, else { verdict, scenes, fine, deal } where deal says court.deal is asked
+// after the scenes (its option adds its own scene and fine).
+export function courtCase({ chapter, busted = false, stars = 0, top = 1, world = false, record = {} } = {}) {
+  if (chapter !== court.from || !busted) return null
+  const arrest = world ? ['court-arrest'] : []
+  if (record.cases > 0) {
+    const blue = !!record.joined
+    return { verdict: blue ? 'blue' : 'again', scenes: [...arrest, blue ? 'court-again-blue' : 'court-again'], fine: blue ? 0 : court.again, deal: false }
+  }
+  const max = top > 0 && stars >= top
+  return max
+    ? { verdict: 'deal', scenes: [...arrest, 'court-cell', 'court-hearing', 'court-recess', 'court-offer'], fine: 0, deal: true }
+    : { verdict: 'fine', scenes: [...arrest, 'court-cell', 'court-hearing', 'court-fine'], fine: court.fine, deal: false }
+}
+// The deal's answer: { scene, join, fine, result }.
+export function dealOutcome(value) {
+  const o = court.deal.options.find((x) => x.value === value)
+  if (!o) return null
+  const join = value === 'taken'
+  return { scene: o.scene, join, fine: join ? 0 : court.refused, result: join ? court.result.deal : court.result.refused }
+}
+// The scene that marks a blue-side rank (1..5), or null.
+export const rankScene = (rank) => scenes['blue-rank-' + rank] ? 'blue-rank-' + rank : null
+// Voice ids: append lines to a scene, never insert or reorder, or the recorded clips no longer match.
+// A scene ready for cutscene.js: its lines at this voice rating, and Mokoena by her rank at the time
+// (captain: true once the blue side has reached Kestrel, or in the main story's Act II and later).
+export function sceneOf(id, { rating = 'strong', captain = false } = {}) {
+  const sc = scenes[id]
+  if (!sc) return null
+  const who = (name) => (captain && name === LT ? CPT : name)
+  const cast = Object.fromEntries(Object.entries(sc.cast ?? {}).map(([name, mark]) => [who(name), mark]))
+  // A spoken line's voice id is the scene's id and the line's place in it, from 1: court-hearing-3.
+  const lines = sc.lines.map((l, i) => [l[0] && who(l[0]), spoken(l, rating), l[0] ? { ...l[2], id: id + '-' + (i + 1) } : { ...l[2] }])
+  return { id, set: sc.set, title: sc.title ?? null, cast, lines }
 }

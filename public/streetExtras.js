@@ -25,6 +25,7 @@
 import * as THREE from './three.module.min.js'
 import { along, inside, flags as F } from './roam.js'
 import { streetPack } from './streetPack.js'
+import { createPhysics } from './physics.js'
 
 const { floor, min, max, abs, hypot, sqrt, PI, sin, cos, round, sign, exp } = Math
 const CELL = 25 // the city's grid (roam.js)
@@ -42,7 +43,7 @@ const SWATH = 0.62
 export const PROPS = {
   pole: { reach: 240, cap: 48, budget: 2000, shadow: true },
   cctv: { reach: 240, cap: 48, budget: 5000 },
-  bags: { reach: 120, cap: 70, budget: 5400 },
+  bags: { reach: 120, cap: 70, budget: 10000 },
   litter: { reach: 75, cap: 160, budget: 2600 },
   skip: { reach: 240, cap: 12, budget: 1500, shadow: true },
   cone: { reach: 170, cap: 140, budget: 9000 },
@@ -60,12 +61,14 @@ export const RATES = { works: 1 / 25, sites: 1 / 60 }
 // What a car can knock over: how near its middle counts as a hit (r), how long it lies there
 // before it is cleared away (life, seconds), how high its middle lies once it is down (lie), how
 // far it tips, and how much of a knock it is for the car (weight 0..1).
+// Thrown things are rigid bodies when the physics engine has loaded (physics.js): body is its shape,
+// mass in kg, bounce its restitution. A post is never thrown: it goes over on its foot.
 const LOOSE = {
   pole: { r: 0.12, life: 9, lie: 0, tip: PI / 2 - 0.04, weight: 1 },
-  cone: { r: 0.18, life: 14, lie: 0.17, tip: PI / 2, weight: 0.12 },
-  barrier: { r: 0.75, life: 14, lie: 0.24, tip: PI / 2, weight: 0.5 },
-  bags: { r: 0.55, life: 2.4, lie: 0, tip: 1.2, weight: 0.25 },
-  sign_works: { r: 0.42, life: 12, lie: 0.3, tip: PI / 2, weight: 0.35 },
+  cone: { r: 0.18, life: 14, lie: 0.17, tip: PI / 2, weight: 0.12, body: 'cone', mass: 2.5, bounce: 0.3 },
+  barrier: { r: 0.75, life: 14, lie: 0.24, tip: PI / 2, weight: 0.5, body: 'box', mass: 9, bounce: 0.15 },
+  bags: { r: 0.55, life: 2.4, lie: 0, tip: 1.2, weight: 0.25, body: 'box', mass: 4, bounce: 0.05 },
+  sign_works: { r: 0.42, life: 12, lie: 0.3, tip: PI / 2, weight: 0.35, body: 'box', mass: 6, bounce: 0.15 },
 }
 const HEX = { steel: 0x7a7f85, zinc: 0x8d9399, white: 0xdfe1e3, black: 0x0b0b0d, orange: 0xff5a0a, red: 0xc81e1e, yellow: 0xd9a514, timber: 0xa9825a, sand: 0xc9a86a, brick: 0x9a4f3a, dark: 0x2a2b2e, paper: 0xcfcabb, card: 0x8a6a45, blue: 0x3f6f9a }
 const TONE = Object.fromEntries(Object.entries(HEX).map(([k, v]) => [k, new THREE.Color(v).toArray()]))
@@ -676,6 +679,18 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
   group.name = 'street-extras'
   scene?.add(group)
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.08 })
+  // Faces of kind 1 in the pack (tools/street_extras.py GLOSS: the refuse bags) are shiny plastic:
+  // paint's alpha is kind / 7.
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 paint;\nvarying float vGloss;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGloss = step(0.08, paint.a) * step(paint.a, 0.2);')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vGloss;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.2, vGloss);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= 1.0 - vGloss;')
+  }
+  material.customProgramCacheKey = () => 'kassie-extras-gloss'
   // Litter lies on the paving and a pothole in the tar: both are pulled towards the eye a little,
   // so the surface under them never shows through.
   const flatMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
@@ -749,14 +764,45 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
 
   // Where a struck thing is now: tipped over about the foot it was struck at, and carried along.
   const turn = new THREE.Matrix4(), spin = new THREE.Matrix4(), own = new THREE.Matrix4(), axis = new THREE.Vector3()
+  // Rigid bodies for what is thrown, once the engine is in (it is fetched a little after the start,
+  // when the streets are up). Until then, and on low, things fly on the drawn arc below.
+  const physics = load && !low ? createPhysics() : null
+  if (physics) setTimeout(() => !gone && physics.warm(), 6000)
+  const at = new THREE.Vector3(), twist = new THREE.Quaternion(), stretch = new THREE.Vector3(), box = new THREE.Box3(), ONE = new THREE.Vector3(1, 1, 1)
+  // A body the shape of the thing, from its model's bounds; its pose at the start is kept so the
+  // instance can follow the body: drawn = body now × body at the start⁻¹ × instance at the start.
+  function launch(f, it, rec) {
+    const spec = LOOSE[it.prop], geometry = slots[it.prop]?.mesh.geometry
+    if (!physics?.ready || !spec.body || !geometry || it.mate) return
+    geometry.boundingBox ?? geometry.computeBoundingBox()
+    own.fromArray(it.m).decompose(at, twist, stretch)
+    box.copy(geometry.boundingBox)
+    const half = box.getSize(axis).multiply(stretch).multiplyScalar(0.5)
+    const centre = box.getCenter(new THREE.Vector3()).multiply(stretch).applyQuaternion(twist).add(at)
+    const body = physics.add({
+      shape: spec.body, half: spec.body === 'cone' ? { y: half.y, r: max(half.x, half.z) } : { x: max(0.05, half.x), y: max(0.05, half.y), z: max(0.05, half.z) },
+      at: centre, rotation: { x: twist.x, y: twist.y, z: twist.z, w: twist.w },
+      velocity: { x: f.vx, y: f.vy, z: f.vz }, spin: { x: f.ax * f.rate, y: f.turn, z: f.az * f.rate },
+      mass: spec.mass, restitution: spec.bounce, friction: it.prop === 'bags' ? 1.2 : 0.8,
+      ground: (x, z) => rec.terrain.height(x, z), lift: f.lift,
+    })
+    if (!body) return
+    f.body = body
+    f.start = new THREE.Matrix4().compose(centre, twist, ONE).invert()
+  }
   function pose(it, array, n) {
     const f = it.fly
-    turn.makeRotationAxis(axis.set(f.ax, 0, f.az), f.tilt)
-    if (f.spin) turn.multiply(spin.makeRotationY(f.spin))
-    turn.setPosition(f.x, f.y, f.z)
-    own.fromArray(it.m)
-    own.elements[12] -= f.x0; own.elements[13] -= f.y0; own.elements[14] -= f.z0
-    turn.multiply(own)
+    if (f.body) {
+      const p = f.body.translation(), q = f.body.rotation()
+      turn.compose(at.set(p.x, p.y, p.z), twist.set(q.x, q.y, q.z, q.w), ONE).multiply(f.start).multiply(own.fromArray(it.m))
+    } else {
+      turn.makeRotationAxis(axis.set(f.ax, 0, f.az), f.tilt)
+      if (f.spin) turn.multiply(spin.makeRotationY(f.spin))
+      turn.setPosition(f.x, f.y, f.z)
+      own.fromArray(it.m)
+      own.elements[12] -= f.x0; own.elements[13] -= f.y0; own.elements[14] -= f.z0
+      turn.multiply(own)
+    }
     // Cleared away at the end: it shrinks to nothing where it lies.
     const k = min(1, (f.life - f.t) / 0.5), el = turn.elements
     if (k < 1) for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) el[i] *= max(0.0001, k)
@@ -800,11 +846,14 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
       f.t += dt
       if (f.t >= f.life) {
         for (const it of f.items) { it.dead = true; it.fly = null }
+        if (f.body) physics.remove(f.body)
         flying.splice(i, 1)
         stale = true
         continue
       }
-      if (f.thrown) {
+      if (f.body) {
+        // The engine moves it; nothing to do here but draw.
+      } else if (f.thrown) {
         f.vy -= 9.8 * dt
         f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt
         const floorY = f.ground(f.x, f.z) + f.lift + f.lie * min(1, f.tilt / 1.2)
@@ -853,6 +902,7 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
     }
     for (const part of f.items) part.fly = f
     it.struck = true
+    if (thrown) launch(f, it, rec)
     flying.push(f)
     unfile(knockable, KNOCK, it.x, it.z, spec.r, it)
     live[it.prop === 'pole' ? 'cctv' : it.prop]--
@@ -903,6 +953,14 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
       for (const w of rec.works) if (closed.get(w.e) === w) closed.delete(w.e)
       for (let i = flying.length - 1; i >= 0; i--) if (flying[i].items[0].rec === rec) flying.splice(i, 1)
       stale = true
+    },
+    // What a car could knock over within r of (x, z), nearest first: [{ prop, x, y, z }]. For tests and tools.
+    loose(x, z, r = 50) {
+      const found = new Set()
+      for (let cx = floor((x - r) / KNOCK); cx <= floor((x + r) / KNOCK); cx++)
+        for (let cz = floor((z - r) / KNOCK); cz <= floor((z + r) / KNOCK); cz++)
+          for (const it of knockable.get(cellKey(cx, cz)) ?? []) if (!it.struck && !it.dead && hypot(it.x - x, it.z - z) <= r) found.add(it)
+      return [...found].sort((a, b) => hypot(a.x - x, a.z - z) - hypot(b.x - x, b.z - z)).map((it) => ({ prop: it.prop, x: it.x, y: it.y, z: it.z }))
     },
     // A car has reached (x, z). Cones, barriers, bags, warning signs and camera posts within its
     // reach (y is the ground there) go over, and lie where they fall until they are cleared away.
@@ -1001,13 +1059,17 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
       holeMaterial.roughness = 0.95 - 0.87 * pool
       holeMaterial.color.setScalar(1 - 0.5 * pool)
       since += dt
-      if (flying.length) animate(dt)
+      if (flying.length) {
+        physics?.step(dt)
+        animate(dt)
+      }
       if (stale || since > 0.5 || hypot(x - lastX, z - lastZ) > 10) refill(x, z)
     },
     // Live numbers per kind: what stands in the loaded tiles and has not been knocked over.
     get counts() { return { ...live } },
     // draws: batches that hold something just now. An empty batch is skipped by the renderer.
-    stats: () => ({ props: shown, triangles: drawn, tiles: tiles.size, draws: Object.values(slots).filter((s) => s.mesh.count > 0).length, flying: flying.length }),
+    stats: () => ({ props: shown, triangles: drawn, tiles: tiles.size, draws: Object.values(slots).filter((s) => s.mesh.count > 0).length, flying: flying.length, bodies: physics?.count ?? 0 }),
+    physics,
     dispose() {
       gone = true
       scene?.remove(group)
@@ -1016,6 +1078,7 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
       for (const rec of tiles.values()) for (const p of rec.potholes) p.gone = true
       tiles.clear(); knockable.clear(); holes.clear(); closed.clear()
       flying.length = 0
+      physics?.dispose()
       for (const k of KINDS) live[k] = 0
     },
   }

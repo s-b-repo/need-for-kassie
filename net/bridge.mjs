@@ -1,0 +1,154 @@
+// The page's side of the mesh. play.mjs hands each page WebSocket a MeshPeer, the same way it hands
+// it a Peer (peer.mjs) for invite play:
+//
+//   const m = new MeshPeer((msg) => w.send(JSON.stringify(msg)), { compat: compatOf(root) })
+//   w.on('message', (raw) => m.command(JSON.parse(raw)))      // alongside Peer's commands
+//   w.on('close', () => m.stop())
+//
+// Page -> Node:
+//   { type: 'mesh-join', consent: true }   go online and join the nearest open world (or start one).
+//                                          Without consent: true nothing is sent anywhere, because joining
+//                                          publishes this machine's IP address on the BitTorrent DHT.
+//   { type: 'mesh-state', u: { x, y, z, h, vx, vz, build, recover, air } }   our car, 10-20 times a second
+//   { type: 'mesh-leave' }                 leave the world and go offline
+//   { type: 'mesh-status' }
+// Node -> page:
+//   { type: 'mesh-status', online, world, members, peers: [{ id, rtt, relayed }] }
+//   { type: 'mesh-world', world, members, created }
+//   { type: 'mesh-car', id, u }            another player's car, already checked by the referee
+//   { type: 'mesh-join', id } / { type: 'mesh-leave', id }
+//   { type: 'mesh-kicked', id, flags }     a cheater this machine removed (flags say why)
+//   { type: 'mesh-error', message }
+//
+// The bridge, not the page, stamps seq and t on our states, so an honest player's clock is always real
+// time. It also strips every field but the ones above and drops builds the game would not allow.
+import { homedir } from 'node:os'
+import { join, dirname } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
+import { createMesh, PROTOCOL } from './mesh.mjs'
+import { createIdentity, saveIdentity, loadIdentity } from './identity.mjs'
+import { spec, valid, drivable, factory } from '../public/model.js'
+
+const HOME = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'need-for-kassie')
+export const IDENTITY = join(HOME, 'mesh-identity.json')
+// Public DHT nodes from the last session, like a BitTorrent client's dht.dat: the next start skips the
+// slow cold bootstrap. Only node addresses; nothing about the player or other players' worlds.
+export const NODES = join(HOME, 'dht-nodes.json')
+const RATE = 50 // ms: at most 20 states a second leave this machine
+
+// Players meet only players on the same protocol, game version and map pack.
+export function compatOf(root) {
+  const version = JSON.parse(readFileSync(new URL('package.json', root))).version
+  const stamp = JSON.parse(readFileSync(new URL('public/map/index.json', root))).stamp
+  return `${PROTOCOL}:${version}:${stamp}`
+}
+
+// This player's key, made once (a second or so of proof of work) and kept readable only by its owner.
+export function identity(file = IDENTITY) {
+  try { return loadIdentity(file) } catch {}
+  const me = createIdentity()
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  saveIdentity(file, me)
+  return me
+}
+
+// The referee's limits for a car: its build's top speed and acceleration, with the boost on top.
+const fastest = Math.max(...factory.filter(valid).map((b) => spec(b).top + spec(b).power), 100)
+export function specOf(build) {
+  if (!valid(build)) return { top: fastest, accel: 40 }
+  const s = spec(build)
+  return { top: s.top + s.power, accel: s.acc + s.power }
+}
+
+export function loadNodes(file = NODES) {
+  try { const v = JSON.parse(readFileSync(file, 'utf8')); return Array.isArray(v) ? v.slice(0, 200) : [] } catch { return [] }
+}
+export function saveNodes(nodes, file = NODES) {
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    writeFileSync(file + '.part', JSON.stringify(nodes), { mode: 0o600 })
+    renameSync(file + '.part', file)
+  } catch {}
+}
+
+const num = (v, lim) => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= lim ? Math.round(v * 100) / 100 : null)
+export function clean(u, seq, t) {
+  if (!u || typeof u !== 'object') return null
+  const out = { seq, t }
+  for (const [k, lim] of [['x', 2e5], ['y', 1e4], ['z', 2e5], ['h', 1e3], ['vx', 500], ['vz', 500]]) {
+    if ((out[k] = num(u[k], lim)) === null) return null
+  }
+  if (u.build !== undefined) {
+    if (!valid(u.build) || !drivable.includes(u.build.vehicle)) return null
+    out.build = Object.fromEntries(Object.entries(u.build).filter(([, v]) => Number.isInteger(v)).slice(0, 40))
+  }
+  if (u.recover === true) out.recover = true
+  if (u.air === true) out.air = true
+  // A car's dance (public/dance.js): an emote index, and the one player this player asks to a dance-off.
+  if (Number.isInteger(u.emote) && u.emote > 0 && u.emote < 8) out.emote = u.emote
+  if (typeof u.invite === 'string' && /^[0-9a-f]{64}$/.test(u.invite)) out.invite = u.invite
+  // Shooting (public/gunplay.js): this player allows it, and the angles of this packet's shots (at most 4).
+  // The player who is hit traces them against their own car (gunplay.js struck()).
+  if (u.pvp === true) out.pvp = true
+  if (Array.isArray(u.shots)) {
+    const shots = u.shots.slice(0, 4).map((a) => num(a, 100)).filter((a) => a !== null)
+    if (shots.length) out.shots = shots
+  }
+  return out
+}
+
+export class MeshPeer {
+  constructor(emit, options = {}) {
+    this.emit = emit
+    this.options = options
+    this.mesh = null
+    this.seq = 0
+    this.last = 0
+  }
+  async command(msg) {
+    if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('mesh-')) return
+    try {
+      if (msg.type === 'mesh-join') return await this.join(msg)
+      if (msg.type === 'mesh-state') return this.state(msg.u)
+      if (msg.type === 'mesh-leave') return await this.stop()
+      if (msg.type === 'mesh-status') return this.status()
+    } catch (e) {
+      this.emit({ type: 'mesh-error', message: String(e?.message ?? e).slice(0, 200) })
+    }
+  }
+  async join(msg) {
+    if (msg.consent !== true) return this.emit({ type: 'mesh-error', message: 'Going online needs the player to agree first.' })
+    if (!this.mesh) {
+      const o = this.options
+      this.mesh = await createMesh({ specOf, known: o.lan ? [] : loadNodes(o.nodes), ...o, identity: o.identity ?? identity(), compat: o.compat })
+      // Other players' states pass the same whitelist as ours before the page sees them.
+      this.mesh.on('state', (id, u) => { const c = clean(u, u.seq, u.t); if (c) this.emit({ type: 'mesh-car', id, u: c }) })
+      this.mesh.on('join', (id) => this.emit({ type: 'mesh-join', id }))
+      this.mesh.on('leave', (id) => this.emit({ type: 'mesh-leave', id }))
+      this.mesh.on('kicked', (id, flags) => this.emit({ type: 'mesh-kicked', id, flags }))
+      this.mesh.on('error', (e) => this.emit({ type: 'mesh-error', message: String(e?.message ?? e).slice(0, 200) }))
+    }
+    const w = await this.mesh.joinRandom()
+    this.emit({ type: 'mesh-world', world: w.world, members: w.members, created: !!w.created })
+  }
+  state(u) {
+    const t = Date.now()
+    if (!this.mesh?.world || t - this.last < RATE) return
+    const s = clean(u, ++this.seq, t)
+    if (!s) return
+    this.last = t
+    this.mesh.send(s)
+  }
+  status() {
+    const m = this.mesh
+    this.emit({ type: 'mesh-status', online: !!m, world: m?.world?.id ?? null, members: m?.world ? [...m.world.members] : [],
+      peers: m ? m.peers().map((p) => ({ id: p.id, rtt: p.rtt == null ? null : Math.round(p.rtt), relayed: p.path.startsWith('relay:') })) : [] })
+  }
+  async stop() {
+    const m = this.mesh
+    this.mesh = null
+    if (!m) return
+    if (!this.options.lan && m.dht.nodes.size >= 8) saveNodes(m.dht.saved(64), this.options.nodes)
+    await m.close()
+  }
+}

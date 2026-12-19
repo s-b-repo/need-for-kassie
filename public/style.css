@@ -125,6 +125,22 @@ strong {
 .brand span {
   color: var(--accent);
 }
+/* This copy's version, and whether a newer one is out (play.mjs /version.json, from online.mjs). */
+.brand #version {
+  margin-left: 0.9rem;
+  align-self: center;
+  font: 600 0.72rem/1.2 Space, sans-serif;
+  font-style: normal;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9aa7b8;
+}
+.brand #version.outdated {
+  color: var(--accent);
+}
+.brand #version:empty {
+  display: none;
+}
 i {
   width: 1.55rem;
   height: 1.48rem;

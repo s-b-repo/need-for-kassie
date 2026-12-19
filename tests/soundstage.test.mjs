@@ -44,7 +44,7 @@ async function stage(options = {}) {
 }
 
 test('the installed manifest is complete and keeps the content rules', () => {
-  assert.equal(manifest.sfx.length, 45)
+  assert.equal(manifest.sfx.length, 50) // 45, then the five gun sounds
   assert.ok(manifest.lines.length >= 60)
   for (const x of manifest.sfx) assert.ok(existsSync(new URL(x.file, assets)), x.file + ' is installed')
   for (const f of manifest.chase) assert.ok(existsSync(new URL(f, assets)), f + ' is installed')
@@ -591,4 +591,20 @@ test('arcade features: slow motion bends in and out, takedowns boom, boards spli
     assert.ok(names().includes(sound), event + ': ' + names().join(' '))
   }
   s.dispose()
+})
+
+test('cut scenes: scene(id) plays that clip and returns its length; scene(null) stops it', async () => {
+  const { s, started } = await stage()
+  const line = manifest.lines.find((l) => l.id === 'court-hearing-2')
+  assert.ok(line?.audio && line.seconds > 1, 'the court scene lines are recorded, with their lengths')
+  assert.equal(s.scene('court-hearing-2'), line.seconds)
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(names(started), ['voice-court-hearing-2.ogg'])
+  const playing = started[0]
+  assert.equal(s.scene(null), undefined)
+  assert.equal(playing.stopped, true)
+  assert.equal(s.scene('no-such-line'), undefined)
+  // Every spoken line of every cut scene has its clip.
+  const { scenes, sceneOf } = await import('../public/saga.js')
+  for (const id of Object.keys(scenes)) for (const l of sceneOf(id).lines) if (l[0]) assert.ok(manifest.lines.find((m) => m.id === l[2].id)?.audio, l[2].id)
 })

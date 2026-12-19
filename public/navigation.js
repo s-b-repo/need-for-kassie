@@ -47,7 +47,17 @@ export async function planLeg(start, stop, read) {
       for (let i = from.seg + 1; 2 * i < from.e.pts.length; i++)
         points.push(from.e.pts[2 * i], from.e.pts[2 * i + 1])
     }
+    // The streets the route strings together, for turn-by-turn directions (satnav.js): where each
+    // starts in `points` (the flat index of the junction it leaves from), its name and kind, whether it
+    // is part of a roundabout, how many streets meet at that junction, and how many of the others a
+    // car may leave by (one-way streets coming in do not count).
+    const streets = [{ at: 0, name: from.e.name, kind: from.e.kind, round: !!(from.e.flags & flags.roundabout), link: !!(from.e.flags & flags.link), ways: 0, out: 0 }]
     for (const { e, dir } of path) {
+      const node = graph.nodes.get(dir === 1 ? e.a : e.b), others = node ? node.edges.filter((o) => o !== e && street(o)) : []
+      streets.push({
+        at: points.length - 2, name: e.name, kind: e.kind, round: !!(e.flags & flags.roundabout), link: !!(e.flags & flags.link), ways: others.length + 1,
+        out: others.filter((o) => !(o.flags & flags.roundabout) && !(o.flags & flags.oneway && o.b === node.key)).length,
+      })
       if (dir === 1) {
         for (let i = 2; i < e.pts.length; i += 2) points.push(e.pts[i], e.pts[i + 1])
       } else {
@@ -57,7 +67,7 @@ export async function planLeg(start, stop, read) {
     let metres = 0
     for (let i = 2; i < points.length; i += 2)
       metres += hypot(points[i] - points[i - 2], points[i + 1] - points[i - 1])
-    return { stop: [name, node.x, node.z], points, metres }
+    return { stop: [name, node.x, node.z], points, metres, streets }
   }
   return null
 }

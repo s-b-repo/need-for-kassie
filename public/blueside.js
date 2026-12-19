@@ -1,19 +1,21 @@
-// The blue side: driving for the KSS. Sbu gets here only one way: caught, in court, and offered a deal
-// by Captain Thandi Mokoena: drive for the force instead of going to prison (saga.js, the court
-// chapters). Joined, the KSS gives jobs against the crime networks; each job counts towards ranks that
+// The blue side: driving for the KSS. Sbu gets here only one way: caught at the first race with every
+// unit of the raid on him, in court, and offered a deal by Lieutenant (later Captain) Thandi Mokoena:
+// drive for the force instead of taking the sentence (saga.js `court`, `courtCase`, `scenes`). Joined, the KSS gives jobs against the crime networks; each job counts towards ranks that
 // pay more, pay a bonus once and bring perks. Everything here is invented: the KSS and its ranks,
 // every person and every network.
 //
 //   import { blueside, BLUE, BLUE_JOBS } from './blueside.js'
 //   blueside.joined              false until the deal; nothing is offered before it
 //   blueside.join(how)           the deal was taken ('court'); returns true the first time
-//   blueside.done(jobId)         a KSS job finished -> { rank, title, promoted, bonus, next } | null
+//   blueside.done(jobId)         a KSS job finished -> { rank, title, promoted, bonus, offers, issue, next } | null
+//                                issue: inventory.js items the new rank hands over (the dash light)
 //   blueside.failed(jobId)       a KSS job failed: probation counts it; three on probation ends the deal
 //   blueside.offers()            ids of BLUE_JOBS open at the present rank
 //   blueside.open(jobId)         false while a KSS job is above the rank (true for any other job)
 //   blueside.perks()             { docket, scanner, chase } what the rank gives (below)
 //   blueside.settle(wallet)      pays each rank's bonus once (wallet.award(id, amount, label))
-//   blueside.summary()           { joined, jobs, rank, title, rate, next, probation, top, ended }
+//   blueside.summary()           { joined, jobs, rank, title, rate, next, probation, top, ended, cases }
+//   blueside.hearing(verdict)    a court case was heard (saga.js courtCase verdict); counts `cases`
 //   blueside.rate()              the pay factor at the present rank
 //
 // Perks: docket is a factor on docket points for offences while on the blue side (the captain makes
@@ -24,13 +26,13 @@ export const PROBATION = 5
 export const BLUE = {
   force: 'KSS',
   title: 'The blue side',
-  about: 'Captain Mokoena\'s deal: drive for the force instead of doing time. The networks will not forget it.',
+  about: 'Mokoena\'s deal: drive for the force instead of taking the sentence. The networks will not forget it.',
   ranks: [
     { title: 'Informant', jobs: 0, rate: 1, offers: ['kss-ride', 'kss-stop'], perks: { docket: 0.8, scanner: false, chase: 1 } },
-    { title: 'Driver', jobs: 2, rate: 1.15, bonus: 3000, offers: ['kss-escort'], perks: { docket: 0.7, scanner: true, chase: 1.2 } },
-    { title: 'Pursuit driver', jobs: 5, rate: 1.3, bonus: 9000, offers: ['kss-runner'], perks: { docket: 0.6, scanner: true, chase: 1.4 } },
-    { title: 'Kestrel', jobs: 9, rate: 1.5, bonus: 22000, offers: ['kss-raid'], perks: { docket: 0.5, scanner: true, chase: 1.6 } },
-    { title: 'Tactical driver', jobs: 14, rate: 1.75, bonus: 50000, offers: ['kss-boss'], perks: { docket: 0.4, scanner: true, chase: 2 } },
+    { title: 'Driver', jobs: 2, rate: 1.15, bonus: 3000, offers: ['kss-escort', 'kss-recover'], perks: { docket: 0.7, scanner: true, chase: 1.2 } },
+    { title: 'Pursuit driver', jobs: 5, rate: 1.3, bonus: 9000, offers: ['kss-runner', 'kss-blood'], issue: ['bluelight'], perks: { docket: 0.6, scanner: true, chase: 1.4 } },
+    { title: 'Kestrel', jobs: 9, rate: 1.5, bonus: 22000, offers: ['kss-raid', 'kss-chop'], perks: { docket: 0.5, scanner: true, chase: 1.6 } },
+    { title: 'Tactical driver', jobs: 14, rate: 1.75, bonus: 50000, offers: ['kss-boss', 'kss-ledger'], perks: { docket: 0.4, scanner: true, chase: 2 } },
     { title: 'Task force liaison', jobs: 20, rate: 2, bonus: 120000, perks: { docket: 0.3, scanner: true, chase: 2.5 } },
   ],
 }
@@ -44,6 +46,10 @@ export const BLUE_JOBS = [
   { id: 'kss-escort', name: 'Witness escort', kind: 'run', police: true, text: 'A shopkeeper who saw the books has to reach the court in {place}. The network knows the car.', per: 380, base: 1400, pace: 12, hunt: 2 },
   { id: 'kss-runner', name: 'Cable bakkie', kind: 'stop', police: true, against: 'copper', text: 'A bakkie full of stripped cable is heading for a scrap yard. Stop it before it gets there.', pay: 5200, vehicle: 3, limit: 170, health: 9 },
   { id: 'kss-raid', name: 'Dawn raid', kind: 'run', police: true, against: 'any', text: 'Lead the ' + KSS + ' convoy to a counting room in {place}. Lookouts are on the corners; be quick or it is empty.', per: 520, base: 2600, pace: 15 },
+  { id: 'kss-recover', name: 'Recovered car', kind: 'run', police: true, against: 'ghost', text: 'A taken car turned up in a yard, plates already off. Drive it to the KSS pound in {place} before the crew that took it comes back.', per: 340, base: 1100, pace: 12, hunt: 1 },
+  { id: 'kss-blood', name: 'Blood run', kind: 'run', police: true, text: 'A hospital in {place} is short of blood after a pile-up on the highway. The Kestrels clear the robots; you drive the cool box.', per: 460, base: 2000, pace: 17 },
+  { id: 'kss-chop', name: 'Chop-shop raid', kind: 'run', police: true, against: 'ghost', text: 'Ghost Plates strips cars in a yard in {place}. Get the raid team there before the roller door comes down.', per: 560, base: 3000, pace: 15 },
+  { id: 'kss-ledger', name: 'Counting-house car', kind: 'stop', police: true, against: 'ledger', text: 'The Ledger is moving a bag of cash across town in a car with no plates. Stop it; Tactical does the arrest.', pay: 18000, vehicle: 0, limit: 185, health: 12 },
   { id: 'kss-boss', name: 'The boss car', kind: 'stop', police: true, against: 'any', text: 'A network boss moves in a heavy car with a chase car behind. Put the boss car off the road; Tactical is two minutes out.', pay: 16000, vehicle: 2, limit: 190, health: 14 },
 ]
 const ids = new Set(BLUE_JOBS.map((j) => j.id))
@@ -59,7 +65,7 @@ function memory() {
 const whole = (n) => (Number.isInteger(n) && n >= 0 ? Math.min(n, 9999) : 0)
 
 export function createBlueSide(storage = memory()) {
-  let joined = false, jobs = 0, fails = 0, ended = false, how = ''
+  let joined = false, jobs = 0, fails = 0, ended = false, how = '', cases = 0, last = ''
   try {
     const s = JSON.parse(storage.getItem(key) ?? 'null')
     joined = !!s?.joined
@@ -67,10 +73,12 @@ export function createBlueSide(storage = memory()) {
     fails = whole(s?.fails)
     ended = !!s?.ended
     how = typeof s?.how === 'string' ? s.how.slice(0, 20) : ''
+    cases = whole(s?.cases)
+    last = typeof s?.last === 'string' ? s.last.slice(0, 20) : ''
   } catch {}
   const save = () => {
     try {
-      storage.setItem(key, JSON.stringify({ joined, jobs, fails, ended, how }))
+      storage.setItem(key, JSON.stringify({ joined, jobs, fails, ended, how, cases, last }))
     } catch {}
     side.onchange?.()
   }
@@ -104,7 +112,7 @@ export function createBlueSide(storage = memory()) {
       jobs = Math.min(9999, jobs + 1)
       save()
       const now = rank(), gained = BLUE.ranks.slice(before + 1, now + 1)
-      return { rank: now, title: BLUE.ranks[now].title, promoted: now > before, bonus: gained.reduce((s, r) => s + (r.bonus ?? 0), 0), offers: gained.flatMap((r) => r.offers ?? []), next: next() }
+      return { rank: now, title: BLUE.ranks[now].title, promoted: now > before, bonus: gained.reduce((s, r) => s + (r.bonus ?? 0), 0), offers: gained.flatMap((r) => r.offers ?? []), issue: gained.flatMap((r) => r.issue ?? []), next: next() }
     },
     failed(jobId) {
       if (!side.joined || !ids.has(jobId) || jobs >= PROBATION) return { ended: false }
@@ -122,12 +130,19 @@ export function createBlueSide(storage = memory()) {
       })
       return { bonus }
     },
-    summary: () => ({ joined: side.joined, ended, how, jobs, rank: rank(), title: side.title(), rate: side.rate(), next: next(), probation: side.joined && jobs < PROBATION ? { left: PROBATION - jobs, fails } : null, top: BLUE.ranks.length - 1 }),
+    get cases() { return cases },
+    hearing(verdict = '') {
+      cases = Math.min(9999, cases + 1)
+      last = String(verdict).slice(0, 20)
+      save()
+      return cases
+    },
+    summary: () => ({ joined: side.joined, ended, how, cases, last, jobs, rank: rank(), title: side.title(), rate: side.rate(), next: next(), probation: side.joined && jobs < PROBATION ? { left: PROBATION - jobs, fails } : null, top: BLUE.ranks.length - 1 }),
     reset() {
       joined = false
-      jobs = fails = 0
+      jobs = fails = cases = 0
       ended = false
-      how = ''
+      how = last = ''
       save()
     },
   }

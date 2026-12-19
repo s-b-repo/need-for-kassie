@@ -198,7 +198,7 @@ test('a malformed outgoing snapshot is dropped, not a reason to end the race', {
 })
 
 test('local bridge requires the correct origin and per-launch ticket', { timeout: 8000 }, async (t) => {
-  const launcher = spawn(process.execPath, ['play.mjs', '--no-open'], {
+  const launcher = spawn(process.execPath, ['play.mjs', '--no-open', '--offline'], {
     cwd: new URL('../', import.meta.url),
     stdio: ['ignore', 'pipe', 'inherit'],
   })

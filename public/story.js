@@ -1,7 +1,8 @@
 import { tracks } from './model.js'
 import { wallet, money } from './career.js'
 import { createReputation } from './reputation.js'
-import { acts, cast, chapters, choices, missions, resolve, needs, shown, spoken, ending } from './saga.js'
+import { acts, cast, chapters, choices, missions, resolve, needs, shown, spoken, ending, court, courtCase, dealOutcome, sceneOf } from './saga.js'
+import { blueside } from './blueside.js'
 
 // The whole campaign lives in saga.js: three acts, their chapters, the scenes between them and the two choices.
 // Sprints carry a course and the rival's pace in m/s. Showdowns carry a foe. Drives name an open-world mission.
@@ -120,7 +121,10 @@ function fighter(rival,boss){
   </svg>`
 }
 
-export function campaign({race,exit,roam}){
+// voice: (id) => seconds | undefined, plays a cut-scene line's clip (soundstage.js scene); voice(null) stops it.
+// world: () => ({ renderer, scene, anchor }) | null, the game's view round the car, for 'world' cut scenes.
+// Both are optional: without voice the scenes are text, and without world a 'world' scene plays as text.
+export function campaign({race,exit,roam,voice=null,world=null}){
   const root=document.createElement('section')
   root.id='sk-story'
   root.hidden=true
@@ -270,6 +274,7 @@ export function campaign({race,exit,roam}){
         find('who').textContent=who?(who==='gogo'?'Gogo':who):''
         find('role').textContent=c?.tag??''
         text.textContent=spoken(line,r)
+        if(voice)try{voice(line[2]?.id??null)}catch{}
         text.classList.remove('sk-in')
         void text.offsetWidth
         text.classList.add('sk-in')
@@ -284,6 +289,7 @@ export function campaign({race,exit,roam}){
       over=true
       onKey=null
       root.onclick=null
+      if(voice)try{voice(null)}catch{}
       done()
     }
     function next(){
@@ -352,10 +358,90 @@ export function campaign({race,exit,roam}){
     const lines=(s.intro??[]).filter(l=>shown(l,flags))
     scene(opening?[{act:opening},...lines]:lines,begin,s)
   }
-  function finish(won,seconds){
+  // ---- the court (saga.js court): a bust at the first race goes before the magistrate ----------------
+  // One cut scene: in 3D with cutscene.js where it can (WebGL, the sets, and for a 'world' scene the
+  // game's view), else the same lines over the skyline.
+  async function cutscene(sc,s){
+    const colours=Object.fromEntries(Object.entries(cast).map(([k,c])=>[k,c.colour]))
+    const onLine=voice?step=>{try{return voice(step?.id??null)}catch{return undefined}}:null
+    try{
+      const host=sc.set==='world'?world?.():null
+      if(sc.set==='world'&&!host?.scene)throw Error('no world view')
+      const {playCutscene}=await import('./cutscene.js')
+      hide()
+      screen='cutscene'
+      const run=playCutscene({...sc,...(host??{}),root:document.body,colours,onLine})
+      await run.done
+      return
+    }catch{}
+    if(voice)try{voice(null)}catch{}
+    await new Promise(done=>scene(sc.lines,done,{...s,title:sc.title?.title??s.title}))
+  }
+  // The deal, asked like a story choice: 1 or 2. Resolves with the option's value.
+  function deal(s){
+    return new Promise(answer=>{
+      const c=court.deal
+      display(`<div class="sk-shadow sk-dark"></div>${portrait(progress)}
+        <div class="sk-choice"><label><em></em>The deal &nbsp; • &nbsp; ${escape(s.title)}</label>
+          <h2>${escape(c.prompt)}</h2>
+          ${c.options.map((o,k)=>`<button data-choice="${k}"><span>${k+1}</span><div>${escape(o.label)}<small>${escape(o.hint)}</small></div></button>`).join('')}
+          <p class="sk-note">Taken, it opens the blue side: KSS jobs instead of a sentence. It is kept with your save.</p>
+        </div>`)
+      screen='choice'
+      let made=false
+      const pick=k=>{
+        const o=c.options[k]
+        if(!o||made)return
+        made=true
+        answer(o.value)
+      }
+      for(const b of root.querySelectorAll('[data-choice]'))b.onclick=()=>pick(Number(b.dataset.choice))
+      onKey=e=>{
+        const k=['Digit1','Digit2','Numpad1','Numpad2'].indexOf(e.code)%2
+        if(k<0)return false
+        if(!e.repeat)pick(k)
+        return true
+      }
+    })
+  }
+  // Mokoena is a captain from Act II, or once the blue side has made Kestrel.
+  const captain=()=>progress>=(acts.find(a=>a.n===2)?.from??Infinity)||(blueside.summary().rank??0)>=3
+  async function trial(base,s,kase){
+    const play1=async id=>{const sc=sceneOf(id,{rating:rating(),captain:captain()});if(sc)await cutscene(sc,s)}
+    for(const id of kase.scenes)await play1(id)
+    let result=court.result[kase.verdict]??''
+    if(kase.deal){
+      const o=dealOutcome(await deal(s))
+      if(o){
+        await play1(o.scene)
+        if(o.join)blueside.join('court')
+        else if(o.fine)wallet.fine(o.fine,'Court fine')
+        result=o.result
+      }
+    }else if(kase.fine)wallet.fine(kase.fine,'Court fine')
+    blueside.hearing(kase.verdict)
+    display(`<div class="sk-shadow"></div>${portrait(progress)}
+      <div class="sk-card">
+      <label><em></em>Magistrate's court &nbsp; • &nbsp; ${escape(s.title)}</label>
+      <h2>${kase.verdict==='deal'?'The deal':'The verdict'}</h2>
+      <p>${escape(result)}</p>
+      <div class="sk-goal"><label>Checkpoint</label><b>No chapter progress lost</b></div>
+      <button class="sk-primary" id="sk-next">Retry &nbsp; ›</button>
+      <button id="sk-chapters">Chapters</button></div>`)
+    screen='result'
+    find('next').onclick=play
+    find('chapters').onclick=menu
+  }
+  // bust (game.js): { busted, stars, top, world } when the chapter was lost to a bust.
+  function finish(won,seconds,bust=null){
     const base=stages[selected]
     if(!base)return open()
     const s=resolve(base,flags)
+    if(!won&&bust?.busted){
+      let kase=null
+      try{kase=courtCase({chapter:base.id,...bust,record:blueside.summary()})}catch{}
+      if(kase){trial(base,s,kase).catch(()=>open());return}
+    }
     const replay=wallet.paid('story:'+s.id)
     if(won){
       if(selected===progress){

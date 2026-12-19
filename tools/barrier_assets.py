@@ -337,6 +337,28 @@ FUEL = {'long': 24.0, 'deep': 12.0, 'clear': 5.6, 'islands': [[-6, -2.8], [6, -2
 SCHEMES = [((0.0, 0.5, 0.52), (0.9, 0.9, 0.88)), ((0.42, 0.08, 0.32), (0.7, 0.72, 0.74)), ((0.95, 0.58, 0.05), (0.08, 0.08, 0.09))]
 
 
+def pump(p, cx, cy, header, nozzle):
+    # One dispenser, faces towards -y and +y (a car stops either side of the island): a plinth, the
+    # cabinet, a lit header, and on each face a lit price display, a keypad, two nozzles in their
+    # holsters and the hoses that loop down to them from the top.
+    p.box((0.96, 0.56, 0.12), (cx, cy, 0.22), CHARCOAL)
+    p.box((0.9, 0.5, 1.68), (cx, cy, 0.28 + 0.84), (0.85, 0.85, 0.83))
+    p.box((0.92, 0.52, 0.35), (cx, cy, 0.16 + 1.62), header, PANEL)
+    for f in (-1, 1):
+        y = cy + f * 0.252
+        flat(p, [(cx - 0.34, y, 1.16), (cx + 0.08, y, 1.16), (cx + 0.08, y, 1.46), (cx - 0.34, y, 1.46)][::-f], GLASS)
+        flat(p, [(cx - 0.31, y + f * 0.002, 1.22), (cx + 0.05, y + f * 0.002, 1.22), (cx + 0.05, y + f * 0.002, 1.4), (cx - 0.31, y + f * 0.002, 1.4)][::-f], (0.55, 0.85, 0.7), PANEL)
+        flat(p, [(cx + 0.14, y, 1.18), (cx + 0.32, y, 1.18), (cx + 0.32, y, 1.38), (cx + 0.14, y, 1.38)][::-f], CHARCOAL)
+        for k, dx in enumerate((-0.24, 0.24)):
+            hx, out = cx + dx, (1 if dx > 0 else -1)
+            flat(p, [(hx - 0.06, y, 0.76), (hx + 0.06, y, 0.76), (hx + 0.06, y, 0.98), (hx - 0.06, y, 0.98)][::-f], CHARCOAL)
+            p.box((0.06, 0.13, 0.09), (hx, y + f * 0.07, 0.92), nozzle if k == 0 else BLACK)
+            # The hose leaves the top of the cabinet and sags out before it comes back to the nozzle.
+            bend = (hx + 0.13 * out, y + f * 0.22, 1.25)
+            p.rod((hx + 0.04 * out, y + f * 0.02, 1.86), bend, 0.018, BLACK, sides=3, caps=False)
+            p.rod(bend, (hx, y + f * 0.1, 0.95), 0.018, BLACK, sides=3, caps=False)
+
+
 def forecourt(n):
     main, accent = SCHEMES[n]
     p = Prop('forecourt%d' % (n + 1), 'ground')
@@ -358,8 +380,7 @@ def forecourt(n):
             p.box((0.3, iw + 0.02, 0.17), (x + e * (il / 2 - 0.15), y, 0.085), YELLOW)
         p.box((0.32, 0.32, H), (x, y, H / 2), accent)
         for e in (-1, 1):
-            p.box((0.9, 0.5, 1.8), (x + e * 1.4, y, 0.16 + 0.9), (0.85, 0.85, 0.83))
-            p.box((0.92, 0.52, 0.35), (x + e * 1.4, y, 0.16 + 1.62), main, PANEL)
+            pump(p, x + e * 1.4, y, main, accent)
     return p
 
 
@@ -383,9 +404,10 @@ def br_pumps():
     p.box((il, iw, 0.16), (0, 0, 0.08), CONCRETE)
     for e in (-1, 1):
         p.box((0.3, iw + 0.02, 0.17), (e * (il / 2 - 0.15), 0, 0.085), YELLOW)
-        p.box((0.9, 0.5, 1.8), (e * 1.4, 0, 0.16 + 0.9), (0.85, 0.85, 0.83))
-        p.box((0.92, 0.52, 0.35), (e * 1.4, 0, 0.16 + 1.62), (0.1, 0.4, 0.45), PANEL)
-    p.box((0.5, 0.36, 1.1), (0, 0, 0.16 + 0.55), (0.55, 0.57, 0.58))
+        pump(p, e * 1.4, 0, (0.1, 0.4, 0.45), (0.1, 0.45, 0.2))
+    # The bin and the screen wash stand between the pumps.
+    p.box((0.5, 0.36, 1.1), (0, 0, 0.16 + 0.55), (0.55, 0.57, 0.58), bevel=0.02)
+    p.box((0.3, 0.3, 0.3), (0, 0, 1.4), (0.2, 0.35, 0.6))
     return p
 
 
@@ -463,8 +485,8 @@ BARRIERS = [br_palisade, br_mesh, br_farm, br_hedge, br_gate, br_pillar, br_boll
             br_totem1, br_totem2, br_totem3, br_pumps, br_railcross, br_speedcam, br_camsign] + ta.TRANSIT + pa.POWER
 LIMITS = {'palisade': 140, 'mesh': 70, 'farm': 40, 'hedge': 160, 'gate': 170, 'pillar': 110, 'bollard': 50, 'block': 80, 'boom': 170,
           'booth': 260, 'canopy': 60, 'tollgantry': 320, 'guardrail': 120, 'jersey': 60, 'hump': 150, 'bump': 130, 'table': 60,
-          'rumble': 40, 'forecourt1': 440, 'forecourt2': 440, 'forecourt3': 440, 'totem1': 80, 'totem2': 80, 'totem3': 80,
-          'pumps': 110, 'railcross': 200, 'speedcam': 400, 'camsign': 240, **ta.TRANSIT_LIMITS, **pa.POWER_LIMITS}
+          'rumble': 40, 'forecourt1': 1500, 'forecourt2': 1500, 'forecourt3': 1500, 'totem1': 80, 'totem2': 80, 'totem3': 80,
+          'pumps': 400, 'railcross': 200, 'speedcam': 400, 'camsign': 240, **ta.TRANSIT_LIMITS, **pa.POWER_LIMITS}
 
 
 def make_barriers():

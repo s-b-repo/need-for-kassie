@@ -81,8 +81,9 @@ void main() {
 
 const skyFragment = /* glsl */ `
 uniform vec3 uZenith, uHorizon, uFog, uSunDir, uSunCol, uGlow, uMoonDir, uCloudLit, uCloudShade, uFlashDir;
-uniform float uNight, uCover, uTime, uFlash, uBolt, uSunVis, uMoonVis;
+uniform float uNight, uCover, uTime, uFlash, uBolt, uSunVis, uMoonVis, uAtmoMix, uAtmoScale;
 uniform vec2 uScroll;
+uniform samplerCube uAtmo;
 varying vec3 vDir;
 ${noise}
 void main() {
@@ -90,9 +91,11 @@ void main() {
   float h = max(d.y, 0.0);
   float g = pow(1.0 - h, 3.2);
   vec3 col = mix(uZenith, uHorizon, g);
+  // On clear days the physical sky (atmosphere.js) under the clouds; it has its own glow round the sun.
+  if (uAtmoMix > 0.0) col = mix(col, textureCube(uAtmo, vec3(d.x, max(d.y, 0.004), d.z)).rgb * uAtmoScale, uAtmoMix);
   float sd = max(dot(d, uSunDir), 0.0);
   // Warm scattering around a low sun.
-  col += uGlow * (pow(sd, 5.0) * 0.55 + pow(sd, 40.0) * 0.9) * (0.25 + 0.75 * g);
+  col += uGlow * (pow(sd, 5.0) * 0.55 + pow(sd, 40.0) * 0.9) * (0.25 + 0.75 * g) * (1.0 - 0.7 * uAtmoMix);
   if (uNight > 0.02) {
     vec3 p = d * 190.0;
     vec3 f = fract(p) - 0.5;
@@ -295,6 +298,9 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
   const skyUniforms = {
     uZenith: { value: new THREE.Color() },
     uHorizon: { value: new THREE.Color() },
+    uAtmo: { value: null },
+    uAtmoMix: { value: 0 },
+    uAtmoScale: { value: 1 },
     uFog: { value: new THREE.Color() },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) },
     uSunCol: { value: new THREE.Color() },
@@ -371,6 +377,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     cloud: new THREE.Color(),
     a: new THREE.Color(),
     b: new THREE.Color(),
+    air: new THREE.Color(),
   }
   const palette = {
     zenithDay: new THREE.Color(0.085, 0.24, 0.7),
@@ -493,6 +500,17 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     c.zenith.lerp(c.cloud, grey * 0.8)
     c.horizon.lerp(c.cloud, grey * 0.85)
     const sunColour = c.a.copy(palette.sunLow).lerp(palette.sunHigh, smooth(0.02, 0.4, alt))
+    // A physical atmosphere (atmosphere.js, set by the host as api.atmosphere) colours the clear sky
+    // and the sunlight; cloud and night keep the palette (the city's sodium glow is not in the model).
+    const air = api.atmosphere?.ready ? api.atmosphere : null
+    const physical = air ? (1 - grey) * (1 - dark) : 0
+    if (air) {
+      air.frame(sunDir, dt)
+      if (alt > -0.04) sunColour.lerp(air.sunLight(sunDir, c.air), 1 - 0.6 * grey)
+    }
+    skyUniforms.uAtmo.value = physical > 0 ? air.texture : null
+    skyUniforms.uAtmoMix.value = physical
+    skyUniforms.uAtmoScale.value = air?.exposure ?? 1
     skyUniforms.uZenith.value.copy(c.zenith)
     skyUniforms.uHorizon.value.copy(c.horizon)
     skyUniforms.uSunDir.value.copy(sunDir)
@@ -521,7 +539,9 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
 
     // Fog and lights.
     fog.density = cur.fog * (1 + 0.25 * night)
-    fog.color.copy(c.horizon).lerp(c.cloud, cur.cover * 0.55)
+    fog.color.copy(c.horizon)
+    if (physical > 0 && air.horizon) fog.color.lerp(air.horizon, 0.85 * physical)
+    fog.color.lerp(c.cloud, cur.cover * 0.55)
     if (flash) fog.color.lerp(palette.flash, flash * 0.35)
     skyUniforms.uFog.value.copy(fog.color)
     ambient.color.copy(palette.skyLightNight).lerp(palette.skyLightDay, daylight).lerp(palette.overcast, grey * daylight * 0.8)

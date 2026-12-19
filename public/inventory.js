@@ -19,15 +19,24 @@
 //   inv.remove(id, n)             -> number removed
 //   inv.buy(id, n, wallet, { vehicle, price })   -> { ok, cost, reason }   wallet: { cash, spend(n, label) }
 //   inv.sell(id, n, wallet, { price })           -> { ok, paid, reason }  wallet.earn(n, label)
-//   inv.use(id, ctx)              -> { ok, text, effect?, event? }   ctx: { hidden, boost, broken, chase }
+//   inv.use(id, ctx)              -> { ok, text, effect?, event? }
+//   inv.start(effectId)           -> { ok, text, effect?, level? } an effect with no item spent (a
+//                                 venue's pre-roll or a late edible, venues.js), stacked as use()
+//                                 stacks it. Only effects this inventory times: not 'drunk'.
+//       ctx: { hidden, boost, broken, chase, wheel, parked, tracked, blue }
 //       event (the host does it): 'repair' fix the worst broken part, 'boost' fill the tank, 'plates'
 //       the car is new to KSS (a star off, recognition reset), 'spikes' a stinger laid behind the car,
-//       'slowmo-fill' a quarter of the slow-motion meter.
+//       'slowmo-fill' a quarter of the slow-motion meter, 'wheel' a bent or flat wheel replaced,
+//       'unlock' the parked car alongside is opened (crime.js syndicate jobs), 'jam' a recovery
+//       firm's tracker loses the car for 60 s, 'bluelight' traffic pulls over for 45 s.
+//       ctx.wheel: a wheel is bent or flat; parked: a parked car is alongside; tracked: a recovery
+//       firm is following a signal; blue: Sbu drives for the KSS (blueside.js joined).
 //   inv.frame(dt)                 -> news [{ type: 'effect-end', effect }]; effects run down
 //   inv.effects()                 [{ id, level, left, age, seconds, effect }] what is in effect now
 //                                 (trip.js feel() turns them into what the host does each frame)
-//   inv.search({ random, thorough }) -> { found, charges, fine, points, court, seized, text }
+//   inv.search({ random, thorough, blue }) -> { found, charges, fine, points, court, seized, text }
 //       thorough 1 at a bust, about 0.35 at a roadblock or trap. Seized items are taken out.
+//       blue: Sbu drives for the KSS, so KSS-issue things (`issued: 'blue'`) are no charge.
 //   inv.cargo()                   the cargo carried: [{ id, n, item }]
 //   inv.onchange                  called after every change
 //
@@ -35,7 +44,9 @@
 export const POCKET = 6
 // Boot space by model.js vehicle: taxi, hatch, coupé, bakkie, rally hatch, the four KSS cars, saloon,
 // hot hatch, muscle saloon, supercar.
-export const BOOT = [24, 10, 6, 30, 8, 20, 10, 6, 28, 14, 9, 12, 3]
+// 13..16 are the won cars: a two-door's boot, a limousine's, a time-attack car's (the wing's
+// mounts take most of it) and an armoured double cab's covered bed, shorter than the Veld's.
+export const BOOT = [24, 10, 6, 30, 8, 20, 10, 6, 28, 14, 9, 12, 3, 6, 16, 2, 26]
 export const bootOf = (vehicle) => BOOT[vehicle] ?? 10
 // Most of any one item: four bankies of dagga is the personal amount (PERSONAL).
 export const PERSONAL = 4
@@ -52,6 +63,10 @@ export const ITEMS = {
     about: 'A quarter loaf with everything in it. Brings you back down to earth.' },
   cooldrink: { name: 'Cold cooldrink', short: 'Cooldrink', kind: 'food', size: 1, pocket: true, buy: 25, stack: 6, use: { event: 'slowmo-fill' },
     about: 'Ice cold. A quarter of the slow-motion meter.' },
+  // Sealed and carried, not drunk at the wheel: no use, and no law against having it. stops.js's
+  // thirsty officer asks has('quart') and takes one ({ take: 'quart' }).
+  quart: { name: 'Quart of lager (cold)', short: 'Quart', kind: 'food', size: 1, pocket: true, buy: 35, stack: 6,
+    about: 'A cold quart from the bottle store, still sealed. Somebody will want it.' },
   tape: { name: 'Duct tape and cable ties', short: 'Tape', kind: 'tool', size: 1, pocket: true, buy: 350, stack: 3, use: { event: 'repair', needs: 'broken' },
     about: 'Holds the worst broken part together until the next garage.' },
   nitro: { name: 'Nitrous bottle', short: 'Nitrous', kind: 'tool', size: 2, buy: 900, stack: 2, use: { event: 'boost', needs: 'boost' },
@@ -62,6 +77,25 @@ export const ITEMS = {
     about: 'A lookout on the line for thirty seconds: every unit near you on the map.' },
   spikes: { name: 'Stinger strip', short: 'Stinger', kind: 'tool', size: 3, buy: 2500, sell: 900, stack: 2, law: 'police-gear', hide: 0, use: { event: 'spikes', needs: 'chase' },
     about: 'Thrown out behind the car. Whatever follows over it has flat tyres.' },
+  vetkoek: { name: 'Vetkoek and mince', short: 'Vetkoek', kind: 'food', size: 1, pocket: true, buy: 15, stack: 6, use: { sober: 0.6 },
+    about: 'Hot from the stall. Takes a little of the edge off whatever you took.' },
+  hoodie: { name: 'Hoodie and cap', short: 'Hoodie', kind: 'tool', size: 1, pocket: true, buy: 250, sell: 60, stack: 2, use: { effect: 'disguise', needs: 'hidden' },
+    about: 'Changed out of sight, the driver the units are looking for is somebody else for two minutes.' },
+  spare: { name: 'Spare wheel', short: 'Spare', kind: 'tool', size: 3, buy: 600, sell: 200, stack: 1, use: { event: 'wheel', needs: 'wheel' },
+    about: 'Swaps a bent or flat wheel. Slow, so do it where nobody is chasing you.' },
+  slimjim: { name: 'Slim jim and a screwdriver', short: 'Slim jim', kind: 'tool', size: 1, pocket: true, buy: 450, sell: 150, stack: 2, law: 'break-in-tools', hide: 0.35, use: { event: 'unlock', needs: 'parked' },
+    about: 'Opens the parked car alongside for a Ghost Plates job. A KSS search calls it break-in tools.' },
+  jammer: { name: 'Signal jammer', short: 'Jammer', kind: 'tool', size: 1, buy: 1800, sell: 700, stack: 2, law: 'jammer', hide: 0.25, use: { event: 'jam', needs: 'tracked' },
+    about: 'The recovery firm following a taken car loses its signal for a minute.' },
+  bluelight: { name: 'KSS dash light', short: 'Blue light', kind: 'tool', size: 1, stack: 1, issued: 'blue', law: 'police-gear', hide: 0.2, use: { event: 'bluelight', needs: 'blue' },
+    about: 'Issued to KSS drivers. Traffic pulls over for 45 seconds. Anyone else caught with one is in trouble.' },
+  // The gun (gunplay.js keeps its rounds and magazine; these are what a search finds). Sold on the black
+  // market (reputation.js 'pistol', a box of rounds at gunplay BOX_PRICE). Firing it goes on the docket
+  // (wanted.js); carrying it unlicensed is a charge of its own.
+  pistol: { name: 'Pistol, serial filed off', short: 'Pistol', kind: 'tool', size: 1, pocket: true, buy: 6500, stack: 1, law: 'firearm', hide: 0.3, use: { event: 'draw' },
+    about: 'An invented make with no serial. Ready from the car. Unlicensed, and a search will say so.' },
+  rounds: { name: 'Box of rounds', short: 'Rounds', kind: 'tool', size: 1, pocket: true, buy: 450, stack: 3, law: 'ammunition', hide: 0.35,
+    about: 'Thirty rounds for the pistol. As much trouble in a search as the gun.' },
   // Cargo: crews' goods on a run. Delivered, the crew pays; found, it is a charge.
   bale: { name: 'Bale of dagga', short: 'Bale', kind: 'cargo', size: 4, value: 6000, stack: 6, law: 'dealing', hide: 0 },
   crate: { name: 'Crate of mushrooms', short: 'Crate', kind: 'cargo', size: 3, value: 7500, stack: 6, law: 'dealing', hide: 0 },
@@ -71,6 +105,12 @@ export const ITEMS = {
   cable: { name: 'Stripped copper cable', short: 'Copper', kind: 'cargo', size: 6, value: 3800, stack: 4, law: 'cable-theft', hide: 0 },
   parcel: { name: 'Sealed parcel', short: 'Parcel', kind: 'cargo', size: 2, value: 5000, stack: 6, law: 'unknown-parcel', hide: 0.1,
     about: 'Taped shut. You were told not to ask.' },
+  phones: { name: 'Bag of phones', short: 'Phones', kind: 'cargo', size: 2, value: 6500, stack: 6, law: 'stolen-goods', hide: 0.3,
+    about: 'Forty phones with no boxes and no chargers. Ghost Plates knows a man.' },
+  cats: { name: 'Catalytic converters', short: 'Cats', kind: 'cargo', size: 3, value: 7000, stack: 6, law: 'stolen-goods', hide: 0,
+    about: 'Cut off parked cars across the south. The yard pays by the kilogram.' },
+  cash: { name: 'Bag of cash', short: 'Cash bag', kind: 'cargo', size: 1, value: 10000, stack: 4, law: 'unexplained-cash', hide: 0.5,
+    about: 'The Ledger counts it before you leave and after you arrive. The numbers had better match.' },
 }
 export const ORDER = Object.keys(ITEMS)
 
@@ -79,12 +119,19 @@ export const ORDER = Object.keys(ITEMS)
 // cool: how much faster heat falls out of sight; hustle: the combo's multiplier gain; radar: units on
 // the map. Each step of level makes steer and wobble worse; cool and hustle do not grow with it.
 export const EFFECTS = {
-  mellow: { name: 'Mellow', seconds: 90, steer: 0.85, wobble: 0, cool: 1.5, hustle: 1, look: 'haze' },
-  trip: { name: 'Tripping', seconds: 75, steer: 0.93, wobble: 0.5, cool: 1, hustle: 1.5, look: 'trip' },
+  mellow: { name: 'Mellow', seconds: 90, steer: 0.85, wobble: 0, cool: 1.5, hustle: 1, look: 'haze', drug: true },
+  trip: { name: 'Tripping', seconds: 75, steer: 0.93, wobble: 0.5, cool: 1, hustle: 1.5, look: 'trip', drug: true },
   lookout: { name: 'Lookout on the line', seconds: 30, steer: 1, wobble: 0, cool: 1, hustle: 1, radar: true, stack: false },
+  // seen: how readily a unit recognises the car's driver (the host scales its spotting by it).
+  disguise: { name: 'Somebody else', seconds: 120, steer: 1, wobble: 0, cool: 1.3, hustle: 1, seen: 0.6, stack: false },
+  // Drink. Not kept by this inventory's timers: venues.js drunkEffect(blood) gives the entry (level 1..3
+  // from blood alcohol) and the host adds it to the list trip.js reads. Not a drug, so sobering food
+  // does nothing to it; only time does. lag: seconds the steering trails the hands, per level.
+  drunk: { name: 'Drunk', seconds: 0, steer: 0.9, wobble: 0.6, cool: 1, hustle: 1, lag: 0.07, look: 'drunk', drug: false },
 }
 
-// What a search makes of what it finds. points go on the docket (wanted.js events of the same id);
+// What a search makes of what it finds.
+// (The LAWS below the original eight: break-in tools, jammer, stolen goods and unexplained cash.) points go on the docket (wanted.js events of the same id);
 // court: the charge goes before a magistrate rather than being settled with a fine on the spot.
 export const LAWS = {
   dagga: { label: 'Dagga: a personal amount', fine: 0, points: 0, warn: true },
@@ -95,6 +142,13 @@ export const LAWS = {
   'false-plates': { label: 'False number plates', fine: 3000, points: 20, seize: true },
   'police-gear': { label: 'Possession of police equipment', fine: 4000, points: 25, seize: true },
   'unknown-parcel': { label: 'A parcel nobody will explain', fine: 2500, points: 15, seize: true },
+  'break-in-tools': { label: 'Housebreaking implements', fine: 2000, points: 15, seize: true },
+  jammer: { label: 'A signal jammer', fine: 5000, points: 25, seize: true },
+  'stolen-goods': { label: 'Possession of stolen goods', fine: 6000, points: 40, seize: true, court: true },
+  'unexplained-cash': { label: 'Cash nobody can explain', fine: 0, points: 20, seize: true },
+  // Firearms Control Act 60 of 2000: s3 (a firearm without a licence), s90 (ammunition without one).
+  firearm: { label: 'Unlicensed firearm', fine: 15000, points: 90, seize: true, court: true },
+  ammunition: { label: 'Unlicensed ammunition', fine: 3000, points: 20, seize: true },
 }
 // Points that send the whole lot to court even when no one charge does.
 export const COURT_POINTS = 60
@@ -109,6 +163,15 @@ const whole = (n) => (Number.isFinite(+n) ? Math.max(0, Math.floor(+n)) : 0)
 export function createInventory(storage = memory()) {
   const items = new Map() // id -> count
   const active = new Map() // effect id -> { level, left }
+  // Start an effect, or deepen one already running: a level up (to 3) and more time (to twice its length).
+  function begin(e) {
+    const fx = EFFECTS[e], a = active.get(e)
+    if (a && fx.stack !== false) {
+      a.level = Math.min(3, a.level + 1)
+      a.left = Math.min(fx.seconds * 2, a.left + fx.seconds * 0.6)
+    } else active.set(e, { level: 1, left: fx.seconds, age: 0 })
+    return { ok: true, effect: e, text: fx.name, level: active.get(e).level }
+  }
   try {
     const s = JSON.parse(storage?.getItem(key) ?? 'null')
     for (const [id, n] of Object.entries(s?.items ?? {})) if (ITEMS[id]) items.set(id, Math.min(whole(n), ITEMS[id].stack))
@@ -195,21 +258,22 @@ export function createInventory(storage = memory()) {
       if (u.needs === 'boost' && !(ctx.boost < 0.98)) return { ok: false, text: 'The tank is full' }
       if (u.needs === 'broken' && !(ctx.broken > 0)) return { ok: false, text: 'Nothing is broken' }
       if (u.needs === 'chase' && !(ctx.chase > 0)) return { ok: false, text: 'Nobody behind you to stop' }
+      if (u.needs === 'wheel' && !ctx.wheel) return { ok: false, text: 'All four wheels are fine' }
+      if (u.needs === 'parked' && !ctx.parked) return { ok: false, text: 'No parked car alongside' }
+      if (u.needs === 'tracked' && !ctx.tracked) return { ok: false, text: 'Nobody is following a signal' }
+      if (u.needs === 'blue' && !ctx.blue) return { ok: false, text: 'Only KSS drivers may use it' }
       remove(id, 1)
       if (u.sober) {
         let any = false
-        for (const [e, a] of active) if (e !== 'lookout') { a.left *= u.sober; any = true }
+        for (const [e, a] of active) if (EFFECTS[e].drug) { a.left *= u.sober; any = true }
         return { ok: true, text: any ? 'Back down to earth' : 'Lekker', sober: true }
       }
-      if (u.effect) {
-        const fx = EFFECTS[u.effect], a = active.get(u.effect)
-        if (a && fx.stack !== false) {
-          a.level = Math.min(3, a.level + 1)
-          a.left = Math.min(fx.seconds * 2, a.left + fx.seconds * 0.6)
-        } else active.set(u.effect, { level: 1, left: fx.seconds, age: 0 })
-        return { ok: true, effect: u.effect, text: fx.name }
-      }
+      if (u.effect) return begin(u.effect)
       return { ok: true, event: u.event, text: it.short }
+    },
+    start(effectId) {
+      if (!Object.hasOwn(EFFECTS, effectId) || !(EFFECTS[effectId].seconds > 0)) return { ok: false, text: 'No such effect' }
+      return begin(effectId)
     },
     frame(dt) {
       const news = []
@@ -228,10 +292,10 @@ export function createInventory(storage = memory()) {
       active.clear()
     },
     // A KSS search. Each kind of thing carried is found or missed on its own roll.
-    search({ random = Math.random, thorough = 1 } = {}) {
+    search({ random = Math.random, thorough = 1, blue = false } = {}) {
       const found = [], charges = [], seized = []
       for (const { id, n, item } of inv.list()) {
-        if (!item.law) continue
+        if (!item.law || (blue && item.issued === 'blue')) continue
         if (random() >= thorough * (1 - (item.hide ?? 0))) continue
         found.push({ id, n })
       }

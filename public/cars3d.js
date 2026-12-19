@@ -40,10 +40,15 @@ const PLATE = C('#3b4148'),
 const mixC = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t)
 
 class Soup {
-  constructor() {
+  constructor(lampy = false) {
     this.pos = []
     this.col = []
     this.tags = {}
+    // Lamps only: each vertex also says whether it is chrome (metal, set while drawing) and, at
+    // run time, how brightly it glows (lampInfo = [glow, metal]).
+    this.lampy = lampy
+    this.metal = 0
+    this.met = []
   }
   get triangles() {
     return this.pos.length / 9
@@ -64,6 +69,7 @@ class Soup {
     }
     this.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz)
     for (let i = 0; i < 3; i++) this.col.push(col[0], col[1], col[2])
+    if (this.lampy) this.met.push(this.metal, this.metal, this.metal)
   }
   quad(a, b, c, d, col, hint, tag) {
     this.tri(a, b, c, col, hint, tag)
@@ -93,8 +99,33 @@ class Soup {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.col), 3))
     g.setAttribute('normal', new THREE.BufferAttribute(creased(pos, crease), 3))
+    if (this.lampy) {
+      const info = new Float32Array((pos.length / 3) * 2)
+      this.met.forEach((m, i) => (info[2 * i + 1] = m))
+      g.setAttribute('lampInfo', new THREE.BufferAttribute(info, 2))
+    }
     return g
   }
+}
+
+// The lamps' material: lit like the rest of the car (a glossy lens, chrome reflectors), glowing
+// where lampInfo.x says the lamp is on. One material, one draw, as before.
+function lampMaterial() {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.2, metalness: 0 })
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 lampInfo;\nvarying vec2 vLamp;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vLamp = lampInfo;')
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vLamp;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = mix(metalnessFactor, 1.0, vLamp.y);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.12, vLamp.y);')
+      // A white lamp may burn out to white; a coloured one is kept dim enough that tone mapping
+      // leaves it red or amber rather than salmon.
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  vec3 lampC = pow(diffuseColor.rgb, vec3(1.8));\n  float lampW = min(lampC.r, min(lampC.g, lampC.b)) / max(max(lampC.r, max(lampC.g, lampC.b)), 1e-3);\n  totalEmissiveRadiance += lampC * vLamp.x * mix(1.1, 3.2, lampW);')
+  }
+  m.customProgramCacheKey = () => 'car-lamps'
+  return m
 }
 
 // Smooth across shallow folds only, so chamfers read as rounded and panels stay crisp.
@@ -242,14 +273,18 @@ function ramp(at, values) {
 const LEVELS = [
   { arch: 4, crease: 24 },
   {
-    arch: 6, arcs: 1, under: false, crease: 52,
-    shoulder: { r: 0.07, steps: 1 }, glazed: { r: 0.065, steps: 1 },
-    sweep: { at: [0.72], crown: [0], bow: [0] }, crown: 0.045,
+    // Curved like the player's car (a crowned cut across the panels, two-step shoulders), only
+    // coarser: traffic and parked cars are seen at 3-20 m, where an uncrowned cut read as a box.
+    arch: 7, arcs: 1, under: false, crease: 48,
+    shoulder: { r: 0.08, steps: 2 }, glazed: { r: 0.07, steps: 2 },
+    sweep: { at: [0.6], crown: [0.4], bow: [0.15] }, crown: 0.036,
   },
   {
-    arch: 8, arcs: 3, under: true, crease: 46,
-    shoulder: { r: 0.085, steps: 2 }, glazed: { r: 0.075, steps: 2 },
-    sweep: { at: [0.45, 0.75], crown: [0.2, 0.56], bow: [0, 0.3] }, crown: 0.034,
+    // The player's car and race rivals only, so it may spend: round arches, three-step shoulders
+    // and three crowned cuts across every panel, so reflections run in curves, not facets.
+    arch: 12, arcs: 4, under: true, crease: 40,
+    shoulder: { r: 0.09, steps: 3 }, glazed: { r: 0.08, steps: 3 },
+    sweep: { at: [0.3, 0.56, 0.8], crown: [0.1, 0.33, 0.66], bow: [0, 0.1, 0.34] }, crown: 0.034,
   },
 ]
 // How far the corners sweep back in plan, and how far the flanks tuck in at the sills.
@@ -514,9 +549,73 @@ const STYLES = {
     bar: [-0.3, 1.15], door: [-0.05, 0.5, 0.9, 0.28], wing: [-2.05, 1.12], shut: [0.72, -0.62],
     scoop: [-0.82, -0.3, 0.36, 0.64], louvres: [-1.05, -1.75],
   },
+  // The four cars that are won, never bought (rewards.js). All invented. stock: garage parts a car
+  // leaves the factory with, fitted whenever the build leaves that slot at 0.
+  // A square-cut two-door from the eighties, rear-driven and built for spinning: black bumpers,
+  // a long door and a quarter window, a roll cage seen through the glass.
+  spinner: {
+    family: 'saloon', bow: 0.08, cage: true,
+    L: 4.32, hw: 0.85, sill: 0.2, fa: 1.28, ra: -1.27, r: 0.3, arch: 0.37, tyre: 0.2, track: 1.44,
+    top: [[2.16, 0.3, 'nose'], [2.16, 0.64, 'nose'], [2.1, 0.72, 'hood'], [1.25, 0.8, 'hood'], [0.9, 0.82, 'hid'],
+      [-1.3, 0.86, 'deck'], [-2.05, 0.87, 'tail'], [-2.16, 0.83, 'tail'], [-2.16, 0.3, 'under']],
+    green: [[-1.36, 0.86, 'hid'], [0.98, 0.82, 'screen'], [0.3, 1.36, 'roof'], [-0.62, 1.38, 'roof'], [-0.92, 1.36, 'rear']],
+    knots: [[-2.16, 0.93], [-1.8, 0.99], [1.7, 1], [2.16, 0.94]],
+    ghw: 0.795, tumble: 0.15, belt: 0.86, roof: 1.38, frame: 0.05,
+    pillars: [[-0.56, -0.48]],
+    head: [0.56, 0.68, 0.42, 0.8], tail: [0.6, 0.78, 0.42, 0.8], grille: [0.56, 0.68, 0.36],
+    bumper: [0.28, 0.44], plateF: 0.36, plateR: 0.37, exhaust: [[0.45, 0.24]], mirror: [0.8, 0.88],
+    bar: [-0.3, 1.38], door: [-0.15, 0.6, 1.0, 0.32], wing: [-1.95, 0.9], shut: [0.86, -0.5],
+  },
+  // A long, quiet luxury saloon: an upright chrome grille, a long wheelbase and a long rear door.
+  royale: {
+    family: 'saloon', bow: 0.1, chromeGrille: true,
+    L: 5.25, hw: 0.96, sill: 0.2, fa: 1.62, ra: -1.5, r: 0.35, arch: 0.42, tyre: 0.24, track: 1.64,
+    top: [[2.625, 0.32, 'nose'], [2.625, 0.7, 'nose'], [2.56, 0.8, 'hood'], [1.4, 0.9, 'hood'], [0.82, 0.93, 'hid'],
+      [-1.6, 0.97, 'deck'], [-2.48, 0.97, 'tail'], [-2.625, 0.92, 'tail'], [-2.625, 0.34, 'under']],
+    green: [[-1.66, 0.95, 'hid'], [0.92, 0.91, 'screen'], [0.1, 1.46, 'roof'], [-1.0, 1.48, 'roof'], [-1.3, 1.45, 'rear']],
+    knots: [[-2.625, 0.93], [-2.1, 0.99], [-1.5, 1], [1.5, 1], [2.1, 0.97], [2.625, 0.9]],
+    ghw: 0.88, tumble: 0.15, belt: 0.95, roof: 1.48, frame: 0.05,
+    pillars: [[-0.38, -0.27]],
+    head: [0.62, 0.74, 0.5, 0.88], tail: [0.7, 0.86, 0.42, 0.9], grille: [0.44, 0.74, 0.3],
+    plateF: 0.4, plateR: 0.56, exhaust: [[-0.6, 0.27], [0.6, 0.27]], mirror: [0.75, 1.0],
+    bar: [-0.5, 1.48], door: [-0.2, 0.66, 1.1, 0.36], wing: [-2.2, 1.0], shut: [0.78, -0.4, -1.5],
+  },
+  // A time-attack coupe: low and wide on big tyres, a splitter, canards at the nose corners and a
+  // tall wing, all as it comes.
+  attack: {
+    family: 'coupe', bow: 0.16, canards: true, stock: { wing: 2, front: 1 },
+    L: 4.48, hw: 0.98, sill: 0.13, fa: 1.38, ra: -1.28, r: 0.34, arch: 0.4, tyre: 0.28, track: 1.7,
+    top: [[2.24, 0.22, 'nose'], [2.24, 0.42, 'nose'], [2.12, 0.58, 'hood'], [1.6, 0.74, 'hood'], [0.88, 0.84, 'hid'],
+      [-1.2, 0.9, 'deck'], [-2.04, 0.92, 'tail'], [-2.21, 0.88, 'tail'], [-2.24, 0.6, 'tail'], [-2.24, 0.26, 'under']],
+    green: [[-1.84, 0.88, 'hid'], [0.98, 0.82, 'screen'], [0.02, 1.24, 'roof'], [-0.62, 1.25, 'roof'], [-0.98, 1.21, 'rear']],
+    knots: [[-2.24, 0.9], [-1.7, 1], [-1.2, 1], [1.1, 1], [1.7, 0.96], [2.24, 0.82]],
+    ghw: 0.82, tumble: 0.24, belt: 0.86, roof: 1.25, frame: 0.045,
+    pillars: [[-0.56, -0.48], [-2, -1.1]],
+    head: [0.46, 0.54, 0.52, 0.88], tail: [0.66, 0.78, 0.36, 0.9], grille: [0.24, 0.4, 0.6],
+    plateF: 0.32, plateR: 0.45, exhaust: [[-0.09, 0.26], [0.09, 0.26]], mirror: [0.82, 0.88],
+    bar: [-0.3, 1.25], door: [-0.1, 0.56, 0.9, 0.3], wing: [-2.02, 1.2], shut: [0.7, -0.52],
+  },
+  // An armoured double-cab bakkie: four doors, a short bed, a bull bar, plate on the sills, a
+  // slatted grille guard and a light bar, all as it comes.
+  brute: {
+    family: 'bakkie', bow: 0.08, bed: -1.12, bedY: [0.94, 1.16], stock: { front: 1, armour: 2, roof: 2 },
+    L: 5.4, hw: 0.95, sill: 0.42, fa: 1.72, ra: -1.42, r: 0.39, arch: 0.46, tyre: 0.28, track: 1.6,
+    top: [[2.7, 0.52, 'nose'], [2.7, 0.9, 'nose'], [2.6, 1.04, 'hood'], [1.8, 1.1, 'hood'], [1.0, 1.14, 'hid'],
+      [-1.12, 1.14, 'bed'], [-1.12, 0.96, 'bed'], [-2.62, 0.96, 'bed'], [-2.62, 1.16, 'tail'], [-2.7, 1.16, 'tail'],
+      [-2.7, 0.52, 'under']],
+    green: [[-1.18, 1.1, 'hid'], [1.1, 1.1, 'screen'], [0.5, 1.8, 'roof'], [-0.6, 1.82, 'roof'], [-1.08, 1.8, 'rear']],
+    knots: [[-2.7, 0.98], [-2.2, 1], [1.6, 1], [2.2, 0.97], [2.7, 0.9]],
+    ghw: 0.9, tumble: 0.12, belt: 1.14, roof: 1.82, frame: 0.055,
+    pillars: [[-0.07, 0.03]],
+    head: [0.78, 0.92, 0.52, 0.88], tail: [0.78, 1.12, 0.74, 0.88], grille: [0.7, 0.92, 0.5],
+    bumper: [0.48, 0.66], plateF: 0.57, plateR: 0.64, exhaust: [[0.64, 0.44]], mirror: [0.97, 1.14],
+    bar: [-0.25, 1.815], door: [0.25, 0.76, 1.2, 0.3], wing: [-2.65, 1.18], shut: [0.94, -0.02, -1.08],
+  },
 }
-// Vehicles 0..12. 9..12 are the later cars: saloon, hot hatch, V8 saloon, supercar.
-const kind = ['van', 'hatch', 'coupe', 'bakkie', 'hatch', 'van', 'hatch', 'coupe', 'bakkie', 'saloon', 'hothatch', 'muscle', 'super']
+// Vehicles 0..16. 9..12 are the later cars: saloon, hot hatch, V8 saloon, supercar. 13..16 are won,
+// never bought: the spinner, the luxury saloon, the time-attack coupe and the armoured bakkie.
+const kind = ['van', 'hatch', 'coupe', 'bakkie', 'hatch', 'van', 'hatch', 'coupe', 'bakkie', 'saloon', 'hothatch', 'muscle', 'super',
+  'spinner', 'royale', 'attack', 'brute']
 const extra = [
   { height: 2.25 },
   { height: 1.46 },
@@ -531,6 +630,10 @@ const extra = [
   { height: 1.42 },
   { height: 1.4 },
   { height: 1.15 },
+  { height: 1.38 },
+  { height: 1.5 },
+  { height: 1.25 },
+  { height: 1.84 },
 ]
 // front and rear are the axle positions on the Z axis. Widths exclude the door mirrors.
 export const bodies = kind.map((style, i) => {
@@ -744,8 +847,16 @@ function caliperGeometry(r, width, colour) {
 export function buildCar(build = {}, opts = {}) {
   const v = Number.isInteger(build.vehicle) && bodies[build.vehicle] ? build.vehicle : 1
   const spec = bodies[v],
-    st = STYLES[spec.style],
-    detail = opts.detail === 0 || opts.detail === 1 ? opts.detail : 2,
+    st = STYLES[spec.style]
+  // A car's factory parts fill the slots the build leaves empty.
+  if (st.stock) build = { ...build, ...Object.fromEntries(Object.entries(st.stock).filter(([k]) => !(build[k] > 0))) }
+  // opts.covert: an undercover KSS car (investigation.js tails). It must pass for ordinary traffic:
+  // a dull paint (the hex given, or grey), no livery, wing or glow, smoked glass, a whip aerial, and
+  // strobes hidden behind the screen, in the grille and on the parcel shelf that light only with
+  // update({ siren: true }).
+  const covert = !!opts.covert && ![5, 6, 7, 8].includes(v)
+  if (covert) build = { ...build, graphics: 0, wing: 0, glow: 0 }
+  const detail = opts.detail === 0 || opts.detail === 1 ? opts.detail : 2,
     level = LEVELS[detail],
     full = detail > 0,
     hero = detail === 2
@@ -756,7 +867,7 @@ export function buildCar(build = {}, opts = {}) {
     family = st.family ?? style
   // The looks-only garage parts belong to the player's car. Traffic, far-off cars and KSS units
   // keep the standard ones whatever the build says, and so keep their budgets.
-  const custom = hero && !marked && !stealth
+  const custom = hero && !marked && !stealth && !covert
   // Road dust (carPaint.js): the player's car comes out of the garage washed, a KSS fleet car is
   // kept fairly clean and everything else wears the Highveld. opts.dirt (0..1) overrides it, and
   // userData.dirt(k) changes it later.
@@ -775,20 +886,21 @@ export function buildCar(build = {}, opts = {}) {
     casing = part('casing', 3)
   // Bulletproof glass is thick laminate: greener, harder to see through, in heavier frames.
   // Laminated glass looks like any other.
-  const tint = glassKit === 2 ? { ...tint0, glass: mixC(tint0.glass, BULLET, 0.4), screen: mixC(tint0.screen, BULLET, 0.4), opacity: Math.min(1, tint0.opacity + 0.14) } : tint0
+  const tint = covert ? TINTS[1] : glassKit === 2 ? { ...tint0, glass: mixC(tint0.glass, BULLET, 0.4), screen: mixC(tint0.screen, BULLET, 0.4), opacity: Math.min(1, tint0.opacity + 0.14) } : tint0
   // The garage names some parts after the body (model.js garageNames): a taxi's front 1 is a push
   // bar, a bakkie's kit 1 is rock sliders. Each body gets the part its name says.
-  const named = (k, i) => (garageNames[v]?.[k] ?? PARTS[k])[i]
+  const named = (k, i) => ((garageNames[v] ?? (family === 'bakkie' ? garageNames[3] : null))?.[k] ?? PARTS[k])[i]
   const frontKind = named('front', front), kitKind = named('kit', kit), pipeKind = named('exhaust', pipes), roofKind = named('roof', roofKit)
   // Only the player's car has glass that can be seen through, and so only it has a cabin.
   const seeIn = hero && tint.opacity < 1
   const h = st.L / 2,
     hw = st.hw,
     r = spec.wheel
-  const paint = C(vehiclePaint({ ...build, vehicle: v, paint: build.paint ?? 7 }) ?? '#e1e6ec')
+  const paint = covert ? C(typeof opts.covert === 'string' && /^#[0-9a-f]{6}$/i.test(opts.covert) ? opts.covert : '#7b8087')
+    : C(vehiclePaint({ ...build, vehicle: v, paint: build.paint ?? 7 }) ?? '#e1e6ec')
   const body = new Soup(),
     glass = full ? new Soup() : body,
-    lamps = new Soup(),
+    lamps = new Soup(true),
     fx = new Soup()
   const knots = full ? st.knots : [[-h, 1], [h, 1]]
   const taper = (u) => {
@@ -970,6 +1082,24 @@ export function buildCar(build = {}, opts = {}) {
         body.quad(ringAt(0.125, a0), ringAt(0.175, a0), ringAt(0.175, a1), ringAt(0.125, a1), DARK, [0, way * Math.sin(tilt), -way * Math.cos(tilt)])
     }
     inside(DARK, seatX - 0.03, seatX + 0.03, dashTop - 0.06, dashTop + 0.04, screenU - 0.5, screenU - 0.4, 'e')
+    if (st.cage) {
+      // A club car's roll cage, painted yellow: a hoop behind the front seats with a harness bar
+      // across it, rails along the roof and down the screen pillars, and door bars. Every bar keeps
+      // clear of the glass, which leans in as it rises and slopes at the screen.
+      const CAGE = C('#e2b81c'), t = 0.02, hoopU = frontU - 0.18, ceil = st.roof - 0.085
+      const xIn = st.ghw * (1 - st.tumble) - 0.07
+      const [[su, sy], [ru, ry]] = [st.green[1], st.green[2]], roofU = ru - 0.02
+      const pillarY = (u) => sy + ((ry - sy) * (su - u)) / (su - ru) - 0.075
+      for (const s of [-1, 1]) {
+        const x = s * xIn
+        inside(CAGE, x - t, x + t, floor, ceil, hoopU - t, hoopU + t)
+        inside(CAGE, x - t, x + t, ceil - t, ceil + t, hoopU, roofU)
+        box(body, CAGE, x - t, x + t, (u) => Math.min(ceil, pillarY(u)) - t, (u) => Math.min(ceil, pillarY(u)) + t, roofU, su - 0.28, { warp: null })
+        inside(CAGE, x - t, x + t, st.belt - 0.14, st.belt - 0.1, hoopU, su - 0.3)
+      }
+      inside(CAGE, -xIn, xIn, ceil - t, ceil + t, hoopU - t, hoopU + t)
+      inside(CAGE, -xIn, xIn, backTop - t, backTop + t, hoopU - t, hoopU + t)
+    }
   }
 
   if (style === 'van' && full) {
@@ -977,36 +1107,73 @@ export function buildCar(build = {}, opts = {}) {
     box(body, paint, -hw + 0.03, hw - 0.03, 1.07, 1.34, -2.612, -2.5)
     box(body, paint, -hw + 0.06, hw - 0.06, 1.86, 1.97, -2.6, -2.5)
   }
-  if (style === 'bakkie') {
-    for (const s of [-1, 1]) box(body, paint, s * (hw - 0.075), s * (hw + 0.003), 0.9, 1.12, -2.6, -0.6, { follow: true })
-    box(body, paint, -hw + 0.05, hw - 0.05, 0.9, 1.12, -0.68, -0.6)
+  if (family === 'bakkie') {
+    // The bed: from the tailgate to the back of the cab (bf), its rails at bedY. A double cab's
+    // bed is shorter; every fitting below keeps its place from the cab.
+    const bf = st.bed ?? -0.6, [by0, by1] = st.bedY ?? [0.9, 1.12], du = bf + 0.6
+    for (const s of [-1, 1]) box(body, paint, s * (hw - 0.075), s * (hw + 0.003), by0, by1, -h + 0.05, bf, { follow: true })
+    box(body, paint, -hw + 0.05, hw - 0.05, by0, by1, bf - 0.08, bf)
     // The bakkie's garage choices are an open bed, a tonneau and a sports bar.
     if (full && build.wing === 1 && !marked) {
-      box(body, TRIM, -hw + 0.046, hw - 0.046, 1.105, 1.14, -2.59, -0.67, { follow: true })
-      for (const u of [-2.12, -1.64, -1.16])
-        box(body, LINER, -hw + 0.06, hw - 0.06, 1.138, 1.146, u, u + 0.022)
+      box(body, TRIM, -hw + 0.046, hw - 0.046, by1 - 0.015, by1 + 0.02, -h + 0.06, bf - 0.07, { follow: true })
+      for (const t of [0.245, 0.495, 0.745])
+        box(body, LINER, -hw + 0.06, hw - 0.06, by1 + 0.018, by1 + 0.026, -h + 0.06 + (bf - 0.07 + h - 0.06) * t, -h + 0.06 + (bf - 0.07 + h - 0.06) * t + 0.022)
     }
     if (full && (build.wing === 2 || marked)) {
-      const bar = C('#1c2431')
+      const bar = C('#1c2431'), top = st.roof - 0.04
       for (const s of [-1, 1]) {
-        box(body, bar, s * (hw - 0.17), s * (hw - 0.1), 1.1, 1.72, -0.92, -0.84)
-        box(body, bar, s * (hw - 0.17), s * (hw - 0.1), (u) => 1.1 + ((u + 1.7) / 0.8) * 0.55, (u) => 1.17 + ((u + 1.7) / 0.8) * 0.55, -1.7, -0.9)
+        box(body, bar, s * (hw - 0.17), s * (hw - 0.1), by1 - 0.02, top, du - 0.92, du - 0.84)
+        box(body, bar, s * (hw - 0.17), s * (hw - 0.1), (u) => by1 - 0.02 + ((u - du + 1.7) / 0.8) * (top - by1 - 0.05), (u) => by1 + 0.05 + ((u - du + 1.7) / 0.8) * (top - by1 - 0.05), du - 1.7, du - 0.9)
       }
-      box(body, bar, -hw + 0.1, hw - 0.1, 1.68, 1.75, -0.93, -0.83)
-      box(body, CHROME, -hw + 0.2, hw - 0.2, 1.705, 1.725, -0.94, -0.92)
+      box(body, bar, -hw + 0.1, hw - 0.1, top - 0.04, top + 0.03, du - 0.93, du - 0.83)
+      box(body, CHROME, -hw + 0.2, hw - 0.2, top - 0.015, top + 0.005, du - 0.94, du - 0.92)
     }
   }
 
   // Lamps. Each lens stands a little proud of the panel behind it.
+  // A short round pod along the length (u) from u0 to u1: a reflector bowl or a projector lens.
+  const pod = (S, col, x, y, rad, u0, u1, tag, sides = 12) => {
+    const dir = Math.sign(u1 - u0) || 1
+    const at = (k, u) => warp([x + rad * Math.cos((2 * Math.PI * k) / sides), y + rad * Math.sin((2 * Math.PI * k) / sides), u])
+    const mid = warp([x, y, u1])
+    for (let k = 0; k < sides; k++) {
+      const c = Math.cos((2 * Math.PI * (k + 0.5)) / sides), sn = Math.sin((2 * Math.PI * (k + 0.5)) / sides)
+      S.quad(at(k, u0), at(k + 1, u0), at(k + 1, u1), at(k, u1), col, [c, sn, 0], tag)
+      S.tri(at(k, u1), at(k + 1, u1), mid, col, [0, 0, dir], tag)
+    }
+  }
+  const HOUSING = C('#7a838e'), REFLECTOR = C('#e4e9ee'), TAIL_HOUSING = C('#3d0810'), REVERSE = C('#e6e9ec')
   const lens = (tag, off, [y0, y1, x0, x1], dir, S = lamps) => {
     const surface = dir > 0 ? Math.max(nose(y0), nose(y1)) : Math.min(tail(y0), tail(y1))
     for (const s of [-1, 1]) {
-      box(S, off, s * x0, s * x1, y0, y1, surface - dir * 0.08, surface + dir * 0.014, { tag, skip: full ? '' : 'abcdf' })
-      if (!hero || S !== lamps) continue
-      // A dark housing round the lens, and a bar that parts it into two lamps.
-      box(body, TRIM, s * (x0 - 0.02), s * (x1 + 0.02), y0 - 0.02, y1 + 0.02, surface - dir * 0.06, surface + dir * 0.005, { skip: 'cdf' })
-      const part = x0 + (x1 - x0) * (dir > 0 ? 0.58 : 0.36)
-      box(body, TRIM, s * (part - 0.007), s * (part + 0.007), y0, y1, surface - dir * 0.02, surface + dir * 0.018, { skip: 'c' })
+      if (!hero || S !== lamps) {
+        box(S, off, s * x0, s * x1, y0, y1, surface - dir * 0.08, surface + dir * 0.014, { tag, skip: full ? '' : 'abcdf' })
+        continue
+      }
+      // The lamp as it is built: a dark housing set into the panel, and in it, for a headlamp,
+      // chrome reflector bowls each holding a projector lens (what lights up); for a tail lamp,
+      // two light bars (what lights up) beside a reverse lamp.
+      const face = surface + dir * 0.004, w = x1 - x0, hgt = y1 - y0
+      // A headlamp's housing is bright plated plastic behind clear glass; a tail lamp's is dark red.
+      lamps.metal = tag === 'head' ? 0.55 : 0.2
+      box(lamps, tag === 'head' ? HOUSING : TAIL_HOUSING, s * x0, s * x1, y0, y1, surface - dir * 0.08, face)
+      lamps.metal = 0
+      box(body, TRIM, s * (x0 - 0.012), s * (x1 + 0.012), y0 - 0.012, y1 + 0.012, surface - dir * 0.06, surface + dir * 0.002, { skip: 'cdf' })
+      if (tag === 'head') {
+        const n = w / hgt > 1.6 ? 2 : 1, rad = Math.min(hgt * 0.4, (w / n) * 0.4)
+        for (let i = 0; i < n; i++) {
+          const cx = s * (x0 + (w * (i + 0.5)) / n), cy = y0 + hgt * 0.5
+          lamps.metal = 1
+          pod(lamps, REFLECTOR, cx, cy, rad, face - dir * 0.004, face + dir * 0.006, null)
+          lamps.metal = 0
+          pod(lamps, off, cx, cy, rad * 0.48, face, face + dir * 0.016, tag, 10)
+        }
+      } else {
+        const rev = w * 0.24, xi = s > 0 ? x0 : x0
+        box(lamps, REVERSE, s * xi, s * (xi + rev), y0 + hgt * 0.2, y1 - hgt * 0.2, face - dir * 0.004, face + dir * 0.006)
+        for (const [b0, b1] of [[0.14, 0.42], [0.58, 0.86]])
+          box(lamps, off, s * (xi + rev + 0.012), s * (x1 - 0.012), y0 + hgt * b0, y0 + hgt * b1, face - dir * 0.004, face + dir * 0.01, { tag })
+      }
     }
   }
   const HEAD_OFF = C('#c9d3dc'), HEAD_ON = C('#fff6d8'), TAIL_OFF = C('#7a0b1a'), TAIL_ON = C('#e8182e'), TAIL_BRAKE = C('#ff5340')
@@ -1043,13 +1210,32 @@ export function buildCar(build = {}, opts = {}) {
   if (full) {
     const plate = (y, dir) => {
       // Bumper blocks stand proud of the profile, so the plates must clear them.
-      const u = dir > 0 ? nose(y) + (st.bumper ? 0.03 : 0) : tail(y) - (style === 'bakkie' ? 0.04 : 0)
+      const u = dir > 0 ? nose(y) + (st.bumper ? 0.03 : 0) : tail(y) - (family === 'bakkie' ? 0.04 : 0)
       box(body, WHITE, -0.25, 0.25, y - 0.055, y + 0.055, u - dir * 0.05, u + dir * 0.012)
       return u + dir * 0.02
     }
     const g = st.grille
     box(body, DARK, -g[2], g[2], g[0], g[1], nose((g[0] + g[1]) / 2) - 0.08, Math.max(nose(g[0]), nose(g[1])) + 0.008)
     if (st.intake) box(body, DARK, -st.intake[2], st.intake[2], st.intake[0], st.intake[1], nose(st.intake[0]) - 0.08, nose(st.intake[0]) + 0.008)
+    if (st.chromeGrille) {
+      // An upright chrome grille standing proud of the nose: a surround and vertical slats.
+      const uG = Math.max(nose(g[0]), nose(g[1])) + 0.008, n = hero ? 11 : 5
+      const slat = (x0, x1, y0, y1) => box(body, CHROME, x0, x1, y0, y1, uG - 0.03, uG + 0.016, { skip: 'c' })
+      slat(-g[2] - 0.035, g[2] + 0.035, g[1], g[1] + 0.035)
+      slat(-g[2] - 0.035, g[2] + 0.035, g[0] - 0.03, g[0])
+      for (const sx of [-1, 1]) slat(sx * g[2], sx * (g[2] + 0.035), g[0], g[1])
+      for (let k = 1; k < n; k++) {
+        const x = -g[2] + (2 * g[2] * k) / n
+        slat(x - 0.008, x + 0.008, g[0], g[1])
+      }
+    }
+    if (st.canards && hero)
+      // Two carbon fins on each nose corner, the upper one set further back.
+      for (const sx of [-1, 1])
+        for (const [y, back] of [[st.sill + 0.16, 0], [st.sill + 0.27, 0.07]]) {
+          const u = nose(y) - back
+          box(body, CARBON, sx * hw * 0.9, sx * (hw + 0.09), y - 0.007, y + 0.007, u - 0.24, u - 0.05, { shape: (q) => (Math.abs(q[0]) > hw ? [q[0], q[1] + 0.03, q[2]] : q) })
+        }
     if (st.mesh && st.intake) {
       // The hot hatch's intake is filled with a coarse diamond mesh, and a slim bar parts it.
       const [y0, y1, w] = st.intake, u = nose(y0) + 0.012, cells = hero ? 9 : 4
@@ -1092,7 +1278,7 @@ export function buildCar(build = {}, opts = {}) {
     if (st.bumper) {
       const [y0, y1] = st.bumper
       box(body, TRIM, -hw - 0.005, hw + 0.005, y0, y1, h - 0.28, h + 0.03)
-      box(body, style === 'bakkie' ? CHROME : TRIM, -hw - 0.005, hw + 0.005, y0, y0 + 0.14, -h - 0.04, -h + 0.25)
+      box(body, family === 'bakkie' && style !== 'brute' ? CHROME : TRIM, -hw - 0.005, hw + 0.005, y0, y0 + 0.14, -h - 0.04, -h + 0.25)
     } else {
       box(body, TRIM, -hw * 0.78, hw * 0.78, st.sill + 0.02, st.sill + 0.13, -h - 0.012, -h + 0.2)
     }
@@ -1167,14 +1353,29 @@ export function buildCar(build = {}, opts = {}) {
         box(body, DARK, s * (hw - 0.07), s * (hw + 0.034), my + 0.014, my + 0.096, mu - 0.137, mu - 0.12, { warp: null })
         continue
       }
-      // A foot on the door, a housing that narrows towards the front, and the glass in it.
-      const x0 = hw - 0.07, x1 = hw + 0.11, back = mu - 0.16, mid = my + 0.08
+      // A sail on the door, an arm out of it, and a rounded housing whose nose tapers into the
+      // wind; the glass is set back in the housing's open face, which looks rearward.
+      const back = mu - 0.15, cx = s * (hw + 0.045), cy = my + 0.085, rx = 0.085, ry = 0.055, SIDES = 14
       box(body, TRIM, s * (hw - 0.14), s * (hw - 0.02), my, my + 0.05, mu - 0.13, mu - 0.03, { warp: null, skip: 'a' })
-      box(body, paint, s * x0, s * x1, my + 0.02, my + 0.14, back, mu - 0.03, {
-        warp: null,
-        shape: (p) => (p[2] > mu - 0.09 ? [s * Math.min(Math.abs(p[0]), hw + 0.06), mid + (p[1] - mid) * 0.5, p[2]] : p),
-      })
-      box(body, MIRROR, s * (x0 + 0.02), s * (x1 - 0.02), my + 0.036, my + 0.124, back - 0.006, back + 0.01, { warp: null, skip: 'e' })
+      box(body, TRIM, s * (hw - 0.03), s * (hw + 0.01), my + 0.045, my + 0.07, back + 0.05, back + 0.09, { warp: null })
+      // Rings from the open face forward: [u, scale, drop]. The nose dips a little, as they do.
+      const rings = [[back, 1, 0], [back + 0.03, 1.02, 0], [back + 0.07, 0.94, 0.004], [back + 0.105, 0.7, 0.01], [back + 0.125, 0.3, 0.014]]
+      const at = (k, [u, sc, dy], inset = 1) => {
+        const a = (2 * Math.PI * k) / SIDES
+        // Flatter on the side that faces the car, fuller outboard.
+        const out = Math.cos(a) * s > 0 ? 1 : 0.72
+        return [cx + rx * sc * inset * Math.cos(a) * out, cy - dy + ry * sc * inset * Math.sin(a), u]
+      }
+      for (let j = 0; j + 1 < rings.length; j++)
+        for (let k = 0; k < SIDES; k++) body.quad(at(k, rings[j]), at(k + 1, rings[j]), at(k + 1, rings[j + 1]), at(k, rings[j + 1]), paint, [Math.cos((2 * Math.PI * (k + 0.5)) / SIDES), Math.sin((2 * Math.PI * (k + 0.5)) / SIDES), 0])
+      const tip = [cx, cy - 0.016, back + 0.135]
+      for (let k = 0; k < SIDES; k++) body.tri(at(k, rings.at(-1)), at(k + 1, rings.at(-1)), tip, paint, [0, 0, 1])
+      // The open face: a dark rim, then the glass a few millimetres inside it.
+      const face = [back + 0.002, 1, 0], glassAt = [back + 0.008, 1, 0], centre = [cx, cy, back + 0.008]
+      for (let k = 0; k < SIDES; k++) {
+        body.quad(at(k, rings[0]), at(k + 1, rings[0]), at(k + 1, face, 0.88), at(k, face, 0.88), TRIM, [0, 0, -1])
+        body.tri(at(k, glassAt, 0.88), at(k + 1, glassAt, 0.88), centre, MIRROR, [0, 0, -1])
+      }
     }
     if (hero) {
       // Wipers parked along the foot of the windscreen, and an aerial fin on the roof.
@@ -1191,14 +1392,16 @@ export function buildCar(build = {}, opts = {}) {
           }
           for (const s of [-1, 1])
             for (let k = 0; k < level.arch; k++)
-              body.quad(lip(s, k, st.arch), lip(s, k + 1, st.arch), lip(s, k + 1, st.arch + 0.032), lip(s, k, st.arch + 0.032), TRIM, [s, 0, 0])
+              body.quad(lip(s, k, st.arch), lip(s, k + 1, st.arch), lip(s, k + 1, st.arch + 0.014), lip(s, k, st.arch + 0.014), mixC(paint, TRIM, 0.6), [s, 0, 0])
         }
     }
     // Door shut lines and handles.
     const lines = st.shut ?? (style === 'van' ? [1.34, 0.29] : style === 'bakkie' ? [0.92, 0.045, -0.6] : style === 'coupe' ? [0.7, -0.52] : [0.7, -0.375, -1.22])
     for (const u of lines) {
       const aboveWheel = Math.min(Math.abs(u - st.ra), Math.abs(u - st.fa)) < st.arch
-      strip(TRIM, u - 0.008, u + 0.008, aboveWheel ? r + st.arch + 0.025 : st.sill + 0.12, st.belt - 0.03, 0.004)
+      // A shut line is a gap a few millimetres wide: dark, but the paint's dark, not a black stroke.
+      const gap = hero ? 0.0035 : 0.007
+      strip(mixC(paint, TRIM, 0.82), u - gap, u + gap, aboveWheel ? r + st.arch + 0.025 : st.sill + 0.12, st.belt - 0.03, 0.004)
     }
     for (const u of lines.slice(1)) strip(TRIM, u + 0.06, u + 0.2, st.belt - 0.13, st.belt - 0.1, 0.018)
   }
@@ -1349,6 +1552,27 @@ export function buildCar(build = {}, opts = {}) {
       if (full) halo(fx, [s * 0.22, 1.15, 0.3], 0.5, s < 0 ? 'haloL' : 'haloR')
     }
   }
+  let covertAt = null
+  if (covert) {
+    // The same three hiding places as the KSS Ghost's, found on any body: under the head of the
+    // screen, in the grille and at the foot of the rear glass. And a whip aerial on the roof's tail.
+    const [[ou, oy], [su, sy], [ru, ry]] = st.green, rearTop = st.green.at(-1)
+    const yS = ry - 0.07, uS = ru + ((su - ru) * (ry - yS)) / (ry - sy) - 0.05
+    const g = st.grille, yG = (g[0] + g[1]) / 2, wS = Math.min(0.36, st.ghw * (1 - st.tumble) - 0.1)
+    covertAt = [yS, uS]
+    for (const sd of [-1, 1]) {
+      const tag = sd < 0 ? 'sirenL' : 'sirenR'
+      box(lamps, STROBE_OFF, sd * 0.08, sd * wS, yS - 0.03, yS, uS - 0.04, uS, { warp: null, tag })
+      box(lamps, STROBE_OFF, sd * g[2] * 0.35, sd * g[2] * 0.85, yG - 0.018, yG + 0.018, nose(yG) - 0.03, nose(yG) + 0.012, { tag })
+      box(lamps, STROBE_OFF, sd * 0.08, sd * Math.min(0.34, wS), oy + 0.04, oy + 0.065, ou + 0.1, ou + 0.16, { warp: null, tag })
+      if (full) halo(fx, [sd * 0.22, yS - 0.015, uS - 0.02], 0.26, sd < 0 ? 'haloL' : 'haloR')
+    }
+    if (full) {
+      const uA = rearTop[0] + 0.12, yA = (rearTop[1] + st.roof) / 2
+      box(body, TRIM, -0.025, 0.025, yA - 0.01, yA + 0.012, uA - 0.025, uA + 0.025, { warp: null })
+      box(body, TRIM, -0.004, 0.004, yA + 0.012, yA + (hero ? 0.62 : 0.55), uA - 0.004, uA + 0.004, { warp: null, skip: hero ? '' : 'ab' })
+    }
+  }
   if (v === 0) {
     if (full) box(body, TRIM, -0.4, 0.4, barY - 0.01, barY + 0.03, barU - 0.13, barU + 0.13, { warp: null })
     box(body, C('#ffc939'), -0.36, 0.36, barY + 0.03, barY + 0.132, barU - 0.09, barU + 0.09, { warp: null, shape: (p) => (p[1] > barY + 0.1 ? [p[0] * 0.92, p[1], p[2]] : p) })
@@ -1481,7 +1705,7 @@ export function buildCar(build = {}, opts = {}) {
     for (const [x, y, rad, along, side] of tips) {
       if (side) {
         // A short chrome stub out of the sill. Flames, like the pipe, point sideways.
-        const sides = 6, at = (a, q, xx) => [xx, y + q * Math.sin(a), along + q * Math.cos(a)]
+        const sides = hero ? 14 : 6, at = (a, q, xx) => [xx, y + q * Math.sin(a), along + q * Math.cos(a)]
         const x0 = side * (hw - 0.12), x1 = x
         for (let k = 0; k < sides; k++) {
           const a0 = (k / sides) * Math.PI * 2, a1 = ((k + 1) / sides) * Math.PI * 2, am = (a0 + a1) / 2
@@ -1499,7 +1723,7 @@ export function buildCar(build = {}, opts = {}) {
       const u = -h - 0.01
       if (hero) {
         // A round tip with a rolled edge and a dark bore.
-        const sides = 6, bore = rad * 0.72
+        const sides = hero ? 14 : 6, bore = rad * 0.72
         const at = (a, q, uu) => [x + q * Math.cos(a), y + q * Math.sin(a), uu]
         for (let k = 0; k < sides; k++) {
           const a0 = (k / sides) * Math.PI * 2, a1 = ((k + 1) / sides) * Math.PI * 2, am = (a0 + a1) / 2
@@ -1570,7 +1794,7 @@ export function buildCar(build = {}, opts = {}) {
     }
     add(chassis, 'glass', glass, lacquer(pane, { glass: true, dirt, dent: dentU }), 20)
   }
-  const lampMesh = add(chassis, 'lamps', lamps, dentable(new THREE.MeshBasicMaterial({ vertexColors: true }), dentU), 20)
+  const lampMesh = add(chassis, 'lamps', lamps, dentable(lampMaterial(), dentU), 20)
   let wheels = null, brakes = null
   if (full) {
     const W = wheelGeometry(r, st.tyre, build.rims ?? 0, build.finish ?? 0, hero ? 'alloy' : 'plain', casing)
@@ -1626,23 +1850,32 @@ export function buildCar(build = {}, opts = {}) {
   if (fxMesh) fxMesh.renderOrder = 2
 
   // Runtime state.
-  const paintTag = (mesh, soup, tag, col) => {
+  // on: whether the lamp glows (lamps mesh only; others have no lampInfo).
+  const paintTag = (mesh, soup, tag, col, on = false) => {
     const list = soup.tags[tag]
     if (!mesh || !list) return
-    const a = mesh.geometry.attributes.color
-    for (const i of list) a.setXYZ(i, col[0], col[1], col[2])
-    a.needsUpdate = true
-  }
-  // Paint a lamp tag on one side only: −1 the left lamp (x < 0), 1 the right, 0 the middle one.
-  const paintSide = (mesh, soup, tag, col, side) => {
-    const list = soup.tags[tag]
-    if (!mesh || !list) return
-    const a = mesh.geometry.attributes.color, p = mesh.geometry.attributes.position
+    const a = mesh.geometry.attributes.color, info = mesh.geometry.attributes.lampInfo
     for (const i of list) {
-      const x = p.getX(i), at = x < -0.2 ? -1 : x > 0.2 ? 1 : 0
-      if (at === side) a.setXYZ(i, col[0], col[1], col[2])
+      a.setXYZ(i, col[0], col[1], col[2])
+      info?.setX(i, on ? 1 : 0)
     }
     a.needsUpdate = true
+    if (info) info.needsUpdate = true
+  }
+  // Paint a lamp tag on one side only: −1 the left lamp (x < 0), 1 the right, 0 the middle one.
+  const paintSide = (mesh, soup, tag, col, side, on = false) => {
+    const list = soup.tags[tag]
+    if (!mesh || !list) return
+    const a = mesh.geometry.attributes.color, p = mesh.geometry.attributes.position, info = mesh.geometry.attributes.lampInfo
+    for (const i of list) {
+      const x = p.getX(i), at = x < -0.2 ? -1 : x > 0.2 ? 1 : 0
+      if (at === side) {
+        a.setXYZ(i, col[0], col[1], col[2])
+        info?.setX(i, on ? 1 : 0)
+      }
+    }
+    a.needsUpdate = true
+    if (info) info.needsUpdate = true
   }
   const HEAD_BROKEN = C('#3a4048'), TAIL_BROKEN = C('#2a0a0e')
   const state = {
@@ -1726,8 +1959,8 @@ void main() {
   // Lamps as they should be now: lit, off or broken, side by side.
   function lampsNow(head, tailLamp) {
     for (const [k, side] of [[0, -1], [1, 0], [2, 1]]) {
-      paintSide(lampMesh, lamps, 'head', state.broken.head[k] ? HEAD_BROKEN : head ? HEAD_ON : HEAD_OFF, side)
-      paintSide(lampMesh, lamps, 'tail', state.broken.tail[k] ? TAIL_BROKEN : [TAIL_OFF, TAIL_ON, TAIL_BRAKE][tailLamp], side)
+      paintSide(lampMesh, lamps, 'head', state.broken.head[k] ? HEAD_BROKEN : head ? HEAD_ON : HEAD_OFF, side, !state.broken.head[k] && !!head)
+      paintSide(lampMesh, lamps, 'tail', state.broken.tail[k] ? TAIL_BROKEN : [TAIL_OFF, TAIL_ON, TAIL_BRAKE][tailLamp], side, !state.broken.tail[k] && tailLamp > 0)
     }
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), at = new THREE.Vector3()
@@ -1772,8 +2005,8 @@ void main() {
     // Indicators: signal −1 left, 1 right; hazard both. About 1.3 flashes a second.
     const blink = Math.floor(time * 2.6) % 2 === 0, signal = Number(s.signal) || 0
     const indL = !!((s.hazard || signal < 0) && blink), indR = !!((s.hazard || signal > 0) && blink)
-    if (indL !== state.indL) paintTag(lampMesh, lamps, 'indL', (state.indL = indL) ? IND_ON : IND_OFF)
-    if (indR !== state.indR) paintTag(lampMesh, lamps, 'indR', (state.indR = indR) ? IND_ON : IND_OFF)
+    if (indL !== state.indL) paintTag(lampMesh, lamps, 'indL', (state.indL = indL) ? IND_ON : IND_OFF, !!indL)
+    if (indR !== state.indR) paintTag(lampMesh, lamps, 'indR', (state.indR = indR) ? IND_ON : IND_OFF, !!indR)
     chassis.rotation.x = s.brake ? -0.012 * Math.min(Math.abs(speed) / 8, 1) : s.boost ? 0.012 : 0
     const head = s.lights ? 1 : 0, tailLamp = s.brake ? 2 : s.lights ? 1 : 0
     if (head !== state.head || tailLamp !== state.tail) lampsNow((state.head = head), (state.tail = tailLamp))
@@ -1782,13 +2015,13 @@ void main() {
     const left = !!s.siren && (beat === 0 || beat === 2), right = !!s.siren && (beat === 4 || beat === 6)
     state.siren = !!s.siren
     state.phase = left ? -1 : right ? 1 : 0
-    const off = stealth ? STROBE_OFF : SIREN_OFF
+    const off = stealth || covert ? STROBE_OFF : SIREN_OFF
     if (left !== state.left) {
-      paintTag(lampMesh, lamps, 'sirenL', (state.left = left) ? SIREN_ON : off)
+      paintTag(lampMesh, lamps, 'sirenL', (state.left = left) ? SIREN_ON : off, !!left)
       paintTag(fxMesh, fx, 'haloL', left ? SIREN_GLOW : BLACK)
     }
     if (right !== state.right) {
-      paintTag(lampMesh, lamps, 'sirenR', (state.right = right) ? SIREN_ON : off)
+      paintTag(lampMesh, lamps, 'sirenR', (state.right = right) ? SIREN_ON : off, !!right)
       paintTag(fxMesh, fx, 'haloR', right ? SIREN_GLOW : BLACK)
     }
     const flame = s.boost ? 1 + (Math.floor(time * 30) % 3) : 0
@@ -1813,7 +2046,7 @@ void main() {
       head: pair(st.head, 1),
       tail: pair(st.tail, -1),
       exhaust: tips.map(([x, y, , along, side]) => new THREE.Vector3(x, y + lift, side ? -along : h)),
-      beacon: marked ? new THREE.Vector3(0, barY + 0.12, -barU) : stealth ? new THREE.Vector3(0, 1.15, -0.3) : null,
+      beacon: marked ? new THREE.Vector3(0, barY + 0.12, -barU) : stealth ? new THREE.Vector3(0, 1.15, -0.3) : covertAt ? new THREE.Vector3(0, covertAt[0], -covertAt[1]) : null,
     },
     vehicle: v,
     detail,

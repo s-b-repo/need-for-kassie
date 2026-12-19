@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as THREE from '../public/three.module.min.js'
 import { bodies, buildCar } from '../public/cars3d.js'
-import { factory, parts, later, garageNames, playable, stock, whole } from '../public/model.js'
+import { factory, parts, later, garageNames, playable, drivable, stock, whole } from '../public/model.js'
 
 // What a build looks like, as far as a test can tell: triangles, colours, materials and lift.
 function look(car) {
@@ -32,7 +32,7 @@ const box = (car) => {
 
 test('a body only renames a part, and names every option of it', () => {
   for (const [v, names] of Object.entries(garageNames)) {
-    assert.ok(+v < playable, 'renames are for cars a player can fit parts to')
+    assert.ok(+v < playable || drivable.includes(+v), 'renames are for cars a player can fit parts to')
     for (const [k, list] of Object.entries(names)) {
       assert.ok(later.includes(k), k + ' is a looks-only part')
       assert.equal(list.length, parts[k].length, `vehicle ${v} names every ${k}`)
@@ -62,7 +62,7 @@ test('the most a player can fit stays inside the budget and on the ground', () =
       for (const k of later) build[k] = (n + later.indexOf(k)) % parts[k].length
       const car = buildCar(build)
       const { triangles, draws } = look(car)
-      assert.ok(triangles <= 5500 && draws <= 8, `vehicle ${vehicle} build ${n}: ${triangles} triangles in ${draws} draws`)
+      assert.ok(triangles <= 8000 && draws <= 8, `vehicle ${vehicle} build ${n}: ${triangles} triangles in ${draws} draws`)
       const b = box(car), size = b.getSize(new THREE.Vector3())
       assert.ok(Math.abs(b.min.y) < 0.005, `vehicle ${vehicle} build ${n} stands on its wheels (${b.min.y})`)
       assert.ok(size.x < body.width + 0.45, `vehicle ${vehicle} build ${n} is ${size.x} m wide`)
