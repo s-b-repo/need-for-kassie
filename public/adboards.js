@@ -133,6 +133,11 @@ function atlas() {
   map.anisotropy = 4
   return map
 }
+// The one atlas of the game's own adverts, 2:1 cells (cellOf), shared with adsites.js; never disposed.
+let house = null
+export function houseAtlas() {
+  return (house ??= atlas())
+}
 
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0)
 const ONE = new THREE.Vector3(1, 1, 1)
@@ -169,7 +174,7 @@ export function createAdBoards({ scene = null, low = false, load = typeof docume
     }
   })()
   function build() {
-    const map = atlas()
+    const map = houseAtlas()
     for (const [name, cap] of Object.entries(CAP)) {
       const p = pack.props[name]
       if (!p) continue

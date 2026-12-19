@@ -4,7 +4,7 @@ import { planLeg, guidance } from './navigation.js'
 // OpenStreetMap data (c) OpenStreetMap contributors, ODbL 1.0. See map/index.json for limits.
 import * as THREE from './three.module.min.js'
 import { projection } from './geo.js'
-import { City, Traffic, Pursuit, makeCar, drive, recover, street, along, inside, clamp, wrap, rng, TILE, flags as F, trafficLength, builtFor, RUB } from './roam.js'
+import { City, Traffic, Pursuit, makeCar, drive, recover, street, along, inside, clamp, wrap, rng, TILE, flags as F, trafficLength, builtFor, RUB, laneCount, laneOffset, busLane } from './roam.js'
 import { mend, dent, overlap, collide, apply as impact } from './impacts.js'
 import { createDamage, faceOf } from './carDamage.js'
 import { createCloseCalls, scrape } from './closecalls.js'
@@ -43,10 +43,17 @@ import { createTakedowns } from './takedowns.js'
 import { createBoards } from './boards.js'
 import { createBreakers } from './breakers.js'
 import { createAdBoards } from './adboards.js'
+import { createAdSites } from './adsites.js'
+import { createTransit } from './transit.js'
+import { createLaneArrows } from './lanearrows.js'
+import { createTrains } from './trains.js'
+import { createRaceWrecks } from './racewrecks.js'
+import { createAero } from './aero.js'
 import { createZoneMarks } from './zonemarks.js'
 import { openPhotoMode } from './photomode.js'
 import { createNetworks, NETWORKS, routable } from './networks.js'
 import { adSlots } from './adslots.js'
+import { loadAnzu, createAdNetwork, consented, CONSENT_KEY as ADS_KEY } from './adnetwork.js'
 import { plan as planRace, join as raceLine, at as lineAt, locate, lanes as laneCentres, Racer } from './freeway.js'
 import { rivals as rivalField } from './rivals.js'
 import { missions as SAGA } from './saga.js'
@@ -282,7 +289,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   root.id = 'roam-world'
   root.innerHTML = `<canvas id="rw-view"></canvas><div id="rw-cam" hidden><i></i><b>● REC</b><span id="rw-stamp"></span></div>
     <div id="rw-top"><div id="rw-street"><small id="rw-suburb"></small><strong id="rw-name"></strong></div>
-      <div id="rw-goal" hidden><small id="rw-goal-title"></small><strong id="rw-goal-text"></strong><span id="rw-goal-meta"></span></div>
+      <div id="rw-goal" hidden><div class="rw-goal-head"><small id="rw-goal-title"></small><b id="rw-goal-pay"></b></div><strong id="rw-goal-text"></strong><div class="rw-goal-row"><span id="rw-goal-meta"></span><span id="rw-goal-clock"></span></div><div id="rw-goal-bar"><div></div></div></div>
       <div id="rw-status"><span id="rw-clock"></span><span id="rw-cash"></span><div id="rw-heat" aria-label="Heat"></div><span id="rw-fame"></span><span id="rw-bounty"></span><span id="rw-turf"></span><div id="rw-hustle" hidden><b id="rw-hustle-score"></b><span id="rw-hustle-line"></span><i id="rw-hustle-bar"></i></div><div id="rw-docket" hidden><small id="rw-docket-title"></small><b id="rw-docket-pips"></b><div><i id="rw-docket-bar"></i></div></div></div></div>
     <div id="rw-route" hidden><span>↑</span></div>
     <div id="rw-rec" hidden>REC</div>
@@ -292,7 +299,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       <div id="rw-speed"><strong>0</strong><small>km/h</small><em id="rw-limit"></em></div></div>
     <div id="rw-signal" hidden></div>
     <div id="rw-offer" hidden></div>
-    <div id="rw-toast" aria-live="polite"></div><div id="rw-flash"></div>
+    <div id="rw-toast" aria-live="polite"></div><div id="rw-flash"></div><div id="rw-result" hidden aria-live="polite"></div>
     <div id="rw-hint">W A S D drive · Space handbrake · Shift boost · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · I carry · 4 walk in · U online · F9 record · Tab map · R recover · Esc pause</div>
     <a id="rw-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>
     <div id="rw-panel" hidden></div>
@@ -357,6 +364,23 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const r = await fetch(new URL('venues.json?v=' + manifest.stamp, base))
     if (r.status === 200) venuesDoc = await r.json()
   } catch {}
+  // Bus lanes, BRT stations, give-way signs and marked crossings (tools/osm_transit.py, read by transit.js),
+  // and the named outlines the pack's points of interest miss (places.json: OR Tambo, FNB Stadium, Sandton
+  // City, Wits, the Union Buildings), which search then finds. Zoo enclosures leave the list of sights.
+  // Not cached by stamp: both are rebuilt from the same pack by a separate tool.
+  let transitDoc = null
+  try {
+    const r = await fetch(new URL('transit.json', base), { cache: 'no-store' })
+    if (r.status === 200) transitDoc = await r.json()
+  } catch {}
+  try {
+    const r = await fetch(new URL('places.json', base), { cache: 'no-store' })
+    const d = r.status === 200 ? await r.json() : null
+    if (d?.add) {
+      const hidden = new Set((d.hide ?? []).map((h) => h[0] + '@' + Math.round(h[1] / 50) + ',' + Math.round(h[2] / 50)))
+      manifest.pois = manifest.pois.filter((p) => !hidden.has(p[0] + '@' + Math.round(p[2] / 50) + ',' + Math.round(p[3] / 50))).concat(d.add)
+    }
+  } catch {}
   credits += '  ·  Carjacking hotspots: SAPS crime statistics, 2024/25 Q1 and Q3'
   // What each building is likely to be (public/looks.js, looks.pack): used only when built for this pack.
   // looksOn: their version (a hash of looks.pack, which changes when the rules do; the stamp does not),
@@ -392,7 +416,28 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       }
     return false
   }
-  const pierClear = (x, z, own) => {
+  // A pier may stand only where nothing it would pass through lies between the ground and its top:
+  // no street, ramp or lower deck, no railway (at ground or on its own bridge) and no building.
+  // The footing is checked corner to corner, at the size city.js draws it (its structure()).
+  const pierClear = (x, z, own, top = Infinity) => {
+    const near = (px, pz, ax, az, bx, bz) => {
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz, t = l2 ? clamp(((px - ax) * dx + (pz - az) * dz) / l2, 0, 1) : 0
+      return [hypot(px - ax - dx * t, pz - az - dz * t), t]
+    }
+    // The footing's own direction, from the nearest stretch of its deck.
+    let fx = 1, fz = 0, bd = Infinity
+    if (own?.pts)
+      for (let i = 0; i + 3 < own.pts.length; i += 2) {
+        const [d] = near(x, z, own.pts[i], own.pts[i + 1], own.pts[i + 2], own.pts[i + 3])
+        if (d >= bd) continue
+        bd = d
+        const len = hypot(own.pts[i + 2] - own.pts[i], own.pts[i + 3] - own.pts[i + 1]) || 1
+        fx = (own.pts[i + 2] - own.pts[i]) / len
+        fz = (own.pts[i + 3] - own.pts[i + 1]) / len
+      }
+    const a = 0.7, b = min((own?.width ?? 8) * 0.3, 2.6), reach = hypot(a, b)
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [x + fx * a * u - fz * b * v, z + fz * a * u + fx * b * v])
+    const foot = [[x, z], ...corners, ...corners.map(([px, pz], i) => [(px + corners[(i + 1) % 4][0]) / 2, (pz + corners[(i + 1) % 4][1]) / 2])]
     const cx = floor(x / 25), cz = floor(z / 25)
     for (let i = -1; i <= 1; i++)
       for (let j = -1; j <= 1; j++) {
@@ -400,12 +445,39 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         if (!c) continue
         for (const { e, i: k } of c.roads) {
           if (e === own) continue
-          const q = e.pts, ax = q[2 * k], az = q[2 * k + 1], dx = q[2 * k + 2] - ax, dz = q[2 * k + 3] - az, l2 = dx * dx + dz * dz
-          const t = l2 ? clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1) : 0
-          if (e.lift && e.lift[k] + (e.lift[k + 1] - e.lift[k]) * t > 2.5) continue
-          if (hypot(x - ax - dx * t, z - az - dz * t) < e.width / 2 + 2.2) return false
+          const q = e.pts
+          const [d, t] = near(x, z, q[2 * k], q[2 * k + 1], q[2 * k + 2], q[2 * k + 3])
+          if (d >= e.width / 2 + reach + 0.55) continue
+          // A deck passing above the pier's top is clear of it (the pier stands under it); any lower is in the way.
+          if (e.lift && city.roadY(e, k, t, x, z) > top + 0.3) continue
+          if (foot.some(([px, pz]) => near(px, pz, q[2 * k], q[2 * k + 1], q[2 * k + 2], q[2 * k + 3])[0] < e.width / 2 + 0.55)) return false
         }
       }
+    // Railways (not in the cells): the lines of the tiles round the point.
+    const tx = floor(x / TILE), ty = floor(-z / TILE)
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++) {
+        const t = city.tiles.get(tx + i + '_' + (ty + j))
+        for (const l of t?.lines ?? []) {
+          if (l.kind !== 0) continue
+          const q = l.pts
+          for (let k = 0; k + 3 < q.length; k += 2) {
+            const m = 1.9 + reach + 1
+            if (min(q[k], q[k + 2]) > x + m || max(q[k], q[k + 2]) < x - m || min(q[k + 1], q[k + 3]) > z + m || max(q[k + 1], q[k + 3]) < z - m) continue
+            const [d, s] = near(x, z, q[k], q[k + 1], q[k + 2], q[k + 3])
+            if (d >= 1.9 + reach) continue
+            if (l.lift) { const n = k / 2, y = l.top[n] + (l.top[n + 1] - l.top[n]) * s; if (y > top + 0.3) continue }
+            if (foot.some(([px, pz]) => near(px, pz, q[k], q[k + 1], q[k + 2], q[k + 3])[0] < 1.9)) return false
+          }
+        }
+      }
+    // Buildings: any footing point inside one that stands between the ground and the pier's top.
+    // (base is the building's floor height above the ground, as city.cells keep it.)
+    const rise = top - ground(x, z)
+    for (const [px, pz] of foot) {
+      const bld = city.inBuilding(px, pz)
+      if (bld && !bld.over && bld.base < rise) return false
+    }
     return true
   }
   // Night signs, their light on the street and their reflection in wet tar (neon.js).
@@ -418,6 +490,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Mapped walls, fences, gates, booms and toll plazas (barriers.js, from the Blender session). The
   // masonry is filed by the City as thin buildings; the rest it draws and collides itself.
   const barriers = createBarriers({ scene, low, stamp: manifest.stamp })
+  // Passenger trains on the mapped lines to a timetable from the clock (the marketing session's trains.js,
+  // map/rail.json). They lower the level-crossing booms and lamps (barriers.js) as they come.
+  const trains = createTrains({ scene, city, ground, low, stamp: manifest.stamp })
+  barriers.trainNear = (x, z, r) => !!trains.near(x, z, r)
   // Shacks, backyard rooms, outbuildings and township houses as built models (dwellings.js); city.js
   // leaves out their boxes but keeps the outlines for collision.
   const homes = createDwellings({ scene, low, stamp: manifest.stamp })
@@ -435,6 +511,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const marks = createZoneMarks({ scene, zones: stripData.zones ?? [], low })
   const boards = createBoards(boardData, storage ?? undefined)
   const ads = createAdBoards({ scene, low })
+  // Sponsors' ad sites (Blender's adsites.js): roadside monopoles, rank banners, wall posters and the bus
+  // shelters' lit panels, house adverts where nobody has booked. The monopoles are solid through barriers.js.
+  const adSites = createAdSites({ scene, low, barriers, ground })
   const slowmo = createSlowmo()
   const takedowns = createTakedowns(storage ?? undefined)
   const drops = createBreakers({ scene, low, clear: (x, z, r) => !barriers.walls(x, z, r).length && !barriers.blocks(x, z, r).length && !extras.blocks(x, z, r).length })
@@ -447,6 +526,20 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   let shot = null, shotAt = -99
   // The one paid-advert counter that breakers.js and adboards.js use too.
   const paidAds = adSlots()
+  // An ad network's adverts (dev-tools' adnetwork.js, Anzu) in the cells no sponsor has. Nothing is loaded
+  // unless the SDK is installed in public/vendor/anzu/ and the player said yes to the question (game.js).
+  // The pause menu offers the switch only where the SDK is installed (adsInstalled).
+  let adNet = null, adOff = null, adGone = false, adsInstalled = false
+  const startAds = () => loadAnzu().then((sdk) => {
+    const net = !adNet && sdk && createAdNetwork({ sdk })
+    if (!net) return
+    if (adGone) return net.dispose?.()
+    adNet = net
+    adOff = paidAds.attach(net)
+  }).catch((e) => console.warn('adnetwork:', e?.message ?? e))
+  const stopAds = () => { adOff?.(); adOff = null; adNet?.dispose?.(); adNet = null }
+  fetch('vendor/anzu/anzu.json', { cache: 'no-store' }).then((r) => { adsInstalled = r.status === 200 }, () => {})
+  startAds()
   // Crime networks (networks.js): five invented networks with turf, fronts and feuds. A network that has
   // marked the car sends its people on its own ground; the job board (U) gives their runs and hits.
   const nets = createNetworks({ places: manifest.places.map((p) => ({ name: p[0], x: p[2], z: -p[3] })), world: (lat, lon) => proj.world(lat, lon), storage: storage ?? undefined })
@@ -455,6 +548,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Roundabout islands (roundabouts.js): a kerbed mound in every mapped roundabout, which a car can
   // jump. Their lift adds to the speed humps' in the one hook handling.js and the traffic read.
   const islands = createIslands({ scene, city, ground })
+  const transit = createTransit({ scene, city, ground, low, data: transitDoc ?? { tiles: {} } })
+  barriers.lend((x, z, reach) => transit.blocks(x, z, reach))
+  // Turn arrows in the lanes before junctions (the marketing session's lanearrows.js, OSM turn:lanes).
+  const laneArrows = createLaneArrows({ scene, city, ground, low, stamp: manifest.stamp })
+  // Airfields (the marketing session's aero.js): runways, taxiways and aprons laid and painted on the ground.
+  const aero = createAero({ scene, city, terrain, low, stamp: manifest.stamp })
+  city.airfield = (x, z) => aero.paved(x, z)
   city.mapped = Object.assign(Object.create(barriers), { rise: (x, z, h) => barriers.rise(x, z, h) + islands.rise(x, z, h) })
   // Modelled heaps of brick and bent steel that stand where a building came down (rubbleHeap.js).
   const heaps = createHeaps(scene, { low, stamp: manifest.stamp })
@@ -614,6 +714,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Stop signs at junctions without robots (signals.js decides which approaches carry one).
   const STOP = PROPS.length, stopArt = stopSign()
   PROPS.push({ name: 'stop sign', r: 0.14, loose: true, cap: 9000, geo: stopArt.geometry, mat: stopArt.material })
+  // Give-way signs where OpenStreetMap maps one (transit.js): the same material, so no new program.
+  const YIELD = PROPS.length
+  PROPS.push({ name: 'give way sign', r: 0.14, loose: true, cap: 1500, geo: stopArt.yieldGeometry, mat: stopArt.material })
   const pools = PROPS.map((p) => new Pool(scene, p.geo, p.mat ?? propMat, low ? p.cap >> 2 : p.cap, !low && p.name !== 'signal'))
   const glowGeo = (() => {
     const g = new THREE.CircleGeometry(11, 20).toNonIndexed()
@@ -650,7 +753,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (slot < 0) return null
     pool.set(slot, x, y, z, yaw, scale)
     const p = { type, x, y, z, yaw, slot, scale, glow: -1, tile }
-    if (type === STOP) pool.tint(slot, paints[0])
+    if (type === STOP || type === YIELD) pool.tint(slot, paints[0])
     else if (type >= PARKED) pool.tint(slot, CAR_COLOURS[p.tint = floor(random() * CAR_COLOURS.length)])
     else if (type >= TREE) pool.tint(slot, leafTone.setScalar(0.78 + 0.3 * random()))
     else pool.tint(slot, paints[0])
@@ -717,7 +820,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       // A sign inside a building has no spot here, and one day the pool may be full: either
       // way the approach is left for another tile to dress again.
       if (city.inBuilding(x, z)) { done.add(a.e); continue }
-      const post = addProp(owner, STOP, x, z, PI - a.h, 1)
+      const post = addProp(owner, node.yields?.has(a.e) ? YIELD : STOP, x, z, PI - a.h, 1)
       if (post) { post.post = node; node.posts.add(post); done.add(a.e) }
     }
   }
@@ -735,19 +838,28 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     tile.props ??= []
     let count = 0
     for (const e of tile.edges) {
-      if (e.kind > 6 || e.flags & (F.link | F.unpaved | F.tunnel) || count > (low ? 60 : 200) || highway.owns(e)) continue
+      const busway = e.kind === 11
+      if ((e.kind > 6 && !busway) || e.flags & (F.link | F.unpaved | F.tunnel) || count > (low ? 60 : 200) || highway.owns(e)) continue
       const out = {}
       for (let d = 23 + (e.len % 9); d < e.len - 12; d += 46) {
         const p = along(e, d, out), side = floor(d / 46) % 2 ? 1 : -1, raised = p.lift > 0.3, off = e.width / 2 + (raised ? 0.3 : 1.5)
         // Left of the way is (−cos h, −sin h). The arm reaches back over the carriageway.
         const x = p.x - cos(p.h) * off * side, z = p.z - sin(p.h) * off * side
         if (!raised && city.inBuilding(x, z)) continue
+        // A busway often runs in the median of a main road: its lamp only where it stands clear of every road.
+        if (busway && !raised && city.offRoad(x, z) < 0.2) continue
         addProp(tile, 0, x, z, -p.h + (side > 0 ? 0 : PI), 1, raised ? city.roadY(e, p.i, p.t, x, z) : undefined)
         count++
       }
     }
-    // Stop signs: one on the left of every approach that has to stop, a little before its line.
+    // Stop signs: one on the left of every approach that has to stop, a little before its line. A mapped
+    // give-way sign makes that approach a yield (transit.js node.yields); where no stop sign would stand,
+    // the yield sign stands on its own at the kerb.
     for (const node of junctionsOf(tile)) dressPosts(node)
+    for (const g of transit.signs(tile)) {
+      if (stopArms(g.node).some((a) => a.e === g.e) || city.inBuilding(g.x, g.z)) continue
+      addProp(tile, YIELD, g.x, g.z, PI - g.h, 1)
+    }
     for (const p of tile.points) {
       if (p.kind > 3) continue
       if (p.kind === 1) plant(tile, p.x, p.z, true)
@@ -755,6 +867,20 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         const r = city.nearestRoad(p.x, p.z, 25)
         if (!r) continue
         const off = r.e.width / 2 + 0.9
+        if (p.kind === 2) {
+          // A mapped street lamp: a lamp with its night glow (it was once drawn as the red sign, prop 2),
+          // on the side of the street it was mapped on, its arm over the carriageway. One already standing
+          // within 12 m (the generated ones every 46 m) is the same lamp.
+          const side = (p.x - r.x) * -cos(r.h) + (p.z - r.z) * -sin(r.h) >= 0 ? 1 : -1, reach = r.e.width / 2 + (r.lift > 0.3 ? 0.3 : 1.5)
+          const x = r.x - cos(r.h) * reach * side, z = r.z - sin(r.h) * reach * side
+          let near = false
+          for (let i = -1; i <= 1 && !near; i++) for (let j = -1; j <= 1 && !near; j++)
+            near = !!propGrid.get(gridKey(x + i * 25, z + j * 25))?.some((q) => q.type === 0 && hypot(q.x - x, q.z - z) < 12)
+          if (near) continue
+          if (r.lift <= 0.3 && city.inBuilding(x, z)) continue
+          addProp(tile, 0, x, z, -r.h + (side > 0 ? 0 : PI), 1, r.lift > 0.3 ? r.y : undefined)
+          continue
+        }
         if (p.kind !== 0) {
           // A mapped sign at a junction that already has its generated signs is the same sign.
           const near = [r.e.a, r.e.b].map((k) => city.nodes.get(k)).some((n) => n?.posts?.size && hypot(n.x - p.x, n.z - p.z) < 40)
@@ -867,6 +993,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         highway.remove(tile)
         barriers.remove(tile)
         islands.remove(tile)
+        transit.remove(tile); laneArrows.remove(tile)
+        aero.remove(tile)
+        trains.remove(tile)
         drops.remove(tile)
         homes.remove(tile)
         greens.remove(tile)
@@ -893,6 +1022,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           continue
         }
         const tile = city.add(x, y, data)
+        transit.add(tile); laneArrows.add(tile) // marks the bus lanes before cityView draws the streets
+        aero.add(tile)
+        trains.add(tile) // after city.add: its rails give the trains their height on bridges, and tunnels
         highway.add(tile, city)
         barriers.add(tile, city)
         islands.add(tile)
@@ -1156,6 +1288,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const sprint = town ? { track: route.track ?? null, heat: !!heat, told: false } : null
     begin({ id: town ? 'sprint-' + route.id : 'freeway', name: route.name, kind: 'run', race: true }, {
       stops: legs.map((l) => l.stop), legs, line, racers, route, ps: ms, par: route.par, limit: route.par * 2.5, grid: true, time: -3.5, sprint,
+      // Rivals who err, crash and can be put out of the race (dev-tools' racewrecks.js).
+      wrecks: createRaceWrecks({ level, town }),
       pay: town ? sprintPurse(route, true, heat) : purse(route),
       text: town
         ? `${route.text} ${RIVALS} rival crews, traffic as it comes${heat ? ', and ' + KSS + ' is told at the start' : ''}. First across the line takes the purse.`
@@ -1194,6 +1328,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const said = (job.said ??= { pass: 0 })
     if (!said.ready) { said.ready = true; cue('race-ready') }
     if (job.time < 0) return
+    const wrecks = job.wrecks
+    wrecks?.tick(dt)
     if (!said.go) { said.go = true; cue('race-go') }
     if (!said.start && job.time > 2.5) { said.start = true; cue('race-start') }
     job.ps = locate(line, car.x, car.z, job.ps).s
@@ -1205,6 +1341,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         const q = lineAt(line, r.s, r.off), road = city.nearestRoad(q.x, q.z, 12)
         if (road) { r.car = makeCar(q.x, q.z, q.h); Object.assign(r.car, { hw: 0.93, hl: 2.25, vx: sin(q.h) * r.v, vz: -cos(q.h) * r.v, speed: r.v, y: road.y }); r.lean = { pitch: 0, roll: 0 } }
       } else if (!live && r.car) {
+        // A wreck left behind stays where it stopped: dropped, never moved along the line.
+        if (wrecks?.out(r)) { r.car = null; continue }
         const q = locate(line, r.car.x, r.car.z, r.s)
         Object.assign(r, { s: q.s, off: clamp(q.off, -12, 12), aim: clamp(q.off, -12, 12), v: max(0, r.car.speed), car: null })
       }
@@ -1221,15 +1359,21 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         for (const o of list) if (o !== r && o.car) others.push({ x: o.car.x, z: o.car.z, v: o.car.speed })
         const road = city.nearestRoad(c.x, c.z, 20)
         r.steer(dt, env.grip ?? 1, others, road && road.e.kind <= 2 ? laneCentres(road.e, !!(road.e.flags & F.oneway)) : null)
-        for (let left = dt; left > 1e-5; left -= 1 / 120) drive(c, r.input, r.tune, { ...env, dt: min(1 / 120, left) }, city)
+        // Now and then a mistake (wide, a lock-up, a spin); a car that is out only coasts to a stop. A damaged
+        // car is slower and looser.
+        wrecks?.steer(r, dt, env.grip ?? 1)
+        const tune = wrecks ? wrecks.tune(r) : r.tune
+        for (let left = dt; left > 1e-5; left -= 1 / 120) drive(c, r.input, tune, { ...env, dt: min(1 / 120, left) }, city)
         props(c, false)
         // A racer meets traffic as a heavier, tougher car than it is (a game choice): the AI cannot read
         // the traffic as a driver can, and with true weights it spins off on every car it clips.
         traffic.contact(c, 2.5, 0, 3, dt)
         const hit = rub(car, c, dt)
-        if (hit > 0.3) calls.touched(1000 + list.indexOf(r))
+        if (hit > 0.3) { calls.touched(1000 + list.indexOf(r)); wrecks?.touched(r, 'player') }
         if (hit > 2.5) bump(hit)
-        for (const o of list) if (o !== r && o.car) rub(c, o.car, dt)
+        for (const o of list) if (o !== r && o.car && rub(c, o.car, dt) > 0.3) { wrecks?.touched(r, 'rival'); wrecks?.touched(o, 'rival') }
+        wrecks?.frame(r)
+        if (wrecks?.out(r)) continue
         // Wedged or spun for three seconds: back on the line, as a driver would sort himself out.
         r.idle = c.speed < 2 ? r.idle + dt : 0
         if (r.idle > 3) {
@@ -1251,6 +1395,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           r.idle = 0
         }
       } else {
+        // Out of sight: once in a long while a rival crashes out on its own; a wreck is not moved.
+        if (wrecks?.out(r) || wrecks?.glide(r, dt)) continue
         const q = r.glide(dt, env.grip ?? 1)
         r.y = city.nearestRoad(q.x, q.z, 12)?.y ?? ground(q.x, q.z)
       }
@@ -1260,8 +1406,16 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         say(`${r.rival.name} crosses the line  ·  ${clockText(r.time)}`, 2)
       }
     }
+    // Who went out this frame: a takedown when it was the player's doing.
+    if (wrecks) {
+      for (const n of wrecks.news) if (n.type === 'out') {
+        say(`${n.racer.rival.name} is out  ·  ${n.by === 'player' ? 'you wrecked them' : 'crashed'}`, 3)
+        if (n.by === 'player') stage.event('takedown')
+      }
+      wrecks.news.length = 0
+    }
     const was = job.place
-    job.place = 1 + list.filter((r) => r.done || r.s > job.ps).length
+    job.place = 1 + list.filter((r) => !wrecks?.out(r) && (r.done || r.s > job.ps)).length
     if (was && job.place !== was && job.time > 6 && job.time > said.pass) {
       said.pass = job.time + 8
       cue(job.place > was ? 'rival-ahead' : 'rival-beaten')
@@ -1274,7 +1428,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     for (const r of list) {
       let m = racerMeshes.get(r)
       const c = r.car, p = c ?? lineAt(r.line, r.s, r.off)
-      if (hypot(p.x - car.x, p.z - car.z) > 1500 || r.done) { if (m) m.visible = false; continue }
+      // A wreck left behind out of range has no car any more: it is not drawn back on the line.
+      if (hypot(p.x - car.x, p.z - car.z) > 1500 || r.done || (!c && job?.wrecks?.out(r))) { if (m) m.visible = false; continue }
       if (!m) { m = buildCar(r.rival.build, { detail: low ? 1 : 2 }); scene.add(m); racerMeshes.set(r, m) }
       r.lean ??= { pitch: 0, roll: 0 }
       m.visible = true
@@ -1282,7 +1437,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       if (live) tilt(c, bodies[r.rival.body] ?? body, r.lean, dt || 0.016)
       m.position.set(p.x, (live ? c.y : r.y ?? ground(p.x, p.z)) + 0.07, p.z)
       m.rotation.set(live ? r.lean.pitch : 0, -(c ? c.h : p.h), live ? r.lean.roll : 0, 'YXZ')
-      m.userData.update?.({ speed: c?.speed ?? r.v, steer: c?.steer ?? 0, lights: night > 0.3, time: clock, dt })
+      // A rival put out of the race: hazards on, and smoke from the bonnet once it is badly hurt.
+      const wrecked = job?.wrecks?.state(r)
+      m.userData.update?.({ speed: c?.speed ?? r.v, steer: c?.steer ?? 0, lights: night > 0.3, time: clock, dt, hazard: !!wrecked?.out })
+      if (wrecked && (wrecked.smoke > 0) !== !!r.smoking) { r.smoking = wrecked.smoke > 0; m.userData.wear?.(r.smoking ? { smoke: wrecked.smoke } : {}, {}) }
     }
     for (const [r, m] of racerMeshes) if (!list.includes(r)) { scene.remove(m); m.userData.dispose?.(); racerMeshes.delete(r) }
   }
@@ -1370,6 +1528,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     cue('job-start', { id: job.id, mission: job.story ? mission : undefined })
     $('goal').hidden = false
     $('goal-title').textContent = job.title ?? job.name
+    goalCard({ pay: job.story ? '' : job.racers || job.race ? (job.pay ? 'Purse ' + money(job.pay) : '') : job.pay ? money(job.pay) : '' })
     music?.track?.(job.kind === 'dash' ? 0 : job.heat || job.kind === 'stop' ? 2 : 1)
   }
   // What a finished job does to the player's name with the crews: a job for a crew counts
@@ -1430,6 +1589,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   function end(won, why) {
     if (!job) return
     const story = job.story
+    if (!story) result(won, job, why)
     if (won && story) say('Route complete')
     else if (won) { pay(job.pay, job.title ?? job.name); standing(job); networked(job); if (job.heat) { noted('hot-job', { heat: job.heat }); filed('hot-job', { heat: job.heat }) } }
     else say(why ?? 'Job failed', 5)
@@ -1664,6 +1824,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       $('route').hidden = false
       $('route').firstChild.style.transform = 'rotate(' + (nav?.angle ?? atan2(x - car.x, car.z - z) - car.h) + 'rad)'
       const stage = job.stops.length > 1 ? (job.step + 1) + '/' + job.stops.length + '  ·  ' : ''
+      // How far along: the legs done, and this leg's distance against where it started.
+      if (job.legStep !== job.step || !(job.legFrom > 0)) { job.legStep = job.step; job.legFrom = max(1, distance) }
+      job.progress = (job.step + clamp(1 - distance / job.legFrom, 0, 1)) / job.stops.length
       if (job.racers && job.time < 0) meta = job.time < -0.5 ? 'Starts in ' + Math.ceil(-job.time - 0.5) : 'GO'
       else meta = job.routing ? 'Finding a street route…' : (job.racers ? ordinal(job.place ?? 1) + ' of ' + (job.racers.length + 1) + '  ·  ' : '') + stage + (distance > 950 ? (distance / 1000).toFixed(1) + ' km' : round(distance) + ' m') + '  ·  ' + (job.race ? clockText(job.time) + ' of ' + clockText(job.par) : clockText(left))
       loadFrame(d)
@@ -1730,23 +1893,70 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       beacon.visible = true
       beacon.position.set(c.x, (Number.isNaN(c.y) ? ground(c.x, c.z) : c.y) + 60, c.z)
       text = 'Stop the ' + (job.id === 'cable' ? 'bakkie' : job.id === 'inkabi' ? 'hit car' : 'crew car')
-      meta = round(d) + ' m  ·  ' + clockText(left)
+      meta = round(d) + ' m away  ·  ' + max(0, Math.ceil(t.health / 2)) + (Math.ceil(t.health / 2) === 1 ? ' hit' : ' hits') + ' to stop it'
+      job.progress = 1 - max(0, t.health) / (JOBS.find((j) => j.id === job.id)?.health ?? 5)
       if (t.health <= 0 && c.speed < 1.5) return end(true)
       if (d > 700) return end(false, 'They got away')
     } else if (job.heat) {
       text = chase.seen ? 'In sight. Break away' : inCover ? 'Out of sight. Stay still in cover' : 'Out of sight. Keep moving'
-      meta = clockText(left)
+      meta = chase.heat > 0 ? floor(chase.heat) + (floor(chase.heat) === 1 ? ' star' : ' stars') + ' on you' : 'Clear'
+      job.progress = job.time / job.limit
       if (chase.heat === 0 && job.time > 3) return end(true)
     }
     $('goal-text').textContent = text
-    $('goal-meta').textContent = meta
+    $('goal-meta').textContent = meta.replace(/\s+·\s+\d+:\d\d$/, '')
+    goalCard({ left: job.limit ? left : null, progress: job.progress })
     if (left <= 0) end(false, 'Out of time')
   }
   const clockText = (t) => floor(max(0, t) / 60) + ':' + String(floor(max(0, t) % 60)).padStart(2, '0')
+  // A job's facts as small tags under its text: [kind, text] pairs, kind 'pay', 'risk' or ''; empty ones dropped.
+  const tags = (list) => {
+    const t = el('span', 'rw-tags')
+    for (const x of list) if (x && x[1]) t.append(el('span', x[0] || '', x[1]))
+    return t
+  }
+  // The mission card under the street name: pay, a clock that warns as it runs down, and a bar for how far
+  // along the job is. Only what is given changes.
+  function goalCard({ pay, left, progress } = {}) {
+    if (pay !== undefined) { $('goal-pay').textContent = pay; $('goal-pay').hidden = !pay }
+    if (left !== undefined) {
+      const c = $('goal-clock')
+      c.textContent = left === null ? '' : clockText(left)
+      c.className = left !== null && left < 10 ? 'crit' : left !== null && left < 30 ? 'low' : ''
+    }
+    if (progress !== undefined) {
+      const ok = Number.isFinite(progress)
+      $('goal-bar').hidden = !ok
+      if (ok) $('goal-bar').firstChild.style.transform = `scaleX(${clamp(progress, 0, 1)})`
+    }
+  }
+  // The end of a job, said in one card for a few seconds: what it paid, how long it took, or why it failed.
+  // It takes no clicks and no keys; the toast and the crew lines still say the rest.
+  let resultTimer = 0
+  function result(won, j, why) {
+    const r = $('result')
+    const place = j.racers && won ? 1 + j.racers.filter((x) => x.done).length : 0
+    const head = !won ? (why === 'Job abandoned' ? 'Abandoned' : why === 'Out of time' ? 'Out of time' : 'Job failed')
+      : place ? ordinal(place) + ' place' : j.medal !== undefined && j.race ? ['Gold', 'Silver', 'Bronze'][j.medal] + ' lap'
+      : j.kind === 'stop' ? 'Stopped' : j.load ? 'Delivered' : j.kind === 'run' ? 'Delivered' : 'Done'
+    const rows = [[j.name, won && j.pay ? '+' + money(j.pay) : won ? '' : '—'], ['Time', clockText(j.time)]]
+    if (!won && why && !['Out of time', 'Job abandoned'].includes(why)) rows.push(['Why', why])
+    r.replaceChildren(el('small', '', won ? 'Job done' : 'Job over'), el('strong', '', head),
+      ...rows.map(([a, b]) => { const d = el('div', 'rw-row'); d.append(el('span', '', a), el('b', '', b)); return d }))
+    r.className = won ? 'won' : 'lost'
+    r.hidden = false
+    clearTimeout(resultTimer)
+    resultTimer = setTimeout(() => { r.hidden = true }, 4800)
+  }
 
   // ---- panels -----------------------------------------------------------------------------------
+  // The pause menu hushes the sound stage (soundstage.js hush: master bus down, the line being said
+  // held, the chase track paused) and closing it brings everything back. Other panels keep their sound:
+  // race results and the tip line carry speech.
+  let hushed = false
   function closePanel() {
     $('panel').hidden = true
+    if (hushed) { hushed = false; stage.hush?.(false) }
     paused = false
     mapOpen = false
     last = performance.now()
@@ -1756,6 +1966,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     p.hidden = false
     p.replaceChildren(el('label', '', 'Free roam'), el('h2', '', title), ...body)
     delete p.dataset.board
+    delete p.dataset.menu
+    // Every entry with a key shows it as a key cap, and its title loses the key it began with.
+    for (const b of p.querySelectorAll('button[data-key]')) {
+      const s = b.querySelector('strong'), k = b.dataset.key
+      if (s && s.textContent.startsWith(k + ' ')) s.textContent = s.textContent.slice(k.length).trim()
+      if (!b.querySelector(':scope > .rw-key')) b.prepend(el('kbd', 'rw-key', k))
+    }
     paused = pause
     keys.clear()
   }
@@ -1767,35 +1984,79 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   function pauseMenu() {
     if (farewell) return // the credits are rolling: the world stays paused under them
     const st = manifest.stats
-    panel('Paused', [
+    // A setting is one row: what it is on the left, what it is set to on the right; a click moves it on.
+    const setting = (label, value, fn) => {
+      const b = button('', () => { fn(); pauseMenu() }, 'rw-set')
+      b.append(el('span', '', label), el('b', '', value))
+      return b
+    }
+    const group = (title, rows) => {
+      const g = el('div', 'rw-group')
+      g.append(el('h3', '', title), ...rows)
+      return g
+    }
+    const chip = (label, value) => {
+      const c = el('span', 'rw-chip')
+      c.append(el('small', '', label), el('b', '', value))
+      return c
+    }
+    const status = el('div', 'rw-status')
+    status.append(
+      chip('Time', clockOf(hours) + '  ·  ' + (weather?.kind ?? 'clear')),
+      chip('Cash', money(cash())),
+      chip('Street name', fame.title + (fame.next ? `  ·  ${fame.next.need} to ${fame.next.title}` : '')),
+      chip('Docket', docket.title),
+    )
+    const actions = el('div', 'rw-actions')
+    actions.append(
       button('Resume', closePanel, 'rw-main'),
-      button('Jobs  ·  J', jobBoard),
-      button('Photo mode  ·  V', photoMode),
+      button(jobOffer ? 'Jobs  ·  J — work waiting' : 'Jobs  ·  J', jobBoard),
       button('Map and fast travel  ·  Tab', bigMap),
-      button('Camera: ' + CAMERAS[cam], () => { cam = (cam + 1) % 4; pauseMenu() }),
-      button('Weather: ' + (weather?.kind ?? 'clear'), () => { nextWeather(); pauseMenu() }),
-      button('Time: ' + clockOf(hours), () => { hours = (hours + 3) % 24; weather?.setTime(hours); pauseMenu() }),
-      button('Robots (B) · ' + SIGNAL_MODES[traffic.signalMode], () => { cycleSignals(); pauseMenu() }),
-      button('Traffic: ' + settings.traffic + ' vehicles', () => { settings.traffic = settings.traffic >= 4000 ? 500 : settings.traffic + 500; pauseMenu() }),
-      button('Street and police talk: ' + { clean: 'clean', mild: 'mild language', strong: 'strong language' }[stage.rating], () => {
-        const next = { clean: 'mild', mild: 'strong', strong: 'clean' }[stage.rating] ?? 'mild'
-        stage.rating = next
-        try { localStorage.setItem('kassie-voice-rating', next) } catch {}
-        pauseMenu()
-      }),
-      ...(fame.owns('scanner') ? [button('Police scanner: ' + (fame.scanner ? 'listening' : 'off'), () => {
+      button('Photo mode  ·  V', photoMode),
+      button(mission ? 'Back to story' : 'Leave free roam', () => { if (mission) return leave(); closePanel(); headlines(() => leave()) }, 'rw-leave'),
+    )
+    const settingsCol = el('div', 'rw-settings')
+    settingsCol.append(
+      group('World', [
+        setting('Time of day', clockOf(hours), () => { hours = (hours + 3) % 24; weather?.setTime(hours) }),
+        setting('Weather', weather?.kind ?? 'clear', () => nextWeather()),
+        setting('Traffic', settings.traffic + ' vehicles', () => { settings.traffic = settings.traffic >= 4000 ? 500 : settings.traffic + 500 }),
+        setting('Robots  ·  B', SIGNAL_MODES[traffic.signalMode], () => cycleSignals()),
+        setting('Street unrest', settings.unrest ? 'on' : 'off', () => { settings.unrest = !settings.unrest; if (!settings.unrest) { unrest?.clear(); traffic.stops.length = 0 } }),
+      ]),
+      group('Picture', [
+        setting('Camera  ·  C', CAMERAS[cam], () => { cam = (cam + 1) % 4 }),
+        ...(look.post ? [setting('Camera effects', ['off', 'lens and bloom', 'full'][settings.effects], () => look.choose((settings.effects + 2) % 3))] : []),
+        ...(weather && !low ? [setting('Sun shadows', look.sunShadows ? 'far' : 'near the car', () => look.castShadows(!look.sunShadows))] : []),
+      ]),
+      group('Sound', [
+        setting('Street and police talk', { clean: 'clean', mild: 'mild', strong: 'strong' }[stage.rating] ?? 'mild', () => {
+          const next = { clean: 'mild', mild: 'strong', strong: 'clean' }[stage.rating] ?? 'mild'
+          stage.rating = next
+          try { localStorage.setItem('kassie-voice-rating', next) } catch {}
+        }),
         // The scanner bought on the black market puts KSS and the private firms on the air.
-        stage.scanner = fame.listen(!fame.listening)
-        pauseMenu()
-      })] : []),
-      ...(look.post ? [button('Camera effects: ' + ['off', 'lens and bloom', 'full'][settings.effects], () => { look.choose((settings.effects + 2) % 3); pauseMenu() })] : []),
-      ...(weather && !low ? [button('Sun shadows: ' + (look.sunShadows ? 'far (three cascades)' : 'near the car only'), () => { look.castShadows(!look.sunShadows); pauseMenu() })] : []),
-      button('Street unrest: ' + (settings.unrest ? 'on' : 'off'), () => { settings.unrest = !settings.unrest; if (!settings.unrest) { unrest?.clear(); traffic.stops.length = 0 } pauseMenu() }),
-      button(mission ? 'Back to story' : 'Leave free roam', () => { if (mission) return leave(); closePanel(); headlines(() => leave()) }),
-      el('p', '', `Street name: ${fame.title}` + (fame.next ? `, ${fame.next.need} points short of ${fame.next.title}.` : '.') + ' Escapes, hot jobs, forced roadblocks, crew ranks and story wins raise it; a bust lowers it.'),
+        ...(fame.owns('scanner') ? [setting('Police scanner', fame.scanner ? 'listening' : 'off', () => { stage.scanner = fame.listen(!fame.listening) })] : []),
+      ]),
+      // Brand adverts from the ad network (asked first in the garage): only where its SDK is installed.
+      ...(adsInstalled ? [group('Adverts', [
+        setting('Anzu brand adverts', adNet || consented() ? 'allowed' : 'off', () => {
+          const on = !consented()
+          try { localStorage.setItem(ADS_KEY, on ? 'on' : 'off') } catch {}
+          if (on) startAds(); else stopAds()
+        }),
+      ])] : []),
+    )
+    const about = el('details', 'rw-about')
+    about.append(
+      el('summary', '', 'About this map and the credits'),
+      el('p', '', 'Street name: escapes, hot jobs, forced roadblocks, crew ranks and story wins raise it; a bust lowers it.'),
       el('p', '', `${manifest.name}: ${st.drivable_km.toLocaleString()} km of streets and ${(st.building_records ?? st.buildings).toLocaleString()} building outlines at 1:1 scale. ${terrain.flat ? 'This map pack has no elevation, so the ground is flat.' : 'Ground heights come from a 30 m satellite elevation model, smoothed to bare earth. Bridge decks are modelled.'} ${st.footprint_buildings ? 'Most outlines were detected by machine from imagery and some are wrong. ' : ''}Facades, garden walls, trees, parked cars and people are generated. ${st.height_estimator?.height_dataset ? 'Most building heights are estimated from satellite imagery, and a tall building without a mapped height is usually drawn too low.' : 'Nearly all building heights are estimates.'}`),
       el('p', '', credits),
-    ])
+    )
+    panel('Paused', [status, actions, settingsCol, about])
+    if (!hushed) { hushed = true; stage.hush?.(true) }
+    $('panel').dataset.menu = 'pause'
   }
   function jobBoard(crew = null) {
     if (mission && !job) return
@@ -1813,11 +2074,17 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         return b
       }
       b.append(el('small', '', j.text.replace('{place}', 'a stop across town')))
-      if (path && crime.rate(path) > 1) b.append(el('small', '', 'Pays ×' + crime.rate(path) + ' at your rank'))
-      if (j.kind === 'dash') {
-        const best = dash.record(build.vehicle)
-        if (best) b.append(el('small','', 'Your best   '+best.toFixed(2)+' s'))
-      }
+      // What it pays (a delivery by distance: startJob picks a stop 1.6 to 3.2 km away), how hot it is, what kind.
+      const rate = path ? crime.rate(path) : 1, r10 = (n) => round((n * rate) / 10) * 10
+      const pays = j.race ? 'Purse by lap' : j.kind === 'run' && j.base ? `${money(r10(j.base + j.per * 1.6))}–${money(r10(j.base + j.per * 3.2))}` : j.pay ? money(r10(j.pay)) : ''
+      const best = j.kind === 'dash' ? dash.record(build.vehicle) : 0
+      b.append(tags([
+        pays && ['pay', pays],
+        ['', j.race ? 'Race' : { run: 'Delivery', stop: 'Takedown', dash: 'Race' }[j.kind] ?? 'Job'],
+        j.heat ? ['risk', '★'.repeat(j.heat)] : j.kind === 'stop' ? ['risk', 'Ram it'] : null,
+        rate > 1 && ['', '×' + rate + ' at your rank'],
+        best && ['', 'Best ' + best.toFixed(2) + ' s'],
+      ]))
       return b
     }
     if (crew) {
@@ -1867,14 +2134,19 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     loads.dataset.key = 'T'
     loads.append(el('strong', '', 'T  Taxi loads'), el('small', '', 'A minibus taxi full of dagga, cocaine or mushrooms, across town. Big money; if ' + KSS + ' flags you down, you run.'))
     panel('Jobs', [
-      ...JOBS.slice(0, 5).map((j, i) => entry(j, i + 1)),
+      ...(jobOffer ? [el('h3', 'rw-sec', 'On your phone'), jobOfferRow()] : []),
+      el('h3', 'rw-sec', 'Work'),
+      ...JOBS.slice(0, 4).map((j, i) => entry(j, i + 1)),
+      ...JOBS.slice(5, 8).map((j, i) => entry(j, i + 6)),
+      el('h3', 'rw-sec', 'Races'),
+      entry(JOBS[4], 5),
       lap,
       town,
       races,
       strips,
-      nets_,
+      el('h3', 'rw-sec', 'The street'),
       loads,
-      ...JOBS.slice(5, 8).map((j, i) => entry(j, i + 6)),
+      nets_,
       ...crews,
       shop,
       button('Back', closePanel, 'rw-main'),
@@ -1888,10 +2160,11 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const rows = LOADS.map((L, n) => {
       const b = button('', () => startLoad(L))
       b.dataset.key = String(n + 1)
-      b.append(el('strong', '', `${n + 1}  ${L.name}   ·   ${L.drug}`))
-      const low = round((L.base + L.per * 1.4) / 100) * 100, high = round((L.base + L.per * 3.2) / 100) * 100
+      b.append(el('strong', '', `${n + 1}  ${L.name}`))
+      // startLoad picks a drop 1.4 to 3.0 km away.
+      const low = round((L.base + L.per * 1.4) / 100) * 100, high = round((L.base + L.per * 3.0) / 100) * 100
       b.append(el('small', '', L.text.replace('{place}', 'a stop across town')))
-      b.append(el('small', '', `Pays ${money(low)} to ${money(high)}. ` + (L.checks > 1 ? 'Expect patrols. ' : L.chance > 0.7 ? 'A patrol is likely. ' : 'A patrol may come. ') + `Run, and it is ${L.heat} stars.`))
+      b.append(tags([['pay', `${money(low)}–${money(high)}`], ['', L.drug], ['risk', (L.checks > 1 ? 'Expect patrols' : L.chance > 0.7 ? 'Patrol likely' : 'Patrol may come') + '  ·  run: ' + '★'.repeat(L.heat)]]))
       const why = !taxi ? `It goes in a minibus taxi: drive the ${FLEET[0]?.name ?? 'taxi'} (pick it in the garage).` : !GOODS[L.item] ? 'Nobody has that load ready yet.' : !inv ? 'Nobody is loading taxis right now.' : ''
       if (why) { b.disabled = true; b.append(el('small', '', why)) }
       return b
@@ -2416,6 +2689,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
   const onBlur = () => keys.clear()
   const onHide = () => { if (!farewell && !travelling && document.hidden && $('panel').hidden) pauseMenu() }
+  // Fullscreen can take Esc for itself (game.js asks for the keyboard lock, which not every browser gives):
+  // leaving fullscreen with no key or click the page saw was that Esc, so the world pauses as Esc would.
+  let inputAt = 0
+  const onInput = () => { inputAt = performance.now() }
+  const onFull = () => {
+    if (document.fullscreenElement || performance.now() - inputAt < 400) return
+    if (!farewell && !travelling && running && $('panel').hidden) pauseMenu()
+  }
   const onSize = () => {
     const w = root.clientWidth || 1440, h = root.clientHeight || 810
     if (low) renderer.setPixelRatio(min(1, 1040 / w))
@@ -2428,6 +2709,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   window.addEventListener('blur', onBlur)
   window.addEventListener('resize', onSize)
   document.addEventListener('visibilitychange', onHide)
+  document.addEventListener('fullscreenchange', onFull)
+  window.addEventListener('keydown', onInput, true)
+  window.addEventListener('pointerdown', onInput, true)
 
   // ---- signals, marshals and nearby traffic ------------------------------------------------------
   // Signal heads show the state the traffic obeys. During a power cut they are dark and a junction
@@ -2733,6 +3017,12 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       bump(h.speed * (h.broke ? 0.5 : 0.8))
       if (h.broke) offence(1, 110)
     }
+    // A train does not stop for a car: pushed clear, carried along at its speed.
+    for (const h of trains.collide(c, body.width / 2)) {
+      if (!isPlayer || h.speed <= 3) continue
+      c.damage = min(1, c.damage + h.speed * 0.012)
+      bump(h.speed * 0.9)
+    }
     // Drops (breakers.js): hit hard enough at the foot, one comes down across the street behind the car.
     for (const h of drops.collide(c, body.width / 2)) {
       if (!isPlayer || h.debris) continue
@@ -2808,6 +3098,62 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     route: (a, b) => planLeg(a, ['', b.x, b.z], readTile), owns: (id) => fame.owns(id), enabled: keysFree, low, random,
     extra: () => netplay?.targets() ?? [], onShot: (r) => netplay?.shot(r.aimed),
     pocket: (id) => nightOut?.inv?.add(id, 1, build.vehicle) })
+  // ---- job offers by phone -----------------------------------------------------------------------
+  // Criminal work finds you: the hotter the docket, the sooner people call, and the hotter work
+  // (taxi loads, crew jobs, then the Kluis van) only reaches a phone the docket has marked.
+  // An offer is a text (casework.js text(), answered in/out like the hold-up offer), and the same
+  // offer sits at the top of the job board until it runs out, so the phone, the jobs menu and the
+  // pause menu all show the one piece of work. streetLife() runs the clock.
+  let jobOffer = null, offerWait = 75
+  const offerGap = () => [240, 180, 140, 110, 90, 75][clamp(docket.level, 0, 5)] * (0.7 + random() * 0.6)
+  function jobOfferPool() {
+    const pool = [], lvl = docket.level
+    for (const o of nets.offers(car.x, car.z)) {
+      const hit = o.kind === 'hit'
+      if (hit && lvl >= 3) pool.push({ kind: 'net', o, from: NET[o.network].boss, title: o.name, pay: o.pay, text: o.text })
+      pool.push({ kind: 'net', o, from: NET[o.network].boss, title: o.name, pay: o.pay, text: o.text })
+    }
+    if (lvl >= 1) {
+      JOBS.forEach((j, i) => {
+        const path = crime.pathOf(j.id)
+        if (!path || !crime.open(j.id)) return
+        const rate = crime.rate(path)
+        const pay = j.race ? 0 : j.kind === 'run' && j.base ? round(((j.base + j.per * 2.2) * rate) / 10) * 10 : j.pay ? round((j.pay * rate) / 10) * 10 : 0
+        pool.push({ kind: 'crew', i, from: CREWS[path].crew, title: j.name, pay, text: j.text.replace('{place}', 'a stop across town') })
+      })
+      if (build.vehicle === 0)
+        for (const L of LOADS)
+          if (GOODS[L.item]) pool.push({ kind: 'load', L, from: 'The rank', title: L.name, pay: round(((L.base + L.per * 2) * 1) / 100) * 100, text: L.text.replace('{place}', 'a yard across town') })
+    }
+    if (lvl >= 2 && fame.owns('pistol'))
+      pool.push({ kind: 'holdup', from: 'Two-Hats', title: 'Kluis van round', pay: 0, text: 'A Kluis van does its round near you in a few minutes. The escort car is the problem.' })
+    return pool
+  }
+  function takeJobOffer(mine) {
+    if (mine.kind === 'holdup') guns.start().then((r) => { if (r !== 'started') say('Two-Hats: "Not tonight then."', 4) }).catch(() => {})
+    else if (mine.kind === 'load') startLoad(mine.L)
+    else if (mine.kind === 'crew') { closePanel(); startJob(mine.i) }
+    else startNet(mine.o)
+  }
+  function sendJobOffer(pick) {
+    const mine = { ...pick, until: clock + 180, id: null }
+    jobOffer = mine
+    const reply = (choice) => {
+      if (jobOffer !== mine) { if (choice === 'in') say('Too late. That work is gone', 4); return }
+      jobOffer = null
+      offerWait = offerGap()
+      if (choice === 'in') takeJobOffer(mine)
+    }
+    mine.id = cases.text(mine.from, mine.text.replace(/\.*\s*$/, '') + (mine.pay ? ` — ${money(mine.pay)}.` : '.') + ' You in?',
+      [{ id: 'in', text: 'I’m in.' }, { id: 'out', text: 'Not tonight.' }], reply)
+  }
+  // The offer as a row at the top of the job board: accepting it there answers the text too.
+  function jobOfferRow() {
+    const m = jobOffer
+    const b = button('', () => { if (jobOffer !== m) return; jobOffer = null; cases.close(m.id); offerWait = offerGap(); closePanel(); takeJobOffer(m) })
+    b.append(el('strong', '', 'Phone offer  ·  ' + m.title), el('small', '', m.text + (m.pay ? ' ' + money(m.pay) + '.' : '')), el('small', '', `From ${m.from}. Runs out in ${max(0, Math.ceil((m.until - clock) / 60))} min.`))
+    return b
+  }
   // The gun's aim follows the mouse across the screen; a left click on the view fires.
   const onPointer = (e) => {
     if (e.type === 'pointermove') guns.pointer(e.clientX / (innerWidth || 1))
@@ -3117,6 +3463,15 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // The case KSS is building, the tail, the phone; the gun and any hold-up under way.
     cases.frame(dt, { car, level: docket.level, marked: docket.marked ?? 0, heat: chase.heat, racing: racing(), story: !!mission, bust: !!bust, hideout: h, night: weather?.night ?? 0, people: walkers.people })
     guns.frame(dt, { car, racing: racing(), story: !!mission, bust: !!bust, job: !!job, night: weather?.night ?? 0 })
+    // Job offers by phone (the offer block by the gun): the hotter the docket, the sooner people call.
+    if (!job && !mission && !bust && chase.heat <= 0 && !netSquad) {
+      if (jobOffer && clock > jobOffer.until) { cases.close(jobOffer.id); jobOffer = null; offerWait = offerGap() }
+      if (!jobOffer && (offerWait -= dt) <= 0) {
+        const pool = jobOfferPool()
+        if (pool.length) sendJobOffer(pool[floor(random() * pool.length)])
+        else offerWait = 30
+      }
+    }
     for (const n of border.frame(dt, car.x, car.z, { hold: racing() || !!mission || !!bust })) {
       if (n.type === 'border-out') say(`You are leaving Gauteng. Turn back within ${n.left} s`, 4)
       else if (n.type === 'border-left' && n.left <= 10) say(`Leaving Gauteng  ·  ${n.left} s`, 1.1)
@@ -3317,6 +3672,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       boardsIn = 0
     }
     ads.update(dt, { near: nearBoards, city, night, time: clock })
+    adSites.update(dt, { x: car.x, z: car.z, night })
+    trains.update(dt, { car })
     // Drops: the pieces fall, and a KSS unit they reach is wrecked as the player's takedown.
     const r = drops.update(dt, { car, units: chase.units, chase: chase.heat > 0, night, time: clock })
     for (const u of r.caught) { if (!u.civil) { u.byPlayer = true; u.car.damage = 1 } }
@@ -3940,6 +4297,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
     if (road && (!$('name').textContent || (tick & 7) === 0)) {
       $('name').textContent = road.e.name || ['Motorway', 'Trunk road', 'Main road', 'Road', 'Road', 'Road', 'Street', 'Street', 'Service road', 'Track', 'Walkway', 'Bus lane', 'Circuit'][road.e.kind]
+      // In a painted bus lane (transit.js): the lane the car is in, from its offset left of travel.
+      if (road.e.name && (road.e.bus || road.e.busOnly)) {
+        const dir = cos(car.h - road.h) >= 0 ? 1 : -1, h = road.h + (dir < 0 ? PI : 0)
+        const off = (car.x - road.x) * -cos(h) + (car.z - road.z) * -sin(h)
+        let k = 0, best = Infinity
+        for (let j = 0; j < laneCount(road.e); j++) { const d = abs(laneOffset(road.e, j) - off); if (d < best) { best = d; k = j } }
+        if (busLane(road.e, dir, k, road.s)) $('name').textContent += '  ·  Bus lane'
+      }
       $('limit').textContent = round(road.e.speed * 3.6)
       let best = null, bd = 4e3
       for (const p of manifest.places) {
@@ -3980,12 +4345,17 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (!chase.heat && !chase.units.length) peak = 0
     // Fuel stations patch the car up when you stop on the forecourt. The attendant and the mechanic speak
     // once a visit (soundstage 'fuel' and 'repair'), not at every patch.
-    if (car.speed < 1 && car.damage > 0.02 && (tick & 15) === 0)
-      for (const t of city.tiles.values()) for (const p of t.points) if (p.kind === 5 && hypot(p.x - car.x, p.z - car.z) < 30) {
+    // A station counts by its mapped point (the pack's kind 5) or by the pump islands barriers.js lays out,
+    // which also stand at the stations mapped only as an area (about one in three).
+    if (car.speed < 1 && car.damage > 0.02 && (tick & 15) === 0) {
+      let station = barriers.blocks(car.x, car.z, 25).some((b) => b.kind === 'fuel')
+      if (!station) for (const t of city.tiles.values()) if (t.points.some((p) => p.kind === 5 && hypot(p.x - car.x, p.z - car.z) < 30)) { station = true; break }
+      if (station) {
         car.damage = max(0, car.damage - 0.12); wear.repair(0.12); say('Patching up at the garage')
         if (clock - patchedAt > 45) cue(patchedAt < 0 || random() < 0.5 ? 'fuel' : 'repair')
         patchedAt = clock
       }
+    }
     if (weather) {
       hours = (hours + dt / 150) % 24
       weather.setTime(hours)
@@ -4670,6 +5040,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     window.removeEventListener('blur', onBlur)
     window.removeEventListener('resize', onSize)
     document.removeEventListener('visibilitychange', onHide)
+    document.removeEventListener('fullscreenchange', onFull)
+    window.removeEventListener('keydown', onInput, true)
+    window.removeEventListener('pointerdown', onInput, true)
     stage.dispose()
     if (voice) {
       for (const src of voice.sources) try { src.stop() } catch {}
@@ -4700,7 +5073,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     for (const p of [...pools, glow]) { p.mesh.geometry.dispose(); scene.remove(p.mesh) }
     for (const f of fleet) f.geometry.dispose()
     propMat.dispose(); paintMat.dispose(); glowMat.dispose()
-    flora.dispose(); imagery.dispose(); neon.dispose(); extras.dispose(); highway.dispose(); barriers.dispose(); homes.dispose(); greens.dispose(); farland.dispose(); islands.dispose(); speech?.cancel(); look.dispose(); clipRun++; clip?.stop().then(saveClip); drops.dispose(); ads.dispose(); marks.dispose(); photo?.close?.(); chopper?.userData.dispose?.(); heaps.dispose()
+    flora.dispose(); imagery.dispose(); neon.dispose(); extras.dispose(); highway.dispose(); barriers.dispose(); homes.dispose(); greens.dispose(); farland.dispose(); islands.dispose(); transit.dispose(); laneArrows.dispose(); trains.dispose(); aero.dispose(); speech?.cancel(); look.dispose(); clipRun++; clip?.stop().then(saveClip); drops.dispose(); ads.dispose(); adSites.dispose(); adGone = true; stopAds(); marks.dispose(); photo?.close?.(); chopper?.userData.dispose?.(); heaps.dispose()
     scene.remove(rubble); rubble.dispose(); rubbleMat.dispose()
     for (const c of clouds) { c.points.geometry.dispose(); c.points.material.dispose() }
     dustMap.dispose()
@@ -4787,8 +5160,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     get job() { return job }, get earned() { return earned }, get fined() { return fined }, get views() { return views.size },
     get falling() { return falling.length }, get detailed() { return detailed?.size ?? 0 }, get nearParked() { return parkedShown.size }, freewayRoutes, freewayRace, get jobRacers() { return job?.racers ?? null }, get race() { return job?.racers ? { place: job.place, step: job.step, gates: job.stops.length, time: job.time, ps: job.ps, len: job.line.len, racers: job.racers.map((r) => ({ name: r.rival.name, crew: r.rival.crew, s: r.s, live: !!r.car, v: r.car?.speed ?? r.v, done: r.done, damage: r.car?.damage ?? 0, idle: r.idle })) } : null }, get signalText() { return signalText },
     strike, bringDown, solid, lean, perf, walkers, imagery, scene, neon, cityView, greens,
-    paidAds, farland, islands, get post() { return look.post }, get sunShadows() { return look.sunShadows }, castShadows: look.castShadows, get air() { return look.air }, look, get clip() { return clip }, recordClip, studioShot, renderer, satnav, get gps() { return gpsDest }, setGps(name, x, z) { gpsDest = { name, x, z }; gpsPlan() }, camera, zones, boards, ads, marks, drops, slowmo, takedowns, photoMode, stripBoard, nets, netBoard, tipBoard, get netSquad() { return netSquad }, get netAt() { return netAt }, get shot() { return shot }, get photo() { return photo },
-    docket, bent, traps, hide, robots, vip, answer, giveAtRobot, callContact, get bust() { return bust }, cases, guns, nightOut, netplay, crewScene, get cutting() { return cutting }, get paused() { return paused },
+    paidAds, get adNet() { return adNet }, adSites, transit, laneArrows, trains, aero, farland, islands, get post() { return look.post }, get sunShadows() { return look.sunShadows }, castShadows: look.castShadows, get air() { return look.air }, look, get clip() { return clip }, recordClip, studioShot, renderer, satnav, get gps() { return gpsDest }, setGps(name, x, z) { gpsDest = { name, x, z }; gpsPlan() }, camera, zones, boards, ads, marks, drops, slowmo, takedowns, photoMode, stripBoard, nets, netBoard, tipBoard, get netSquad() { return netSquad }, get netAt() { return netAt }, get shot() { return shot }, get photo() { return photo },
+    docket, bent, traps, hide, robots, vip, answer, giveAtRobot, callContact, get bust() { return bust }, cases, guns, get jobOffer() { return jobOffer }, nightOut, netplay, crewScene, get cutting() { return cutting }, get paused() { return paused },
     hotspots, jack, trade, wear, calls, get zone() { return zone }, get jackView() { return !!jackView },
     endJob: (won = false, why) => end(won, why),
     get street() { return { corners: cornerViews.size, trap: !!trapView, convoy: vipViews.filter(Boolean).length, offer: offerShown, hidden: !!car.hidden } },

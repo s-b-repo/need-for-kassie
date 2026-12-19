@@ -9,7 +9,13 @@
 //       important it is: a line below 9 waits its turn (undefined while someone equal or more important talks)
 //       and leaves room for anything more important. A line the rating does not allow plays its clean take
 //       (`<id>-clean`) if one was recorded, otherwise nothing.
+//   stage.hush(true | false)   // the host's pause menu: silence everything, hold the line being said
 //   stage.dispose()
+//
+// hush(true) mutes the stage at once, stops the line being said and remembers where it got to, pauses the
+// chase track and hides the subtitle; while hushed nothing new is said or played (frame, event, speak and a
+// new scene are ignored). hush(false) brings the sound back and says the rest of the held line from where it
+// stopped, with its subtitle. `stage.hushed` tells which; `busy` counts the held line's remaining seconds.
 //
 // Who is heard when: a unit's loudhailer and officers on foot only while a unit is `near`, quieter with
 // `distance`. Radio traffic (KSS and the private firms that work with it) only through the black-market
@@ -87,7 +93,7 @@ export const EVENTS = {
   escaped: { sfx: 'sting-escape', cue: 'police-radio-lost', via: RADIO, rank: 3, me: 'player-escaped', meSay: 0.8 },
   offence: { sfx: ['horn-car', 'horn-taxi', 'horn-truck'], gain: 0.5, chance: 0.5, cue: 'traffic-angry', say: 0.3, wait: 5 },
   knocked: { sfx: 'body-thud', cue: 'ped-angry', rank: 1, wait: 0.4 },
-  'near-miss': { sfx: 'whoosh', gain: 0.6, cue: 'ped-angry', known: 'ped-fear', say: 0.6, wait: 4 },
+  'near-miss': { sfx: 'whoosh', gain: 0.6, cue: 'ped-near', known: 'ped-fear', say: 0.6, wait: 4 }, // ped-near: the angry pool plus Sepedi knife threats
   // A car passed with a hand of air to spare (closecalls.js), and a gap threaded between two.
   'close-pass': { sfx: 'whoosh', gain: 0.75, wait: 0.3 },
   thread: { sfx: 'whoosh', gain: 1 },
@@ -264,6 +270,8 @@ export function createSoundstage({
   // has it switched on. Without one, no radio traffic is heard at all, only units close enough to hear.
   let tuned = !!scanner
   let talkingUntil = 0, talkingRank = -1, talkSource = null, squelch = 0, subtitleTimer = 0, subtitle = null
+  // The line being said ({ line, via, level, buffer, at, scene }), and the one hush() is holding (plus offset).
+  let talk = null, held = null, hushed = false
   let chaseEl = null, chasing = false, chaseVolume = 0
   // What Sbu wants to say, once nobody else is talking: { cue, from, until }.
   let mine = null
@@ -395,7 +403,7 @@ export function createSoundstage({
   // `close` marks someone speaking at the scene (a loudhailer, an officer at the window): heard only
   // while a unit is near. Radio traffic is heard only through the scanner.
   function speak(cue, { via, rank = 0, id, close = via === HAILER, at } = {}) {
-    if (gone) return null
+    if (gone || hushed) return null
     if (!id && ((via === RADIO && !tuned) || (close && !near))) return null
     const t = now()
     if (t < talkingUntil && rank <= talkingRank) return null // nobody talks over an equal
@@ -405,12 +413,9 @@ export function createSoundstage({
     if (recent.length > 6) recent.shift()
     // Cut the line that was being said. Its own radio-off squelch must not fire over this one,
     // so the source being stopped and the queued squelch are both cleared first.
-    const cut = talkSource
-    talkSource = null
+    silence()
     clearTimeout(squelch)
     squelch = 0
-    try { cut?.stop?.() } catch {}
-    if (cut) cut.onended = null
     const guess = 1.5 + line.text.length * 0.065
     talkingUntil = t + guess
     talkingRank = rank
@@ -424,18 +429,63 @@ export function createSoundstage({
       return line
     }
     load('voice:' + line.id, line.file).then((buffer) => {
-      if (!buffer || gone || !sound() || recent.at(-1) !== line.id) return
-      const src = audio.createBufferSource()
-      src.buffer = buffer
+      if (!buffer || gone || hushed || !sound() || recent.at(-1) !== line.id) return
       // A loudhailer carries about 200 m; nearer is louder.
-      src.connect(voiceChain(via, Number.isFinite(at) ? clamp(1.1 - at / 120, 0.12, 1) : close && Number.isFinite(distance) ? clamp(1.15 - distance / 200, 0.2, 1) : 1))
-      src.start(audio.currentTime + (via === RADIO ? 0.16 : 0))
-      talkSource = src
+      const level = Number.isFinite(at) ? clamp(1.1 - at / 120, 0.12, 1) : close && Number.isFinite(distance) ? clamp(1.15 - distance / 200, 0.2, 1) : 1
+      utter({ line, via, level, buffer }, 0, via === RADIO ? 0.16 : 0)
       talkingUntil = now() + buffer.duration + 0.3
       caption(line, via, buffer.duration + 1.4)
-      if (via === RADIO) src.onended = () => { if (!gone) play('radio-off', 0.5) }
     }).catch(() => {}) // an audio context closed mid-load: the caption is skipped, never an error in the game
     return line
+  }
+
+  // Start a line's clip on the voice bus, `offset` seconds in (a line held by hush() goes on where it stopped).
+  function utter(what, offset = 0, delay = 0) {
+    const src = audio.createBufferSource()
+    src.buffer = what.buffer
+    src.connect(voiceChain(what.via, what.level))
+    src.start(audio.currentTime + delay, offset)
+    talkSource = src
+    talk = { ...what, at: audio.currentTime + delay - offset }
+    if (what.via === RADIO) src.onended = () => { if (!gone) play('radio-off', 0.5) }
+  }
+  // Stop the line being said without its radio-off squelch.
+  function silence() {
+    const cut = talkSource
+    talkSource = null
+    talk = null
+    try { cut?.stop?.() } catch {}
+    if (cut) cut.onended = null
+  }
+
+  // The host's pause menu. See the header.
+  function hush(on) {
+    on = !!on
+    if (gone || on === hushed) return
+    hushed = on
+    if (on) {
+      if (talk && talkSource && audio) {
+        const offset = max(0, audio.currentTime - talk.at)
+        if (offset < talk.buffer.duration - 0.25) held = { ...talk, offset }
+      }
+      silence()
+      clearTimeout(squelch)
+      squelch = 0
+      chaseEl?.pause?.()
+      if (subtitle) subtitle.style.visibility = 'hidden'
+      if (master) ramp(master.gain, 0, 0.02)
+      return
+    }
+    if (subtitle) subtitle.style.visibility = ''
+    if (master) ramp(master.gain, live ? 1 : 0, 0.06)
+    if (chasing && chaseEl?.paused) chaseEl.play?.()?.catch?.(() => {})
+    const h = held
+    held = null
+    if (!h || !audio || !sound()) return
+    utter(h, h.offset)
+    const left = h.buffer.duration - h.offset
+    talkingUntil = now() + left + 0.3
+    if (!h.scene) caption(h.line, h.via, left + 1.4)
   }
 
   // A cut-scene line (story.js hands cutscene.js onLine here): the clip with this id, straight to the
@@ -443,13 +493,9 @@ export function createSoundstage({
   // seconds (soundstage.json `seconds`) so the scene can hold the line that long, or undefined when the
   // line has no recording. scene(null) stops it: the scene ended or was skipped.
   function scene(id, { rank = 9 } = {}) {
-    const stop = () => {
-      const cut = talkSource
-      talkSource = null
-      try { cut?.stop?.() } catch {}
-      if (cut) cut.onended = null
-    }
+    const stop = () => { silence(); held = null }
     if (gone || !id) { stop(); talkingUntil = 0; return undefined }
+    if (hushed) return undefined
     let line = lines.find((l) => l.id === id)
     if (line && !allowed(line, rated())) {
       const clean = lines.find((l) => l.id === id + '-clean')
@@ -465,19 +511,15 @@ export function createSoundstage({
     talkingUntil = now() + (seconds ?? 3)
     talkingRank = rank // 9: nothing in the world talks over a scene
     if (audio && sound()) load('voice:' + line.id, line.file).then((buffer) => {
-      if (!buffer || gone || !sound() || recent.at(-1) !== line.id) return
-      const src = audio.createBufferSource()
-      src.buffer = buffer
-      src.connect(voiceChain(SELF, 1))
-      src.start()
-      talkSource = src
+      if (!buffer || gone || hushed || !sound() || recent.at(-1) !== line.id) return
+      utter({ line, via: SELF, level: 1, buffer, scene: true })
     }).catch(() => {})
     return seconds
   }
 
   // ---- events -------------------------------------------------------------------------------------
   function event(name, detail = {}) {
-    if (gone) return
+    if (gone || hushed) return
     const t = now()
     if (name === 'crash' || name === 'pothole') {
       const s = name === 'crash' ? +detail.strength || 0 : 2.5 + 8 * (+detail.depth || 0)
@@ -661,7 +703,7 @@ export function createSoundstage({
 
   // ---- every frame ---------------------------------------------------------------------------------
   function frame(s = {}) {
-    if (gone) return
+    if (gone || hushed) return // a paused world: hush(false) brings it back
     const dt = clamp(+s.dt || 0, 0, 0.1), heat = max(0, +s.heat || 0), speed = Math.abs(+s.speed || 0)
     live = s.on !== false && !!sound()
     near = !!s.near
@@ -762,6 +804,7 @@ export function createSoundstage({
     event,
     speak,
     scene,
+    hush,
     play,
     get lines() { return lines },
     get sounds() { return [...sounds.keys()] },
@@ -769,12 +812,15 @@ export function createSoundstage({
     get scanner() { return tuned },
     set scanner(value) { tuned = !!value },
     get rep() { return rep },
-    get busy() { return max(0, talkingUntil - now()) },
+    get busy() { return hushed ? (held ? held.buffer.duration - held.offset : 0) : max(0, talkingUntil - now()) },
+    get hushed() { return hushed },
     set rep(value) { rep = +value || 0 },
     get rating() { return rated() },
     set rating(value) { if (RATINGS.includes(value)) { level = value; pinned = true } },
     dispose() {
       gone = true
+      held = null
+      talk = null
       clearTimeout(subtitleTimer)
       clearTimeout(squelch)
       subtitle?.remove?.()

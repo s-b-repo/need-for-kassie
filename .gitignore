@@ -25,3 +25,9 @@ node_modules/
 __pycache__/
 *.pyc
 .DS_Store
+
+# Cloudflare wrangler cache (tools/ads-worker)
+.wrangler/
+
+# The Anzu ad SDK (Playgama intrinsic ads): their code and the account's app key, installed by hand (public/adnetwork.js)
+public/vendor/anzu/

@@ -103,6 +103,11 @@ export function signal(node,h,time,mode=0) {
 // the next vehicle enters. Discard a waiting car if it has left or been recycled.
 export class StopOrder {
   constructor(){this.lines=new WeakMap()}
+  // Whether another car is crossing now: a driver at a give-way sign waits only for that.
+  busy(node,car,clock){
+    const line=this.lines.get(node)
+    return !!line && line.until>clock && line.served!==car
+  }
   mayEnter(node,car,clock,gap,speed) {
     if(gap>6) return false
     let line=this.lines.get(node)

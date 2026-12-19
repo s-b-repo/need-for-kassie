@@ -16,8 +16,9 @@
 //   - Filling stations: a price sign at the kerb in one of three invented colour schemes, and pump
 //     islands: under the canopy where the map has one (building=roof), else under a canopy of ours
 //     set back from the road where there is room clear of buildings, streets and the line cars drive
-//     along the mapped driveways. Level crossings: a post with a raised boom, a crossbuck and dark
-//     lamps on each approach (no trains run).
+//     along the mapped driveways. Level crossings: a post with a boom, a crossbuck and two lamps on
+//     each approach. The boom stands raised and the lamps dark until barriers.trainNear says a train
+//     is coming: then the lamps flash in turn and the boom swings down over the near half of the road.
 //   - Bus stops: a pole at the kerb, and a shelter where the map says so or, untagged, now and then.
 //     Cell and radio masts: lattice towers, monopoles and palm-tree disguises, stretched to a tagged
 //     height, moved off streets, never where a building stands.
@@ -49,6 +50,16 @@
 //   barriers.humps(x, z, reach)      the humps near a point: [{ x, z, y, h, w, kind, len }], for
 //                                    traffic to slow down for
 //   barriers.walls(x, z, reach), barriers.blocks(x, z, reach), counts, ready, dispose
+//   barriers.shelters()              the bus shelters standing now: [{ key, m }], m the shelter's matrix
+//                                    (column-major, model +z its open front to the road; its lit panel
+//                                    is at model x -1.95), key stable for a tile; for adsites.js
+//   barriers.trainNear = (x, z, r) => boolean    set by the host (trains.js): true while a train is
+//                                    within r m of (x, z). Asked each frame for the crossings in sight.
+//   barriers.crossings(x, z, reach)  the level crossings near: [{ x, z, h, down }], h the road's
+//                                    heading, down while its booms are more than half lowered
+//   barriers.lend(fn)                fn(x, z, reach) gives more solid posts [{ x, y, z, r, kind }] that
+//                                    blocks() and collide() treat as their own (adsites.js's monopoles);
+//                                    returns a function that takes them back
 //
 // Booms on a road stand open and gates across a road stand slid open: traffic never stops for them.
 //
@@ -71,14 +82,14 @@ export const PIECE = 14 // metres: the longest stretch of masonry handed to the 
 
 // The props in public/assets/barrier-props (tools/barrier_assets.py).
 export const PROPS = ['palisade', 'mesh', 'farm', 'hedge', 'gate', 'pillar', 'bollard', 'block', 'boom', 'booth', 'canopy', 'tollgantry', 'guardrail', 'jersey',
-  'hump', 'bump', 'table', 'rumble', 'forecourt1', 'forecourt2', 'forecourt3', 'totem1', 'totem2', 'totem3', 'pumps', 'railcross', 'busstop', 'shelter', 'mastlattice', 'mastpole', 'mastpalm', ...PYLONS, 'transformer', 'catmast', 'speedcam', 'camsign']
+  'hump', 'bump', 'table', 'rumble', 'forecourt1', 'forecourt2', 'forecourt3', 'totem1', 'totem2', 'totem3', 'pumps', 'railcross', 'railboom', 'raillamp', 'busstop', 'shelter', 'mastlattice', 'mastpole', 'mastpalm', ...PYLONS, 'transformer', 'catmast', 'speedcam', 'camsign']
 // How far each is drawn and how many copies at most.
 const SHOW = {
   palisade: [260, 1200], mesh: [220, 600], farm: [200, 700], hedge: [260, 300], gate: [260, 200], pillar: [260, 120],
   bollard: [160, 300], block: [260, 120], boom: [450, 60], booth: [1200, 80], canopy: [1500, 24], tollgantry: [2000, 16],
   guardrail: [450, 240], jersey: [450, 240], hump: [200, 160], bump: [140, 120], table: [200, 60], rumble: [200, 40],
   forecourt1: [600, 30], forecourt2: [600, 30], forecourt3: [600, 30], totem1: [500, 30], totem2: [500, 30], totem3: [500, 30],
-  pumps: [400, 60], railcross: [300, 60], busstop: [250, 80], shelter: [400, 60],
+  pumps: [400, 60], railcross: [300, 60], railboom: [300, 60], raillamp: [300, 60], busstop: [250, 80], shelter: [400, 60],
   mastlattice: [2500, 60], mastpole: [2000, 60], mastpalm: [1200, 40], catmast: [900, 400],
   delta: [3000, 260], guyedv: [3000, 60], lattice: [2200, 400], monopole: [1600, 200], hframe: [1300, 200], pole: [700, 400],
   portal: [1000, 160], transformer: [700, 160], speedcam: [500, 12], camsign: [400, 24],
@@ -371,7 +382,7 @@ function flatten(m, s) {
 // humps: { x, y, z, h, w, kind, len, fx, fz, rx, rz }.
 // down: ids of pieces already knocked flat.
 export function plan(tile, city, decoded, { down = new Set(), prefix = '' } = {}) {
-  const items = Object.fromEntries(PROPS.map((k) => [k, []])), walls = [], blocks = [], humps = []
+  const items = Object.fromEntries(PROPS.map((k) => [k, []])), walls = [], blocks = [], humps = [], crossings = []
   const ground = (x, z) => city.terrain?.height(x, z) ?? 0
   const town = (x, z) => {
     for (let i = -1; i <= 1; i++)
@@ -462,14 +473,18 @@ export function plan(tile, city, decoded, { down = new Set(), prefix = '' } = {}
       if (!r || r.d > r.e.width / 2 + 1 || near('railcross', r.e, r.x, r.z, 15)) continue
       done.push({ kind: 'railcross', e: r.e, x: r.x, z: r.z })
       const w = r.e.width / 2, fx = sin(r.h), fz = -cos(r.h), lx = -cos(r.h), lz = -sin(r.h)
+      const crossing = { x: r.x, z: r.z, h: r.h, posts: [], a: 0 }
       for (const s of [1, -1]) {
         const x = r.x - fx * s * 5 + lx * s * (w + 0.6), z = r.z - fz * s * 5 + lz * s * (w + 0.6)
         const o = city.nearestRoad(x, z, 20, drivable)
         if (o && o.d < o.e.width / 2 + 0.4) continue
         const y = ground(x, z)
-        items.railcross.push({ x, z, m: stand(x, y, z, -fx * s, -fz * s) })
+        const m = stand(x, y, z, -fx * s, -fz * s)
+        items.railcross.push({ x, z, m })
+        crossing.posts.push(m)
         blocks.push({ x, y, z, r: 0.3, kind: 'railcross' })
       }
+      if (crossing.posts.length) crossings.push(crossing)
       continue
     }
     if (pt.kind === 'stop' || pt.kind === 'busstop' || pt.kind === 'shelter') {
@@ -586,7 +601,7 @@ export function plan(tile, city, decoded, { down = new Set(), prefix = '' } = {}
       }
     }
   }
-  return { items, walls, blocks, humps }
+  return { items, walls, blocks, humps, crossings }
 
   // A bus stop on the kerb of the public road nearest its mapped point, on the point's side (the left
   // where it is mapped on the road itself). A shelter where the map says so; where it says nothing,
@@ -819,7 +834,11 @@ const STANDIN = {
   camsign: () => shape('camsign', [[box(0.08, 2.8, 0.08, 0, 1.4, -0.04), GREY], [box(0.9, 0.9, 0.03, 0, 2.25, 0.02), [0.85, 0.85, 0.83]]]),
   catmast: () => shape('catmast', [[box(0.25, 7.6, 0.25, 0, 3.8), [0.42, 0.44, 0.45]], [box(3.2, 0.1, 0.1, 1.5, 6.7), [0.42, 0.44, 0.45]]]),
   railcross: () => shape('railcross', [[box(0.16, 4, 0.16, 0, 2), [0.85, 0.85, 0.83]], [box(1.3, 0.22, 0.05, 0, 3.1), [0.85, 0.85, 0.83]]]),
+  railboom: () => shape('railboom', [[box(0.1, 4.5, 0.12, 0, 2.25), [0.75, 0.06, 0.04]]]),
+  raillamp: () => shape('raillamp', [[box(0.18, 0.18, 0.02, 0, 0, 0.01), [1, 0.09, 0.05], 5]]),
 }
+// Level crossings: the boom's pivot on its post, the lamps, and how the boom moves (s).
+export const CROSSING = { pivot: [0.32, 1.3, 0], lamps: [[-0.3, 2.45, 0.2], [0.3, 2.45, 0.2]], warn: 300, swing: 4, flash: 0.5 }
 // Three draws for each prop: its body, its see-through mesh (faces of kind 3), and its lamps and
 // reflectors (kind 4 and up), which glow by themselves.
 function split(geometry) {
@@ -1050,8 +1069,9 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
   })()
 
   const counts = Object.fromEntries(PROPS.map((k) => [k, 0]))
-  function update({ x = 0, z = 0, night = 0 } = {}) {
+  function update({ x = 0, z = 0, night = 0, time = (globalThis.performance?.now?.() ?? Date.now()) / 1000 } = {}) {
     glowMaterial.color.setScalar(0.35 + 1.4 * night)
+    swing(x, z, time)
     if (!stale && hypot(x - lastX, z - lastZ) < 30) return
     stale = false
     lastX = x
@@ -1060,6 +1080,7 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
     for (const k of PROPS) counts[k] = 0
     for (const { plan: p } of [...tiles.values(), ...sites.values()])
       for (const k of PROPS) {
+        if (MOVING.has(k)) continue
         const list = p.items[k], { meshes } = slots[k], reach = reachOf(k), cap = capOf(k)
         counts[k] += list.length
         for (const it of list) {
@@ -1070,9 +1091,57 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
       }
     for (const k of PROPS)
       for (const m of slots[k].meshes) {
+        if (MOVING.has(k)) continue
         m.count = shown[k]
         m.instanceMatrix.needsUpdate = true
       }
+  }
+  // The crossings in sight, each frame: a boom lowers while a train is near and rises after; the lamps
+  // flash in turn while it is down or moving.
+  const MOVING = new Set(['railboom', 'raillamp'])
+  const CM = new THREE.Matrix4(), CT = new THREE.Matrix4(), CR = new THREE.Matrix4()
+  let clockWas = null, booms = 0, lamps = 0
+  function swing(x, z, t) {
+    const dt = clockWas === null ? 0 : min(0.25, max(0, t - clockWas))
+    clockWas = t
+    const reach = reachOf('railcross'), ask = api.trainNear
+    const capB = capOf('railboom'), capL = capOf('raillamp')
+    const boomMeshes = slots.railboom.meshes, lampMeshes = slots.raillamp.meshes
+    let nb = 0, nl = 0
+    const beat = floor(t / CROSSING.flash) % 2
+    for (const { plan: p } of tiles.values())
+      for (const c of p.crossings ?? []) {
+        if (abs(c.x - x) > reach || abs(c.z - z) > reach) continue
+        let train = false
+        if (typeof ask === 'function') try { train = !!ask(c.x, c.z, CROSSING.warn) } catch { train = false }
+        c.a = train ? min(1, c.a + dt / CROSSING.swing) : max(0, c.a - dt / CROSSING.swing)
+        c.train = train
+        const k = c.a * c.a * (3 - 2 * c.a), angle = (k * PI) / 2
+        for (const m of c.posts) {
+          if (nb < capB) {
+            CM.fromArray(m).multiply(CT.makeTranslation(...CROSSING.pivot)).multiply(CR.makeRotationZ(-angle))
+            for (const mesh of boomMeshes) CM.toArray(mesh.instanceMatrix.array, nb * 16)
+            nb++
+          }
+          if ((train || c.a > 0) && nl < capL) {
+            CM.fromArray(m).multiply(CT.makeTranslation(...CROSSING.lamps[beat]))
+            for (const mesh of lampMeshes) CM.toArray(mesh.instanceMatrix.array, nl * 16)
+            nl++
+          }
+        }
+      }
+    // Uploaded only while something is in sight or was a moment ago.
+    if (nb || booms) for (const mesh of boomMeshes) { mesh.count = nb; mesh.instanceMatrix.needsUpdate = true }
+    if (nl || lamps) for (const mesh of lampMeshes) { mesh.count = nl; mesh.instanceMatrix.needsUpdate = true }
+    booms = nb
+    lamps = nl
+  }
+  function crossings(x, z, reach = 200) {
+    const out = []
+    for (const { plan: p } of tiles.values())
+      for (const c of p.crossings ?? [])
+        if (abs(c.x - x) <= reach && abs(c.z - z) <= reach) out.push({ x: c.x, z: c.z, h: c.h, down: c.a > 0.5, train: !!c.train })
+    return out
   }
 
   function gather(kind, x, z, reach, near) {
@@ -1086,7 +1155,18 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
   }
   const walls = (x, z, reach = 20) =>
     gather('walls', x, z, reach, (w) => !w.piece?.down && !(min(w.ax, w.bx) - reach > x || max(w.ax, w.bx) + reach < x || min(w.az, w.bz) - reach > z || max(w.az, w.bz) + reach < z))
-  const blocks = (x, z, reach = 20) => gather('blocks', x, z, reach, (b) => abs(b.x - x) <= reach && abs(b.z - z) <= reach)
+  const lent = new Set()
+  const blocks = (x, z, reach = 20) => {
+    const out = gather('blocks', x, z, reach, (b) => abs(b.x - x) <= reach && abs(b.z - z) <= reach)
+    for (const fn of lent) for (const b of fn(x, z, reach) ?? []) out.push(b)
+    return out
+  }
+  const lend = (fn) => { lent.add(fn); return () => lent.delete(fn) }
+  function shelters() {
+    const out = []
+    for (const [tile, entry] of tiles) entry.plan.items.shelter?.forEach((it, i) => out.push({ key: tile.id + ':' + i, m: it.m, x: it.x, z: it.z }))
+    return out
+  }
 
   // Whether a mapped wall or fence runs along the line from (x0, z0) to (x1, z1): its middle and
   // both ends within `pad` metres of one.
@@ -1185,5 +1265,6 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
   // The speed cameras laid out now: [{ x, z, h, signs: [{ x, z, h }] }].
   const speedCameras = () => [...sites.values()].map(({ plan: p }) => ({ ...pick(p.items.speedcam[0]), signs: p.items.camsign.map(pick) }))
   const pick = ({ x, z, h }) => ({ x, z, h })
-  return { group, add, remove, update, pieces, covers, collide, walls, blocks, rise, humps, counts, speedCameras, ready, dispose, get loaded() { return !!file } }
+  const api = { group, add, remove, update, pieces, covers, collide, walls, blocks, lend, shelters, crossings, rise, humps, counts, speedCameras, ready, dispose, trainNear: null, get loaded() { return !!file } }
+  return api
 }

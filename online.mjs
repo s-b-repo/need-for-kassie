@@ -106,6 +106,11 @@ export async function checkVersion({ version, fetch: fetchFn = globalThis.fetch,
 // otherwise declare 16383 × 16383, about a gigabyte once decoded. The same reading as public/adslots.js
 // webpSize (which also checks in the page); tests/online.test.mjs checks that the two agree.
 export const MAX_SIDE = [4096, 2048]
+// A creative's optional `tall` picture, for the upright places (bus shelter panels, wall posters): portrait
+// 2:3 within 0.02, at most TALL_SIDE.
+export const TALL_SIDE = [1024, 1536]
+export const PLACES = ['billboard', 'board', 'roadside', 'shelter', 'wall', 'rank']
+const UPRIGHT = new Set(['shelter', 'wall'])
 export function webpSize(b) {
   if (!(b instanceof Uint8Array) || b.length < 30) return null
   const tag = (o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3])
@@ -123,9 +128,11 @@ export function webpSize(b) {
   }
   return null
 }
-const isWebp = (b) => {
+const isWebp = (b, tall = false) => {
   const s = webpSize(b)
-  return !!s && s.w > 0 && s.h > 0 && s.w <= MAX_SIDE[0] && s.h <= MAX_SIDE[1]
+  if (!s || s.w <= 0 || s.h <= 0) return false
+  if (!tall) return s.w <= MAX_SIDE[0] && s.h <= MAX_SIDE[1]
+  return s.w <= TALL_SIDE[0] && s.h <= TALL_SIDE[1] && Math.abs(s.w / s.h - 2 / 3) <= 0.02
 }
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 
@@ -135,8 +142,11 @@ export function cleanSponsors(json, host = ADS_HOST) {
     .filter((c) => c && typeof c === 'object' && ID.test(c.id ?? '') && IMAGE.test(c.image ?? ''))
     .slice(0, LIMITS.creatives)
     .map((c) => {
-      const places = (Array.isArray(c.places) ? c.places : []).filter((p) => p === 'billboard' || p === 'board')
-      const out = { id: c.id, advertiser: String(c.advertiser ?? '').slice(0, 80), image: c.image, weight: clamp(+c.weight || 1, 0, 100), places: places.length ? [...new Set(places)] : ['billboard'] }
+      // The upright places show only a tall picture: without one they are dropped from the creative.
+      const tall = IMAGE.test(c.tall ?? '') && c.tall !== c.image ? c.tall : null
+      const places = [...new Set((Array.isArray(c.places) ? c.places : []).filter((p) => PLACES.includes(p) && (tall || !UPRIGHT.has(p))))]
+      const out = { id: c.id, advertiser: String(c.advertiser ?? '').slice(0, 80), image: c.image, weight: c.weight == null ? 1 : clamp(+c.weight || 0, 0, 100), places: places.length ? places : ['billboard'] }
+      if (tall) out.tall = tall
       if (DAY.test(c.start ?? '')) out.start = c.start
       if (DAY.test(c.end ?? '')) out.end = c.end
       return out
@@ -172,12 +182,15 @@ export function createAdSource({ fetch: fetchFn = globalThis.fetch, base = ADS, 
   }
   async function image(name) {
     if (!online || !IMAGE.test(name ?? '')) return null
-    const named = (await sponsors())?.creatives.some((c) => c.image === name)
-    if (!named) return null
+    const list = (await sponsors())?.creatives ?? []
+    const wide = list.some((c) => c.image === name), tall = list.some((c) => c.tall === name)
+    if (!wide && !tall) return null
     if (images.has(name)) return images.get(name)
     try {
       const r = await get(fetchFn, base + name, { cap: LIMITS.image, accept: 'image/webp' })
-      if (!r.ok || !isWebp(r.bytes)) return null
+      // A wide picture of at most MAX_SIDE, or a tall one of the right shape; a bad tall picture is refused
+      // here, and the page then shows the creative only where its wide picture goes.
+      if (!r.ok || !((wide && isWebp(r.bytes)) || (tall && isWebp(r.bytes, true)))) return null
       if (images.size >= LIMITS.images) images.delete(images.keys().next().value)
       images.set(name, r.bytes)
       return r.bytes

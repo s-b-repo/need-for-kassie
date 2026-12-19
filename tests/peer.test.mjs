@@ -194,6 +194,21 @@ test('pings go on during a race, and a ping never resets the wound-back check', 
   assert.ok(host.socket && !host.socket.destroyed && guest.socket && !guest.socket.destroyed)
 })
 
+test('a race pause reaches the other driver both ways, and only as a true or false', { timeout: 8000 }, async (t) => {
+  const { host, guest } = await match(t)
+  const paused = guest.next('pause')
+  host.command({ type: 'pause', on: true })
+  assert.deepEqual(await paused, { type: 'pause', on: true })
+  const resumed = host.next('pause')
+  guest.command({ type: 'pause', on: 'yes' }) // not a boolean: never sent
+  guest.command({ type: 'pause', on: false })
+  assert.deepEqual(await resumed, { type: 'pause', on: false })
+  // A forged pause with a junk value from the wire ends nothing silently: it is refused like any bad message.
+  const drop = guest.next('error')
+  host.socket.write('{"type":"pause","on":1}\n')
+  await drop
+})
+
 test('a malformed outgoing snapshot is dropped, not a reason to end the race', { timeout: 8000 }, async (t) => {
   const { host, guest } = await match(t)
   const sample = { type: 'state', x: 2, z: 90, v: 31, time: 5 }

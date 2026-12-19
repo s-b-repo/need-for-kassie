@@ -49,7 +49,8 @@ async function open() {
     return app.quit()
   }
   const origin = new URL(url).origin
-  const allowed = new Set(['fullscreen', 'pointerLock', 'clipboard-sanitized-write'])
+  // keyboardLock: in fullscreen, Esc reaches the game (pause) instead of only leaving fullscreen.
+  const allowed = new Set(['fullscreen', 'pointerLock', 'keyboardLock', 'clipboard-sanitized-write'])
   session.defaultSession.setPermissionRequestHandler((contents, permission, done) =>
     done(allowed.has(permission) && new URL(contents.getURL()).origin === origin),
   )

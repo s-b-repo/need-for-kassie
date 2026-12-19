@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
-import { REPO, ADS, ADS_HOST, AGENT, LIMITS, MAX_SIDE, webpSize, parseVersion, compareVersions, latestRelease, checkVersion, cleanSponsors, createAdSource } from '../online.mjs'
+import { REPO, ADS, ADS_HOST, AGENT, LIMITS, MAX_SIDE, TALL_SIDE, webpSize, parseVersion, compareVersions, latestRelease, checkVersion, cleanSponsors, createAdSource } from '../online.mjs'
 
 // The first 30 bytes of a real 300 × 150 lossy WebP made by ImageMagick, padded.
 const webp = (n = 64) => { const b = Buffer.alloc(n); Buffer.from('52494646b80000005745425056503820ac000000b00d009d012a2c019600', 'hex').copy(b); return b }
@@ -164,6 +164,43 @@ test('a sponsor picture is kept only if its WebP header declares a canvas of at 
   assert.ok(await ads.image('ok.webp'))
   assert.equal(await ads.image('bomb.webp'), null, 'a huge canvas is refused before it is cached')
   assert.equal(await ads.image('bare.webp'), null, 'magic bytes alone are not a picture')
+})
+
+test('an advert may book the new places and carry a tall 2:3 picture, which is size-checked like the wide one', async () => {
+  const listed = cleanSponsors({ creatives: [
+    { id: 'a', image: 'a.webp', tall: 'a-tall.webp', places: ['roadside', 'shelter', 'wall', 'rank', 'billboard', 'nowhere'] },
+    { id: 'b', image: 'b.webp', places: ['shelter', 'wall'] }, // upright places with no tall picture
+    { id: 'c', image: 'c.webp', tall: '../c.webp', places: ['wall', 'rank'] },
+  ] }).sponsors.creatives
+  assert.deepEqual(listed[0].places, ['roadside', 'shelter', 'wall', 'rank', 'billboard'])
+  assert.equal(listed[0].tall, 'a-tall.webp')
+  assert.deepEqual(listed[1].places, ['billboard'], 'nothing left to show: the default place')
+  assert.equal(listed[2].tall, undefined)
+  assert.deepEqual(listed[2].places, ['rank'])
+  assert.deepEqual(TALL_SIDE, [1024, 1536])
+  // weight 0 is a paused advert (adslots.js and the view-report Worker both read it so), and stays 0.
+  const w = cleanSponsors({ creatives: [{ id: 'p', image: 'p.webp', weight: 0 }, { id: 'q', image: 'q.webp' }] }).sponsors.creatives
+  assert.deepEqual(w.map((c) => c.weight), [0, 1])
+  // Real ImageMagick headers: 512 × 768 (2:3), 600 × 600 (square) and 1200 × 1800 (2:3 but too big).
+  const head = (h) => { const b = Buffer.alloc(64); Buffer.from(h, 'hex').copy(b); return b }
+  const good = head('524946466603000057454250565038205a030000f056009d012a00020003')
+  const square = head('5249464624030000574542505650382018030000b051009d012a58025802')
+  const big = head('524946462c100000574542505650382020100000f0cd019d012ab0040807')
+  assert.deepEqual(webpSize(good), { w: 512, h: 768 })
+  const f = fake({
+    [ADS + 'sponsors.json']: { creatives: [
+      { id: 'g', image: 'g.webp', tall: 'g-tall.webp', places: ['shelter'] },
+      { id: 's', image: 's.webp', tall: 's-tall.webp', places: ['wall'] },
+      { id: 'x', image: 'x.webp', tall: 'x-tall.webp', places: ['wall'] },
+    ] },
+    [ADS + 'g-tall.webp']: good, [ADS + 's-tall.webp']: square, [ADS + 'x-tall.webp']: big,
+    [ADS + 'g.webp']: good,
+  })
+  const ads = createAdSource({ fetch: f })
+  assert.ok(await ads.image('g-tall.webp'), 'a 2:3 picture inside the limit')
+  assert.equal(await ads.image('s-tall.webp'), null, 'not 2:3')
+  assert.equal(await ads.image('x-tall.webp'), null, 'too big for a tall picture')
+  assert.ok(await ads.image('g.webp'), 'a portrait picture is still a valid wide one: it fits 4096 × 2048')
 })
 
 test('play.mjs --offline: the version says offline, the shipped advert list is served, other sites are refused', { timeout: 15000 }, async (t) => {

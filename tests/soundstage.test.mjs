@@ -626,3 +626,59 @@ test('cut scenes: scene(id) plays that clip and returns its length; scene(null) 
   const { scenes, sceneOf } = await import('../public/saga.js')
   for (const id of Object.keys(scenes)) for (const l of sceneOf(id).lines) if (l[0]) assert.ok(manifest.lines.find((m) => m.id === l[2].id)?.audio, l[2].id)
 })
+
+test('hush: the pause menu silences the stage and the held line goes on where it stopped', async () => {
+  const spoken = { ...manifest, lines: manifest.lines.map((l) => ({ ...l, audio: true })) }
+  const { s, ctx, started, nodes, tick } = await stage({ manifest: spoken, scanner: true })
+  const master = nodes.find((n) => n.kind === 'gain' && n.to[0] === ctx.destination)
+  // Record where each clip was started from.
+  const make = ctx.createBufferSource
+  ctx.createBufferSource = () => { const n = make(); const go = n.start; n.start = function (when, offset = 0) { this.offset = offset; go.call(this) }; return n }
+  s.frame({ on: true, dt: 0.016 })
+  assert.equal(master.gain.value, 1)
+  const line = s.speak('police-busted', { rank: 3 })
+  await new Promise((r) => setImmediate(r))
+  const clip = started.find((x) => x.buffer.name === line.file)
+  assert.ok(clip)
+  ctx.currentTime = 0.6
+  s.hush(true)
+  assert.equal(s.hushed, true)
+  assert.equal(master.gain.value, 0, 'muted at once')
+  assert.ok(clip.stopped, 'the line stops')
+  assert.ok(Math.abs(s.busy - 0.9) < 1e-9, 'busy counts what is left of the held line')
+  // Nothing new while paused: no lines, no events, no frames.
+  const before = started.length
+  assert.equal(s.speak('police-busted', { rank: 9 }), null)
+  s.event('crash', { strength: 12 })
+  s.frame({ on: true, heat: 5, dt: 0.016 })
+  assert.equal(s.scene('fare-intro-1'), undefined)
+  await new Promise((r) => setImmediate(r))
+  assert.equal(started.length, before)
+  assert.equal(master.gain.value, 0)
+  s.hush(true) // twice is once
+  tick(120)
+  s.hush(false)
+  assert.equal(s.hushed, false)
+  assert.equal(master.gain.value, 1)
+  const again = started.at(-1)
+  assert.equal(again.buffer, clip.buffer, 'the same clip again')
+  assert.ok(Math.abs(again.offset - 0.6) < 1e-9, 'from where it stopped')
+  assert.ok(Math.abs(s.busy - 1.2) < 1e-9, 'the rest of the line, then a breath')
+  // A line that had all but finished is not said again.
+  ctx.currentTime = 10
+  s.hush(true)
+  s.hush(false)
+  assert.equal(started.at(-1), again)
+  // scene(null) while hushed drops the held line.
+  s.speak('police-radio-lost', { via: 'radio', rank: 9 })
+  await new Promise((r) => setImmediate(r))
+  ctx.currentTime = 10.2
+  s.hush(true)
+  assert.ok(s.busy > 0)
+  s.scene(null)
+  assert.equal(s.busy, 0)
+  const count = started.length
+  s.hush(false)
+  assert.equal(started.length, count)
+  s.dispose()
+})

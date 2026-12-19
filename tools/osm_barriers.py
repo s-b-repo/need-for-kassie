@@ -117,7 +117,8 @@ def load(pbf, bounds):
     with tempfile.TemporaryDirectory() as tmp:
         sel, clip, out = (os.path.join(tmp, n) for n in ('b.osm.pbf', 'clip.osm.pbf', 'b.geojsonseq'))
         subprocess.run(['osmium', 'tags-filter', pbf, 'w/barrier', 'n/barrier', 'n/traffic_calming', 'w/traffic_calming', 'nwr/amenity=fuel',
-                        'n/railway=level_crossing', 'n/highway=bus_stop', 'nw/man_made=mast,tower', '-o', sel, '--overwrite', '--no-progress'], check=True)
+                        'n/railway=level_crossing', 'n/highway=bus_stop', 'n/highway=toll_gantry', 'nw/man_made=mast,tower', '-o', sel, '--overwrite',
+                        '--no-progress'], check=True)
         subprocess.run(['osmium', 'extract', '-b', ','.join(map(str, bounds)), sel, '-o', clip, '--overwrite', '--no-progress',
                         '-s', 'complete_ways'], check=True)
         subprocess.run(['osmium', 'export', clip, '-f', 'geojsonseq', '-o', out, '--overwrite', '--no-progress', '--add-unique-id=type_id'],
@@ -246,6 +247,11 @@ def main():
             continue
         if not b and p.get('railway') == 'level_crossing' and g['type'] == 'Point':
             points.append(('railcross', key7(g['coordinates']), p, fid))
+            continue
+        if not b and p.get('highway') == 'toll_gantry' and g['type'] == 'Point':
+            # An open-road toll gantry mapped only as highway=toll_gantry (most of Johannesburg's e-toll
+            # gantries are tagged this way, with no barrier=toll_booth).
+            points.append(('gantry', key7(g['coordinates']), p, fid))
             continue
         if not b and p.get('highway') == 'bus_stop' and g['type'] == 'Point':
             # A shelter where mapped (about 7 % say yes, 5 % no); the game picks for the rest.
@@ -394,6 +400,8 @@ def main():
             kind = 'bollard'
         elif b in ('block', 'jersey_barrier'):
             kind = 'block'
+        elif b == 'gantry':
+            kind, name = 'tollgantry', TOLL_BRAND.sub('', (p.get('name') or '').strip()).strip()
         elif b == 'toll_booth':
             raw = (p.get('name') or '').strip()
             if TOLL_BRAND.match(raw) or (p.get('network') or '').lower() in ('e-toll', 'etoll'):

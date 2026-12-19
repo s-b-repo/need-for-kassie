@@ -777,7 +777,36 @@ export { makeCar, street, drive, recover }
 
 // ---- traffic ----------------------------------------------------------------------------------
 // Vehicles keep left, as on South African roads. Kinds: 0 sedan, 1 hatch, 2 bakkie, 3 minibus taxi, 4 truck, 5 patrol.
-const WEIGHT = [3.2, 2.6, 2.6, 2.1, 1.6, 0.9, 0.7, 0.3, 0.12, 0.03, 0, 0.5, 0]
+// Busways (kind 11, Rea Vaya-style BRT lanes) are for buses. Ordinary traffic never starts on one, and only now
+// and then does somebody turn into one (next(), ROGUE): a chancer or an impaired driver, or a minibus taxi,
+// which then carries on along it. The player may too, at their own risk.
+const WEIGHT = [3.2, 2.6, 2.6, 2.1, 1.6, 0.9, 0.7, 0.3, 0.12, 0.03, 0, 0, 0]
+export const BUSWAY = 11
+// Traffic kinds from here up are buses (6 a city bus, 7 a BRT bus), allowed in bus lanes and on busways.
+export const BUS_KINDS = 6
+// The chance, at a junction with a busway, that a car of each sort takes it: chancer, impaired, taxi.
+// The same share of them are bold enough to sit in a painted bus lane (Traffic.bold, transit.js e.bus).
+export const ROGUE = { chancer: 0.25, impaired: 0.25, taxi: 0.15 }
+// Lanes each way, and a lane's centre: metres to the LEFT of the direction of travel (the kerb side; South
+// Africa keeps left). Two-way roads: lane 0 beside the centre line, lanes − 1 at the kerb. transit.js
+// paints the bus lanes with these, so the paint and the traffic agree.
+export function laneCount(e) {
+  return e.flags & F.oneway ? max(1, e.lanes) : max(1, e.lanes >> 1)
+}
+export function laneOffset(e, lane) {
+  const n = laneCount(e), w = min(3.4, e.width / (e.flags & F.oneway ? n : 2 * n))
+  return e.flags & F.oneway ? (lane - (n - 1) / 2) * w : (lane + 0.5) * w
+}
+export function laneWidth(e) {
+  const n = laneCount(e)
+  return min(3.4, e.width / (e.flags & F.oneway ? n : 2 * n))
+}
+// Whether lane `lane` of e, travelled in direction dir (1 a→b, −1 b→a), is a bus lane at s metres from a.
+export function busLane(e, dir, lane, s) {
+  if (e.busOnly) return true
+  const r = e.bus?.[dir > 0 ? 0 : 1]
+  return !!r && !!((r.mask >> lane) & 1) && s > r.s0 - 8 && s < r.s1 + 8
+}
 const PACE = [1, 1.02, 0.96, 1.08, 0.82, 0.9]
 export const trafficLength = [4.5, 4.0, 5.2, 5.1, 8.5, 4.4]
 // What each kind of traffic is in a crash: half its width, and its mass and toughness (impacts.js BUILT).
@@ -817,6 +846,7 @@ export class Traffic {
     // street chosen at the next junction, picked early so the indicator can go on. crashed: seconds a car
     // that crashed on its own stands in its lane with its hazards on. drink, dawdle: rhythm.js shares.
     this.drv = new Array(capacity).fill(null)
+    this.bold = new Uint8Array(capacity) // sits in a bus lane: a few chancers, impaired drivers and taxis
     this.sig = new Int8Array(capacity)
     this.plan = new Array(capacity).fill(null)
     this.ahead = new Array(capacity).fill(null)
@@ -875,11 +905,30 @@ export class Traffic {
     return pool[lo][1]
   }
   lanes(e) {
-    return e.flags & F.oneway ? max(1, e.lanes) : max(1, e.lanes >> 1)
+    return laneCount(e)
   }
   offset(e, lane) {
-    const n = this.lanes(e), w = min(3.4, e.width / (e.flags & F.oneway ? n : 2 * n))
-    return e.flags & F.oneway ? (lane - (n - 1) / 2) * w : (lane + 0.5) * w
+    return laneOffset(e, lane)
+  }
+  // A car that may not use a bus lane moves to the nearest lane that is not one, where there is such a lane.
+  // Buses and the bold few (bold) stay where they are.
+  keepOut(i) {
+    const e = this.edge[i], d = this.dir[i]
+    if (!e || (!e.bus && !e.busOnly) || this.kind[i] >= BUS_KINDS) return
+    const n = this.lanes(e), s = this.s[i]
+    if (this.bold[i]) {
+      // A chancer jumps the queue: on a street with a bus lane their way, into it (the nearest one).
+      const r = e.bus?.[d > 0 ? 0 : 1]
+      if (!r || (r.mask >> this.lane[i]) & 1) return
+      let best = -1
+      for (let l = 0; l < n; l++) if ((r.mask >> l) & 1 && (best < 0 || Math.abs(l - this.lane[i]) < Math.abs(best - this.lane[i]))) best = l
+      if (best >= 0) { this.lane[i] = best; this.off[i] = this.offset(e, best) }
+      return
+    }
+    if (!busLane(e, d, this.lane[i], s)) return
+    for (let k = 1; k < n; k++)
+      for (const l of [this.lane[i] - k, this.lane[i] + k])
+        if (l >= 0 && l < n && !busLane(e, d, l, s)) { this.lane[i] = l; this.off[i] = this.offset(e, l); return }
   }
   place(i, e, dir, s, px, pz, keep = 0) {
     this.leave(i)
@@ -909,6 +958,7 @@ export class Traffic {
     this.ids[i] = ++this.serial
     e.cars.push(i)
     this.cursor[i] ??= {}
+    if (keep) this.keepOut(i) // a new car's kind is not known yet: spawn() calls it
     this.pose(i)
     return keep ? true : px === undefined || hypot(this.x[i] - px, this.z[i] - pz) > 70
   }
@@ -950,6 +1000,9 @@ export class Traffic {
         // A taxi runs 10 to 30 % over everyone else, the boldest the fastest.
         this.dare[i] = this.kind[i] === 3 ? this.random() : 0
         if (this.kind[i] === 3) this.pace[i] *= 1.1 + 0.2 * this.dare[i]
+        // From a hash, not this.random(): the traffic's random stream stays as it was without bus lanes.
+        this.bold[i] = ((Math.imul(this.serial, 2654435761) ^ Math.imul(i + 1, 40503)) >>> 0) / 4294967296 < (this.kind[i] === 3 ? ROGUE.taxi : ROGUE[dv?.type] ?? 0) ? 1 : 0
+        this.keepOut(i)
         this.due[i] = 8 + this.random() * 40
         this.stuck[i] = 0
         this.v[i] = e.speed * this.pace[i] * 0.8
@@ -971,16 +1024,21 @@ export class Traffic {
     const e = this.edge[i], h = this.h[i]
     let best = null, total = 0
     const options = []
+    // Whether this car will take a busway at this junction: already on one, a bus, or a rule-breaker's whim,
+    // rolled only where there is a busway to take (so the random stream of every other junction is as it was).
+    const dv = this.drv[i], dare = e.kind === BUSWAY || e.busOnly || this.kind[i] >= BUS_KINDS ? 1 : this.kind[i] === 3 ? ROGUE.taxi : ROGUE[dv?.type] ?? 0
+    const busway = dare >= 1 || (dare > 0 && node.edges.some((o) => o !== e && (o.kind === BUSWAY || o.busOnly)) && this.random() < dare)
     for (const o of node.edges) {
       if (o === e || o.dead) continue
       const forward = o.a === node.key
-      if ((!forward && o.flags & F.oneway) || o.kind === 10 || o.kind === 12) continue
+      if ((!forward && o.flags & F.oneway) || o.kind === 10 || o.kind === 12 || ((o.kind === BUSWAY || o.busOnly) && !busway)) continue
       if (o.a === o.b) continue
       const p = o.pts, n = p.length
       const oh = forward ? atan2(p[2] - p[0], -(p[3] - p[1])) : atan2(p[n - 4] - p[n - 2], -(p[n - 3] - p[n - 1]))
       const straight = cos(wrap(oh - h))
       if (straight < -0.75) continue
-      const w = (0.15 + max(0, straight) ** 3 * 3) * (WEIGHT[o.kind] + 0.2) * (o.name && o.name === e.name ? 2.5 : 1)
+      // A busway that is allowed at all weighs like a main road: the driver has made up their mind.
+      const w = (0.15 + max(0, straight) ** 3 * 3) * ((o.kind === BUSWAY || o.busOnly ? WEIGHT[2] : WEIGHT[o.kind]) + 0.2) * (o.name && o.name === e.name ? 2.5 : 1)
       total += w
       options.push([w, o, forward ? 1 : -1])
     }
@@ -1179,8 +1237,17 @@ export class Traffic {
           const arm = armFor(node, this.h[i])
           if (arm && arm.e === e && stopArms(node).includes(arm)) {
             const space = left - min(stopLine(arm) + trafficLength[this.kind[i]] / 2, e.len * .82)
+            // A mapped give-way sign (transit.js marks node.yields): slow to a walk, and stop only for a car
+            // already crossing.
+            if (node.yields?.has(e)) {
+              if (space < 16) want = min(want, 4.5)
+              if (space >= -.75 && space < 6 && this.order.busy(node, this.ids[i], this.time)) {
+                gap = min(gap, space + 2.2)
+                if (space < v * dt + .04) this.v[i] = 0
+              }
+            }
             // Most taxi drivers roll a stop sign at walking pace or better; the boldest barely slow.
-            if (taxi && dare > 0.25) { if (space < 14) want = min(want, 2.5 + 9 * dare) }
+            else if (taxi && dare > 0.25) { if (space < 14) want = min(want, 2.5 + 9 * dare) }
             else if (space >= -.75 && !this.order.mayEnter(node, this.ids[i], this.time, space, v)) {
               gap = min(gap, space + 2.2)
               if (space < v * dt + .04) this.v[i] = 0

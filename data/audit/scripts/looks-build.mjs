@@ -209,6 +209,10 @@ function guess(b, f, cls) {
   if (h >= 13) return resi ? 'flats' : commercial || retail ? 'office' : industrial ? (a >= 1500 ? 'warehouse' : 'office') : 'keep'
   // Low.
   if (informal && h < 4.5 && a < 120) return 'shack'
+  // Joined shacks: in a dense pocket of small neighbours, a big low outline is several shacks the
+  // imagery joined into one (Alexandra, parts of Soweto). A suburb is far too sparse to be caught,
+  // and a township's own houses are under 110 m².
+  if (h < 4.5 && a >= 110 && f.density >= 40 && f.median < 90 && f.small >= 0.25) return 'shack'
   if (industrial) return a >= 150 ? 'warehouse' : 'outbuilding'
   if (a < 45) return township ? 'backyard' : 'outbuilding'
   // Shops where the land is for shops; office parks where it is only for business.

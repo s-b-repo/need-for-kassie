@@ -4,7 +4,7 @@
 // Footprints, street geometry and tagged heights are OpenStreetMap data. Facades, roofs, markings
 // and street furniture are generated.
 import * as THREE from './three.module.min.js'
-import { flags as F, rng } from './roam.js'
+import { flags as F, rng, laneCount, laneOffset, laneWidth } from './roam.js'
 import { applySurfaces } from './surfaces.js'
 import { Terrain, drape } from './terrain.js'
 import { style as lookStyle, shopfront, SIGN_WORDS } from './looks.js'
@@ -240,6 +240,33 @@ function flat(batch, pts, holes, y, col, uv) {
   }
 }
 // Left-hand unit vector at each vertex of a polyline (mitred), in x,z with z pointing south.
+// The part of a street's centre line between s0 and s1 metres from its start (flat x, z pairs).
+function cutLine(e, s0, s1) {
+  const p = e.pts, c = e.cum, out = []
+  for (let i = 0; i + 1 < c.length; i++) {
+    const a = c[i], b = c[i + 1]
+    if (b < s0 || a > s1 || b === a) continue
+    const at = (s) => { const t = (s - a) / (b - a); return [p[2 * i] + (p[2 * i + 2] - p[2 * i]) * t, p[2 * i + 1] + (p[2 * i + 3] - p[2 * i + 1]) * t] }
+    if (!out.length) out.push(...at(max(s0, a)))
+    out.push(...at(min(s1, b)))
+  }
+  return out
+}
+// Bus lanes (transit.js e.bus): a red-surfaced strip down each, a little narrower than the lane so its
+// lines still show. Plain asphalt from the road atlas, tinted as the busways are.
+const BUS_RED = [1.5, 0.75, 0.7]
+function busLanes(rb, e, y) {
+  const n = laneCount(e), w = laneWidth(e) - 0.32, u0 = 0.03 / STYLES, u1 = 0.97 / STYLES
+  for (const side of [0, 1]) {
+    const r = e.bus[side]
+    if (!r) continue
+    // On a deck the strip follows the deck's own heights, so only a lane that runs its whole length.
+    const whole = r.s0 <= 0.5 && r.s1 >= e.len - 0.5
+    if (e.lift && !whole) continue
+    const pts = whole ? e.pts : cutLine(e, r.s0, r.s1)
+    for (let k = 0; k < n; k++) if ((r.mask >> k) & 1) ribbon(rb, pts, w, y + 0.003, BUS_RED, u0, u1, 1 / 24, (side ? -1 : 1) * laneOffset(e, k), whole ? e : null)
+  }
+}
 function lefts(pts) {
   const n = pts.length / 2, out = new Float32Array(n * 2)
   for (let i = 0; i < n; i++) {
@@ -321,7 +348,7 @@ const DECK = rgb(0x9a988f), PIER = rgb(0x8c8a82), SOFFIT = rgb(0x6c6b66)
 const STYLE = [-1, 0, 0, 1, 2, 2, 2, 3, 3, 1, 0, 4, 4, 4, 4, 1, 1, 1, 6, 6, 6, 6, 6, 3, -1]
 const AREA = [0x5d7440, 0x24404a, 0x4d4d50, 0xc9b877, 0x35502c, 0x4f7f3a, 0xbfa873].map(rgb)
 
-// terrain: ground heights (terrain.js). clear(x, z, e): true where a bridge pier may stand.
+// terrain: ground heights (terrain.js). clear(x, z, e, top): true where a bridge pier up to top may stand.
 // joined(x, z, y, e): true where another deck continues at height y beside deck e, so no parapet belongs there.
 export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low = false, clear = () => true, joined = () => false, imagery = null, neon = null } = {}) {
   // imagery: satellite ground colour (ground.js). It colours the ground and tints roofs.
@@ -436,8 +463,9 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       const t = (d - e.cum[i]) / (e.cum[i + 1] - e.cum[i] || 1), lift = e.lift[i] + (e.lift[i + 1] - e.lift[i]) * t
       if (lift < 4.2) continue
       const x = p[2 * i] + (p[2 * i + 2] - p[2 * i]) * t, z = p[2 * i + 1] + (p[2 * i + 3] - p[2 * i + 1]) * t
-      if (!clear(x, z, e)) continue
-      const top = e.top[i] + (e.top[i + 1] - e.top[i]) * t - 1.05, g = H(x, z) - 0.5
+      const top = e.top[i] + (e.top[i + 1] - e.top[i]) * t - 1.05
+      if (!clear(x, z, e, top)) continue
+      const g = H(x, z) - 0.5
       const fx = (p[2 * i + 2] - p[2 * i]) / (e.cum[i + 1] - e.cum[i] || 1), fz = (p[2 * i + 3] - p[2 * i + 1]) / (e.cum[i + 1] - e.cum[i] || 1)
       const a = 0.7, b = min(e.width * 0.3, 2.6)
       const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [x + fx * a * u - fz * b * v, z + fz * a * u + fx * b * v])
@@ -479,9 +507,10 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       let style = e.flags & F.unpaved ? 7 : e.kind >= 8 || (e.kind >= 5 && lanes < 2) ? 0 : oneway ? (lanes <= 2 ? (lanes < 2 ? 0 : 4) : lanes === 3 ? 5 : lanes === 4 ? 6 : lanes === 5 ? 8 : 9) : lanes <= 3 ? 1 : lanes <= 5 ? 2 : 3
       if (e.kind === 10) style = 0
       const y = 0.05 + (12 - e.kind) * 0.004
-      const tint = e.kind === 10 ? [1.9, 1.8, 1.65] : e.kind === 11 ? [1.5, 0.75, 0.7] : e.kind === 12 ? [0.8, 0.8, 0.85] : white
+      const tint = e.kind === 10 ? [1.9, 1.8, 1.65] : e.kind === 11 || e.busOnly ? BUS_RED : e.kind === 12 ? [0.8, 0.8, 0.85] : white
       const u0 = (style + 0.03) / STYLES, u1 = (style + 0.97) / STYLES
       ribbon(rb, e.pts, e.width, y, tint, u0, u1, 1 / 24, 0, e)
+      if (e.bus && !e.busOnly) busLanes(rb, e, y)
       // Round caps close the wedges where pieces meet at an angle.
       const plain = style === 0 || style === 7 || e.kind > 3, capY = plain ? y : y - 0.003, capUv = [(style === 7 ? 7.5 : 0.5) / STYLES, 0.3]
       for (const i of [0, n - 1]) {

@@ -56,6 +56,13 @@ export function stopSign() {
   ring(131,'#f3f1ea'); ring(116,'#b3161b')
   g.fillStyle='#f6f4ee'; g.textAlign='center'; g.textBaseline='middle'
   g.font='900 78px sans-serif'; g.fillText('STOP',128,133,196)
+  // The right half: the give-way (yield) sign, South Africa's R2, an inverted triangle with a red border
+  // and no words. Its bottom-right corner stays the grey the backs and posts sample.
+  const tri=(inset,fill)=>{
+    g.fillStyle=fill; g.beginPath()
+    g.moveTo(266+inset*1.7,20+inset); g.lineTo(502-inset*1.7,20+inset); g.lineTo(384,236-inset*2); g.closePath(); g.fill()
+  }
+  tri(0,'#f3f1ea'); tri(5,'#b3161b'); tri(36,'#f6f4ee')
   const map=new THREE.CanvasTexture(canvas)
   map.colorSpace=THREE.SRGBColorSpace
   map.anisotropy=4
@@ -66,17 +73,28 @@ export function stopSign() {
     for(let i=0;i<q.attributes.position.count;i++) uvs.push(...uv(q.attributes.uv.getX(i),q.attributes.uv.getY(i)))
     geometry.dispose(); q.dispose()
   }
-  const metal=()=>[.75,.5]
+  const metal=()=>[.99,.02]
   part(new THREE.CylinderGeometry(.038,.038,2.75,6,1,true).translate(0,1.375,0),metal)
   // CircleGeometry(…, 8) has a corner on +x: turn it so a flat side is on top.
   part(new THREE.CircleGeometry(.4,8,PI/8).rotateY(PI).translate(0,2.55,-.045),(u,v)=>[u*.5,v])
   part(new THREE.CircleGeometry(.4,8,PI/8).translate(0,2.55,-.04),metal)
-  const geometry=new THREE.BufferGeometry()
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
-  geometry.setAttribute('normal',new THREE.Float32BufferAttribute(normals,3))
-  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2))
+  const build=()=>{
+    const g=new THREE.BufferGeometry()
+    g.setAttribute('position',new THREE.Float32BufferAttribute(positions.splice(0),3))
+    g.setAttribute('normal',new THREE.Float32BufferAttribute(normals.splice(0),3))
+    g.setAttribute('uv',new THREE.Float32BufferAttribute(uvs.splice(0),2))
+    return g
+  }
+  const geometry=build()
+  // The yield sign: the same post, a triangle 0.9 m a side, point down, on the same material.
+  part(new THREE.CylinderGeometry(.038,.038,2.75,6,1,true).translate(0,1.375,0),metal)
+  const shape=new THREE.Shape([new THREE.Vector2(-.45,.26),new THREE.Vector2(.45,.26),new THREE.Vector2(0,-.52)])
+  const face=(x,y)=>[(266+(x+.45)/.9*236)/512,1-(236-(y+.52)/.78*216)/256]
+  part(new THREE.ShapeGeometry(shape).rotateY(PI).translate(0,2.45,-.045),face)
+  part(new THREE.ShapeGeometry(shape).translate(0,2.45,-.04),metal)
+  const yieldGeometry=build()
   const material=new THREE.MeshStandardMaterial({map,roughness:.55,metalness:.15})
-  return {geometry,material,dispose(){geometry.dispose();material.dispose();map.dispose()}}
+  return {geometry,yieldGeometry,material,dispose(){geometry.dispose();yieldGeometry.dispose();material.dispose();map.dispose()}}
 }
 
 function sign(width,height) {

@@ -844,3 +844,337 @@
 #rw-offer[hidden] {
   display: none;
 }
+
+/* ---- Menus, job boards and the mission card (2026-12-19) ---------------------------------------- */
+/* While a menu is open the picture behind it is dimmed and softened (the world is paused and draws
+   nothing, so this costs one composite), and the voices' subtitles step aside. */
+#roam-world:has(#rw-panel:not([hidden])) #rw-view {
+  filter: blur(3px) brightness(0.62) saturate(0.85);
+}
+body:has(#rw-panel:not([hidden])) #stage-line {
+  display: none;
+}
+/* Section headings on the boards. */
+#rw-panel .rw-sec {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  margin: 0.8rem 0 0.05rem;
+  font: bold 0.8rem/1 Space;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+#rw-panel .rw-sec::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: #91b9dc33;
+}
+#rw-panel > h2 + .rw-sec {
+  margin-top: 0;
+}
+/* An entry with a key: the key cap on the left, the title, text and tags beside it. */
+#rw-panel button:has(> .rw-key) {
+  display: grid;
+  grid-template-columns: 2.3rem minmax(0, 1fr);
+  column-gap: 0.85rem;
+  align-content: start;
+}
+#rw-panel button > .rw-key {
+  grid-row: 1 / span 6;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 2.3rem;
+  height: 2.3rem;
+  border: 1px solid #91b9dc66;
+  border-bottom-width: 3px;
+  border-radius: 0.35rem;
+  background: #0b1625;
+  font: bold 1.05rem/1 Space;
+  color: var(--accent);
+}
+#rw-panel button:has(> .rw-key) > :not(.rw-key) {
+  grid-column: 2;
+}
+#rw-panel button:disabled > .rw-key {
+  color: #8ea0b5;
+}
+#rw-panel[data-board] button.rw-strip {
+  grid-column: auto;
+}
+/* On a board, Back is a slim full-width line, not an empty card. */
+#rw-panel[data-board] > button:not([data-key]):not(.rw-main) {
+  grid-column: 1 / -1;
+  padding: 0.6rem 1rem;
+  text-align: center;
+  font: 600 1rem/1.2 Space;
+}
+/* The main board is wide enough for three entries a row, so most of it shows without scrolling. */
+#rw-panel[data-board='all'] {
+  width: min(72rem, 94vw);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.rw-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+.rw-tags span {
+  white-space: nowrap;
+  padding: 0.28rem 0.52rem;
+  border-radius: 99px;
+  background: #d6e4ff14;
+  color: #c9d7e7;
+  font: 600 0.8rem/1 Space;
+}
+.rw-tags span.pay {
+  background: #45ffd01f;
+  color: var(--mint);
+}
+.rw-tags span.risk {
+  background: #ff3b2f24;
+  color: #ff8f85;
+}
+
+/* The pause menu: what matters now across the top, the actions on the left, the settings grouped on
+   the right, and the map notes and credits folded away. */
+#rw-panel[data-menu='pause'] {
+  width: 62rem;
+  grid-template-columns: 19rem minmax(0, 1fr);
+  column-gap: 1.6rem;
+  row-gap: 1rem;
+}
+#rw-panel[data-menu='pause'] > h2 {
+  margin-bottom: 0;
+}
+#rw-panel .rw-status {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.rw-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 9rem;
+  padding: 0.55rem 0.85rem;
+  border: 1px solid #91b9dc2e;
+  border-radius: 0.4rem;
+  background: #d6e4ff0d;
+}
+.rw-chip small {
+  font: bold 0.7rem/1 Space;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #8ea0b5;
+}
+.rw-chip b {
+  font: 600 1rem/1.2 Space;
+  color: #fff;
+}
+#rw-panel .rw-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+#rw-panel .rw-actions button:not(.rw-main) {
+  padding: 0.9rem 1.1rem;
+  font: 600 1.1rem/1.2 Space;
+}
+#rw-panel .rw-actions .rw-leave {
+  margin-top: auto;
+  color: #ff9a90;
+  border-color: #ff3b2f55;
+  background: #ff3b2f0f;
+}
+#rw-panel .rw-actions .rw-leave:is(:hover, :focus-visible) {
+  color: #fff;
+  border-color: #ff3b2f;
+  background: #ff3b2f40;
+}
+#rw-panel .rw-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem 1.4rem;
+  align-content: start;
+}
+#rw-panel .rw-group:first-child {
+  grid-row: span 2;
+}
+#rw-panel .rw-group h3 {
+  margin: 0 0 0.3rem;
+  font: bold 0.78rem/1 Space;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+#rw-panel button.rw-set {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.62rem 0.2rem;
+  border: 0;
+  border-bottom: 1px solid #91b9dc1f;
+  border-radius: 0;
+  background: transparent;
+  font: 500 1rem/1.2 Space;
+}
+#rw-panel button.rw-set b {
+  color: var(--accent);
+  white-space: nowrap;
+}
+#rw-panel button.rw-set b::after {
+  content: '  ›';
+  color: #8ea0b5;
+}
+#rw-panel button.rw-set:is(:hover, :focus-visible) {
+  background: #ffce3812;
+  color: #fff;
+}
+#rw-panel .rw-about {
+  grid-column: 1 / -1;
+  padding-top: 0.7rem;
+  border-top: 1px solid #91b9dc1f;
+  font: 0.9rem/1.45 Space;
+  color: #8ea0b5;
+}
+#rw-panel .rw-about summary {
+  cursor: pointer;
+  color: #b4c4d8;
+}
+#rw-panel .rw-about p {
+  margin: 0.5rem 0 0;
+}
+
+/* The mission card: the job and its pay, where to go, a clock that warns as it runs down, and a bar. */
+#rw-goal {
+  min-width: 23rem;
+  text-align: left;
+  padding: 0.6rem 1.25rem 0.75rem;
+}
+#rw-goal .rw-goal-head,
+#rw-goal .rw-goal-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1.2rem;
+}
+#rw-goal-pay {
+  padding: 0.22rem 0.55rem;
+  border-radius: 99px;
+  background: #45ffd01f;
+  color: var(--mint);
+  font: 700 0.95rem/1 Space;
+}
+#rw-goal-pay[hidden] {
+  display: none;
+}
+#rw-goal strong {
+  font-size: 1.85rem;
+}
+#rw-goal .rw-goal-row #rw-goal-meta {
+  margin: 0.25rem 0 0;
+}
+#rw-goal-clock {
+  font: 700 1.3rem/1 Space;
+  color: #fff;
+}
+#rw-goal-clock.low {
+  color: var(--accent);
+}
+#rw-goal-clock.crit {
+  color: #ff5a4e;
+  animation: rw-blink 1s steps(2) infinite;
+}
+#rw-goal-bar {
+  display: block;
+  height: 0.22rem;
+  margin-top: 0.55rem;
+  border-radius: 9px;
+  background: #ffffff1c;
+  overflow: hidden;
+}
+#rw-goal-bar[hidden] {
+  display: none;
+}
+#rw-goal-bar > div {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.3s linear;
+}
+@keyframes rw-blink {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* The end of a job, for a few seconds: no clicks, no keys. */
+#rw-result {
+  position: absolute;
+  left: 50%;
+  top: 31%;
+  z-index: 3;
+  min-width: 24rem;
+  padding: 1.3rem 1.8rem 1.1rem;
+  transform: translate(-50%, -50%);
+  border: 1px solid #91b9dc47;
+  border-top: 0.3rem solid var(--mint);
+  border-radius: 0.7rem;
+  background: linear-gradient(130deg, #1a293bf2, #09111ef2);
+  box-shadow: 0 1.5rem 4rem #0009;
+  pointer-events: none;
+  animation: rw-pop 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+#rw-result[hidden],
+#roam-world:has(#rw-panel:not([hidden])) #rw-result {
+  display: none;
+}
+#rw-result.lost {
+  border-top-color: #ff3b2f;
+}
+#rw-result small {
+  font: bold 0.82rem/1 Space;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--mint);
+}
+#rw-result.lost small {
+  color: #ff8f85;
+}
+#rw-result strong {
+  display: block;
+  margin: 0.35rem 0 0.75rem;
+  font: italic 800 2.8rem/1 Barlow;
+  text-transform: uppercase;
+}
+#rw-result .rw-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 2rem;
+  padding: 0.42rem 0;
+  border-top: 1px solid #91b9dc24;
+  font: 1.02rem/1.2 Space;
+  color: #b4c4d8;
+}
+#rw-result .rw-row b {
+  color: #fff;
+}
+#rw-result.won .rw-row:first-of-type b {
+  color: var(--mint);
+}
+@keyframes rw-pop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%) scale(0.94);
+  }
+}

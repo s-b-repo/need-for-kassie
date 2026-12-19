@@ -6,7 +6,7 @@ import { readFileSync, mkdtempSync, rmSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as THREE from '../public/three.module.min.js'
-import { VIEW, ATLAS, OPT_OUT, createAdSlots, createTally, crop, pick, running, viewable, webpSize, MAX_SIDE } from '../public/adslots.js'
+import { VIEW, ATLAS, CANVAS, TALL, TALL_PLACES, PLACES, OPT_OUT, createAdSlots, createTally, crop, pick, running, viewable, webpSize, MAX_SIDE } from '../public/adslots.js'
 import { createBreakers, NAMES } from '../public/breakers.js'
 import { createAdBoards } from '../public/adboards.js'
 import { readUnits } from '../public/units3d.js'
@@ -107,7 +107,7 @@ test('boards show sponsors, count their views and report them; opting out stops 
   assert.ok(['acme', 'braai'].includes(a.id))
   // In the atlas's pixels the part shown is the face's shape.
   assert.ok(a.rect.every((v) => v >= 0 && v <= 1))
-  assert.ok(abs((a.rect[2] * ATLAS.cols * ATLAS.w) / (a.rect[3] * ATLAS.rows * ATLAS.h) - 7 / 3) < 1e-6)
+  assert.ok(abs((a.rect[2] * CANVAS[0]) / (a.rect[3] * CANVAS[1]) - 7 / 3) < 1e-6)
   paid.show('d1', 'billboard', BOARD.corners, BOARD.normal, a.id)
   const cam = camera(0, 1.5, 20)
   let counted = []
@@ -282,4 +282,78 @@ test('the collector takes a bounded number of reports and runs a day, so made-up
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('upright places show a creative\'s tall picture, cropped from its 2:3 cell; no tall, not shown there', async () => {
+  const manifest = { creatives: [
+    { id: 'wide', image: 'sponsor-wide.webp', places: ['roadside', 'shelter', 'wall', 'rank'] },
+    { id: 'both', image: 'sponsor-both.webp', tall: 'sponsor-both-tall.webp', places: ['shelter', 'roadside'] },
+    { id: 'upright', tall: 'sponsor-up-tall.webp', places: ['wall', 'roadside'] },
+    { id: 'bad', tall: '../x.webp', places: ['wall'] },
+  ] }
+  const ads = createAdSlots({ manifest, load: false })
+  await ads.ready
+  assert.deepEqual(ads.creatives.map((c) => c.id), ['wide', 'both', 'upright'])
+  assert.ok(['roadside', 'rank', 'shelter', 'wall'].every((p) => PLACES.includes(p)) && TALL_PLACES.join() === 'shelter,wall')
+  for (let i = 0; i < 40; i++) {
+    const s = ads.assign('shelter:' + i, 'shelter', 1.16 / 1.66)
+    assert.equal(s.id, 'both')
+    // In the upright row (v below the landscape cells), and the face's own shape in pixels.
+    assert.ok(s.rect[1] >= 0 && s.rect[1] + s.rect[3] <= TALL.h / CANVAS[1] + 1e-9)
+    assert.ok(abs((s.rect[2] * CANVAS[0]) / (s.rect[3] * CANVAS[1]) - 1.16 / 1.66) < 1e-6)
+    const w = ads.assign('wall:' + i, 'wall')
+    assert.ok(['both', 'upright'].includes(w?.id) || w === null)
+    const r = ads.assign('road:' + i, 'roadside', 2)
+    assert.ok(['wide', 'both'].includes(r.id), 'a tall-only advert is not on a wide face')
+    assert.ok(r.rect[1] >= TALL.h / CANVAS[1] - 1e-9)
+  }
+  assert.ok(abs(crop([0, 0, 0.125, 0.4], 2 / 3, 2 / 3)[2] - 0.125) < 1e-12)
+})
+
+test('an ad network takes the cells the sponsors leave, hears its views, and none of them is ours to report', async () => {
+  let now = 0
+  const sent = []
+  const paid = createAdSlots({ manifest: SPONSORS, send: (u, b) => sent.push(JSON.parse(b)), now: () => now, clock: () => Date.parse('2027-06-01T10:00:00Z'), storage: { getItem: () => null, setItem() {} } })
+  await paid.ready
+  const heard = [], frames = []
+  let fn = null, list = [
+    { id: 'net-w1', places: ['billboard', 'roadside'], wide: true },
+    { id: 'net-t1', places: ['shelter', 'wall'], tall: true },
+    { id: 'acme', places: ['billboard'], wide: true }, // a sponsor's id: refused
+    { id: '../x', places: ['billboard'] },
+  ]
+  const net = {
+    get creatives() { return list },
+    draw: () => false, frame: (dt) => frames.push(dt), seen: (id, v) => heard.push([id, v]),
+    changed(f) { fn = f; return () => { fn = null } }, disposed: false, dispose() { this.disposed = true },
+  }
+  let told = 0
+  paid.changed(() => told++)
+  const detach = paid.attach(net)
+  assert.ok(told >= 1, 'the boards are told to look again')
+  assert.deepEqual(paid.creatives.filter((c) => c.network).map((c) => c.id), ['net-w1', 'net-t1'])
+  // Upright places can only get the network's tall one; roadside only the wide one.
+  assert.equal(paid.assign('s1', 'shelter').id, 'net-t1')
+  assert.equal(paid.assign('r1', 'roadside').id, 'net-w1')
+  // A board carrying it: the network hears its best view; ours never counts it.
+  paid.show('n1', 'billboard', BOARD.corners, BOARD.normal, 'net-w1')
+  const cam = camera(0, 1.5, 20)
+  for (let i = 0; i < 90; i++) { now += 1 / 60; paid.measure(cam, { dt: 1 / 60 }) }
+  assert.equal(frames.length, 90, 'net.frame every frame')
+  const w1 = heard.filter(([id]) => id === 'net-w1'), t1 = heard.filter(([id]) => id === 'net-t1')
+  assert.ok(w1.length >= 8 && w1.every(([, v]) => v && v.share > 0.015 && v.visible > 0.5))
+  assert.ok(t1.length >= 8 && t1.every(([, v]) => v === null), 'not on any board: told so')
+  assert.equal(paid.totals()['net-w1'], undefined)
+  paid.flush()
+  assert.ok(!sent.some((b) => b.counts['net-w1']))
+  // It loses its tall advert: relisted.
+  list = list.filter((c) => c.id !== 'net-t1')
+  fn()
+  assert.equal(paid.assign('s2', 'shelter'), null)
+  detach()
+  assert.ok(!paid.creatives.some((c) => c.network))
+  assert.equal(fn, null)
+  paid.attach(net)
+  paid.dispose()
+  assert.ok(net.disposed)
 })

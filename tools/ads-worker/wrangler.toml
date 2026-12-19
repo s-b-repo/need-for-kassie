@@ -1,0 +1,24 @@
+# kassie-ads: Need for Kassie sponsor views (README.md). Deploy only with the site owner's go-ahead.
+name = "kassie-ads"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+# Only these two paths: the rest of cybersec.org.za stays on Cloudflare Pages.
+routes = [
+  { pattern = "cybersec.org.za/need-for-kassie/ads/impressions", zone_name = "cybersec.org.za" },
+  { pattern = "cybersec.org.za/need-for-kassie/ads/report*", zone_name = "cybersec.org.za" },
+]
+
+[vars]
+SPONSORS = "https://cybersec.org.za/need-for-kassie/ads/sponsors.json"
+
+# npx wrangler d1 create kassie-ads   prints the id to put here.
+[[d1_databases]]
+binding = "DB"
+database_name = "kassie-ads"
+database_id = "PUT-THE-ID-FROM-wrangler-d1-create-HERE"
+
+# Secrets, never in this file:
+#   npx wrangler secret put ADS_KEY   the key for the invoice report (X-Ads-Key header)
+#   npx wrangler secret put SALT      any long random text, for the address hashes

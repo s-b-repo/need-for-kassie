@@ -3,7 +3,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { CALMING, CAM_WARN, FUEL, KINDS, MASTS, MASONRY, PIECE, PROPS, RUNS, calmingRise, clear, createBarriers, decode, masonry, plan, planCamera } from '../public/barriers.js'
+import * as THREE from '../public/three.module.min.js'
+import { CALMING, CAM_WARN, CROSSING, FUEL, KINDS, MASTS, MASONRY, PIECE, PROPS, RUNS, calmingRise, clear, createBarriers, decode, masonry, plan, planCamera } from '../public/barriers.js'
 import { City, TILE } from '../public/roam.js'
 import { load } from './tiles.mjs'
 
@@ -478,4 +479,53 @@ test('cameras.json: every mapped camera finds its carriageway on the map, boards
     boards += q.signs.length
   }
   assert.ok(boards >= rows.length, `${boards} boards for ${rows.length} cameras`)
+})
+
+test('a level crossing comes alive for a train: the boom swings down over the road, the lamps flash, then all goes back', () => {
+  const data = { kinds: KINDS, names: [], tiles: { [tile.id]: [point('railcross', [200, 300])] } }
+  const b = createBarriers({ data, load: false })
+  b.add(tile, city())
+  const mesh = (name) => b.group.children.find((m) => m.name === 'barrier-' + name)
+  const boomTip = (k) => {
+    // The tip of the boom (4.5 m up its own axis) where the instance puts it.
+    const m = new THREE.Matrix4().fromArray(mesh('railboom').instanceMatrix.array, k * 16)
+    return new THREE.Vector3(0, 4.5, 0).applyMatrix4(m)
+  }
+  let t = 100
+  b.update({ x: 200, z: 300, time: t })
+  assert.equal(mesh('railboom').count, 2, 'a boom on each post, raised')
+  assert.equal(mesh('raillamp').count, 0, 'dark')
+  assert.ok(boomTip(0).y > 5.5)
+  assert.deepEqual(b.crossings(200, 300).map((c) => c.down), [false])
+  // No train-spotter set: nothing moves however long it runs.
+  for (let i = 0; i < 100; i++) b.update({ x: 200, z: 300, time: (t += 0.1) })
+  assert.ok(boomTip(0).y > 5.5)
+  let asked = null
+  b.trainNear = (x, z, r) => { asked = [x, z, r]; return true }
+  for (let i = 0; i < 25; i++) b.update({ x: 200, z: 300, time: (t += 0.1) })
+  assert.ok(abs(asked[0] - 200) < 1e-9 && abs(asked[1] - 300) < 1e-9 && asked[2] === CROSSING.warn)
+  assert.equal(mesh('raillamp').count, 2, 'one lamp lit on each post at a time')
+  for (let i = 0; i < 30; i++) b.update({ x: 200, z: 300, time: (t += 0.1) })
+  assert.ok(b.crossings(200, 300)[0].down)
+  // Down: the tip is at the pivot's height, out over the street (x = 200 ± 4 m), not beyond its far kerb.
+  for (const k of [0, 1]) {
+    const tip = boomTip(k)
+    assert.ok(abs(tip.y - CROSSING.pivot[1]) < 0.05, 'level')
+    assert.ok(abs(tip.x - 200) < 4, 'over the road: ' + tip.x.toFixed(2))
+  }
+  // The lamps take turns.
+  const lampAt = () => new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(mesh('raillamp').instanceMatrix.array, 0))
+  const a = lampAt()
+  b.update({ x: 200, z: 300, time: (t += CROSSING.flash) })
+  assert.ok(lampAt().distanceTo(a) > 0.5)
+  // The train has gone: it rises and the lamps go dark.
+  b.trainNear = () => false
+  for (let i = 0; i < 60; i++) b.update({ x: 200, z: 300, time: (t += 0.1) })
+  assert.ok(boomTip(0).y > 5.5)
+  assert.equal(mesh('raillamp').count, 0)
+  // A spotter that throws is treated as no train.
+  b.trainNear = () => { throw Error('boom') }
+  b.update({ x: 200, z: 300, time: (t += 0.1) })
+  assert.ok(!b.crossings(200, 300)[0].down)
+  b.dispose()
 })

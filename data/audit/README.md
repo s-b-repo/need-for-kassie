@@ -141,11 +141,11 @@ What it uses, all openly licensed:
 - Its neighbours within 40 m: buildings per hectare, the share under 45 m², the median area and the median height. Dense, small and irregular means an informal settlement; dense on a grid means a township; big and tall means an inner city.
 - OpenStreetMap: about 10,000 land use areas (residential, industrial, commercial, retail, schools, churches, clinics, malls, and 69 `residential=irregular_settlement` areas) and 13,557 shops, bars, takeaways, schools, churches and clinics. Only their kinds are kept, never their names. A mapped business gives the building it stands in (or the nearest within 10 m) a sign kind.
 
-Result: 1.70M houses, 1.17M township houses, 1.13M outbuildings, 741k shacks, 581k backyard shacks, 57k warehouses, 24k school buildings, 9.4k shops, 6.6k blocks of flats, 4.1k shops with floors over them, 3k clinic buildings, 2k offices, 1.5k churches, 1.4k malls, 395 towers and 25k left to `city.js`. `tests/looks.test.mjs` checks four places: Diepsloot, Soweto, Sandhurst and the Joburg CBD.
+Result: 1.62M houses, 1.17M township houses, 1.13M outbuildings, 821k shacks, 581k backyard shacks, 57k warehouses, 24k school buildings, 9.4k shops, 6.6k blocks of flats, 4.1k shops with floors over them, 3k clinic buildings, 2k offices, 1.5k churches, 1.4k malls, 395 towers and 25k left to `city.js`. `tests/looks.test.mjs` checks four places: Diepsloot, Soweto, Sandhurst and the Joburg CBD.
 
 Known limits:
 
-- In Alexandra and parts of Soweto, Microsoft and Google join neighbouring shacks into one outline. The joined outlines read as houses.
+- In Alexandra and parts of Soweto, Microsoft and Google join neighbouring shacks into one outline. A joined outline in a dense pocket of small neighbours (at least 40 buildings a hectare, neighbour median under 90 m²) now reads as a shack; the rest still read as houses. At the Alexandra sample point that took shacks from 19 to 92 buildings and houses from 106 to 33.
 - Township extensions (RDP and bonded houses on their own plots) are told from suburbs by their neighbours' median size, under 80 m². Old suburbs of small cottages (Brixton, Melville) get some township houses as a result, about one house in ten.
 - Office parks with no land use mapped read as houses.
 - Low buildings in the pack are almost all exactly 3.0 m high (p10, p50 and p90 for houses), which is a wall height with no roof. `looks.js` `height()` caps absurd tagged heights per look; for example, a house over 20 m falls back to 3–9 m.

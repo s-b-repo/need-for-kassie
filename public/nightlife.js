@@ -176,8 +176,10 @@ export function createNightlife({ root = globalThis.document?.body, storage = nu
         while (lagged.length > 2 && lagged[1][0] <= t - f.lag) lagged.shift()
         d = lagged[0][1]
       } else lagged.length = 0
-      const k = min(1, dt * 9 * (f.steer ?? 1))
-      prevDir += (d - prevDir) * k
+      // Sober (or only drifting), the wheel answers at once: the handling model has its own response, and a
+      // second smoothing here made every car feel slow to steer. Only drink and drugs (f.steer < 1) slow it.
+      if ((f.steer ?? 1) >= 1) prevDir = d
+      else prevDir += (d - prevDir) * min(1, dt * 9 * f.steer)
       return max(-1, min(1, prevDir + (f.bias ?? 0)))
     },
     frame(dt, ctx = {}) {

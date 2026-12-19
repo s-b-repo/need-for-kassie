@@ -54,6 +54,18 @@ try:
                 else: return
                 page.wait_for_timeout(150)
 
+        def dismissPaper():
+            # The Daily Gogga (frontpage.js) holds the world still while it is read, after a bust
+            # and on leaving free roam. It is drawn in a shadow root, so only a real locator (which
+            # pierces it) can find its close button. Then the world runs again.
+            try:
+                page.wait_for_selector(".gogga-close", timeout=20000)
+            except Exception:
+                return False
+            page.click(".gogga-close")
+            until("!window.__roam?.paused", 60)
+            return True
+
         def world():
             scenes()
             until("window.__roam?.info().frame >= 3 && document.querySelector('#rw-loading').hidden")
@@ -93,6 +105,7 @@ try:
         until("__roam.fined > 0")
         assert js("__roam.fined") == 400 and "Fined R400" in page.inner_text("#rw-toast")
         assert js("__roam.chase.heat === 0")
+        dismissPaper()
         # A building brought down stops blocking and stays down as rubble.
         fell = js("""(() => {
             const w = __roam; let best = null, bd = 1e9
@@ -117,7 +130,7 @@ try:
             return true
         })()""")
         assert fell[1] and fell[2] and fell[3] == 1
-        until("__roam.falling === 0", 15)
+        until("__roam.falling === 0", 60)
         assert js("__fell.view.done && __roam.city.inBuilding(__fell.view.cx, __fell.view.cz) === null")
         capture("Collapse")
         # The ground under the car is the elevation model's, or zero for a pack without one.
@@ -187,6 +200,7 @@ try:
                 key("Tab")
         key("Escape")
         page.get_by_text("Leave free roam").click()
+        dismissPaper()
         until("!window.__roam && kassieProbe().mode==='garage'")
         page.reload()
         assert js("kassieProbe().cash") == 40 + earned

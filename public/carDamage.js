@@ -44,6 +44,7 @@ export const FACE = { front: 1, rear: 0.9, left: 1.3, right: 1.3 }
 export const GLASS = [0.04, 0.09, 0.3]
 // Damaged at half, broken at one.
 export const DAMAGED = 0.5
+export const PULL = 0.06 // the most a bent wheel adds to the steering (-1..1)
 export const WHEELS = ['fl', 'fr', 'rl', 'rr']
 const WHEEL_NAMES = ['Front left wheel', 'Front right wheel', 'Rear left wheel', 'Rear right wheel']
 const LABELS = {
@@ -133,7 +134,9 @@ export function createDamage() {
       acc: 1 - 0.45 * E,
       grip: (1 - 0.2 * meanWheel) * (1 - 0.15 * S) * (gone ? 0.6 : 1),
       gas: E >= 1 ? 0 : miss ? 0.15 : 1,
-      pull: clamp(0.15 * (W[1] - W[0]) + 0.06 * (W[3] - W[2]), -0.2, 0.2),
+      // A bent wheel drifts the car that way, never more than a keyboard tap can hold: at 0.15 (the old value)
+      // a car left alone turned 80 degrees in 8 s, and with keys (full lock or none) it could not be held.
+      pull: clamp(0.05 * (W[1] - W[0]) + 0.02 * (W[3] - W[2]), -PULL, PULL),
       wobble: worstWheel >= 0.4 ? worstWheel : 0,
       boost: 1 - T,
       cap: 1 - 0.9 * T,

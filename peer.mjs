@@ -108,6 +108,11 @@ export class Peer {
         } catch {}
         return
       }
+      // A race paused or resumed by this driver: passed on, and the other side decides whether to honour it.
+      if (m.type === 'pause') {
+        if (this.socket && this.started && typeof m.on === 'boolean') write(this.socket, { type: 'pause', on: m.on })
+        return
+      }
       if (!['host', 'join'].includes(m.type)) return
       this.stop()
       this.build = build(m.build)
@@ -224,6 +229,8 @@ export class Peer {
     ) {
       this.started = true
       this.emit({ type: 'start', delay: m.delay })
+    } else if (this.started && m.type === 'pause' && typeof m.on === 'boolean') {
+      this.emit({ type: 'pause', on: m.on })
     } else if (this.started && m.type === 'state') {
       this.remote = state(m, this.track, this.remote)
       this.emit(this.remote)

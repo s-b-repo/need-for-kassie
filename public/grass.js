@@ -138,7 +138,8 @@ export function plantCell(cx, cz, { city, height, sample = () => false, gain = 1
       if (kind === 5) { chance = 0.95; short = true; dry = min(dry, 0.25) }
       if (roll > chance) continue
       // city.js lays a 2.3 m footpath beside most streets, ending 1.2 m past offRoad's margin.
-      if (city.offRoad(x, z) < 1.3 || city.inBuilding(x, z) || city.inWater(x, z)) continue
+      // Nor on an airfield's runways, taxiways and aprons (aero.js, through world.js city.airfield).
+      if (city.offRoad(x, z) < 1.3 || city.inBuilding(x, z) || city.inWater(x, z) || city.airfield?.(x, z)) continue
       // Bunch grass stands taller than it is wide; a mown lawn is mostly the ground's own texture,
       // with a sparse tuft or weed standing up from it.
       if (short && kind !== 5 && random() > 0.55) continue

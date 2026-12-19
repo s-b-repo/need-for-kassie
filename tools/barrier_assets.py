@@ -420,19 +420,42 @@ def br_totem3(): return totem(2)
 
 
 def br_railcross():
-    # A level crossing's post: the boom standing raised, the crossbuck, and two red lamps (unlit:
-    # no train comes).
+    # A level crossing's post: the drive housing with the boom's pivot, the crossbuck, and two red
+    # lamps, dark (railboom and raillamp are drawn on it: the boom swings and the lamps flash only
+    # when a train comes).
     p = Prop('railcross', 'street')
     p.box((0.45, 0.4, 1.1), (0, 0, 0.55), (0.5, 0.51, 0.5))
     p.cone((0, 0, 2.0), 0.08, 0.08, 4.0, WHITE, sides=6, caps=False)
-    for k in range(6):
-        z = 1.3 + k * 0.75
-        p.box((0.1, 0.12, 0.74), (0.32, 0, z + 0.37), RED if k % 2 == 0 else WHITE)
+    # The pivot's shaft out of the housing to the boom at x = 0.32, z = 1.3.
+    p.cone((0.2, 0, 1.3), 0.05, 0.05, 0.26, CHARCOAL, sides=8, turn=turn_y(90))
     for s in (-1, 1):
         p.box((1.3, 0.05, 0.22), (0, -0.12, 3.1), WHITE, turn=turn_y(s * 35))
     p.box((0.9, 0.06, 0.3), (0, -0.12, 2.45), CHARCOAL)
     for x in (-0.3, 0.3):
         p.cone((x, -0.17, 2.45), 0.1, 0.1, 0.06, (0.3, 0.02, 0.02), sides=8, turn=turn_x(90))
+        # The hood over each lamp.
+        p.box((0.24, 0.12, 0.03), (x, -0.24, 2.57), CHARCOAL)
+    return p
+
+
+def br_railboom():
+    # The crossing's boom, about its pivot at the origin: 4.5 m up +z (raised), red and white bands,
+    # a hub and a counterweight below the pivot. The game turns it about y (Blender) to lower it.
+    p = Prop('railboom', 'street')
+    for k in range(6):
+        z = k * 0.75
+        p.box((0.1, 0.12, 0.74), (0, 0, z + 0.38), RED if k % 2 == 0 else WHITE)
+    p.cone((0, 0, 0), 0.09, 0.09, 0.16, CHARCOAL, sides=10, turn=turn_x(90))
+    p.box((0.16, 0.14, 0.42), (0, 0, -0.27), CHARCOAL)
+    return p
+
+
+def br_raillamp():
+    # One lit lamp of a crossing, at the origin, its lens to the front (-y): drawn where a dark one is,
+    # on alternate beats while a train comes.
+    p = Prop('raillamp', 'street')
+    p.cone((0, -0.012, 0), 0.098, 0.098, 0.02, (1.0, 0.09, 0.05), PANEL, sides=10, turn=turn_x(90))
+    p.cone((0, -0.03, 0), 0.06, 0.03, 0.02, (1.0, 0.55, 0.4), PANEL, sides=8, turn=turn_x(90))
     return p
 
 
@@ -482,11 +505,11 @@ def br_camsign():
 
 BARRIERS = [br_palisade, br_mesh, br_farm, br_hedge, br_gate, br_pillar, br_bollard, br_block, br_boom, br_booth, br_canopy,
             br_tollgantry, br_guardrail, br_jersey, br_hump, br_bump, br_table, br_rumble, br_forecourt1, br_forecourt2, br_forecourt3,
-            br_totem1, br_totem2, br_totem3, br_pumps, br_railcross, br_speedcam, br_camsign] + ta.TRANSIT + pa.POWER
+            br_totem1, br_totem2, br_totem3, br_pumps, br_railcross, br_railboom, br_raillamp, br_speedcam, br_camsign] + ta.TRANSIT + pa.POWER
 LIMITS = {'palisade': 140, 'mesh': 70, 'farm': 40, 'hedge': 160, 'gate': 170, 'pillar': 110, 'bollard': 50, 'block': 80, 'boom': 170,
           'booth': 260, 'canopy': 60, 'tollgantry': 320, 'guardrail': 120, 'jersey': 60, 'hump': 150, 'bump': 130, 'table': 60,
           'rumble': 40, 'forecourt1': 1500, 'forecourt2': 1500, 'forecourt3': 1500, 'totem1': 80, 'totem2': 80, 'totem3': 80,
-          'pumps': 400, 'railcross': 200, 'speedcam': 400, 'camsign': 240, **ta.TRANSIT_LIMITS, **pa.POWER_LIMITS}
+          'pumps': 400, 'railcross': 200, 'railboom': 140, 'raillamp': 80, 'speedcam': 400, 'camsign': 240, **ta.TRANSIT_LIMITS, **pa.POWER_LIMITS}
 
 
 def make_barriers():
@@ -524,7 +547,9 @@ def make_barriers():
             'busstop': 'a bus stop pole on the kerb: its plate stands out along +x.',
             'shelter': 'a bus shelter, 4 m along x, open to +z (the road), 1.6 m deep.',
             'mastlattice': 'a cell mast, 30 m (masts gives each model height, to stretch to a tagged one); cabinet at +x.',
-            'railcross': 'a level crossing post on the kerb: its boom stands raised at x = 0.32, the crossbuck faces +z.',
+            'railcross': 'a level crossing post on the kerb: the boom pivots at x = 0.32, y = 1.3; the crossbuck and lamps (x = -0.3, 0.3 at y = 2.45) face +z.',
+            'railboom': 'the boom, about its pivot: raised along +y, it lowers towards +x (over the road).',
+            'raillamp': 'one lit lamp of a crossing, its lens to +z.',
             'speedcam': 'a fixed speed camera on a 3.7 m pole at the kerb: its lens faces +z, towards the traffic it measures.',
             'camsign': 'a speed camera warning board, 0.9 m square on a 2.8 m post: its face is to +z.',
             'delta': 'a 275/400 kV pylon, 36 m: x across the line, z along it; conductors hang from arms.delta.',

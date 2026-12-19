@@ -60,9 +60,10 @@ test('a KSS search charges what it finds and takes the pistol for good', () => {
 test('the wheel answers as usual sober, and late and loose after drinking', () => {
   const sober = night()
   sober.n.frame(0.016, {})
-  let d = 0
-  for (let i = 0; i < 30; i++) d = sober.n.steer(1, 0.016)
-  assert.ok(d > 0.98, 'sober: ' + d)
+  // Sober, the wheel answers at once, both ways: no lag of its own on top of the handling model's.
+  assert.equal(sober.n.steer(1, 0.016), 1)
+  assert.equal(sober.n.steer(0, 0.016), 0)
+  assert.equal(sober.n.steer(-0.3, 0.016), -0.3)
   const drunk = night()
   drunk.n.blood.drink(90)
   drunk.n.blood.step(1)

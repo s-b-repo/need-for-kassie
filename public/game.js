@@ -33,6 +33,7 @@ import { adult, confirm as confirmAge, LABEL as RATED, CONTAINS } from './rating
 import { createRewards, rewardVehicles } from './rewards.js'
 import { createTakedowns } from './takedowns.js'
 import { createZones } from './zones.js'
+import { CONSENT as ADS_CONSENT, CONSENT_KEY as ADS_KEY } from './adnetwork.js'
 
 const $ = (id) => document.getElementById(id)
 let saved = {}
@@ -408,10 +409,22 @@ $('solo').onclick =
       for (const k of ['solo', 'multi', 'roam', 'online']) $(k).classList.toggle('selected', k === kind)
       label()
     }
+// Fullscreen takes Esc for itself: the browser (and Electron) leave fullscreen and the page never sees the
+// key, so Esc could not pause. The keyboard lock gives Esc back to the game (holding it still leaves
+// fullscreen). Where the lock is not offered, leaving fullscreen with no key or click the page saw is taken
+// as that Esc, and pauses (world.js does the same for free roam).
 $('full').onclick = () =>
   document.fullscreenElement
     ? document.exitFullscreen()
-    : document.documentElement.requestFullscreen().catch(() => {})
+    : document.documentElement.requestFullscreen().then(() => navigator.keyboard?.lock?.(['Escape'])).catch(() => {})
+let inputAt = 0
+for (const t of ['keydown', 'pointerdown']) window.addEventListener(t, () => (inputAt = performance.now()), true)
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement) return
+  navigator.keyboard?.unlock?.()
+  if (performance.now() - inputAt < 400) return
+  if ((mode === 'solo' || mode === 'online') && !paused) pause()
+})
 let audio, osc, gain
 // Effects and unit radio lines for the sprints (soundstage.js). Free roam has its own. Made on first
 // need: the first race frame, or a cut-scene line voiced before any race (story.js voice).
@@ -655,12 +668,12 @@ $('controls').onclick = () =>
     '<div class="keys">' +
       row('Accelerate  •  Steer  •  Brake', 'W  •  A D  •  S') +
       row('Boost  •  release to refill', 'Shift / Space') +
-      row('Pause solo / leave peer race', 'Esc') +
+      row('Pause  •  a peer race pauses for both drivers, 3 times a race', 'Esc') +
       row('Sound / music / next track / fullscreen', 'M / P / O / F') +
-      row('Switch vehicle in garage', '1 – 5') +
+      row('Switch vehicle in garage', '1 – 9') +
       row('Story showdown', 'J  K  L') +
       '</div><p>Press the accelerator just as GO appears for a quick launch. Hold the centre through fast bends to earn extra boost. Rivals can pass through each other. In a police heat, steer around KSS units and keep moving.</p>' +
-      '<p><b>Free roam</b> &nbsp; W / S throttle and brake or reverse • A / D steer • Space handbrake • Shift boost • C camera • J jobs • Tab map and fast travel • N zoom • R recover • K weather • T time • Esc pause</p>' +
+      '<p><b>Free roam</b> &nbsp; W / S throttle and brake or reverse • A / D steer • Space handbrake • Shift boost • J jobs • Tab map and fast travel • V photo • C camera • N map zoom • R recover • B robots • O radio • L slow motion • I pockets and boot • 4 walk in • U online • Z pay a fine • X a cooldrink • G give • Q and E your contacts • K weather • T time • H hide these hints • Esc pause</p>' +
       '<p class="credit">Free-roam streets and buildings: map data © OpenStreetMap contributors, ODbL 1.0. 3D rendering: three.js, MIT licence. The Kassie Street Squad and all people in the story are fictional.</p>',
   )
 function courses() {
@@ -743,6 +756,10 @@ socket.onmessage = (e) => {
       break
     case 'start':
       begin(true, m.delay)
+      break
+    case 'pause':
+      // The other driver paused or resumed. A message that matches the state already here is ignored.
+      if (!!m.on !== !!paused) pause('rival')
       break
     case 'state':
       remote = m
@@ -990,6 +1007,8 @@ $('race').onclick = () => {
 }
 function begin(net, delay, chapter = null) {
   mode = net ? 'online' : 'solo'
+  pauses = { mine: 0, theirs: 0 }
+  clearTimeout(pauseTimer)
   // A story chapter: pace, police and, for the voice lines, the chapter it is.
   quest = chapter
   d = ride()
@@ -1013,28 +1032,53 @@ function begin(net, delay, chapter = null) {
   keys.clear()
   animation = requestAnimationFrame(frame)
 }
-function pause() {
-  cancelAnimationFrame(animation)
+// A peer race pauses for both drivers: peer.mjs passes { type: 'pause', on } between them. Each driver
+// has PAUSES a race, each at most PAUSE_SECONDS, and either driver may resume.
+const PAUSES = 3, PAUSE_SECONDS = 60
+let pauses = { mine: 0, theirs: 0 }, pauseTimer = 0
+// by: 'me' (Esc, the buttons), 'rival' (a message from the other driver) or 'timer' (the time limit).
+function pause(by = 'me') {
+  const net = mode === 'online'
   if (paused) {
+    cancelAnimationFrame(animation)
     const gap = performance.now() - paused
     start += gap
     last += gap
+    if (net) nextSend += gap
     paused = 0
+    clearTimeout(pauseTimer)
+    if (net && by === 'me') send({ type: 'pause', on: false })
     $('overlay').hidden = true
     animation = requestAnimationFrame(frame)
-  } else {
-    paused = performance.now()
-    keys.clear()
-    engine(false)
-    siren(false)
-    modal(
-      quest ? 'Story sprint' : 'Solo sprint',
-      'Paused',
-      `<button class="action" id="resume">Resume</button><button class="choice" id="exit">${quest ? 'Back to story' : 'Return to garage'}</button>`,
-    )
-    $('resume').onclick = pause
-    $('exit').onclick = leave
+    return
   }
+  if (net) {
+    if (by === 'me' && pauses.mine >= PAUSES) return noPauses()
+    if (by === 'rival' && pauses.theirs >= PAUSES) return // out of pauses: the race goes on
+    if (by === 'me') { pauses.mine++; send({ type: 'pause', on: true }) } else pauses.theirs++
+    pauseTimer = setTimeout(() => paused && pause('timer'), PAUSE_SECONDS * 1000)
+  }
+  cancelAnimationFrame(animation)
+  paused = performance.now()
+  keys.clear()
+  engine(false)
+  siren(false)
+  const left = PAUSES - pauses.mine
+  modal(
+    quest ? 'Story sprint' : net ? 'Peer race' : 'Solo sprint',
+    net && by === 'rival' ? 'Your rival paused' : 'Paused',
+    (net ? `<p>The race is paused for both drivers. It goes on by itself after ${PAUSE_SECONDS} seconds, and either driver can resume. You have ${left} ${left === 1 ? 'pause' : 'pauses'} left.</p>` : '') +
+      `<button class="action" id="resume">Resume</button><button class="choice" id="exit">${quest ? 'Back to story' : net ? 'Leave the race' : 'Return to garage'}</button>`,
+  )
+  $('resume').onclick = () => pause()
+  $('exit').onclick = leave
+}
+// Esc with no pauses left: the race does not stop, so the only question is whether to leave it.
+function noPauses() {
+  modal('Peer race', 'No pauses left',
+    `<p>You have used your ${PAUSES} pauses. The race is still running.</p><button class="action" id="resume">Keep racing</button><button class="choice" id="exit">Leave the race</button>`)
+  $('resume').onclick = () => ($('overlay').hidden = true)
+  $('exit').onclick = leave
 }
 // Rated 18+ (rating.js): until the player says they are 18 or older, this is the only screen.
 let gated = !adult()
@@ -1051,15 +1095,30 @@ function ageGate() {
     $('close').hidden = false
     $('garage').inert = false
     $('overlay').hidden = true
+    adsQuestion()
   }
   $('age-minor').onclick = () => {
     $('dialogContent').innerHTML = '<p>Sorry. Need for Kassie is rated ' + RATED + ' and is for adults only.</p>'
   }
   $('age-adult').focus()
 }
+// Brand adverts from an ad network (dev-tools' adnetwork.js, Anzu): asked once, after the age question, and only
+// where the SDK is installed (public/vendor/anzu/anzu.json). Without a yes the SDK is never loaded. The pause
+// menu in free roam can change the answer.
+async function adsQuestion() {
+  try { if (localStorage.getItem(ADS_KEY)) return } catch { return }
+  const r = await fetch('vendor/anzu/anzu.json', { cache: 'no-store' }).catch(() => null)
+  if (r?.status !== 200 || gated || !$('overlay').hidden || mode !== 'garage') return
+  modal('Adverts', ADS_CONSENT.title,
+    '<p>' + esc(ADS_CONSENT.text) + '</p><button class="action" id="ads-yes">' + esc(ADS_CONSENT.yes) + '</button><button class="choice" id="ads-no">' + esc(ADS_CONSENT.no) + '</button>')
+  const answer = (v) => { try { localStorage.setItem(ADS_KEY, v) } catch {} $('overlay').hidden = true }
+  $('ads-yes').onclick = () => answer('on')
+  $('ads-no').onclick = () => answer('off')
+}
 function back() {
   if (gated) return
-  if (mode === 'solo') pause()
+  if (mode === 'online' && !paused && !$('overlay').hidden) return ($('overlay').hidden = true) // the no-pauses question
+  if (mode === 'solo' || mode === 'online') pause()
   else home()
 }
 $('close').onclick = back
@@ -1260,6 +1319,7 @@ audioIcon()
 route()
 document.fonts.ready.then(() => garage($('bay')))
 if (gated) ageGate()
+else adsQuestion()
 
 // This copy's version, and whether a newer one is out on the project's GitHub releases: play.mjs asks
 // GitHub once at start (online.mjs) and answers /version.json. Asked again while its check is running.

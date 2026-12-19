@@ -146,3 +146,13 @@ test('faceOf reads a wall blow like impacts.js zoneOf reads a car blow', () => {
   assert.equal(z.zone, 'front')
   assert.ok(z.at > 0, 'right of centre is +at in impacts.js too')
 })
+
+test('a bent wheel drifts the car, but never more than a tap on the keys can hold', async () => {
+  const { PULL } = await import('../public/carDamage.js')
+  const w = createDamage()
+  for (let i = 0; i < 12; i++) w.hit({ zone: 'front', at: 1, harm: 0.4 })
+  const e = w.effects(0)
+  assert.ok(e.pull > 0 && e.pull <= PULL + 1e-12, 'pull ' + e.pull)
+  assert.ok(PULL <= 0.06)
+})
+
