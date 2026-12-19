@@ -39,6 +39,27 @@
 import * as THREE from './three.module.min.js'
 
 const { min, max, abs, floor, PI, cos } = Math
+// A sponsor's picture: at most this many bytes and pixels, read from its WebP header before decoding.
+export const MAX_BYTES = 2 * 1024 * 1024
+export const MAX_SIDE = [4096, 2048]
+// The canvas size a WebP file declares, from its header: { w, h }, or null when it is not a WebP.
+export function webpSize(b) {
+  if (!(b instanceof Uint8Array) || b.length < 30) return null
+  const tag = (o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3])
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WEBP') return null
+  const kind = tag(12)
+  if (kind === 'VP8X') return { w: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), h: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) }
+  if (kind === 'VP8L') {
+    if (b[20] !== 0x2f) return null
+    const v = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24)
+    return { w: 1 + (v & 0x3fff), h: 1 + ((v >>> 14) & 0x3fff) }
+  }
+  if (kind === 'VP8 ') {
+    if (b[23] !== 0x9d || b[24] !== 0x01 || b[25] !== 0x2a) return null
+    return { w: (b[26] | (b[27] << 8)) & 0x3fff, h: (b[28] | (b[29] << 8)) & 0x3fff }
+  }
+  return null
+}
 export const VIEW = { share: 0.015, visible: 0.5, angle: (55 * PI) / 180, seconds: 1, gap: 2, again: 10, far: 450 }
 export const PLACES = ['billboard', 'board']
 export const DEFAULT_PLACES = ['billboard']
@@ -206,10 +227,20 @@ export function createAdSlots({ manifest = null, url = SOURCES, base = null, sto
       const ok = []
       for (const c of creatives) {
         if (!/^[\w-]+\.webp$/.test(c.image ?? '')) continue
+        let blob = null
         try {
+          // Read the size from the file's header before anything decodes it: a tiny file can declare a
+          // huge canvas (a decompression bomb), and the ad host is not ours.
+          const res = await fetch(new URL(c.image, base ?? from).href)
+          if (!res.ok) throw new Error('HTTP ' + res.status)
+          const bytes = new Uint8Array(await res.arrayBuffer())
+          if (bytes.length > MAX_BYTES) throw new Error('too big a file')
+          const size = webpSize(bytes)
+          if (!size || size.w > MAX_SIDE[0] || size.h > MAX_SIDE[1]) throw new Error('not a WebP of at most ' + MAX_SIDE.join('×'))
+          blob = URL.createObjectURL(new Blob([bytes], { type: 'image/webp' }))
           const img = new Image()
           img.decoding = 'async'
-          img.src = new URL(c.image, base ?? from).href
+          img.src = blob
           await img.decode()
           const x = (k % ATLAS.cols) * ATLAS.w, y = floor(k / ATLAS.cols) * ATLAS.h
           const s = max(ATLAS.w / img.naturalWidth, ATLAS.h / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s
@@ -223,6 +254,8 @@ export function createAdSlots({ manifest = null, url = SOURCES, base = null, sto
           ok.push(c)
         } catch (e) {
           console.warn('adslots: no picture for', c.id, e?.message ?? e)
+        } finally {
+          if (blob) URL.revokeObjectURL(blob)
         }
       }
       creatives = ok

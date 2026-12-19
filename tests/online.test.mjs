@@ -6,9 +6,10 @@ import { test } from 'node:test'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { existsSync } from 'node:fs'
-import { REPO, ADS, ADS_HOST, AGENT, LIMITS, parseVersion, compareVersions, latestRelease, checkVersion, cleanSponsors, createAdSource } from '../online.mjs'
+import { REPO, ADS, ADS_HOST, AGENT, LIMITS, MAX_SIDE, webpSize, parseVersion, compareVersions, latestRelease, checkVersion, cleanSponsors, createAdSource } from '../online.mjs'
 
-const webp = (n = 64) => { const b = Buffer.alloc(n); b.write('RIFF', 0, 'latin1'); b.write('WEBP', 8, 'latin1'); return b }
+// The first 30 bytes of a real 300 × 150 lossy WebP made by ImageMagick, padded.
+const webp = (n = 64) => { const b = Buffer.alloc(n); Buffer.from('52494646b80000005745425056503820ac000000b00d009d012a2c019600', 'hex').copy(b); return b }
 // A fake fetch: answers from a table of url -> body (object: JSON, Buffer: bytes, number: status).
 function fake(table) {
   const calls = []
@@ -141,6 +142,30 @@ test('the advert source: fetched from cybersec.org.za, cached, pictures checked,
   assert.equal(none.calls.length, 0)
 })
 
+test('a sponsor picture is kept only if its WebP header declares a canvas of at most 4096 × 2048', async () => {
+  const { webpSize: pageSize, MAX_SIDE: pageMax } = await import('../public/adslots.js')
+  assert.deepEqual(MAX_SIDE, pageMax, 'the server and the page refuse the same sizes')
+  // The first 30 bytes of real 300 × 150 files made by ImageMagick: lossy, lossless, and lossy with alpha.
+  const real = ['52494646b80000005745425056503820ac000000b00d009d012a2c019600',
+    '5249464624000000574542505650384c170000002f2b4125000710fd8ffe',
+    '52494646e400000057454250565038580a000000100000002b0100950000'].map((h) => Buffer.from(h, 'hex'))
+  for (const b of real) {
+    assert.deepEqual(webpSize(b), { w: 300, h: 150 })
+    assert.deepEqual(webpSize(b), pageSize(new Uint8Array(b)), 'the same reading as public/adslots.js')
+  }
+  // A lossless header declaring 16383 × 16383, and the bare magic bytes the old check let through.
+  const bomb = Buffer.from(real[1]); bomb[21] = 0xfe; bomb[22] = 0xff; bomb[23] = 0xff; bomb[24] = 0x0f
+  const bare = Buffer.alloc(64); bare.write('RIFF', 0, 'latin1'); bare.write('WEBP', 8, 'latin1')
+  const f = fake({
+    [ADS + 'sponsors.json']: { creatives: ['ok', 'bomb', 'bare'].map((id) => ({ id, image: id + '.webp' })) },
+    [ADS + 'ok.webp']: webp(), [ADS + 'bomb.webp']: bomb, [ADS + 'bare.webp']: bare,
+  })
+  const ads = createAdSource({ fetch: f })
+  assert.ok(await ads.image('ok.webp'))
+  assert.equal(await ads.image('bomb.webp'), null, 'a huge canvas is refused before it is cached')
+  assert.equal(await ads.image('bare.webp'), null, 'magic bytes alone are not a picture')
+})
+
 test('play.mjs --offline: the version says offline, the shipped advert list is served, other sites are refused', { timeout: 15000 }, async (t) => {
   const launcher = spawn(process.execPath, ['play.mjs', '--no-open', '--offline'], { cwd: new URL('../', import.meta.url), stdio: ['ignore', 'pipe', 'inherit'] })
   t.after(() => launcher.kill())
@@ -148,6 +173,10 @@ test('play.mjs --offline: the version says offline, the shipped advert list is s
   await lines.next()
   const { host, origin } = new URL((await lines.next()).value)
   const at = (path) => `http://${host}${path}`
+  // The page: no forms may post anywhere (form-action does not fall back to default-src).
+  const page = await fetch(at('/'))
+  assert.match(page.headers.get('content-security-policy') ?? '', /form-action 'none'/)
+  await page.arrayBuffer()
   const v = await (await fetch(at('/version.json'))).json()
   assert.equal(v.state, 'offline')
   assert.ok(parseVersion(v.version))

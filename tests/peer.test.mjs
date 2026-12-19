@@ -177,6 +177,23 @@ for (const [name, patch] of [
   })
 }
 
+test('pings go on during a race, and a ping never resets the wound-back check', { timeout: 10000 }, async (t) => {
+  const { host, guest } = await match(t)
+  const sample = { type: 'state', x: 2, z: 100, v: 31, time: 5 }
+  const received = guest.next('state')
+  host.command(sample)
+  assert.equal((await received).z, 100)
+  // A ping and its pong after the first race state: both sides get a real round trip.
+  const [mine, theirs] = await Promise.all([host.next('latency'), guest.next('latency')])
+  assert.ok(Number.isFinite(mine.rtt) && Number.isFinite(theirs.rtt))
+  // Still checked against the last state sent, not against the ping's clock.
+  host.command({ ...sample, z: 60, time: 6 })
+  const after = guest.next('state')
+  host.command({ ...sample, z: 120, time: 6 })
+  assert.equal((await after).z, 120, 'the wound-back state was dropped and the next one sent')
+  assert.ok(host.socket && !host.socket.destroyed && guest.socket && !guest.socket.destroyed)
+})
+
 test('a malformed outgoing snapshot is dropped, not a reason to end the race', { timeout: 8000 }, async (t) => {
   const { host, guest } = await match(t)
   const sample = { type: 'state', x: 2, z: 90, v: 31, time: 5 }

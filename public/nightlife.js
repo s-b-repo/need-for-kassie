@@ -1,0 +1,335 @@
+// Where the night out and the street meet the open world. Walk into taverns, pubs, clubs and cannabis
+// lounges (venues.js, venueUI.js); buy at spaza shops, bottle stores and markets; tip the dance crews at
+// the taxi ranks and take them on (dance.js, danceUI.js); get flagged down by a KSS officer (stops.js);
+// and carry things and feel them (inventory.js, inventoryUI.js, trip.js, with venues.js blood alcohol).
+// world.js creates one, calls frame() every frame and key() from its keydown handler, passes the steering
+// through steer(), and applies `feel` to the screen and the camera.
+//
+//   const night = createNightlife({ root, storage, shops, venues, ranks, wallet, fine, filed, say, cue, voice,
+//                                   hold, later, lose, seize, use, adult, random })
+//     shops, venues  public/map/shops.json and venues.json (either may be null)
+//     ranks          [[x, z]] mapped taxi ranks
+//     wallet         career.js wallet: cash, spend(n, label), earn(n, label)
+//     fine(n, label) a KSS fine (world.js fine)      filed(name, detail)  the docket (world.js filed)
+//     say(text, s)   the HUD line   cue(name, detail)  soundstage event   voice(id)  a voice line by id
+//     hold(on)       pause the world while a panel has Sbu (a venue, a shop, a stop, a dance-off)
+//     later(minutes) the clock moves on (time spent inside)
+//     lose(id)       reputation.js lose: a seized pistol can be bought again;  seize()  gunwork's gun.seize
+//     use(event)     an item's event for the host: 'repair' | 'boost' | 'plates' | 'spikes' | 'slowmo-fill' |
+//                    'wheel' | 'unlock' | 'jam' | 'bluelight' | 'draw' (inventory.js use())
+//     adult()        true to open strip clubs and massage parlours. Off until the player says so.
+//   night.frame(dt, ctx)  ctx { car: { x, z, h, speed }, hour, heat, vehicle, busy, hidden, boost, broken, wheel,
+//                         parked, tracked, blue }. busy: a race, a story drive, a bust or a job: no stops, no walking
+//                         in. boost: the tank 0..1; broken: car.damage; the rest true or false (inventory.js use()).
+//   night.key(e)          true when it used the key: Digit4 (walk in, buy, tip the dancers), KeyI (the inventory)
+//   night.steer(dir, dt)  the steering input after drink and drugs (trip.js steer, bias and lag)
+//   night.feel            trip.js feel() this frame: filter, roll, fov, seen, cool, hustle, label
+//   night.spots           walker spots for walkers.hold: the dance crews at the ranks near the car
+//   night.marks           [{ x, z, colour }] open places near the car, for the minimap
+//   night.search(thorough) a KSS search of the car (a bust 1, a roadblock about 0.35): charges, fine, seizure
+//   night.open            true while one of its panels has the keys
+//   night.inv, night.blood, night.dispose()
+//
+// The game's day of the week is the player's own (rhythm.js does the same for the traffic). One game hour
+// is HOUR real seconds (world.js). Nothing here is graphic or explicit: venues.js and venueUI.js keep the
+// adult kinds off-screen, and they are closed here unless adult() says otherwise.
+import { createInventory, ITEMS, EFFECTS } from './inventory.js'
+import { openInventory } from './inventoryUI.js'
+import { feel as feelOf } from './trip.js'
+import { KINDS, LAWS as VENUE_LAWS, HOUR, createBlood, drunkEffect, createVisit, createMembers, visible, isOpen } from './venues.js'
+import { openVenue } from './venueUI.js'
+import { createStops, startStop } from './stops.js'
+import { createStreetCrew, createDanceOff, MOVES } from './dance.js'
+import { openDanceOff } from './danceUI.js'
+import { LAWS as ITEM_LAWS } from './inventory.js'
+
+export const REACH = 28 // metres from a place's mapped point to walk in
+export const CREW_REACH = 24 // metres from a rank's dancers to tip them
+const VENUE_KINDS = ['tavern', 'pub', 'club', 'cannabis', 'strip', 'parlour']
+// What the street's shops sell (inventory.js ids). The market's night table is the black-market gear.
+export const STOCK = {
+  spaza: ['kota', 'vetkoek', 'cooldrink', 'tape', 'burner'],
+  liquor: ['quart', 'cooldrink'],
+  market: ['hoodie', 'spare', 'tape', 'burner', 'slimjim'],
+  'market-night': ['shrooms', 'nitro', 'plates', 'spikes', 'jammer'],
+}
+const SHOP_NAME = { spaza: 'Spaza shop', liquor: 'Bottle store', market: 'Market' }
+const COLOUR = { tavern: '#ffd84a', pub: '#f2d29b', club: '#ff4fd8', cannabis: '#c6ff7a', strip: '#ff7ab6', parlour: '#ffd9a8', spaza: '#7ad7ff', liquor: '#ffb35c', market: '#b9a6ff' }
+const { abs, hypot, min, max, floor, sin, cos } = Math
+const lawOf = (id) => VENUE_LAWS[id] ?? ITEM_LAWS[id] ?? null
+
+// Places by 500 m cell, for the nearest one to the car.
+function index(places) {
+  const cells = new Map(), key = (x, z) => floor(x / 500) + ',' + floor(z / 500)
+  for (const p of places) { const k = key(p.x, p.z); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(p) }
+  return {
+    near(x, z, reach, ok = () => true) {
+      let best = null, bd = reach
+      const cx = floor(x / 500), cz = floor(z / 500)
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++)
+        for (const p of cells.get(cx + i + ',' + (cz + j)) ?? []) { const d = hypot(p.x - x, p.z - z); if (d < bd && ok(p)) { bd = d; best = p } }
+      return best ? { ...best, d: bd } : null
+    },
+    within(x, z, reach) {
+      const out = [], n = Math.ceil(reach / 500), cx = floor(x / 500), cz = floor(z / 500)
+      for (let i = -n; i <= n; i++) for (let j = -n; j <= n; j++)
+        for (const p of cells.get(cx + i + ',' + (cz + j)) ?? []) if (hypot(p.x - x, p.z - z) < reach) out.push(p)
+      return out
+    },
+  }
+}
+
+// The places from the two map files. shops.json rows [kind, x, z]; venues.json rows [kind, x, z, suburb].
+export function placesOf(shops, venues) {
+  const out = []
+  const sk = shops?.kinds ?? []
+  for (const [k, x, z] of shops?.places ?? []) {
+    let kind = sk[k]
+    if (kind === 'spaza_chain_or_forecourt') kind = 'spaza'
+    if (VENUE_KINDS.includes(kind) || STOCK[kind]) out.push({ kind, x, z, suburb: '' })
+  }
+  const vk = venues?.kinds ?? [], subs = venues?.suburbs ?? []
+  for (const [k, x, z, s] of venues?.places ?? []) if (VENUE_KINDS.includes(vk[k])) out.push({ kind: vk[k], x, z, suburb: subs[s] ?? '' })
+  return out
+}
+
+const CSS = `
+:host { all: initial }
+.wrap { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(4, 6, 10, .6);
+  font: 15px/1.45 system-ui, sans-serif; color: #e9eef5 }
+.card { width: min(500px, 92vw); background: #10151d; border: 1px solid #2a3442; border-radius: 14px; padding: 20px 22px }
+h2 { margin: 0 0 4px; font-size: 16px; letter-spacing: .06em; text-transform: uppercase; color: #ffcf3a }
+.text { margin: 10px 0 14px; min-height: 2.6em }
+.list { display: grid; gap: 8px }
+button { all: unset; cursor: pointer; display: flex; justify-content: space-between; gap: 10px; padding: 9px 12px;
+  border-radius: 8px; background: #1a222e; border: 1px solid #2a3442; font-size: 14px }
+button:hover, button:focus-visible { border-color: #ffcf3a; outline: none }
+button[disabled] { opacity: .45; cursor: default }
+button small { color: #ffcf3a; white-space: nowrap }
+.foot { color: #8b98aa; font-size: 12px; margin-top: 12px }
+`
+
+// A small panel of numbered choices (a roadside stop, a shop). Keys 1-9 choose, Esc closes when allowed.
+function choicePanel({ root, title, onKey }) {
+  const host = document.createElement('div')
+  const shadow = host.attachShadow({ mode: 'open' })
+  shadow.innerHTML = `<style>${CSS}</style><div class="wrap" role="dialog"><div class="card"><h2></h2><p class="text" aria-live="polite"></p><div class="list"></div><div class="foot"></div></div></div>`
+  root.append(host)
+  const $ = (s) => shadow.querySelector(s)
+  $('h2').textContent = title
+  let items = [], closed = false
+  const key = (e) => {
+    if (closed) return
+    e.stopImmediatePropagation()
+    const n = /^(?:Digit|Numpad)([1-9])$/.exec(e.code)
+    if (n && items[+n[1] - 1] && !items[+n[1] - 1].disabled) { e.preventDefault(); items[+n[1] - 1].pick() }
+    else onKey?.(e)
+  }
+  addEventListener('keydown', key, true)
+  return {
+    show(text, list, foot = '') {
+      $('.text').textContent = text ?? ''
+      $('.foot').textContent = foot
+      items = list
+      $('.list').replaceChildren(...list.map((c, i) => {
+        const b = document.createElement('button')
+        b.innerHTML = '<span></span><small></small>'
+        b.firstChild.textContent = `${i + 1}  ${c.label}`
+        b.lastChild.textContent = c.note ?? ''
+        b.disabled = !!c.disabled
+        b.onclick = () => !c.disabled && c.pick()
+        return b
+      }))
+    },
+    close() { if (closed) return; closed = true; removeEventListener('keydown', key, true); host.remove() },
+  }
+}
+
+export function createNightlife({ root = globalThis.document?.body, storage = null, shops = null, venues = null, ranks = [], wallet, fine = () => 0,
+  filed = () => {}, say = () => {}, cue = () => {}, voice = () => {}, hold = () => {}, later = () => {}, lose = () => {}, seize = () => {},
+  use = () => {}, adult = () => false, random = Math.random } = {}) {
+  const inv = createInventory(storage ?? undefined)
+  const blood = createBlood()
+  const members = createMembers(storage ?? undefined)
+  const stops = createStops({ random })
+  const places = index(placesOf(shops, venues))
+  const crews = new Map() // rank index -> createStreetCrew()
+  let t = 0, open = null, ctxNow = {}, near = null, told = null, checkIn = 0, marksIn = 0, prevDir = 0
+  const lagged = [] // [time, dir] for the drink's late steering
+  const rating = () => { try { return localStorage.getItem('kassie-voice-rating') || 'strong' } catch { return 'strong' } }
+  const day = () => new Date().getDay()
+  const allowed = (kind) => (KINDS[kind]?.adult ? !!adult() && visible(kind, rating()) : true)
+  const spend = (n, label) => !!wallet && wallet.cash >= n && wallet.spend(n, label)
+  const label = (p) => p.kind in KINDS ? KINDS[p.kind].name.toLowerCase() : SHOP_NAME[p.kind].toLowerCase()
+  const night = {
+    inv, blood,
+    get open() { return !!open },
+    feel: feelOf([], 0),
+    spots: [],
+    marks: [],
+    steer(dir, dt) {
+      const f = night.feel
+      // Late steering: the input from `lag` seconds ago. Then a slower response and a drift.
+      let d = dir
+      if (f.lag > 0) {
+        lagged.push([t, dir])
+        while (lagged.length > 2 && lagged[1][0] <= t - f.lag) lagged.shift()
+        d = lagged[0][1]
+      } else lagged.length = 0
+      const k = min(1, dt * 9 * (f.steer ?? 1))
+      prevDir += (d - prevDir) * k
+      return max(-1, min(1, prevDir + (f.bias ?? 0)))
+    },
+    frame(dt, ctx = {}) {
+      ctxNow = ctx
+      t += dt
+      for (const n of inv.frame(dt)) if (n.type === 'effect-end') say(EFFECTS[n.effect]?.name ? EFFECTS[n.effect].name + ' wears off' : 'It wears off', 3)
+      // The blood clears in game time; an edible that comes due starts now.
+      for (const e of blood.step(dt / HOUR)) inv.start(e)
+      const drunk = drunkEffect(blood, EFFECTS.drunk)
+      night.feel = feelOf(drunk ? [...inv.effects(), drunk] : inv.effects(), t)
+      if (open) return
+      const car = ctx.car
+      if (!car) return
+      if ((checkIn -= dt) <= 0) {
+        checkIn = 0.25
+        near = null
+        if (!ctx.busy && abs(car.speed ?? 0) < 2) {
+          // The nearest place Sbu may walk into (an adult venue is skipped while they are off).
+          near = places.near(car.x, car.z, REACH, (p) => !(p.kind in KINDS) || allowed(p.kind))
+          const r = crewNear(car)
+          if (r && (!near || r.d < near.d)) near = r
+        }
+        const id = near ? near.kind + ':' + floor(near.x) + ':' + floor(near.z) : null
+        if (id && id !== told) say(`4  ${near.crew ? 'tip the dancers' : near.kind in KINDS ? 'walk into the ' + label(near) : 'buy at the ' + label(near)}`, 3)
+        told = id
+      }
+      // The dance crews at the ranks near the car, in the day (walkers hold them in a group).
+      const hour = ctx.hour ?? 12
+      night.spots = []
+      ranks.forEach(([x, z], i) => {
+        if (abs(x - car.x) > 220 || abs(z - car.z) > 220) return
+        if (!crews.has(i)) crews.set(i, createStreetCrew({ random }))
+        if (crews.get(i).dancing(hour, day())) night.spots.push({ key: 'dance' + i, kind: 'group', n: 4, drunk: 0, dance: true, x: x + 5, z: z + 5, h: 0 })
+      })
+      // A KSS officer flags the car down now and then (stops.js keeps the odds and the gaps).
+      const k = stops.frame(dt, { speed: abs(car.speed ?? 0), hour, day: day(), date: new Date().getDate(), heat: ctx.heat ?? 0, busy: !!ctx.busy,
+        has: (id) => inv.has(id), stoned: inv.effects().some((e) => e.id === 'mellow') ? 1 : 0 })
+      if (k) stop(k)
+      if ((marksIn -= dt) <= 0) {
+        marksIn = 1
+        night.marks = places.within(car.x, car.z, 700).filter((p) => !(p.kind in KINDS) || (allowed(p.kind) && isOpen(p.kind, hour, day())))
+          .map((p) => ({ x: p.x, z: p.z, colour: COLOUR[p.kind] ?? '#fff' }))
+      }
+    },
+    key(e) {
+      if (open) return false
+      if (e.code === 'KeyI') { inventory(); return true }
+      if (e.code === 'Digit4' && near) { interact(near); return true }
+      return false
+    },
+    search(thorough = 1) {
+      const r = inv.search({ random, thorough })
+      for (const c of r.charges) if (!c.warn) filed('charge', { law: c.law })
+      if (r.fine > 0) fine(r.fine, 'KSS fine')
+      if (r.seized.some((f) => f.id === 'pistol')) { seize(); lose('pistol') }
+      if (r.text) say(r.text, 5)
+      return r
+    },
+    dispose() { open?.close?.(); open = null },
+  }
+  function crewNear(car) {
+    let best = null
+    ranks.forEach(([x, z], i) => {
+      const c = crews.get(i), d = hypot(x + 5 - car.x, z + 5 - car.z)
+      if (c && d < CREW_REACH && c.dancing(ctxNow.hour ?? 12, day()) && (!best || d < best.d)) best = { crew: c, kind: 'crew', x: x + 5, z: z + 5, d }
+    })
+    return best
+  }
+  function hold1(o) { open = o; hold(true) }
+  function release() { open = null; hold(false) }
+  function interact(p) {
+    if (p.crew) return tip(p.crew)
+    if (p.kind in KINDS) return venue(p)
+    return shop(p)
+  }
+  function venue(p) {
+    const visit = createVisit(p.kind, { wallet, blood, rating: rating(), hour: floor(ctxNow.hour ?? 21), day: day(), members, random })
+    hold1({ close: () => v.close() })
+    const v = openVenue({
+      root, visit, suburb: p.suburb, blood, voice, event: cue,
+      onEffect: (id) => inv.start(id),
+      onItem: (id) => inv.add(id, 1, ctxNow.vehicle ?? 0) > 0,
+      onCharge: (law) => { filed('charge', { law }); const l = lawOf(law); if (l?.fine) fine(l.fine, 'KSS fine') },
+      onClose: (r) => { later(r?.minutes ?? 0); release() },
+    })
+  }
+  function shop(p) {
+    const nightTable = p.kind === 'market' && ((ctxNow.hour ?? 12) >= 20 || (ctxNow.hour ?? 12) < 4)
+    const ids = [...STOCK[p.kind], ...(nightTable ? STOCK['market-night'] : [])].filter((id) => ITEMS[id])
+    const panel = choicePanel({ root, title: SHOP_NAME[p.kind], onKey: (e) => { if (e.code === 'Escape' || e.code === 'Digit4') done() } })
+    const done = () => { panel.close(); release() }
+    hold1(panel)
+    // The shopkeeper says hello (soundstage 'shop': the spaza lines); a market or a bottle store is quiet.
+    if (p.kind === 'spaza') cue('shop')
+    const list = (text) => panel.show(text, ids.map((id) => ({
+      label: ITEMS[id].name, note: 'R' + ITEMS[id].buy, disabled: (wallet?.cash ?? 0) < ITEMS[id].buy,
+      pick() {
+        const r = inv.buy(id, 1, wallet, { vehicle: ctxNow.vehicle ?? 0 })
+        list(r.ok ? `${ITEMS[id].name}: R${r.cost}. In the ${ITEMS[id].pocket ? 'pocket' : 'boot'}.` : (r.reason ?? 'No.') + '.')
+        if (r.ok) cue('market-bought')
+      },
+    })).concat([{ label: 'Back to the car', note: 'Esc', pick: done }]), nightTable ? 'A man at the back has a bag of other things after dark.' : '')
+    list(nightTable ? 'Open late. Ask for what is under the table.' : 'Cash only.')
+  }
+  function tip(crew) {
+    const r = crew.tip(50, wallet)
+    if (!r.ok) return say(r.text ?? 'Not enough cash', 3)
+    if (r.line) voice(r.line)
+    say(`R${r.cost} for the ${MOVES[floor(random() * MOVES.length)]}`, 3)
+    if (!r.challenge) return
+    cue('dance-challenge')
+    hold1({ close: () => d.close() })
+    const d = openDanceOff({
+      root, title: 'Dance-off at the rank', rival: 'The crew', event: cue,
+      off: createDanceOff({ seed: floor(random() * 2 ** 31), skill: 0.55 }),
+      onDone: (res) => { if (res?.won && res.prize) wallet?.earn?.(res.prize, 'Dance-off at the rank'); release() },
+    })
+  }
+  // The inventory does not stop the game (inventoryUI.js); it only has the keys it uses while open.
+  function inventory() {
+    const panel = openInventory({
+      root, inv, vehicle: ctxNow.vehicle ?? 0,
+      ctx: () => ({ hidden: !!ctxNow.hidden, boost: ctxNow.boost ?? 1, broken: ctxNow.broken ?? 0, chase: ctxNow.heat ?? 0, wheel: !!ctxNow.wheel, parked: !!ctxNow.parked, tracked: !!ctxNow.tracked, blue: !!ctxNow.blue }),
+      onUse: (res) => { if (res.event) use(res.event); if (res.text) say(res.text, 3) },
+      onClose: () => { open = null },
+    })
+    open = panel
+  }
+  function stop(kind) {
+    const has = (id) => inv.has(id)
+    const s = startStop(kind, { bac: blood.bac, stoned: inv.effects().some((e) => e.id === 'mellow'), professional: false, has, level: 0, random })
+    const panel = choicePanel({ root, title: 'KSS roadside stop' })
+    hold1(panel)
+    const show = (o) => {
+      if (o.line) voice(o.line)
+      panel.show(o.text, (o.choices ?? []).map((c) => ({
+        label: c.label, note: c.cost ? 'R' + c.cost : '', disabled: c.cost > 0 && (wallet?.cash ?? 0) < c.cost,
+        pick: () => act(s.choose(c.id)),
+      })))
+    }
+    const act = (r) => {
+      if (r.pay > 0) fine(r.pay, 'KSS')
+      if (r.take) inv.remove(r.take, 1)
+      for (const name of r.docket ?? []) filed(name)
+      for (const law of r.laws ?? []) { filed('charge', { law }); const l = lawOf(law); if (l?.fine) fine(l.fine, 'KSS fine') }
+      if (r.search) night.search(0.6)
+      if (!r.done) return show(r)
+      if (r.line) voice(r.line)
+      const words = r.text ?? ''
+      panel.show(words + (r.go === false ? ' Charged, and out on bail by the morning.' : ''), [{ label: 'Drive on', pick: () => { panel.close(); if (s.player) voice(s.player); later(r.go === false ? 8 * 60 : 5); release() } }])
+    }
+    show(s.open)
+  }
+  return night
+}

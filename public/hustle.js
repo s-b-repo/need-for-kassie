@@ -5,7 +5,8 @@
 // It also keeps the run's statistics (for The Daily Gogga, banter.js frontPage) and the lifetime totals that
 // unlock the street honours. Pure logic: the host feeds events and frames and draws the news.
 //
-//   const hustle = createHustle(localStorage, { rating, rng })
+//   const hustle = createHustle(localStorage, { rating, rng })   rating: 'clean' | 'mild' | 'strong', or a function
+//                                                                giving it now (the pause menu can change it)
 //   hustle.event(kind, detail)  ->  news[]    something happened (kinds below)
 //   hustle.frame(dt, car)       ->  news[]    every frame. car: { speed (m/s), slip (rad between heading and
 //                                             travel), air (true while off the ground), oncoming (true in the
@@ -67,7 +68,7 @@ export function createHustle(storage = memory(), { rating = 'strong', rng = Math
 
   const save = () => { sinceSave = 0; try { storage.setItem(KEY, JSON.stringify(life)) } catch {} }
   const mult = () => Math.min(MAX_MULT, 1 + 0.5 * Math.floor(chain / 2))
-  const say = (kind) => caption(kind, { rng, rating })
+  const say = (kind) => caption(kind, { rng, rating: typeof rating === 'function' ? rating() : rating })
 
   function add(kind, base, out) {
     const repeats = recent.filter((k) => k === kind).length

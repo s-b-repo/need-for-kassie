@@ -15,6 +15,9 @@
 *.zip
 *.zip.sha256
 
+# Half-written files (the audio installer and downloads write *.part, then move it into place).
+*.part
+
 # Installed packages.
 node_modules/
 

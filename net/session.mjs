@@ -78,7 +78,9 @@ function makeSession({ me, peer, local, remote, send, recv, initiator, now }) {
       if (c >= MAX_CTR || (top >= 0n && c + WINDOW <= top) || (c <= top && (mask >> (top - c)) & 1n)) return null
       const out = unseal(recv, c, p.subarray(0, 15), p.subarray(15))
       if (!out) return null
-      if (c > top) { mask = top < 0n ? 1n : ((mask << (c - top)) | 1n) & ((1n << WINDOW) - 1n); top = c } else mask |= 1n << (top - c)
+      // A jump of a whole window or more starts the mask afresh: shifting a BigInt by a peer-chosen
+      // amount (2^30) would stall the process and allocate hundreds of megabytes.
+      if (c > top) { mask = top < 0n || c - top >= WINDOW ? 1n : ((mask << (c - top)) | 1n) & ((1n << WINDOW) - 1n); top = c } else mask |= 1n << (top - c)
       return out
     },
   }

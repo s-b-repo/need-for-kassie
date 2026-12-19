@@ -18,7 +18,9 @@ import { encode, decode } from './bencode.mjs'
 import { usable, packPeer, unpackPeer, packNodes, unpackNodes, key } from './addr.mjs'
 
 export const K = 8, ALPHA = 3, PARALLEL = 6, MAX_QUERIES = 96 // ALPHA is kept for callers; lookups run PARALLEL at once
-const PEER_TTL = 30 * 60e3, ROTATE = 5 * 60e3, MAX_HASHES = 5000, MAX_PEERS = 200, MAX_NODES = 2000, REPLY_PEERS = 50
+const PEER_TTL = 30 * 60e3, ROTATE = 5 * 60e3, MAX_HASHES = 2000, MAX_PEERS = 200, MAX_NODES = 2000, REPLY_PEERS = 50
+// One announcing address may hold at most PER_IP entries in our store: a few hosts cannot fill it.
+const PER_IP = 16
 
 const bits = (a, b) => { // leading bits in common: the bucket
   for (let i = 0; i < 20; i++) { const x = a[i] ^ b[i]; if (x) return i * 8 + Math.clz32(x) - 24 }
@@ -34,6 +36,7 @@ export class DHT {
     this.nodes = new Map() // hex id -> { id, host, port, seen, fails }
     this.pending = new Map() // tid -> { resolve, reject, timer, host, port }
     this.store = new Map() // hex info-hash -> Map(host:port -> { host, port, until })
+    this.perIp = new Map() // host -> how many store entries it holds
     this.secrets = [randomBytes(16), randomBytes(16)]
     this.rotated = now()
     this.limits = new Map() // ip -> { tokens, at }
@@ -63,9 +66,14 @@ export class DHT {
     this.secrets = [randomBytes(16), this.secrets[0]]
     this.rotated = this.now()
     for (const [h, peers] of this.store) {
-      for (const [k, p] of peers) if (p.until < this.now()) peers.delete(k)
+      for (const [k, p] of peers) if (p.until < this.now()) { peers.delete(k); this.uncount(p.host) }
       if (!peers.size) this.store.delete(h)
     }
+  }
+  uncount(host) {
+    const n = (this.perIp.get(host) ?? 1) - 1
+    if (n > 0) this.perIp.set(host, n)
+    else this.perIp.delete(host)
   }
   token(ip, secret = this.secrets[0]) { return createHmac('sha1', secret).update(ip).digest().subarray(0, 8) }
   tokenOk(ip, t) { return Buffer.isBuffer(t) && this.secrets.some((s) => this.token(ip, s).equals(t)) }
@@ -136,11 +144,14 @@ export class DHT {
       if (!is20(a.info_hash) || !this.tokenOk(host, a.token)) return this.error(host, port, m.t, 203, 'bad token')
       const p = a.implied_port ? port : a.port
       if (!usable(host, p, this.lan)) return this.error(host, port, m.t, 203, 'bad port')
-      const h = a.info_hash.toString('hex')
+      const h = a.info_hash.toString('hex'), k = key(host, p)
+      const fresh = !this.store.get(h)?.has(k)
+      if (fresh && (this.perIp.get(host) ?? 0) >= PER_IP) return this.error(host, port, m.t, 202, 'full')
       if (!this.store.has(h)) { if (this.store.size >= MAX_HASHES) return this.error(host, port, m.t, 202, 'full'); this.store.set(h, new Map()) }
       const peers = this.store.get(h)
-      if (peers.size >= MAX_PEERS && !peers.has(key(host, p))) peers.delete(peers.keys().next().value)
-      peers.set(key(host, p), { host, port: p, until: this.now() + PEER_TTL })
+      if (peers.size >= MAX_PEERS && fresh) { const [oldest, was] = peers.entries().next().value; peers.delete(oldest); this.uncount(was.host) }
+      if (fresh) this.perIp.set(host, (this.perIp.get(host) ?? 0) + 1)
+      peers.set(k, { host, port: p, until: this.now() + PEER_TTL })
       return this.reply(host, port, m.t, {})
     }
     this.error(host, port, m.t, 204, 'method unknown')

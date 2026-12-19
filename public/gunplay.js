@@ -31,7 +31,7 @@
 //                people [{ id, x, z, person: true, unit }]
 //         kind: 'hunter' | 'escort' | 'van' | 'unit' | 'traffic' | ...; unit: KSS; player: another player's
 //         car (pass it only when fairGame()); armour 0..1 (a cash van: 0.9) turns engine and glass hits away;
-//         tyres 'solid' cannot go flat
+//         tyres 'solid' cannot go flat, 'tough' take TOUGH_HITS
 //       -> { shot: true, aimed, hit: { id, part, fx, at, wheel, flat, disabled, bailed, down, remote } | null, heat, least, charges, news }
 //          at: where the round landed {x, z}; fx: the gunfx.js hit kind (FX). Draw it with gunfx.js
 //          fx.shot({ from: muzzleOf(car, aimed), to: hit ? at : endOf(from, aimed), hit: hit?.fx ?? null })
@@ -41,8 +41,10 @@
 //
 //   incoming(shooter, car, dt, { random, glass, armour })   an armed enemy's fire at the player's car:
 //       shooter { x, z, h, speed, rate }, car { x, z, h, speed }
-//       -> [{ zone, at, harm, glass }] blows for carDamage.js wear.hit (glass: the car's glass part;
-//          bulletproof glass turns glass hits away, armour scales the harm)
+//       -> [{ zone, at, harm, glass, round }] blows for carDamage.js wear.hit (glass: the car's glass part;
+//          bulletproof glass turns glass hits away (held), armour scales the harm; round: a round through the
+//          side glass, which breaks a standard or laminated window whatever the harm). The host adds the
+//          returned harm to car.damage, as for any blow.
 //   fairGame(mine, theirs)          both players' states have pvp: true
 //   struck(theirs, car, { glass, armour, me })   the other player's shots this packet (theirs.shots) against
 //       this player's car -> [{ zone, at, harm, glass }] for wear.hit
@@ -67,12 +69,14 @@ export const INCIDENT = 20 // seconds: shots closer together than this are one s
 export const PERSON = 0.35 // metres: a person's radius, for the shot
 const KEY = 'need-for-kassie:gun:1'
 const TYRE_HITS = 2, ENGINE_HITS = 8
+export const TOUGH_HITS = 6 // tyres: 'tough' (the cash van) take three times the hits of a normal tyre
 const { sin, cos, abs, hypot, min, max, PI } = Math
 const clamp = (x, a, b) => min(b, max(a, x))
 
 // Where a ray from (x, z) along heading `aim` first meets a car's footprint: distance and the hit point in the
 // car's own frame (u along its length, forward positive; v across, right positive), or null.
 export function rayHit(x, z, aim, t) {
+  if (![x, z, aim, t?.x, t?.z, t?.h].every(Number.isFinite)) return null
   const dx = sin(aim), dz = -cos(aim)
   const fx = sin(t.h), fz = -cos(t.h), rx = cos(t.h), rz = sin(t.h)
   const ox = x - t.x, oz = z - t.z
@@ -93,6 +97,7 @@ export function rayHit(x, z, aim, t) {
 
 // Where a ray meets a person (a circle of radius PERSON): the distance, or null.
 export function rayPerson(x, z, aim, p) {
+  if (![x, z, aim, p?.x, p?.z].every(Number.isFinite)) return null
   const dx = sin(aim), dz = -cos(aim), ox = p.x - x, oz = p.z - z
   const along = ox * dx + oz * dz
   if (along < 0 || along > RANGE) return null
@@ -137,7 +142,8 @@ export function createGun({ storage = null, random = Math.random } = {}) {
       return { ok: true, cost: BOX_PRICE }
     },
     frame(dt) {
-      clock += max(0, +dt || 0)
+      dt = max(0, +dt || 0)
+      clock += dt
       spread = max(0, spread - dt * 2.5)
       if (reloading > 0 && (reloading -= dt) <= 0) { reloading = 0; mag = min(MAG, saved.ammo); return [{ type: 'reload' }] }
       return []
@@ -189,13 +195,13 @@ export function createGun({ storage = null, random = Math.random } = {}) {
       if (s.disabled) return { shot: true, aimed, hit, heat, least, charges, news }
       const armour = clamp(+t.armour || 0, 0, 1)
       if (p.part === 'tyre') {
-        if (t.tyres !== 'solid' && ++s.tyres[p.wheel] === TYRE_HITS) { hit.flat = true; news.push({ type: 'tyre', id: t.id, wheel: p.wheel }) }
+        if (t.tyres !== 'solid' && ++s.tyres[p.wheel] === (t.tyres === 'tough' ? TOUGH_HITS : TYRE_HITS)) { hit.flat = true; news.push({ type: 'tyre', id: t.id, wheel: p.wheel }) }
       } else if (p.part === 'engine') {
         if (rnd() >= armour) { s.engine++; news.push({ type: 'engine', id: t.id }) }
       } else if (p.part === 'glass') {
         if (rnd() >= armour) { s.glass++; news.push({ type: 'glass', id: t.id }) }
       }
-      const flats = s.tyres.filter((n) => n >= TYRE_HITS).length
+      const flats = s.tyres.filter((n) => n >= (t.tyres === 'tough' ? TOUGH_HITS : TYRE_HITS)).length
       if (s.engine >= ENGINE_HITS || flats >= 2) {
         s.disabled = hit.disabled = hit.bailed = true
         news.push({ type: 'disabled', id: t.id, kind: t.kind }, { type: 'bailed', id: t.id })
@@ -224,7 +230,7 @@ export function incoming(shooter, car, dt, { random = Math.random, glass = 0, ar
     const at = clamp((zone === 'front' || zone === 'rear' ? across : along) + (random() - 0.5) * 0.6, -1, 1)
     const onGlass = (zone === 'left' || zone === 'right') && random() < 0.4
     if (onGlass && glass >= 2) { out.push({ zone, at, harm: 0, glass, held: true }); continue }
-    out.push({ zone, at, harm: Math.round(0.012 * (1 - clamp(armour, 0, 0.6)) * 1000) / 1000, glass: onGlass ? glass : undefined })
+    out.push({ zone, at, harm: Math.round(0.012 * (1 - clamp(armour, 0, 0.6)) * 1000) / 1000, glass: onGlass ? glass : undefined, round: onGlass })
   }
   return out
 }
@@ -236,7 +242,7 @@ export const fairGame = (mine, theirs) => mine?.pvp === true && theirs?.pvp === 
 // Only this player's game applies them, so a hit counts only if the geometry says it hit.
 export const SHOTS = 4
 export function struck(theirs, car, { glass = 0, armour = 0, me = null } = {}) {
-  if (!Array.isArray(theirs?.shots) || (me && !fairGame(me, theirs))) return []
+  if (!Array.isArray(theirs?.shots) || (me && !fairGame(me, theirs)) || !Number.isFinite(theirs.x) || !Number.isFinite(theirs.z)) return []
   const out = []
   for (const a of theirs.shots.slice(0, SHOTS)) {
     if (!Number.isFinite(a)) continue
@@ -246,7 +252,7 @@ export function struck(theirs, car, { glass = 0, armour = 0, me = null } = {}) {
     const zone = p.part === 'engine' ? 'front' : p.part === 'body' ? 'rear' : r.v > 0 ? 'right' : 'left'
     const at = clamp(zone === 'front' || zone === 'rear' ? r.v / r.W : r.u / r.L, -1, 1)
     if (p.part === 'glass' && glass >= 2) { out.push({ zone, at, harm: 0, glass, held: true }); continue }
-    out.push({ zone, at, harm: Math.round(0.012 * (1 - clamp(armour, 0, 0.6)) * 1000) / 1000, glass: p.part === 'glass' ? glass : undefined, wheel: p.wheel })
+    out.push({ zone, at, harm: Math.round(0.012 * (1 - clamp(armour, 0, 0.6)) * 1000) / 1000, glass: p.part === 'glass' ? glass : undefined, round: p.part === 'glass', wheel: p.wheel })
   }
   return out
 }

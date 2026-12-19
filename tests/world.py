@@ -23,6 +23,8 @@ try:
         browser = pw.chromium.launch(executable_path="/usr/bin/chromium",
                                      args=["--enable-unsafe-swiftshader"])
         page = browser.new_page(viewport={"width": 1440, "height": 810})
+        # The game is rated 18+ (public/rating.js): answer its age question before the page loads.
+        page.add_init_script("localStorage.setItem('kassie-age', '18')")
         errors = []
         page.on("pageerror", lambda e: errors.append(e.stack))
         page.on("console", lambda msg: errors.append(msg.text[:900]) if msg.type == "error" else None)

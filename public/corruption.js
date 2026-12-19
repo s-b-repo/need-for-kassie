@@ -192,7 +192,7 @@ export function createTraps({ random = Math.random } = {}) {
         idle = 0
         news.push({ name: 'trap-set' })
       } else if (state === 'set') {
-        // A chase or a long time out of range ends it; so does passing it slowly.
+        // A chase or a long time out of range ends it. Passing it slowly leaves it set for the next car.
         if (heat > 0 || (idle += dt) > 120 || d > 900) { traps.clear(); return news }
         if (d < TRAP.range) {
           const lim = road?.e?.speed ?? limit

@@ -8,6 +8,7 @@
 import * as THREE from './three.module.min.js'
 import { along } from './roam.js'
 import { streetPack } from './streetPack.js'
+import { walkerSoft } from './softbody.js'
 
 const { sin, cos, hypot, floor, min, max, abs, atan2, sqrt, exp, sign, PI } = Math
 const TAU = 2 * PI
@@ -34,6 +35,7 @@ uniform float uTime;
 attribute float aLimb;
 attribute vec4 aGait;
 attribute vec4 aPose;
+attribute vec2 aSoft;
 const float WK_PI = 3.14159265;
 const float WK_HIP = 0.86;
 const float WK_KNEE = 0.47;
@@ -136,6 +138,7 @@ vec2 wkTurn(vec2 v, float a) {
   float c = cos(a);
   return vec2(v.x * c + v.y * s, v.y * c - v.x * s);
 }
+${walkerSoft}
 void wkPose(inout vec3 p, inout vec3 n) {
   float ph = aGait.x;
   float g = aGait.y;
@@ -221,6 +224,9 @@ void wkPose(inout vec3 p, inout vec3 n) {
     p.xz = wkTurn(p.xz, chest);
     n.xz = wkTurn(n.xz, chest);
   } else {
+    // Soft tissue moving with the stride, on the rest pose (softbody.js; aSoft is 0 on most figures and
+    // on packs without it).
+    p += wkSoft(p, aSoft, ph, g);
     if (y0 < 0.8) {
       // The hem of a skirt or a coat goes with the thighs.
       vec3 a = wkLeg(wkFoot(fract(ph), g, seed), hipY);
@@ -510,10 +516,13 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     a.ax += -fz * to * w; a.az += fx * to * w
     if (d < 1.3 && front > 0.8 && (a.vx - b.vx) * ux + (a.vz - b.vz) * uz > 0.2) a.slow = min(a.slow, max(0.2, (d - 0.5) / 0.8))
   }
-  function knock(p, c, lat) {
+  // byCar: a car knock-down, counted in hits and knocked; fell() passes false.
+  function knock(p, c, lat, byCar = true) {
     const s = c.s, far = min(9, 0.9 + 0.3 * s), to = (abs(lat) > 0.1 ? sign(lat) : p.seed > 0.5 ? 1 : -1) * min(2.4, 1 + 0.05 * s)
-    hits.push({ x: p.x, z: p.z, y: ground(p.x, p.z) + 0.9 * p.size, speed: s, by: c.k })
-    knocked++
+    if (byCar) {
+      hits.push({ x: p.x, z: p.z, y: ground(p.x, p.z) + 0.9 * p.size, speed: s, by: c.k })
+      knocked++
+    }
     p.state = THROWN; p.t = 0
     p.T = min(1.15, 0.45 + 0.03 * s)
     p.apex = min(1.3, 0.15 + 0.06 * s)
@@ -857,6 +866,27 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
         n++
       }
       return n
+    },
+    // Someone goes down where they stand and stays down: the person on their feet nearest (x, z),
+    // within `radius`, falls away from `from` (a point such as a shooter; without one, forwards). It is
+    // the tumble of a light knock from a car, non-graphic, but not a car knock-down: it is not in hits
+    // or knocked. They are left where they lie until they are far enough away to be cleared.
+    // Returns their index in people, or -1 when nobody was there.
+    fell(x, z, radius = 3, from = null) {
+      let i = -1, best = radius
+      for (let k = 0; k < people.length; k++) {
+        const p = people[k], d = hypot(p.x - x, p.z - z)
+        if (p.state === UP && d <= best) { best = d; i = k }
+      }
+      if (i < 0) return -1
+      const p = people[i]
+      let ux = from ? p.x - from.x : sin(p.h), uz = from ? p.z - from.z : -cos(p.h)
+      const d = hypot(ux, uz) || 1
+      ux /= d; uz /= d
+      knock(p, { s: 2, ux, uz, x: from?.x ?? p.x - ux, z: from?.z ?? p.z - uz }, 0, false)
+      p.downFor = Infinity
+      p.pin = null; p.wait = 0
+      return i
     },
     clear() {
       people.length = 0; hits.length = 0

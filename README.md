@@ -1,6 +1,6 @@
 # Need for Kassie · Gauteng
 
-Start with R40 and a Vaya 16 minibus taxi. Take a late shift in Johannesburg, try the Simmonds Street dash, or invite a friend to one of the three arcade sprints. Everything runs locally apart from the direct connection you choose to make to another driver.
+Start with R40 and a Vaya 16 minibus taxi. Take a late shift in Johannesburg, try the Simmonds Street dash, or invite a friend to one of the three arcade sprints. The game runs on your own computer. It goes online only in these ways: a peer race or an online world, each of which you choose; and, at start, a version check on GitHub and the billboard adverts from cybersec.org.za (see [What the game fetches online](#what-the-game-fetches-online) below; `--offline` turns those two off).
 
 ![A Parkwood street with jacarandas, garden walls and parked cars](Screenshots/Suburb.png)
 
@@ -171,14 +171,14 @@ The page itself talks only to the local launcher (`play.mjs`), and its Content-S
 - **Version.** At start it reads this project's GitHub releases (`api.github.com/repos/s-b-repo/need-for-kassie/releases`). It compares the highest `vMAJOR.MINOR.PATCH` release with `version` in `package.json`, and the start screen says whether this copy is up to date. The `map-…` releases hold the tile pack and are not versions.
 - **Adverts.** The paid billboard adverts come from `https://cybersec.org.za/need-for-kassie/ads/sponsors.json`, in the format described at the top of `public/adslots.js`, with WebP pictures beside it. Limits:
   - at most 8 adverts, 64 KB for the list and 2 MB for each picture;
-  - only real WebP pictures are accepted;
+  - only real WebP pictures, at most 4096 × 2048 by their header, are accepted;
   - no redirects are followed.
 
   If that list can't be fetched, the game uses `public/assets/sponsors.json`; when that is empty, every board keeps the game's own invented adverts.
 
   View counts (a random id for the run, the day, and views and seconds per advert) are kept in `data/ads`. They are sent on only when the list names an `https://cybersec.org.za/` address for them. A player can stop them being sent with `localStorage['kassie-ads-report'] = 'off'`.
 
-Run `node play.mjs --offline`, or set `KASSIE_OFFLINE=1`, and the game uses no network at all apart from peer races.
+Run `node play.mjs --offline`, or set `KASSIE_OFFLINE=1`, and the game uses no network at all apart from peer races. Online worlds are off with `--offline` too, and otherwise start only after the player agrees (`NETWORK.md`).
 
 ## Verification and credits
 

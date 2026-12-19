@@ -68,6 +68,8 @@ with sync_playwright() as pw:
     def player(url=url, seed=None, world=None):
         ctx = browser.new_context(viewport={'width':1440,'height':810})
         if seed: ctx.add_init_script(seed)
+        # The game is rated 18+ (public/rating.js): answer its age question before the page loads.
+        ctx.add_init_script("localStorage.setItem('kassie-age', '18')")
         p = ctx.new_page()
         if world is not None:
             p.route('**/world.js', lambda r: r.fulfill(status=200, content_type='text/javascript', body=world) if world else r.fulfill(status=404, body=''))

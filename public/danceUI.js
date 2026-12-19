@@ -2,11 +2,14 @@
 // (or W A S D) hit them on the beat. Used by the club (venueUI.js) and, from world.js, by the street crews at
 // the taxi ranks and by two players online who both asked for it. Its own shadow root.
 //
-//   openDanceOff({ root, off, title, rival, event, now, onDone })
+//   openDanceOff({ root, off, title, rival, event, now, onDone, versus, settle })
 //     off        createDanceOff({ seed, bpm, bars, skill })
 //     title      the heading ('Dance-off at the club'); rival: who Sbu dances against ('The house champion')
 //     event(name) soundstage.js stage.event: 'dance-start', then 'dance-win' or 'dance-lose'
 //     onDone(result)  dance.js off.result(): { won, score, rival, best, prize }, or null if the player walked off
+//     versus()   online: the other player's score so far (a number). Shown as it comes in; at the end the
+//                panel waits `settle` ms (3000) for their last steps, then the higher score wins, a draw is a
+//                draw, and there is no prize (nobody pays for a dance between two players).
 //   -> { close() }
 import { KEYS } from './dance.js'
 
@@ -38,7 +41,8 @@ h2 { margin: 0 0 2px; font-size: 18px; color: #ff4fd8; letter-spacing: .04em }
 .hint { color: #b9a6cc; font-size: 12px; margin-top: 10px; text-align: center }
 `
 
-export function openDanceOff({ root = document.body, off, title = 'Dance-off', rival = 'The other dancer', event = () => {}, now = () => performance.now(), onDone = () => {} } = {}) {
+export function openDanceOff({ root = document.body, off, title = 'Dance-off', rival = 'The other dancer', event = () => {}, now = () => performance.now(), onDone = () => {},
+  versus = null, settle = 3000 } = {}) {
   const host = document.createElement('div')
   const shadow = host.attachShadow({ mode: 'open' })
   shadow.innerHTML = `<style>${CSS}</style><div class="wrap" role="dialog" aria-label="${title}"><div class="card">
@@ -74,11 +78,28 @@ export function openDanceOff({ root = document.body, off, title = 'Dance-off', r
       el.style.display = ''
       el.style.bottom = 34 + (ahead / AHEAD) * (h - 40) + 'px'
     })
-    $('.score').textContent = off.score
+    $('.score').textContent = off.score + (versus ? ` · them ${versus() ?? 0}` : '')
     $('.combo').textContent = off.combo > 2 ? '×' + off.combo : ''
     const r = off.result(t)
+    if (r && versus) return waitFor(r)
     if (r) return finish(r)
     raf = requestAnimationFrame(draw)
+  }
+  // Online: wait for the other player's last steps, then score against them, not the house rival.
+  function waitFor(r) {
+    done = true
+    $('.grade').className = 'grade'
+    $('.grade').textContent = 'Waiting for the other driver…'
+    host.result = { ...r, rival: 0, won: false, draw: false, prize: 0 }
+    const t1 = now()
+    const tick = () => {
+      if (closed) return
+      $('.score').textContent = off.score + ` · them ${versus() ?? 0}`
+      if (now() - t1 < settle) { raf = requestAnimationFrame(tick); return }
+      const theirs = Math.max(0, +versus() || 0)
+      finish({ ...r, rival: theirs, won: r.score > theirs, draw: r.score === theirs, prize: 0 })
+    }
+    raf = requestAnimationFrame(tick)
   }
   function finish(r) {
     done = true
@@ -87,7 +108,7 @@ export function openDanceOff({ root = document.body, off, title = 'Dance-off', r
     $('.stage').style.display = 'block'
     const end = $('.end')
     end.innerHTML = '<b></b><span></span>'
-    end.firstChild.textContent = r.won ? 'You win!' : 'They win'
+    end.firstChild.textContent = r.won ? 'You win!' : r.draw ? 'A draw' : 'They win'
     end.lastChild.textContent = `${r.score} to ${r.rival}` + (r.prize ? ` · R${r.prize}` : '') + ` · best run ${r.best}`
     $('.hint').textContent = 'Enter or Esc to go back'
     host.result = r

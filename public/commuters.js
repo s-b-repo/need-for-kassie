@@ -6,6 +6,7 @@ import { factory, paints } from './model.js'
 import { trafficLength } from './roam.js'
 import { lacquer, COAT } from './carPaint.js'
 import { lamp } from './drivers.js'
+import { fan } from './beams.js'
 
 export const palette = [
   0xe9ecef, 0xe9ecef, 0xe9ecef, 0xc9ccd1, 0x8e9499, 0x2a2d33,
@@ -218,8 +219,17 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
     map:tf,color:0x02040c,transparent:true,depthWrite:false,opacity:.9
   }))
   shadows.renderOrder=-2
+  // Dipped beams on the road (beams.js fan: a flat band with the kerb-side reach), and the tail lamps'
+  // red on the road behind, brighter under braking. The same material as the contact shadows (a map, no
+  // colour per car), so no new program is built when the first car lights up at dusk.
   const pools=batch('commuter-headlight-pools',ground,new THREE.MeshBasicMaterial({
-    map:tf,color:0xffecb9,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false
+    map:fan(THREE),color:0xffe6b0,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false
+  }))
+  const tails=batch('commuter-tail-pools',ground,new THREE.MeshBasicMaterial({
+    map:tf,color:0x6a0804,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false
+  }))
+  const brakes=batch('commuter-brake-pools',ground,new THREE.MeshBasicMaterial({
+    map:tf,color:0xff1808,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false
   }))
   const selected=new Set()
   const slots=new Int32Array(limit), distances=new Float64Array(limit)
@@ -261,7 +271,8 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
     const dt=Math.max(0, Math.min(clock-last,.15))
     last=clock
     const dusk=parked?0:Math.max(0,Math.min(1,(night-.16)*3))
-    pools.material.opacity=.34*dusk
+    pools.material.opacity=.42*dusk
+    tails.material.opacity=brakes.material.opacity=.55*dusk
     lamps.setRGB(.4+.6*dusk,.43+.54*dusk,.45+.31*dusk)
     const blink=Math.floor(clock*2.6)%2===0
     for(const i of selected){
@@ -297,8 +308,11 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
       local.makeScale(data.width*2.06,1,trafficLength[k]*1.65).setPosition(0,.041,0)
       place(shadows,tmp.multiplyMatrices(base,local))
       if(dusk>0){
-        local.makeScale(4.6,1,10).setPosition(0,.047,data.head[2]-3.1)
+        // From just ahead of the bumper out to about 17 m (the fan's v runs from the bumper outwards).
+        local.makeScale(6.4,1,16).setPosition(0,.047,data.head[2]-8.6)
         place(pools,tmp.multiplyMatrices(base,local))
+        local.makeScale(data.width*1.35,1,braking?3.4:2.4).setPosition(0,.046,data.tail[2]+(braking?1.5:1.05))
+        place(braking?brakes:tails,tmp.multiplyMatrices(base,local))
       }
     }
     for(const mesh of batches){

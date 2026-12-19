@@ -174,6 +174,20 @@ const ICONS = {
     g.beginPath(); g.moveTo(22, 32); g.lineTo(78, 76)
     line(g, '#8a5e31', 5)
   },
+  brick(g) {
+    // A brick wrapped in tan tape, two bands of clear tape round it, and an embossed diamond stamp.
+    round(g, 12, 30, 76, 44, 5)
+    fill(g, '#c9a56b')
+    g.fillStyle = 'rgba(90,60,25,0.35)'
+    g.fillRect(12, 64, 76, 10)
+    g.fillStyle = 'rgba(255,255,255,0.32)'
+    g.fillRect(27, 30, 8, 44)
+    g.fillRect(65, 30, 8, 44)
+    g.fillStyle = 'rgba(255,255,255,0.2)'
+    g.fillRect(16, 33, 68, 5)
+    g.beginPath(); g.moveTo(50, 40); g.lineTo(58, 51); g.lineTo(50, 62); g.lineTo(42, 51); g.closePath()
+    line(g, '#7a5426', 3)
+  },
   sweetbox(g) {
     // A bright box with lollipops on top.
     for (const [x, c] of [[34, '#ff5fa2'], [50, '#53c7f0'], [66, '#ffd23f']]) {

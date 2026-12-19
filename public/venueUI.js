@@ -94,7 +94,9 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
   }
   function tip(n) {
     if (busy || closed) return
-    say(visit.tip(n)); state()
+    const r = visit.tip(n)
+    if (r?.ok && blood) for (const e of blood.step((r.minutes ?? 2) / 60)) onEffect(e)
+    say(r); state()
   }
   function inside() {
     const items = visit.menu()
@@ -123,6 +125,8 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
     if (busy || closed || dancedOnce) return
     const d = visit.dance()
     if (!d) return
+    // Six minutes on the floor: the drinks keep working (venues.js dance() adds them to the visit).
+    if (blood) for (const e of blood.step((d.minutes ?? 6) / 60)) onEffect(e)
     dancedOnce = busy = true
     openDanceOff({
       root, title: 'Dance-off at the club', rival: d.rival, event,

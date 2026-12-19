@@ -3,7 +3,8 @@
 // world.js feeds it every blow and hands effects() to handling.js, the HUD and cars3d.js.
 //
 //   const wear = createDamage()
-//   wear.hit({ zone, at, harm, glass, wall })  a blow to one face of the car
+//   wear.hit({ zone, at, harm, glass, wall, round })  a blow to one face of the car (round: a gunshot through the
+//       side glass, which breaks standard or laminated glass whatever the harm; bulletproof glass holds)
 //       zone, at   which face and where along it, as impacts.js zoneOf gives them: 'front' | 'rear' |
 //                  'left' | 'right'; at −1..1, front and rear from left to right, sides from rear to front
 //       harm       the damage the blow added to car.damage (after armour)
@@ -70,6 +71,7 @@ export function faceOf(car, nx, nz) {
 
 export function createDamage() {
   const parts = { engine: 0, tank: 0, suspension: 0, wheels: [0, 0, 0, 0], doors: { left: 0, right: 0 }, windows: { left: false, right: false } }
+  let mended = 0 // small repairs since a window broke (a workshop hideout mends a little every frame)
   let news = []
   const level = (part) => (part.startsWith('wheel-') ? parts.wheels[WHEELS.indexOf(part.slice(6))] : part.startsWith('door-') ? parts.doors[part.slice(5)] : parts[part])
   function add(part, amount) {
@@ -83,7 +85,7 @@ export function createDamage() {
   }
   const take = () => { const out = news; news = []; return out }
 
-  function hit({ zone, at = 0, harm = 0, glass = 0, wall = false } = {}) {
+  function hit({ zone, at = 0, harm = 0, glass = 0, wall = false, round = false } = {}) {
     if (!FACE[zone] || !(harm > 0)) return { harm: 0, news: [] }
     const h = wall ? harm * FACE[zone] : harm
     const a = clamp(+at || 0, -1, 1), corner = ramp(abs(a), 0.45, 1)
@@ -99,9 +101,10 @@ export function createDamage() {
       if (a > 0.5) add(zone === 'left' ? 'wheel-fl' : 'wheel-fr', h * 2.5 * ramp(a, 0.5, 1))
       if (a < -0.5) add(zone === 'left' ? 'wheel-rl' : 'wheel-rr', h * 2.5 * ramp(-a, 0.5, 1))
       add('engine', h * 0.6 * ramp(a, 0.6, 1))
-      const g = GLASS[clamp(Math.floor(+glass || 0), 0, 2)]
+      const g = round && (+glass || 0) < 2 ? 0 : GLASS[clamp(Math.floor(+glass || 0), 0, 2)]
       if (abs(a) < 0.6 && h >= g && !parts.windows[zone]) {
         parts.windows[zone] = true
+        mended = 0
         news.push({ name: 'part-broken', part: 'window-' + zone, label: label('window-' + zone, 1) })
       }
     }
@@ -151,7 +154,8 @@ export function createDamage() {
     parts.suspension = max(0, parts.suspension - m)
     parts.wheels = parts.wheels.map((w) => max(0, w - m))
     for (const s of ['left', 'right']) parts.doors[s] = max(0, parts.doors[s] - m)
-    if (k >= 0.1) parts.windows = { left: false, right: false }
+    // Glass is refitted by one real repair, or by enough small ones (a workshop hideout, a little a frame).
+    if (k >= 0.1 || (mended += k) >= 0.1) { parts.windows = { left: false, right: false }; mended = 0 }
   }
 
   function reset(level = 0) {

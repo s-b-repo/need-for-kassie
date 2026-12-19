@@ -10,7 +10,7 @@
 import { sign, verify, powOk } from './identity.mjs'
 import { usable } from './addr.mjs'
 
-export const MAX_TTL = 3600, MAX_PLAYERS = 8
+export const MAX_TTL = 3600, MAX_PLAYERS = 70 // a world holds this many players, this one included
 const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/, COMPAT = /^[\w.:-]{1,48}$/
 
 // One fixed field order, so signer and checker hash the same bytes.

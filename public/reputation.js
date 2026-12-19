@@ -135,7 +135,8 @@ export function createReputation(storage = memory()) {
       if (levelOf(score) < g.level) return { ok: false, reason: 'level', need: levels[g.level].title }
       if (!wallet?.spend?.(g.price, 'Black market: ' + g.name)) return { ok: false, reason: 'cash' }
       owned.push(id)
-      on = true
+      // The scanner comes switched on; buying anything else leaves the player's listen() choice alone.
+      if (id === 'scanner') on = true
       save()
       return { ok: true, item: g }
     },

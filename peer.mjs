@@ -91,6 +91,7 @@ export class Peer {
     this.pending.clear()
     this.started = false
     this.sent = null
+    this.pingAt = null
     this.remote = null
     if (error) this.emit({ type: 'error', error })
   }
@@ -187,21 +188,23 @@ export class Peer {
     for (const p of this.pending) if (p !== s) p.destroy()
     this.emit({ type: 'paired', other, track: this.track })
   }
+  // The ping's own clock. this.sent is the last race state sent, which the next one is checked against;
+  // sharing it once stopped the pings after the first state and could send a NaN round trip.
   ping() {
     // Never attribute a delayed pong to a newer ping.
-    if (this.sent != null) {
-      if (performance.now() - this.sent > 8000) this.stop('Peer timed out.')
+    if (this.pingAt != null) {
+      if (performance.now() - this.pingAt > 8000) this.stop('Peer timed out.')
       return
     }
-    this.sent = performance.now()
+    this.pingAt = performance.now()
     write(this.socket, { type: 'ping' })
   }
   receive(m) {
     const s = this.socket
     if (!this.host && m.type === 'ping') return write(s, { type: 'pong' })
-    if (this.host && m.type === 'pong' && this.sent != null) {
-      const rtt = Math.round(performance.now() - this.sent)
-      this.sent = null
+    if (this.host && m.type === 'pong' && this.pingAt != null) {
+      const rtt = Math.round(performance.now() - this.pingAt)
+      this.pingAt = null
       this.emit({ type: 'latency', rtt })
       write(s, { type: 'latency', rtt })
       if (!this.started) {

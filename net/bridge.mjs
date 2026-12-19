@@ -14,7 +14,7 @@
 //   { type: 'mesh-status' }
 // Node -> page:
 //   { type: 'mesh-status', online, world, members, peers: [{ id, rtt, relayed }] }
-//   { type: 'mesh-world', world, members, created }
+//   { type: 'mesh-world', world, members, created, me }   me: this player's own id (dance-off invites name it)
 //   { type: 'mesh-car', id, u }            another player's car, already checked by the referee
 //   { type: 'mesh-join', id } / { type: 'mesh-leave', id }
 //   { type: 'mesh-kicked', id, flags }     a cheater this machine removed (flags say why)
@@ -27,7 +27,9 @@ import { join, dirname } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { createMesh, PROTOCOL } from './mesh.mjs'
 import { createIdentity, saveIdentity, loadIdentity } from './identity.mjs'
-import { spec, valid, drivable, factory } from '../public/model.js'
+import { spec, valid, drivable, factory, stock } from '../public/model.js'
+// A build carries only the model's own parts: anything else would only make other pages rebuild the car.
+const PARTS = Object.keys(stock)
 
 const HOME = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'need-for-kassie')
 export const IDENTITY = join(HOME, 'mesh-identity.json')
@@ -43,19 +45,24 @@ export function compatOf(root) {
   return `${PROTOCOL}:${version}:${stamp}`
 }
 
-// This player's key, made once (a second or so of proof of work) and kept readable only by its owner.
+// A key kept in a file, readable only by its owner. The game no longer uses it: every time the player
+// goes online it makes a fresh key (MeshPeer.join), so the id that travels with the player's IP in signed
+// records cannot link one online session to the next. Kept for tools and tests.
 export function identity(file = IDENTITY) {
-  try { return loadIdentity(file) } catch {}
+  // loadIdentity gives null for a missing or broken file: a new player gets a key here.
+  try { const me = loadIdentity(file); if (me) return me } catch {}
   const me = createIdentity()
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
   saveIdentity(file, me)
   return me
 }
 
-// The referee's limits for a car: its build's top speed and acceleration, with the boost on top.
-const fastest = Math.max(...factory.filter(valid).map((b) => spec(b).top + spec(b).power), 100)
+// The referee's limits for a car: its build's top speed and acceleration, with the boost on top. A build
+// the game would not allow is judged as the slowest factory car (anticheat.js keeps each car's last build,
+// so a cheater cannot claim a slow car and then drop the build to be judged as a fast one).
+const slowest = factory.filter(valid).map((b) => ({ top: spec(b).top + spec(b).power, accel: spec(b).acc + spec(b).power })).sort((a, b) => a.top - b.top)[0]
 export function specOf(build) {
-  if (!valid(build)) return { top: fastest, accel: 40 }
+  if (!valid(build)) return { ...slowest }
   const s = spec(build)
   return { top: s.top + s.power, accel: s.acc + s.power }
 }
@@ -80,13 +87,14 @@ export function clean(u, seq, t) {
   }
   if (u.build !== undefined) {
     if (!valid(u.build) || !drivable.includes(u.build.vehicle)) return null
-    out.build = Object.fromEntries(Object.entries(u.build).filter(([, v]) => Number.isInteger(v)).slice(0, 40))
+    out.build = Object.fromEntries(PARTS.filter((k) => Number.isInteger(u.build[k])).map((k) => [k, u.build[k]]))
   }
   if (u.recover === true) out.recover = true
   if (u.air === true) out.air = true
   // A car's dance (public/dance.js): an emote index, and the one player this player asks to a dance-off.
   if (Number.isInteger(u.emote) && u.emote > 0 && u.emote < 8) out.emote = u.emote
   if (typeof u.invite === 'string' && /^[0-9a-f]{64}$/.test(u.invite)) out.invite = u.invite
+  if (Number.isInteger(u.dscore) && u.dscore >= 0 && u.dscore < 1e6) out.dscore = u.dscore // a dance-off's score so far
   // Shooting (public/gunplay.js): this player allows it, and the angles of this packet's shots (at most 4).
   // The player who is hit traces them against their own car (gunplay.js struck()).
   if (u.pvp === true) out.pvp = true
@@ -120,7 +128,8 @@ export class MeshPeer {
     if (msg.consent !== true) return this.emit({ type: 'mesh-error', message: 'Going online needs the player to agree first.' })
     if (!this.mesh) {
       const o = this.options
-      this.mesh = await createMesh({ specOf, known: o.lan ? [] : loadNodes(o.nodes), ...o, identity: o.identity ?? identity(), compat: o.compat })
+      // A fresh key each time the player goes online (about a second of proof of work): see identity().
+      this.mesh = await createMesh({ specOf, known: o.lan ? [] : loadNodes(o.nodes), ...o, identity: o.identity ?? createIdentity(), compat: o.compat })
       // Other players' states pass the same whitelist as ours before the page sees them.
       this.mesh.on('state', (id, u) => { const c = clean(u, u.seq, u.t); if (c) this.emit({ type: 'mesh-car', id, u: c }) })
       this.mesh.on('join', (id) => this.emit({ type: 'mesh-join', id }))
@@ -129,12 +138,19 @@ export class MeshPeer {
       this.mesh.on('error', (e) => this.emit({ type: 'mesh-error', message: String(e?.message ?? e).slice(0, 200) }))
     }
     const w = await this.mesh.joinRandom()
-    this.emit({ type: 'mesh-world', world: w.world, members: w.members, created: !!w.created })
+    this.emit({ type: 'mesh-world', world: w.world, members: w.members, created: !!w.created, me: this.mesh.me.id })
   }
   state(u) {
     const t = Date.now()
-    if (!this.mesh?.world || t - this.last < RATE) return
-    const s = clean(u, ++this.seq, t)
+    if (!this.mesh?.world) return
+    // Too soon after the last one: this state is skipped, but its shots wait for the next (at most 4).
+    if (t - this.last < RATE) {
+      if (Array.isArray(u?.shots) && u.shots.length) this.held = (this.held ?? []).concat(u.shots).slice(-4)
+      return
+    }
+    const shots = this.held?.length ? this.held.concat(Array.isArray(u?.shots) ? u.shots : []).slice(-4) : u?.shots
+    this.held = null
+    const s = clean(shots === u?.shots ? u : { ...u, shots }, ++this.seq, t)
     if (!s) return
     this.last = t
     this.mesh.send(s)

@@ -26,7 +26,7 @@ export const LATEST = 8 // texts in the open phone
 
 const CSS = `
 :host { all: initial; }
-.ph { position: fixed; bottom: 9.5rem; z-index: 40; width: min(22rem, 86vw); font-family: Space, 'Space Grotesk', system-ui, sans-serif; color: #e9edf2; pointer-events: none; }
+.ph { position: fixed; bottom: 14rem; z-index: 40; width: min(22rem, 86vw); font-family: Space, 'Space Grotesk', system-ui, sans-serif; color: #e9edf2; pointer-events: none; }
 .ph.right { right: 1.1rem; } .ph.left { left: 1.1rem; }
 .ph-toast, .ph-open { pointer-events: auto; background: #0d1118ee; border: 1px solid #ffffff22; border-radius: 0.9rem; box-shadow: 0 0.6rem 1.8rem #0008; }
 .ph-toast { padding: 0.7rem 0.85rem; transform: translateY(1rem); opacity: 0; transition: transform 0.35s ease, opacity 0.35s ease; }
@@ -72,7 +72,7 @@ export function createPhone({ root = null, inbox = () => [], onReply = null, onR
   shadow.append(style, wrap)
   ;(root ?? document.body).append(host)
 
-  let open = false, toast = null, timer = null, alive = true, justAnswered = null
+  let open = false, toast = null, toastFor = null, timer = null, alive = true, justAnswered = null
   const list = () => (typeof inbox === 'function' ? inbox() : []) ?? []
   // The newest text still waiting for an answer, if any.
   const pending = () => [...list()].reverse().find((m) => m.replies?.length && !m.answered) ?? null
@@ -104,6 +104,7 @@ export function createPhone({ root = null, inbox = () => [], onReply = null, onR
     clearTimeout(timer)
     if (toast) toast.remove()
     toast = null
+    toastFor = null
     badgeNow()
   }
   function notify(m) {
@@ -111,6 +112,7 @@ export function createPhone({ root = null, inbox = () => [], onReply = null, onR
     if (open) return refresh()
     hideToast()
     toast = el('div', 'ph-toast')
+    toastFor = m
     toast.append(head(m), el('p', 'ph-text', m.text))
     if (m.replies?.length && !m.answered) toast.append(replies(m))
     stack.append(toast)
@@ -154,8 +156,9 @@ export function createPhone({ root = null, inbox = () => [], onReply = null, onR
     const r = m?.replies?.[i]
     if (!r || m.answered) return
     justAnswered = m.id
-    onReply?.(m.id, r.id)
+    // The toast goes first: answering can bring a reply (a confession, a shrug) that shows as a new one.
     hideToast()
+    onReply?.(m.id, r.id)
     refresh()
   }
   function setOpen(v) {
@@ -170,14 +173,16 @@ export function createPhone({ root = null, inbox = () => [], onReply = null, onR
     let mine = false
     if (e.code === 'KeyY') mine = true
     else if (e.code === 'Escape' && open) mine = true
-    else if (digit >= 0 && (open || toast) && pending()) mine = true
+    // The digits answer only a text on screen: the open phone's waiting one, or the toast's own.
+    const asked = open ? pending() : toastFor?.replies?.length && !toastFor.answered ? toastFor : null
+    if (digit >= 0 && asked) mine = true
     if (!mine) return
     e.preventDefault()
     e.stopImmediatePropagation()
     if (e.type !== 'keydown' || e.repeat) return
     if (e.code === 'KeyY') setOpen(!open)
     else if (e.code === 'Escape') setOpen(false)
-    else answer(pending(), digit % 3)
+    else answer(open ? pending() : toastFor, digit % 3)
   }
   addEventListener('keydown', keys, true)
   addEventListener('keyup', keys, true)

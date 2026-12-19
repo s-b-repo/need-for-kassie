@@ -174,7 +174,7 @@ const local = http.createServer(async (req, res) => {
         // WebAssembly may be compiled, for Rapier physics; 'wasm-unsafe-eval' allows no JavaScript eval.
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ws://" +
         address +
-        "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+        "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
       'Referrer-Policy': 'no-referrer',
     })
     res.end(data)

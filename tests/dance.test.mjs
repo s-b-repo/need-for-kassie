@@ -64,8 +64,11 @@ test('online dance-offs need both players: an invite each way, the same seed, an
   yours.invite(me)
   const a = mine.see(you, yours.fields(), me)
   assert.equal(a.start, true)
-  mine.invite(you)
+  assert.equal(mine.see(you, yours.fields(), me), null, 'a dance-off starts once')
+  // Their state crossed ours on the wire: our invite is still in our state, so they start too.
+  assert.deepEqual(mine.fields(), { invite: you })
   const b = yours.see(me, mine.fields(), you)
+  assert.equal(b?.start, true, 'the other player starts as well')
   assert.equal(a.seed, b.seed, 'both get the same chart')
   const late = createInvites({ now: () => now })
   late.invite(you); now += 21000

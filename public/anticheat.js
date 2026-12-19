@@ -9,20 +9,32 @@
 // What it catches, each as a weighted strike that decays with time, so one odd frame (a crash shove, a
 // lag spike) is forgiven and a pattern is not:
 //   'schema'    missing or non-finite numbers, or a world-sized jump in seq or position
-//   'speed'     a car faster than its build's top speed allows (with boost and a margin)
-//   'teleport'  a move longer than its speed could cover since the last update, without a reset
+//   'speed'     a car claiming more speed than its build's top speed allows (with boost and a margin)
+//   'ground'    more ground covered over the last TRAIL ms of our own clock than that top speed allows,
+//               so a car that claims a legal speed and moves faster is caught too
+//   'teleport'  a move longer than its speed could cover since the last update; with `recover` (the reset
+//               key, a tow, a story drive's start) a jump is allowed, but only one every RESET_GAP, and one
+//               further than RESET_REACH only every TRAVEL_GAP ('travel' when sooner)
 //   'resets'    resets more often than RESET_GAP
 //   'accel'     a change of velocity no engine, brake or crash gives
-//   'clock'     the sender's clock running faster than real time over a window: a speed hack
+//   'clock'     the sender's clock gaining on ours (a speed hack). Measured on the smallest gap ever seen
+//               between its timestamps and our arrival times, which delay cannot lower: a relay that holds
+//               packets back and lets them go late gets an honest player one strike at most.
 //   'climb'     rising faster than any ramp throws a car
-// Old or repeated seq numbers are dropped without a strike (UDP reorders).
+// Old or repeated seq numbers are dropped without a strike (UDP reorders), and so are states closer
+// together than MIN_GAP of the sender's time (the bridge never sends faster): a flood earns nothing.
 //
 //   const w = createWitness(); w.report(observer, raceId, { order: [ids], times: { id: s } }); w.result(raceId, members)
 // A race result stands when at least two thirds of the members who reported agree on the order; a time
 // shorter than the course allows at top speed is struck out.
-export const WEIGHTS = { schema: 6, speed: 2, teleport: 4, resets: 2, accel: 1, clock: 6, climb: 2 }
+export const WEIGHTS = { schema: 6, speed: 2, ground: 5, teleport: 4, travel: 8, resets: 2, accel: 1, clock: 6, climb: 2 }
 export const WARN = 6, KICK = 14, DECAY = 0.5 // strikes forgiven per second
 export const RESET_GAP = 4000 // ms
+export const RESET_REACH = 400 // m: the reset key puts the car on the nearest street
+export const TRAVEL_GAP = 60e3 // ms: a longer jump (a story drive's start, a tow home) at most this often
+export const MIN_GAP = 25 // ms of sender time between two states that are both refereed
+export const TRAIL = 2000 // ms of our clock over which the ground covered is measured
+export const GAIN = 1500 // ms the sender's clock may gain on ours before it counts as a speed hack
 const WORLD = 2e5 // m: the map is far smaller
 
 export function createReferee({ specOf = () => ({ top: 75, accel: 16 }), now = () => Date.now(), boost = 1.25, margin = 1.1 } = {}) {
@@ -30,7 +42,7 @@ export function createReferee({ specOf = () => ({ top: 75, accel: 16 }), now = (
   function observe(id, u) {
     const t = now()
     let p = peers.get(id)
-    if (!p) peers.set(id, (p = { last: null, score: 0, at: t, resets: -Infinity, clock: [], flags: {} }))
+    if (!p) peers.set(id, (p = { last: null, score: 0, at: t, resets: -Infinity, travel: -Infinity, trail: [], low: Infinity, lows: [], flags: {} }))
     p.score = Math.max(0, p.score - ((t - p.at) / 1000) * DECAY)
     p.at = t
     const flags = []
@@ -42,8 +54,11 @@ export function createReferee({ specOf = () => ({ top: 75, accel: 16 }), now = (
     }
     const last = p.last
     if (last && u.seq <= last.seq) return { ok: false, flags: ['stale'], score: p.score, verdict: p.score >= KICK ? 'kick' : p.score >= WARN ? 'warn' : 'ok' }
+    if (last && u.t > last.t && u.t - last.t < MIN_GAP) return { ok: false, flags: ['stale'], score: p.score, verdict: p.score >= KICK ? 'kick' : p.score >= WARN ? 'warn' : 'ok' }
     if (last && u.seq - last.seq > 1e6) strike('schema')
-    const spec = specOf(u.build) ?? { top: 75, accel: 16 }
+    // The car's last build: a state without one is judged as the car it last said it was.
+    if (u.build !== undefined) p.build = u.build
+    const spec = specOf(p.build) ?? { top: 75, accel: 16 }
     const top = spec.top * boost * margin
     const speed = Math.hypot(u.vx, u.vz)
     if (speed > top) strike('speed')
@@ -56,6 +71,8 @@ export function createReferee({ specOf = () => ({ top: 75, accel: 16 }), now = (
         if (u.recover) {
           if (t - p.resets < RESET_GAP) strike('resets')
           p.resets = t
+          if (moved > could + RESET_REACH) { if (t - p.travel < TRAVEL_GAP) strike('travel'); p.travel = t }
+          p.trail = []
         } else {
           if (moved > could) strike('teleport')
           const dv = Math.hypot(u.vx - last.vx, u.vz - last.vz)
@@ -63,12 +80,22 @@ export function createReferee({ specOf = () => ({ top: 75, accel: 16 }), now = (
           if (!u.air && (u.y - last.y) / dt > 30) strike('climb')
         }
       }
-      // A speed hack runs the game clock fast: compare the sender's elapsed time with ours over ~5 s.
-      p.clock.push([u.t, t])
-      while (p.clock.length > 2 && p.clock[p.clock.length - 1][1] - p.clock[0][1] > 5000) p.clock.shift()
-      const [s0, l0] = p.clock[0], [s1, l1] = p.clock[p.clock.length - 1]
-      if (l1 - l0 > 2000 && (s1 - s0) / (l1 - l0) > 1.2) { strike('clock'); p.clock = [[u.t, t]] }
-    } else p.clock = [[u.t, t]]
+      // The ground really covered over the last TRAIL ms of our clock, whatever speed the car claims.
+      if (!u.recover) {
+        p.trail.push([t, u.x, u.z])
+        while (p.trail.length > 2 && t - p.trail[1][0] >= TRAIL) p.trail.shift()
+        const [t0, x0, z0] = p.trail[0], span = (t - t0) / 1000
+        if (span * 1000 >= TRAIL && Math.hypot(u.x - x0, u.z - z0) > top * span + 8) { strike('ground'); p.trail = [[t, u.x, u.z]] }
+      }
+    }
+    // A speed hack runs the sender's clock fast, so the smallest (our arrival - its stamp) ever seen keeps
+    // falling. Lateness never lowers that minimum, and a relay that held the first packets back can lower
+    // it once, by as long as it held them: one strike at most, never a pattern. A fall of more than GAIN
+    // within 10 s is a strike.
+    p.low = Math.min(p.low, t - u.t)
+    p.lows.push([t, p.low])
+    while (p.lows.length > 1 && t - p.lows[0][0] > 10000) p.lows.shift()
+    if (p.lows[0][1] - p.low > GAIN) { strike('clock'); p.lows = [[t, p.low]] }
     p.last = { seq: u.seq, t: u.t, x: u.x, y: u.y, z: u.z, vx: u.vx, vz: u.vz }
     return verdict(p, flags, true)
   }

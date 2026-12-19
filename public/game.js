@@ -29,6 +29,10 @@ import { sprints } from './sprints.js'
 import { createUpgrades } from './upgrades.js'
 import { segment, STATION } from './banter.js'
 import { crime, paths as CREWS, pathNames } from './crime.js'
+import { adult, confirm as confirmAge, LABEL as RATED, CONTAINS } from './rating.js'
+import { createRewards, rewardVehicles } from './rewards.js'
+import { createTakedowns } from './takedowns.js'
+import { createZones } from './zones.js'
 
 const $ = (id) => document.getElementById(id)
 let saved = {}
@@ -52,6 +56,25 @@ let shop
 try { shop = createUpgrades(localStorage) } catch { shop = createUpgrades() }
 if (saved.paid !== 1) fleet.forEach((build, i) => { if (wallet.owns(i)) shop.adopt(build) })
 const PRICED = Object.keys(parts).filter((k) => k !== 'vehicle')
+// The four reward cars (rewards.js) are won, never bought: no price, a 'Won by' line while locked.
+const rewards = createRewards(localStorage)
+let zoneCount = 0
+function rewardState() {
+  const state = { progress: Number(localStorage.getItem('need-for-kassie:career:2')) || 0, zoneCount }
+  try { state.reputation = createReputation(localStorage).level } catch {}
+  try { state.takedowns = createTakedowns(localStorage).state.total } catch {}
+  try { state.zones = createZones(null, localStorage).bests } catch {}
+  return state
+}
+const prize = (i) => rewardVehicles.includes(i)
+const owns = (i) => (prize(i) ? rewards.owned(i) : wallet.owns(i))
+// Anything won since the garage last looked (world.js checks during a drive as well).
+const rewardCheck = () => rewards.check(rewardState())
+fetch('map/zones.json')
+  .then((r) => r.json())
+  .then((d) => { zoneCount = d?.zones?.length ?? 0; if (rewardCheck().length && mode === 'garage') update() })
+  .catch(() => {})
+rewardCheck()
 // The parts fitted to a build that are not bought yet, with what each costs.
 const unpaid = (build) =>
   PRICED.filter((k) => build[k] !== undefined)
@@ -75,7 +98,9 @@ const PART_NAMES = {
 }
 const optionName = (k, i) => (k === 'paint' ? COLOURS[0][i] : k === 'glow' ? COLOURS[1][i] : parts[k]?.[i]) ?? String(i)
 // b is the car on the garage floor. unit is a KSS vehicle on show, which can't be driven.
-let b = fleet[saved.car] ?? fleet[0],
+// The save is only trusted as far as it checks out: a car number that is not a whole number ("length",
+// "__proto__" from a damaged save) would make b a number or Array.prototype and stop the garage loading.
+let b = (Number.isInteger(saved.car) && fleet[saved.car]) || fleet[0],
   unit = null,
   records = fleet.map((_, i) => (Array.isArray(saved.records?.[i]) ? saved.records[i] : [])),
   id = Number.isInteger(saved.id) && tracks[saved.id] ? saved.id : 0
@@ -112,7 +137,7 @@ let music = saved.music === true,
 const best = () => records[b.vehicle] ?? (records[b.vehicle] = [])
 const shown = () => unit ?? b
 // The car taken to a race. A locked car on the floor never leaves the garage.
-const ride = () => paidOnly(wallet.owns(b.vehicle) ? b : fleet[0])
+const ride = () => paidOnly(owns(b.vehicle) ? b : fleet[0])
 let sound = saved.sound !== false,
   tab = 0,
   kind = 'solo',
@@ -181,8 +206,8 @@ function strip() {
   $('fleet').innerHTML =
     list
       .map((i) => {
-        const locked = drivable.includes(i) && !wallet.owns(i)
-        return `<button id="car${i}" aria-label="${vehicles[i].name}" aria-pressed="${shown().vehicle === i}"${locked ? ' class="locked"' : ''}><svg viewBox="0 0 52 28"><path fill-rule="evenodd" d="${icon(i)}"/><circle cx="11" cy="22" r="4"/><circle cx="40" cy="22" r="4"/></svg><span>${vehicles[i].name}${locked ? '<small>' + money(wallet.price(i)) + '</small>' : ''}</span></button>`
+        const locked = drivable.includes(i) && !owns(i)
+        return `<button id="car${i}" aria-label="${vehicles[i].name}" aria-pressed="${shown().vehicle === i}"${locked ? ' class="locked"' : ''}><svg viewBox="0 0 52 28"><path fill-rule="evenodd" d="${icon(i)}"/><circle cx="11" cy="22" r="4"/><circle cx="40" cy="22" r="4"/></svg><span>${vehicles[i].name}${locked ? '<small>' + (prize(i) ? 'Prize' : money(wallet.price(i))) + '</small>' : ''}</span></button>`
       })
       .join('') +
     `<button id="kss" aria-pressed="${!!unit}" title="Fictional Kassie Street Squad vehicles">${unit ? '‹ &nbsp;My cars' : 'KSS units'}</button>`
@@ -212,8 +237,8 @@ function label() {
   $('race').innerHTML =
     (unit
       ? 'View only'
-      : !wallet.owns(b.vehicle)
-        ? 'Buy &nbsp;' + money(wallet.price(b.vehicle))
+      : !owns(b.vehicle)
+        ? prize(b.vehicle) ? 'Locked' : 'Buy &nbsp;' + money(wallet.price(b.vehicle))
         : unpaid(b).length
           ? 'Buy parts &nbsp;' + money(unpaid(b).reduce((t, p) => t + p.price, 0))
           : kind === 'multi'
@@ -245,7 +270,9 @@ function update() {
   $('bodytype').textContent = vehicles[v.vehicle].body
   $('owner').textContent = unit
     ? '   •   Fictional KSS unit'
-    : wallet.owns(b.vehicle)
+    : prize(b.vehicle)
+      ? '   •   ' + rewards.label(b.vehicle, rewardState())
+      : wallet.owns(b.vehicle)
       ? ''
       : '   •   Locked  ' + money(wallet.price(b.vehicle)) + earnedBy(b.vehicle)
   $('cash').textContent = money(wallet.cash)
@@ -386,8 +413,13 @@ $('full').onclick = () =>
     ? document.exitFullscreen()
     : document.documentElement.requestFullscreen().catch(() => {})
 let audio, osc, gain
-// Effects and unit radio lines for the sprints (soundstage.js). Free roam has its own.
+// Effects and unit radio lines for the sprints (soundstage.js). Free roam has its own. Made on first
+// need: the first race frame, or a cut-scene line voiced before any race (story.js voice).
 let stage = null, wasHit = false
+const soundStage = () => {
+  if (!stage && audio) stage = createSoundstage({ audio, sound: () => sound })
+  return stage
+}
 function audioIcon() {
   $('music').setAttribute('aria-pressed', music && sound)
   $('audio').innerHTML =
@@ -517,6 +549,8 @@ function modal(caption, title, html) {
   $('dialogContent').innerHTML = html
 }
 const row = (label, v) => '<div class="row">' + label + '<b>' + v + '</b></div>'
+// Text from outside the game (place and street names from OpenStreetMap, kept in saves) goes into HTML escaped.
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 function clear(keepStage = false) {
   cancelAnimationFrame(animation)
   engine(false, keepStage)
@@ -535,6 +569,7 @@ function home() {
   mode = 'garage'
   $('garage').hidden = false
   route()
+  rewardCheck()
   update()
 }
 // Leave a race. A story sprint returns to its chapter.
@@ -556,7 +591,7 @@ $('cash').onclick = () =>
         .reverse()
         .map((e) => {
           const name = e.label.startsWith('Car ') ? 'Car  •  ' + vehicles[+e.label.slice(4)]?.name : e.label
-          return row(name, (e.amount < 0 ? '−' : '+') + money(Math.abs(e.amount)))
+          return row(esc(name), (e.amount < 0 ? '−' : '+') + money(Math.abs(e.amount)))
         })
         .join('') +
       '<p>Solo sprints pay a purse for a win and a start fee for a loss. Story chapters pay once. Free roam pays for completed jobs.</p>',
@@ -750,6 +785,14 @@ function pair() {
   }
 }
 function dealer() {
+  // A reward car is not for sale: what wins it, and how far along that is.
+  if (prize(b.vehicle)) {
+    const st = rewards.status(rewardState()).find((r) => r.vehicle === b.vehicle)
+    modal('Maseko Motor Works  /  Not for sale', vehicles[b.vehicle].name,
+      `<p>Nobody sells this one. ${st.how}.</p>` + row('So far', `${st.have} / ${st.want}`) + '<button class="choice" id="exit">Back</button>')
+    $('exit').onclick = home
+    return
+  }
   const i = b.vehicle,
     price = wallet.price(i),
     short = price - wallet.cash
@@ -831,36 +874,46 @@ function meshMessage(m) {
   } else if (m.type === 'mesh-kicked') meshPill('Online · a cheating driver was removed')
   else if (m.type === 'mesh-error') meshPill('Online · ' + m.message)
 }
-function joinOnline() {
+// stay: already in free roam (the U key there, netplay.js): go online without starting it again.
+function joinOnline(stay = false) {
   meshOn = true
   meshPill('Online · finding drivers near you…')
   send({ type: 'mesh-join', consent: true })
   clearInterval(meshPoll)
   meshPoll = setInterval(() => meshOn && send({ type: 'mesh-status' }), 3000)
-  explore()
+  if (!stay) explore()
 }
+// Free roam's listeners stay: going offline mid-drive keeps the world, and its netplay hears it went.
 function leaveOnline() {
   meshOn = false
   clearInterval(meshPoll)
-  meshListeners.clear()
   send({ type: 'mesh-leave' })
   meshPill(null)
+  for (const fn of meshListeners) try { fn({ type: 'mesh-left' }) } catch {}
 }
-function goOnline() {
+function goOnline(stay = false) {
   let agreed = false
   try { agreed = localStorage.getItem(consentKey) === 'yes' } catch {}
-  if (agreed) return joinOnline()
+  if (agreed) return joinOnline(stay)
   modal(
     'Online world',
     'Drive with other players',
-    '<p>Online worlds put you in Gauteng with other players, with no game server. Players find each other on the public BitTorrent network and drive in the world with the lowest ping. Everything is encrypted, and every car is checked for cheating.</p>' +
-      '<p><b>Your IP address will be visible</b> to the BitTorrent network and to the players you meet, as with any BitTorrent app. Nothing else about you is sent.</p>' +
-      '<button id="mesh-agree" class="action">I agree, go online</button>',
+    '<p>Online worlds put you in Gauteng with other players, with no game server. Players find each other on the public BitTorrent network and join a random world among those with a good ping, up to 70 drivers in each. Press U in free roam to go online or offline. Everything is encrypted, and every car is checked for cheating.</p>' +
+      '<p><b>Your IP address will be visible</b> to the BitTorrent network and to the players you meet, as with any BitTorrent app. Nothing else about you is sent, and your player id is new each time you go online.</p>' +
+      '<button id="mesh-agree" class="action">I agree, go online</button>' +
+      (stay ? ' <button id="mesh-later" class="action">Not now</button>' : ''),
   )
+  // Asked from inside free roam (U): the question is raised over #roam-world (a later absolute section,
+  // so on top; moving the overlay would trip explore()'s cover observer), and × and "Not now" only shut
+  // it: back() would end the drive.
+  if (stay) $('overlay').style.zIndex = '5'
+  const shut = $('close').onclick
+  const done = () => { $('overlay').hidden = true; $('overlay').style.zIndex = ''; $('close').onclick = shut }
+  if (stay) { $('close').onclick = done; $('mesh-later').onclick = done }
   $('mesh-agree').onclick = () => {
     try { localStorage.setItem(consentKey, 'yes') } catch {}
-    $('overlay').hidden = true
-    joinOnline()
+    done()
+    joinOnline(stay)
   }
 }
 // Free roam lives in world.js, which loads on first use together with three.js and the map.
@@ -896,7 +949,9 @@ async function explore(mission = null, after = null, drive = ride(), race = null
       fine: (amount, label) => wallet.fine(amount, label),
       cash: () => wallet.cash,
       // Online world only: world.js draws the others (meshcars.js) and sends the player's car.
-      online: meshOn ? { send: (u) => send({ type: 'mesh-state', u }), on: (fn) => meshListeners.add(fn), off: (fn) => meshListeners.delete(fn) } : null,
+      // Always there: the U key in free roam goes online or offline (netplay.js), with the consent first.
+      online: { send: (u) => meshOn && send({ type: 'mesh-state', u }), on: (fn) => meshListeners.add(fn), off: (fn) => meshListeners.delete(fn),
+        get active() { return meshOn }, toggle: () => (meshOn ? leaveOnline() : goOnline(true)) },
       exit: (result) => {
         if (closed || token !== world) return
         closed = true
@@ -914,6 +969,7 @@ async function explore(mission = null, after = null, drive = ride(), race = null
     watch.disconnect()
     if (closed || token !== world) return
     closed = true
+    if (meshOn) leaveOnline() // no world to drive in: off the DHT too
     $('roam-world')?.remove()
     home()
     modal('Free roam', 'Map unavailable', '<p id="reason"></p>')
@@ -926,7 +982,7 @@ async function explore(mission = null, after = null, drive = ride(), race = null
 $('race').onclick = () => {
   unlock()
   if (unit) return
-  if (!wallet.owns(b.vehicle)) return dealer()
+  if (!owns(b.vehicle)) return dealer()
   if (unpaid(b).length) return checkout()
   // Solo is the chosen course on the real streets of the open world, rivals, traffic and all (sprints.js);
   // the purse is the same, and the player stays in free roam after the finish.
@@ -980,7 +1036,29 @@ function pause() {
     $('exit').onclick = leave
   }
 }
+// Rated 18+ (rating.js): until the player says they are 18 or older, this is the only screen.
+let gated = !adult()
+function ageGate() {
+  modal('Rated ' + RATED, 'Are you 18 or older?',
+    '<p>Need for Kassie is for adults. It has ' + CONTAINS.join(', ') + '.</p>' +
+    '<button class="action" id="age-adult">I am 18 or older</button><button class="choice" id="age-minor">I am under 18</button>')
+  // Behind the question the garage takes no clicks, focus or keys.
+  $('close').hidden = true
+  $('garage').inert = true
+  $('age-adult').onclick = () => {
+    confirmAge()
+    gated = false
+    $('close').hidden = false
+    $('garage').inert = false
+    $('overlay').hidden = true
+  }
+  $('age-minor').onclick = () => {
+    $('dialogContent').innerHTML = '<p>Sorry. Need for Kassie is rated ' + RATED + ' and is for adults only.</p>'
+  }
+  $('age-adult').focus()
+}
 function back() {
+  if (gated) return
   if (mode === 'solo') pause()
   else home()
 }
@@ -1088,7 +1166,7 @@ function frame(now) {
   }
   if (elapsed >= 0) {
     // Made at the first race frame, so free roam alone does not load the effects twice.
-    if (!stage && audio) stage = createSoundstage({ audio, sound: () => sound })
+    soundStage()
     // The scanner bought in free roam, and the street name, carry into the sprints. Read once a race.
     if (stage && !launched) {
       try { const street = createReputation(localStorage); stage.scanner = street.scanner; stage.rep = street.level } catch {}
@@ -1164,7 +1242,7 @@ const story = campaign({
     explore(mission, (r) => story.finish(!!r.completed, r.seconds, r.busted ? { busted: true, stars: r.stars ?? 0, top: r.top ?? 8, world: true } : null), fleet[vehicle] ? paidOnly(fleet[vehicle]) : ride()),
   exit: home,
   // Cut-scene lines are voiced through the sound stage; it returns the clip's length so the line holds.
-  voice: (id) => stage?.scene?.(id),
+  voice: (id) => soundStage()?.scene?.(id),
 })
 // Read-only snapshot for the scripted browser checks in tests/play.py.
 window.kassieProbe = () => ({
@@ -1181,6 +1259,7 @@ update()
 audioIcon()
 route()
 document.fonts.ready.then(() => garage($('bay')))
+if (gated) ageGate()
 
 // This copy's version, and whether a newer one is out on the project's GitHub releases: play.mjs asks
 // GitHub once at start (online.mjs) and answers /version.json. Asked again while its check is running.

@@ -64,3 +64,14 @@ test('a bad save or bad numbers never throw or unlock', () => {
   const broken = { getItem: () => { throw new Error('no storage') }, setItem: () => { throw new Error('no storage') } }
   assert.deepEqual(createRewards(broken).check({ takedowns: 50 }).map((n) => n.vehicle), [16])
 })
+
+test('the garage and the open world each keep a list: a car won in one is never lost by the other saving', async () => {
+  const { createRewards } = await import('../public/rewards.js')
+  const m = new Map(), storage = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }
+  const garage = createRewards(storage), world = createRewards(storage)
+  assert.deepEqual(world.check({ reputation: 5, takedowns: 50 }).map((n) => n.vehicle), [13, 16])
+  // A bust drops the street name; back in the garage, a check that wins nothing new must not lose 13.
+  garage.check({ reputation: 4, takedowns: 50 })
+  assert.ok(garage.owned(13) && garage.owned(16))
+  assert.ok(createRewards(storage).owned(13), 'after a reload too')
+})

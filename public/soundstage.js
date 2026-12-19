@@ -4,7 +4,11 @@
 //   const stage = createSoundstage({ audio, sound })
 //   stage.frame({ on, heat, speed, near, distance, seen, skid, slip, air, scanner, firm, rep, units, crowd, scrape, leak, dt })   // every frame
 //   stage.event('crash', { strength })                                  // when something happens
-//   stage.scene(id) -> seconds | undefined    // a cut-scene line by voice id (story.js); stage.scene(null) stops it
+//   stage.scene(id, { rank }) -> seconds | undefined  // a line by voice id: a cut scene (story.js), a venue or a
+//       stop (nightlife.js), Mavis (world.js). stage.scene(null) stops it. rank (default 9, a cut scene) is how
+//       important it is: a line below 9 waits its turn (undefined while someone equal or more important talks)
+//       and leaves room for anything more important. A line the rating does not allow plays its clean take
+//       (`<id>-clean`) if one was recorded, otherwise nothing.
 //   stage.dispose()
 //
 // Who is heard when: a unit's loudhailer and officers on foot only while a unit is `near`, quieter with
@@ -96,6 +100,8 @@ export const EVENTS = {
   'slowmo-on': { sfx: 'slowmo-in', gain: 0.8, wait: 0.2 },
   'slowmo-off': { sfx: 'slowmo-out', gain: 0.6, wait: 0.2 },
   takedown: { sfx: 'takedown', gain: 0.95, wait: 0.3 },
+  // A speed camera fires (world.js cameraRules): the flash, never a voice.
+  'camera-flash': { sfx: 'speedcam', gain: 0.7, wait: 1.5 },
   // Guns (gunplay.js): Sbu's shots, enemy fire (gun-far { distance }), a round that bulletproof glass or
   // armour turned away, and KSS control on the scanner when shots are fired.
   'gun-fire': { sfx: 'gunshot', gain: 0.9, wait: 0.05 },
@@ -246,7 +252,10 @@ export function createSoundstage({
 } = {}) {
   let lines = [], sounds = new Map(), chaseTracks = [], gone = false
   const buffers = new Map(), loading = new Map(), loops = new Map(), lastEvent = new Map(), recent = []
-  let level = rating ?? readSetting() ?? 'mild'
+  // The rating: the one passed in or set on the stage, else the player's setting as it is now, so a change
+  // made anywhere (the pause menu, the garage) reaches every stage.
+  let level = rating ?? readSetting() ?? 'mild', pinned = !!rating
+  const rated = () => (pinned ? level : readSetting() ?? level)
   let prevHeat = 0, chatter = 9, greetIn = 14, idleIn = 20, prevFleeing = 0, live = false
   // What the last frame said about the units: is one near, how far, whose it is, and is the scanner on.
   let near = false, distance = undefined, firm = null, rep = +standing || 0
@@ -390,7 +399,7 @@ export function createSoundstage({
     if (!id && ((via === RADIO && !tuned) || (close && !near))) return null
     const t = now()
     if (t < talkingUntil && rank <= talkingRank) return null // nobody talks over an equal
-    const line = id ? lines.find((l) => l.id === id) : pickLine(lines, cue, level, recent, random)
+    const line = id ? lines.find((l) => l.id === id) : pickLine(lines, cue, rated(), recent, random)
     if (!line) return null
     recent.push(line.id)
     if (recent.length > 6) recent.shift()
@@ -433,19 +442,28 @@ export function createSoundstage({
   // voice bus, with no caption, since the scene shows its own subtitles. Returns the clip's length in
   // seconds (soundstage.json `seconds`) so the scene can hold the line that long, or undefined when the
   // line has no recording. scene(null) stops it: the scene ended or was skipped.
-  function scene(id) {
-    const cut = talkSource
-    talkSource = null
-    try { cut?.stop?.() } catch {}
-    if (cut) cut.onended = null
-    if (gone || !id) { talkingUntil = 0; return undefined }
-    const line = lines.find((l) => l.id === id)
+  function scene(id, { rank = 9 } = {}) {
+    const stop = () => {
+      const cut = talkSource
+      talkSource = null
+      try { cut?.stop?.() } catch {}
+      if (cut) cut.onended = null
+    }
+    if (gone || !id) { stop(); talkingUntil = 0; return undefined }
+    let line = lines.find((l) => l.id === id)
+    if (line && !allowed(line, rated())) {
+      const clean = lines.find((l) => l.id === id + '-clean')
+      line = clean && allowed(clean, rated()) ? clean : null
+    }
     if (!line?.audio) return undefined
+    // Below a cut scene's rank a line waits its turn: nobody talks over an equal or a more important line.
+    if (rank < 9 && now() < talkingUntil && rank <= talkingRank) return undefined
+    stop()
     recent.push(line.id)
     if (recent.length > 6) recent.shift()
     const seconds = Number.isFinite(line.seconds) && line.seconds > 0 ? line.seconds : undefined
     talkingUntil = now() + (seconds ?? 3)
-    talkingRank = 9 // nothing in the world talks over a scene
+    talkingRank = rank // 9: nothing in the world talks over a scene
     if (audio && sound()) load('voice:' + line.id, line.file).then((buffer) => {
       if (!buffer || gone || !sound() || recent.at(-1) !== line.id) return
       const src = audio.createBufferSource()
@@ -544,7 +562,9 @@ export function createSoundstage({
     lastEvent.set(name, t)
     if (e.sfx && (e.chance === undefined || random() < e.chance)) {
       const which = Array.isArray(e.sfx) ? e.sfx[min(e.sfx.length - 1, floor(random() * e.sfx.length))] : e.sfx
-      play(which, e.gain ?? 1)
+      // Something that says how far away it is (a shot from a car down the road) is quieter further off.
+      const far = Number.isFinite(+detail?.distance) && detail.distance !== null ? clamp(1.15 - +detail.distance / 90, 0.2, 1) : 1
+      play(which, (e.gain ?? 1) * far)
     }
     if (e.cue && (e.say === undefined || random() < e.say)) {
       // A known car gets its own greeting, from the street and from the units, about half the time.
@@ -751,8 +771,8 @@ export function createSoundstage({
     get rep() { return rep },
     get busy() { return max(0, talkingUntil - now()) },
     set rep(value) { rep = +value || 0 },
-    get rating() { return level },
-    set rating(value) { if (RATINGS.includes(value)) level = value },
+    get rating() { return rated() },
+    set rating(value) { if (RATINGS.includes(value)) { level = value; pinned = true } },
     dispose() {
       gone = true
       clearTimeout(subtitleTimer)

@@ -61,11 +61,15 @@ function memory() {
 
 export function createRewards(storage = memory()) {
   let won = []
-  try {
-    const saved = JSON.parse(storage.getItem(KEY) ?? '[]')
-    if (Array.isArray(saved)) won = saved.filter((v) => byVehicle.has(v))
-  } catch {}
-  won = [...new Set(won)]
+  // What the save holds now. The garage and the open world each keep one of these, so a car won in one
+  // must never be lost by the other saving an older list: every read merges the save in first.
+  const load = () => {
+    try {
+      const saved = JSON.parse(storage.getItem(KEY) ?? '[]')
+      if (Array.isArray(saved)) for (const v of saved) if (byVehicle.has(v) && !won.includes(v)) won.push(v)
+    } catch {}
+  }
+  load()
   const save = () => { try { storage.setItem(KEY, JSON.stringify(won)) } catch {} }
   const met = (r, state) => {
     const [have, want] = r.need(state ?? {})
@@ -73,9 +77,10 @@ export function createRewards(storage = memory()) {
   }
 
   return {
-    get won() { return [...won] },
-    owned: (vehicle) => !byVehicle.has(vehicle) || won.includes(vehicle),
+    get won() { load(); return [...won] },
+    owned: (vehicle) => { if (!byVehicle.has(vehicle)) return true; load(); return won.includes(vehicle) },
     check(state = {}) {
+      load()
       const news = []
       for (const r of REWARDS)
         if (!won.includes(r.vehicle) && met(r, state)) {
@@ -85,13 +90,14 @@ export function createRewards(storage = memory()) {
       if (news.length) save()
       return news
     },
-    status: (state = {}) => REWARDS.map((r) => {
+    status: (state = {}) => (load(), REWARDS).map((r) => {
       const [have, want] = r.need(state)
       return { id: r.id, vehicle: r.vehicle, name: r.name, how: r.how, have, want, won: won.includes(r.vehicle) }
     }),
     label(vehicle, state) {
       const r = byVehicle.get(vehicle)
       if (!r) return null
+      load()
       if (won.includes(vehicle) || !state) return `Won by: ${r.how}`
       const [have, want] = r.need(state)
       return `Won by: ${r.how} (${have}/${want})`

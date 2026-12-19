@@ -66,7 +66,7 @@ export const KINDS = {
     name: 'Cannabis club', sign: 'CANNABIS CLUB', sub: 'MEMBERS ONLY · 18+', adult: false,
     // the opening hours most of the chain's Gauteng branches publish
     hours: DAYS([9, 19], [9, 19], [9, 19], [9, 17]), door: 0, membership: 150, markup: 1, bouncer: 0.3,
-    menu: ['preroll', 'edible', 'tea', 'munchies', 'water'],
+    menu: ['preroll', 'edible', 'tea', 'munchies', 'water', 'bankie'],
   },
   strip: {
     name: "Gentlemen's club", sign: "GENTLEMEN'S CLUB", sub: '18+ · DANCERS NIGHTLY', adult: true,
@@ -97,6 +97,8 @@ export const MENU = {
   champagne: { name: 'Bottle of bubbly for the table', kind: 'drink', base: 900, grams: grams(250, 0.12), minutes: 40 },
   cooldrink: { name: 'Cooldrink', kind: 'soft', base: 18, minutes: 5 },
   takeaway: { name: 'Quart to take away (sealed)', kind: 'item', base: 45, minutes: 2, give: 'quart' },
+  // A member's bag to take home (inventory.js 'dagga': private use is legal; over four is a charge).
+  bankie: { name: 'A bankie to take home', kind: 'item', base: 120, minutes: 2, give: 'dagga' },
   energy: { name: 'Energy drink', kind: 'soft', base: 35, minutes: 5 },
   water: { name: 'Water', kind: 'soft', base: 15, minutes: 3, sober: 0.05 },
   tea: { name: 'Rooibos', kind: 'soft', base: 20, minutes: 10, sober: 0.05 },
@@ -141,6 +143,8 @@ export const LAWS = {
 // Legal limits (National Road Traffic Act s65): blood 0.05 g/100 ml, or 0.02 for professional drivers
 // (taxis, buses, trucks); breath 0.24 mg/1000 ml and 0.10. Breath is blood over 2100.
 export const LIMIT = { blood: 0.05, professional: 0.02 }
+// The breath limits as the law prints them (National Road Traffic Act s65): mg per 1,000 ml of breath.
+export const BREATH_LIMIT = { blood: 0.24, professional: 0.10 }
 const BREATH = 2100
 export const breathOf = (bac) => Math.round((bac * 10000 / BREATH) * 1000) / 1000
 
@@ -152,7 +156,7 @@ export function visible(kind, rating = 'strong') {
 export function isOpen(kind, hour, day = 5) {
   const k = KINDS[kind]
   if (!k) return false
-  const h = ((+hour % 24) + 24) % 24, d = ((day % 7) + 7) % 7
+  const h = ((+hour % 24) + 24) % 24, d = Number.isFinite(+day) ? ((Math.floor(+day) % 7) + 7) % 7 : 5
   const [o, c] = k.hours[d], [po, pc] = k.hours[(d + 6) % 7]
   if (o !== c && h >= o && h < Math.min(c, 24)) return true
   return po !== pc && pc > 24 && h < pc - 24 // last night's late shift
@@ -242,7 +246,8 @@ export function drunkEffect(blood, effect = null) {
 }
 
 export function breathTest(bac, { professional = false, random = Math.random } = {}) {
-  const limit = breathOf(professional ? LIMIT.professional : LIMIT.blood)
+  // The printed limit, and a reading rounded as the device shows it: over means over what is shown.
+  const limit = professional ? BREATH_LIMIT.professional : BREATH_LIMIT.blood
   const reading = Math.max(0, Math.round(breathOf(bac) * (0.97 + 0.06 * random()) * 100) / 100)
   const over = reading > limit
   return {
@@ -275,7 +280,7 @@ const lineId = (kind, part, random, n) => `venue-${kind}-${part}-${String(1 + Ma
 // How many recorded takes each prompt has (build-npc-lines.py writes the same numbers).
 export const TAKES = { welcome: 3, refuse: 2, closed: 1, order: 3, tip: 2, leave: 2, raid: 1, members: 1 }
 
-// Memberships (the cannabis lounge), saved: one fee buys a month of game days, kept as the kinds joined.
+// Memberships (the cannabis lounge), saved: one fee joins for good, kept as the kinds joined.
 export const MEMBERS_KEY = 'need-for-kassie:venues:1'
 export function createMembers(storage = null) {
   let set = new Set()

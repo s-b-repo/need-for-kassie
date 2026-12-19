@@ -9,7 +9,11 @@
 //     GET  /ads/report        CSV: day, creative, views, seconds in view, runs that saw it
 //     GET  /ads/report.json   the same as JSON
 //   The report shows every advertiser's numbers, so it is served only to this machine, or to anyone
-//   who adds ?key=<key> when a key is set. Keep the key out of files that are published.
+//   who sends the key (header X-Ads-Key, or ?key=) when a key is set. Keep the key out of files that are
+//   published. Without a key, "this machine" means a loopback socket, a loopback Host, and no proxy
+//   header (Forwarded, X-Forwarded-For, X-Real-IP, Via): behind a reverse proxy, set a key.
+//   Each day takes at most LIMITS.lines reports from at most LIMITS.sessions runs, so a flood of made-up
+//   runs fills neither the disk nor the memory.
 //
 //   import { createCollector } from './tools/ad-collector.mjs'
 //   const ads = createCollector({ dir }); server.on('request', (req, res) => ads.handle(req, res) || next())
@@ -19,10 +23,12 @@
 // honestly see, are refused. A player can still send made-up numbers: treat the totals as the game's
 // own count, and use an ad network with fraud checks for campaigns that need audited figures.
 import { createServer } from 'node:http'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { mkdirSync, appendFileSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
-export const LIMITS = { bytes: 8192, ids: 16, views: 120, seconds: 900, perDay: 2000 }
+export const LIMITS = { bytes: 8192, ids: 16, views: 120, seconds: 900, perDay: 2000, lines: 200000, sessions: 20000 }
 const ID = /^[\w-]{1,64}$/, SESSION = /^[a-z0-9]{4,16}$/, DAY = /^\d{4}-\d{2}-\d{2}$/
 
 // A report as the game sends it, checked; null if it is not one. A report covers 30 s or so of
@@ -41,10 +47,24 @@ export function check(body) {
 }
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
-export function createCollector({ dir = 'data/ads', now = () => new Date(), key = null } = {}) {
+const LOCAL_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]'])
+const PROXIED = ['forwarded', 'x-forwarded-for', 'x-real-ip', 'via']
+const digest = (s) => createHash('sha256').update(String(s)).digest()
+// The key, compared in constant time.
+const sameKey = (given, key) => typeof given === 'string' && timingSafeEqual(digest(given), digest(key))
+// A request from this machine, not one passed on by a proxy.
+export function local(req) {
+  const h = req.headers ?? {}
+  if (!LOOPBACK.has(req.socket?.remoteAddress) || PROXIED.some((k) => h[k] !== undefined)) return false
+  const host = String(h.host ?? '127.0.0.1').toLowerCase().replace(/:\d+$/, '')
+  return LOCAL_HOSTS.has(host)
+}
+export function createCollector({ dir = 'data/ads', now = () => new Date(), key = null, maxLines = LIMITS.lines, maxRuns = LIMITS.sessions } = {}) {
   mkdirSync(dir, { recursive: true })
   // day -> id -> { views, seconds, sessions: Set }; and per session and day, views so far.
   const totals = new Map(), seen = new Map()
+  // Today's limits: reports filed and runs seen (the same file reloaded counts against them).
+  let today = null, lines = 0, runs = new Set()
   const add = (day, session, counts) => {
     const d = totals.get(day) ?? new Map()
     totals.set(day, d)
@@ -70,9 +90,20 @@ export function createCollector({ dir = 'data/ads', now = () => new Date(), key 
     if (!r) return false
     // Reports are filed under the day they arrive, whatever day the game says.
     const day = now().toISOString().slice(0, 10), key = r.session + ':' + day
+    if (day !== today) {
+      // A new day: yesterday's per-run counts are no longer needed.
+      today = day
+      lines = 0
+      runs = new Set()
+      for (const k of seen.keys()) if (!k.endsWith(':' + day)) seen.delete(k)
+      for (const row of totals.get(day)?.values() ?? []) for (const sn of row.sessions) runs.add(sn)
+    }
+    if (lines >= maxLines || (!runs.has(r.session) && runs.size >= maxRuns)) return false
     const total = Object.values(r.counts).reduce((s, c) => s + c.views, 0), had = seen.get(key) ?? 0
     if (had + total > LIMITS.perDay) return false
     seen.set(key, had + total)
+    runs.add(r.session)
+    lines++
     appendFileSync(join(dir, day + '.jsonl'), JSON.stringify({ t: now().toISOString(), session: r.session, counts: r.counts }) + '\n')
     add(day, r.session, r.counts)
     return true
@@ -106,9 +137,8 @@ export function createCollector({ dir = 'data/ads', now = () => new Date(), key 
       return true
     }
     if (req.method === 'GET' && (path === '/ads/report' || path === '/ads/report.json')) {
-      const given = new URLSearchParams((req.url ?? '').split('?')[1] ?? '').get('key')
-      const local = LOOPBACK.has(req.socket?.remoteAddress) && !req.headers?.['x-forwarded-for']
-      if (!(key ? given === key : local)) { send(403, 'text/plain', 'not allowed'); return true }
+      const given = req.headers?.['x-ads-key'] ?? new URLSearchParams((req.url ?? '').split('?')[1] ?? '').get('key')
+      if (!(key ? sameKey(given, key) : local(req))) { send(403, 'text/plain', 'not allowed'); return true }
       if (path === '/ads/report') send(200, 'text/csv; charset=utf-8', csv())
       else send(200, 'application/json', JSON.stringify(rows()))
       return true
@@ -119,7 +149,8 @@ export function createCollector({ dir = 'data/ads', now = () => new Date(), key 
   return { handle, accept, rows, csv }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// Run directly (a path with spaces is %20 in the module's URL).
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const arg = (name, fallback) => { const i = process.argv.indexOf('--' + name); return i > 0 ? process.argv[i + 1] : fallback }
   const port = +arg('port', 8787), dir = arg('dir', 'data/ads')
   const ads = createCollector({ dir, key: process.env.KASSIE_ADS_KEY || null })

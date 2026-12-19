@@ -29,7 +29,11 @@ export function bountyFor(kind, stars = 0, streak = 1) {
 
 export function createTakedowns(storage = memory()) {
   let life = { total: 0, best: 0 }
-  try { life = { ...life, ...(JSON.parse(storage.getItem(KEY) ?? '{}') ?? {}) } } catch {}
+  try {
+    const v = JSON.parse(storage.getItem(KEY) ?? '{}') ?? {}
+    const n = (x) => (Number.isFinite(+x) && +x >= 0 ? Math.floor(+x) : 0)
+    life = { ...life, total: n(v.total), best: n(v.best) }
+  } catch {}
   const save = () => { try { storage.setItem(KEY, JSON.stringify(life)) } catch {} }
   let held = 0, count = 0, streak = 0, since = Infinity
 

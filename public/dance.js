@@ -121,20 +121,25 @@ export function emotePose(emote, t, bpm = 112) {
 
 const PEER = /^[0-9a-f]{8,64}$/
 export const INVITE_TTL = 20000
+export const GRACE = 5000 // ms after our invite ran out in which the other's answer still starts the dance-off
 
 // Online dance-offs: each player names the one player they want to dance with. When both name each
 // other, both start the same chart (the seed comes from the two ids). An invite lapses after 20 s.
 export function createInvites({ now = () => Date.now() } = {}) {
-  let to = null, at = 0
-  const live = () => to && now() - at < INVITE_TTL
+  // started: the peer a dance-off already started with. The invite stays in this player's state until it
+  // runs out, so the other game still sees it if its own state crossed this one on the wire; see() does
+  // not start the same dance twice.
+  let to = null, at = 0, started = null
+  const live = (grace = 0) => to && now() - at < INVITE_TTL + grace
   return {
-    invite(peer) { if (typeof peer === 'string' && PEER.test(peer)) { to = peer; at = now() } return !!live() },
-    cancel() { to = null },
+    invite(peer) { if (typeof peer === 'string' && PEER.test(peer)) { to = peer; at = now(); started = null } return !!live() },
+    cancel() { to = null; started = null },
     get to() { return live() ? to : null },
     fields() { return live() ? { invite: to } : {} },
     see(peer, theirs, me) {
-      if (!live() || to !== peer || !theirs || theirs.invite !== me) return null
-      to = null
+      // GRACE: their answer may arrive a round trip after our own invite ran out, once they have started.
+      if (!live(GRACE) || to !== peer || started === peer || !theirs || theirs.invite !== me) return null
+      started = peer
       const a = [peer, me].sort().join('|')
       let h = 2166136261
       for (let i = 0; i < a.length; i++) h = Math.imul(h ^ a.charCodeAt(i), 16777619)
@@ -148,5 +153,6 @@ export function readDance(u) {
   const out = {}
   if (Number.isInteger(u?.emote) && u.emote > 0 && u.emote < EMOTES.length) out.emote = EMOTES[u.emote]
   if (typeof u?.invite === 'string' && PEER.test(u.invite)) out.invite = u.invite
+  if (Number.isInteger(u?.dscore) && u.dscore >= 0 && u.dscore < 1e6) out.dscore = u.dscore
   return out
 }

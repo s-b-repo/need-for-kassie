@@ -198,8 +198,10 @@ export function manoeuvres(leg) {
   return merged
 }
 
+// rating: 'clean' | 'mild' | 'strong', or a function returning one, read at every quip, so a change in
+// the pause menu holds at once.
 export function createSatnav({ rating = 'mild', random = Math.random } = {}) {
-  const most = RATED[rating] ?? 1
+  const most = () => RATED[typeof rating === 'function' ? rating() : rating] ?? 1
   let list = [], next = 0, said = new Set(), clock = 0, lastLine = -99
   let offFor = 0, wasOff = false, fastFor = 0, airFor = 0, idleFor = 0, heatWas = 0
   const rested = new Map()
@@ -214,7 +216,7 @@ export function createSatnav({ rating = 'mild', random = Math.random } = {}) {
   // A quip of this kind, if it has rested and nothing was said a moment ago.
   const quip = (kind, force = false) => {
     if (!force && (clock - lastLine < 4 || clock - (rested.get(kind) ?? -999) < REST[kind])) return null
-    const pool = LINES.filter((l) => l.id.startsWith(`gps-${kind}-`) && RATED[l.rating] <= most)
+    const pool = LINES.filter((l) => l.id.startsWith(`gps-${kind}-`) && RATED[l.rating] <= most())
     if (!pool.length) return null
     rested.set(kind, clock)
     return line(pool[Math.floor(random() * pool.length)].id, 'quip')

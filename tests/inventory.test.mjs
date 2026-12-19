@@ -40,7 +40,7 @@ test('every item is whole: a kind, a size, a law that exists, an effect or event
   }
   // Every product and place is invented: no brand names in the catalogue.
   const text = JSON.stringify(ITEMS) + JSON.stringify(BLUE) + JSON.stringify(BLUE_JOBS)
-  for (const brand of [/coca/i, /fanta/i, /red ?bull/i, /nando/i, /kfc/i, /saps/i, /hawks/i, /metro police/i]) assert.doesNotMatch(text, brand)
+  for (const brand of [/coca[- ]?cola/i, /fanta/i, /red ?bull/i, /nando/i, /kfc/i, /saps/i, /hawks/i, /metro police/i]) assert.doesNotMatch(text, brand)
 })
 
 test('pockets first, then the boot; cargo only in the boot; the car decides how much', () => {
@@ -316,4 +316,14 @@ test('start() runs an effect with no item spent, stacking as use() does, and nev
   inv.start('disguise'); assert.equal(inv.start('disguise').level, 1)
   for (const bad of ['drunk', 'nothing', 'constructor', '__proto__']) assert.equal(inv.start(bad).ok, false, bad)
   assert.ok(!inv.effects().some((x) => x.id === 'drunk'))
+})
+
+test('a save naming a built-in key (constructor, __proto__) is ignored, and the bags still fill', async () => {
+  const { createInventory } = await import('../public/inventory.js')
+  const m = new Map([['need-for-kassie:inventory:1', JSON.stringify({ items: { constructor: 1, toString: 2, kota: 1 } })]])
+  const storage = { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }
+  const inv = createInventory(storage)
+  assert.equal(inv.count('kota'), 1)
+  assert.equal(inv.count('constructor'), 0)
+  assert.ok(inv.add('cooldrink') > 0, 'still room')
 })

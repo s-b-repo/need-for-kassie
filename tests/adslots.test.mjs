@@ -6,7 +6,7 @@ import { readFileSync, mkdtempSync, rmSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as THREE from '../public/three.module.min.js'
-import { VIEW, ATLAS, OPT_OUT, createAdSlots, createTally, crop, pick, running, viewable } from '../public/adslots.js'
+import { VIEW, ATLAS, OPT_OUT, createAdSlots, createTally, crop, pick, running, viewable, webpSize, MAX_SIDE } from '../public/adslots.js'
 import { createBreakers, NAMES } from '../public/breakers.js'
 import { createAdBoards } from '../public/adboards.js'
 import { readUnits } from '../public/units3d.js'
@@ -236,6 +236,49 @@ test('the report is shown only to this machine, or with the key', async () => {
     const keyed = createCollector({ dir, key: 's3cret-key' })
     assert.equal(await ask(keyed, '/ads/report.json?key=s3cret-key', '203.0.113.9'), 200)
     assert.equal(await ask(keyed, '/ads/report.json?key=wrong', '127.0.0.1'), 403)
+    // Every way a proxy says it forwarded the request, and a public Host name, are not this machine.
+    for (const h of [{ 'x-real-ip': '203.0.113.9' }, { forwarded: 'for=203.0.113.9' }, { via: '1.1 proxy' }, { host: 'ads.example.org' }])
+      assert.equal(await ask(open, '/ads/report', '127.0.0.1', h), 403, JSON.stringify(h))
+    assert.equal(await ask(open, '/ads/report', '127.0.0.1', { host: 'localhost:8787' }), 200)
+    // The key in a header, compared in constant time; a wrong length is just wrong.
+    assert.equal(await ask(keyed, '/ads/report', '203.0.113.9', { 'x-ads-key': 's3cret-key' }), 200)
+    assert.equal(await ask(keyed, '/ads/report', '203.0.113.9', { 'x-ads-key': 's' }), 403)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('a sponsor picture\'s size is read from its WebP header before it is decoded; a huge canvas is refused', () => {
+  const hex = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16))
+  // The first 30 bytes of real 300 × 150 files made by ImageMagick: lossy, lossless, and lossy with alpha.
+  assert.deepEqual(webpSize(hex('52494646b80000005745425056503820ac000000b00d009d012a2c019600')), { w: 300, h: 150 })
+  assert.deepEqual(webpSize(hex('5249464624000000574542505650384c170000002f2b4125000710fd8ffe')), { w: 300, h: 150 })
+  assert.deepEqual(webpSize(hex('52494646e400000057454250565038580a000000100000002b0100950000')), { w: 300, h: 150 })
+  // A lossless header declaring 16383 × 16383: a few bytes that would decode to a gigabyte.
+  const bomb = hex('5249464624000000574542505650384c170000002f2b4125000710fd8ffe')
+  bomb[21] = 0xfe; bomb[22] = 0xff; bomb[23] = 0xff; bomb[24] = 0x0f
+  const big = webpSize(bomb)
+  assert.ok(big.w > MAX_SIDE[0] && big.h > MAX_SIDE[1], 'the bomb is seen as too big')
+  // Not a WebP at all.
+  assert.equal(webpSize(new Uint8Array(40)), null)
+  assert.equal(webpSize(new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')), null)
+})
+
+test('the collector takes a bounded number of reports and runs a day, so made-up runs cannot fill the disk', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kassie-ads-'))
+  let day = '2026-12-19T10:00:00Z'
+  const now = () => new Date(day)
+  const report = (session) => ({ v: 1, game: 'test', session, day: '2026-12-19', counts: { acme: { views: 1, seconds: 1 } } })
+  try {
+    const ads = createCollector({ dir, now, maxLines: 50, maxRuns: 10 })
+    let ok = 0
+    for (let i = 0; i < 40; i++) if (ads.accept(report('run' + String(i).padStart(2, '0')))) ok++
+    assert.equal(ok, 10, 'ten runs a day')
+    for (let i = 0; i < 80; i++) ads.accept(report('run00'))
+    assert.equal(readFileSync(join(dir, '2026-12-19.jsonl'), 'utf8').trim().split('\n').length, 50, 'fifty lines a day')
+    // The next day starts afresh.
+    day = '2026-12-20T10:00:00Z'
+    assert.ok(ads.accept(report('run99')))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

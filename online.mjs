@@ -102,7 +102,31 @@ export async function checkVersion({ version, fetch: fetchFn = globalThis.fetch,
   }
 }
 
-const isWebp = (b) => b.length > 16 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP'
+// A sponsor's picture is kept only if its WebP header declares a canvas of at most MAX_SIDE: a few KB can
+// otherwise declare 16383 × 16383, about a gigabyte once decoded. The same reading as public/adslots.js
+// webpSize (which also checks in the page); tests/online.test.mjs checks that the two agree.
+export const MAX_SIDE = [4096, 2048]
+export function webpSize(b) {
+  if (!(b instanceof Uint8Array) || b.length < 30) return null
+  const tag = (o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3])
+  if (tag(0) !== 'RIFF' || tag(8) !== 'WEBP') return null
+  const kind = tag(12)
+  if (kind === 'VP8X') return { w: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), h: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) }
+  if (kind === 'VP8L') {
+    if (b[20] !== 0x2f) return null
+    const v = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24)
+    return { w: 1 + (v & 0x3fff), h: 1 + ((v >>> 14) & 0x3fff) }
+  }
+  if (kind === 'VP8 ') {
+    if (b[23] !== 0x9d || b[24] !== 0x01 || b[25] !== 0x2a) return null
+    return { w: (b[26] | (b[27] << 8)) & 0x3fff, h: (b[28] | (b[29] << 8)) & 0x3fff }
+  }
+  return null
+}
+const isWebp = (b) => {
+  const s = webpSize(b)
+  return !!s && s.w > 0 && s.h > 0 && s.w <= MAX_SIDE[0] && s.h <= MAX_SIDE[1]
+}
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 
 export function cleanSponsors(json, host = ADS_HOST) {

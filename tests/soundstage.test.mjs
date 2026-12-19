@@ -44,7 +44,7 @@ async function stage(options = {}) {
 }
 
 test('the installed manifest is complete and keeps the content rules', () => {
-  assert.equal(manifest.sfx.length, 50) // 45, then the five gun sounds
+  assert.equal(manifest.sfx.length, 51) // 45, the five gun sounds, then the speed camera
   assert.ok(manifest.lines.length >= 60)
   for (const x of manifest.sfx) assert.ok(existsSync(new URL(x.file, assets)), x.file + ' is installed')
   for (const f of manifest.chase) assert.ok(existsSync(new URL(f, assets)), f + ' is installed')
@@ -591,6 +591,24 @@ test('arcade features: slow motion bends in and out, takedowns boom, boards spli
     assert.ok(names().includes(sound), event + ': ' + names().join(' '))
   }
   s.dispose()
+})
+
+test('a line by id below a scene waits its turn, and the rating still holds', async () => {
+  const { s, tick } = await stage()
+  const gps = manifest.lines.find((l) => l.id.startsWith('gps-') && l.audio && l.rating !== 'strong')
+  const court = manifest.lines.find((l) => l.id === 'court-hearing-2')
+  assert.ok(gps && court)
+  assert.equal(s.scene('court-hearing-2'), court.seconds)
+  assert.equal(s.scene(gps.id, { rank: 1 }), undefined, 'Mavis does not cut a scene line short')
+  tick(court.seconds + 0.1)
+  assert.equal(s.scene(gps.id, { rank: 1 }), gps.seconds, 'she speaks once it is done')
+  assert.equal(s.scene('court-hearing-2'), court.seconds, 'a scene line still comes in over her')
+  const strong = manifest.lines.find((l) => l.rating === 'strong' && l.audio && !manifest.lines.some((m) => m.id === l.id + '-clean'))
+  tick(30)
+  s.rating = 'clean'
+  assert.equal(s.scene(strong.id), undefined, 'a strong line by id is not played at clean')
+  s.rating = 'strong'
+  assert.equal(s.scene(strong.id), strong.seconds)
 })
 
 test('cut scenes: scene(id) plays that clip and returns its length; scene(null) stops it', async () => {

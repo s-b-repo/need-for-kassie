@@ -13,8 +13,9 @@
 // Pure logic, no DOM. The host shows the stop (a panel, like venueUI.js) and acts on what choose() returns.
 //
 //   const stops = createStops({ random })
-//   stops.frame(dt, { speed, hour, day, date, heat, busy })  -> null, or a stop kind when one happens now
-//       busy: a chase, a race, a story drive or a venue: no stops. dt in real seconds.
+//   stops.frame(dt, { speed, hour, day, date, heat, busy, has, stoned })  -> null, or a stop kind when one happens now
+//       busy: a chase, a race, a story drive or a venue: no stops. dt in real seconds. has(id) and stoned
+//       (as for startStop) let the officer who smells dagga turn up: without them he never does.
 //   const s = startStop(kind, { bac, stoned, professional, has, level, random })
 //       has(id): does the car hold inventory item id ('quart', 'dagga')
 //   s.officer, s.open  ->  { line, text, choices: [{ id, label, cost }] }

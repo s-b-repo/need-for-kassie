@@ -381,3 +381,41 @@ const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); retu
 `
   return new Function(lib + consts + '\n' + src + '\nreturn { wkDuty, wkStride, wkFoot, wkHipY, wkLeg, WK_HIP, WK_LT, WK_LS, WK_ANK, WK_BALL, WK_HEEL }')()
 }
+
+test('fell puts the nearest person down for good, away from the shot, and is not a car knock-down', () => {
+  const { walkers } = town(7, 60)
+  for (let i = 0; i < 200; i++) walkers.update(DT, parked, [parked])
+  const p0 = walkers.people[0], shooter = { x: p0.x - 8, z: p0.z }
+  assert.equal(walkers.fell(p0.x + 40, p0.z + 40, 1, shooter), -1, 'nobody there')
+  const i = walkers.fell(p0.x + 0.2, p0.z, 2, shooter)
+  const p = walkers.people[i]
+  assert.ok(i >= 0 && Math.hypot(p.x - p0.x - 0.2, p.z - p0.z) <= 2)
+  const x0 = p.x
+  for (let t = 0; t < 1.5; t += DT) walkers.update(DT, parked, [parked])
+  assert.equal(p.state, 'down')
+  assert.ok(p.x > x0 + 0.5, 'fell away from the shooter, to the east')
+  // Still down long after a car's knock-down would have them back up.
+  for (let t = 0; t < 30; t += DT) walkers.update(DT, parked, [parked])
+  assert.equal(p.state, 'down')
+  assert.equal(walkers.down, 1)
+  assert.equal(walkers.knocked, 0)
+  assert.equal(walkers.hits.length, 0)
+  // Somebody already down is not felled again.
+  assert.notEqual(walkers.fell(p.x, p.z, 0.5, shooter), i)
+  walkers.dispose()
+})
+
+test('soft-tissue motion is in the body branch of the pose, and the pack loader reads its weights', async () => {
+  const { readFile } = await import('node:fs/promises')
+  assert.match(walkerPose, /attribute vec2 aSoft;/)
+  assert.match(walkerPose, /vec3 wkSoft\(vec3 p, vec2 soft, float ph, float g\)/)
+  // Only the body moves (the limbs are 0 in the packs anyway), on the rest pose before it leans and turns.
+  const body = walkerPose.slice(walkerPose.indexOf('  } else {\n    // Soft tissue'))
+  assert.ok(body.indexOf('p += wkSoft(p, aSoft, ph, g);') < body.indexOf('p.xz = wkTurn(p.xz, turn);'))
+  assert.equal(walkerPose.match(/wkSoft\(p, aSoft/g).length, 1)
+  const loader = await readFile(new URL('../public/streetPack.js', import.meta.url), 'utf8')
+  assert.match(loader, /setAttribute\('aSoft', attr\(Uint8Array, 'soft', 2, true\)\)/)
+  // people3 carries the weights the loader reads: two bytes a vertex.
+  const pack = JSON.parse(await readFile(new URL('../public/assets/people3.json', import.meta.url), 'utf8'))
+  for (const f of pack.figures) assert.equal(f.soft[1], 2 * f.vertices, f.name)
+})

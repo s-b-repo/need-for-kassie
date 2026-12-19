@@ -17,7 +17,8 @@ import { makeRecord, checkRecord, Book } from '../net/records.mjs'
 import { isPublic } from '../net/addr.mjs'
 import { createMesh, infohash } from '../net/mesh.mjs'
 import { createReferee, createWitness, KICK } from '../public/anticheat.js'
-import { MeshPeer, clean, specOf, compatOf } from '../net/bridge.mjs'
+import { MeshPeer, clean, specOf, compatOf, identity } from '../net/bridge.mjs'
+import { MAX_PLAYERS } from '../net/records.mjs'
 import { factory } from '../public/model.js'
 
 const D = 8 // a light proof of work, so the tests run fast
@@ -176,6 +177,51 @@ test('anti-cheat: an honest drive passes; teleports, overspeed and a fast clock 
   assert.deepEqual(res.order, ['a', 'b', 'c'])
 })
 
+test('online fixes from the 2026-12-19 audit: new keys, clean builds, 70 players, a sharper referee', () => {
+  // A new player gets a key (identity() made none when the file was missing), and keeps it.
+  const dir = mkdtempSync(join(tmpdir(), 'nfk-id-'))
+  try {
+    const file = join(dir, 'mesh-identity.json')
+    const me = identity(file)
+    assert.match(me.id, /^[0-9a-f]{64}$/)
+    assert.equal(identity(file).id, me.id)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+  // A build carries only the model's own parts.
+  const c = clean({ x: 0, y: 0, z: 0, h: 0, vx: 0, vz: 0, build: { ...factory[1], junk: 5, other: 9 } }, 1, 1)
+  assert.equal(c.build.junk, undefined)
+  assert.equal(c.build.vehicle, factory[1].vehicle)
+  assert.equal(MAX_PLAYERS, 70)
+  let t = 0
+  const ref = createReferee({ specOf: () => ({ top: 70, accel: 15 }), now: () => t })
+  const run = (id, step, frames, every = 50) => { for (let i = 1; i <= frames; i++) { t += every; const v = ref.observe(id, step(i)); if (v.verdict === 'kick') return i * every / 1000 } return null }
+  // Claims a legal 80 m/s and really covers 140 m/s.
+  const liar = run('liar', (i) => ({ seq: i, t, x: i * 7, y: 0, z: 0, h: 0, vx: 80, vz: 0 }), 600)
+  assert.ok(liar !== null && liar < 15, 'kicked in ' + liar + ' s')
+  // The reset key as a teleporter: 5 km every 4 s.
+  const hopper = run('hopper', (i) => ({ seq: i, t, x: Math.floor(i / 80) * 5000, y: 0, z: 0, h: 0, vx: 0, vz: 0, recover: i % 80 === 0 }), 2000)
+  assert.ok(hopper !== null && hopper < 30, 'kicked in ' + hopper + ' s')
+  // One honest tow home a minute is fine.
+  assert.equal(run('tow', (i) => ({ seq: i, t, x: i < 400 ? i : 8000 + i, y: 0, z: 0, h: 0, vx: 20, vz: 0, recover: i === 400 }), 800), null)
+  // A flood of states a millisecond apart earns nothing: they are not refereed.
+  let flood = 0
+  for (let i = 1; i <= 500; i++) { t += 1; if (ref.observe('flood', { seq: i, t, x: i * 3, y: 0, z: 0, h: 0, vx: 0, vz: 0 }).ok) flood++ }
+  assert.ok(flood <= 25, String(flood))
+  // A relay holding packets back, then letting them go: one strike at most, never a kick.
+  let sent = 0, honest = true, queue = []
+  const base = t
+  for (let i = 1; i <= 1200; i++) {
+    t += 50
+    const u = { seq: i, t: base + i * 50, x: i, y: 0, z: 0, h: 0, vx: 20, vz: 0 }
+    if (i > 100 && (i % 100) < 60) { queue.push(u); continue } // held 3 s, then all let go at once, over and over
+    for (const q of queue.splice(0).concat(u)) {
+      const v = ref.observe('framed', q)
+      sent++
+      if (v.verdict === 'kick') honest = false
+    }
+  }
+  assert.ok(honest && sent > 1000, 'an honest player behind a bad relay stays')
+})
+
 test('mesh: join a random world, play, relay round a blocked route, and kick a cheater', { timeout: 60000 }, async () => {
   // A private DHT swarm in place of the public one.
   const swarm = []
@@ -247,7 +293,8 @@ test('mesh: join a random world, play, relay round a blocked route, and kick a c
 test('bridge: no consent, no network; then two pages see each other\'s cars, cleaned and stamped', { timeout: 60000 }, async () => {
   assert.match(compatOf(new URL('../', import.meta.url)), /^nfk-mesh-1:\d+\.\d+\.\d+:[0-9a-f]{12}$/)
   const b = factory[0]
-  assert.ok(specOf(b).top > 60 && specOf({ vehicle: 99 }).top >= specOf(b).top)
+  assert.ok(specOf(b).top > 60 && specOf({ vehicle: 99 }).top <= specOf(b).top, 'an impossible build is judged as the slowest car')
+  assert.deepEqual(specOf(undefined), specOf({ vehicle: 99 }))
   assert.equal(clean({ x: 1, y: 0, z: 2, h: 0, vx: 0, vz: NaN }, 1, 0), null)
   assert.equal(clean({ x: 1, y: 0, z: 2, h: 0, vx: 0, vz: 0, build: { vehicle: 99 } }, 1, 0), null)
   assert.deepEqual(Object.keys(clean({ x: 1, y: 0, z: 2, h: 0, vx: 0, vz: 0, evil: 'x', t: 1e15, seq: 9e9 }, 4, 5)).sort(), ['h', 'seq', 't', 'vx', 'vz', 'x', 'y', 'z'])
@@ -296,4 +343,50 @@ test('bridge: no consent, no network; then two pages see each other\'s cars, cle
     root.destroy()
     swarm.close()
   }
+})
+
+test('mesh: two players dialling each other at once end with one working session', { timeout: 30000 }, async () => {
+  const compat = 'nfk-test:' + randomBytes(4).toString('hex')
+  const [p, q] = [createIdentity({ difficulty: D }), createIdentity({ difficulty: D })]
+  const opts = (me) => ({ identity: me, compat, bootstrap: [], lan: true, host: '127.0.0.1', difficulty: D })
+  const P = await createMesh(opts(p)), Q = await createMesh(opts(q))
+  try {
+    const [lp, lq] = await Promise.all([P.connect('udp:127.0.0.1:' + Q.port, q.id), Q.connect('udp:127.0.0.1:' + P.port, p.id)])
+    assert.ok(lp.session && lq.session)
+    assert.notEqual(await P.ping(lp), null, 'P hears Q: the same session on both sides')
+    assert.notEqual(await Q.ping(lq), null, 'and Q hears P')
+    // A second dial along a path that is already dialling waits for it instead of starting over.
+    assert.equal(P.links.size, 1)
+  } finally { await P.close(); await Q.close() }
+})
+
+test('mesh: a punch dials only the address the introducing member saw, for a player we expect', async () => {
+  const compat = 'nfk-test:' + randomBytes(4).toString('hex')
+  const me = createIdentity({ difficulty: D }), member = createIdentity({ difficulty: D }), newcomer = createIdentity({ difficulty: D })
+  const P = await createMesh({ identity: me, compat, bootstrap: [], lan: true, host: '127.0.0.1', difficulty: D })
+  try {
+    const dials = []
+    P.connect = (path, id) => { dials.push(path); return Promise.resolve(null) }
+    P.world = { id: 'a1b2c3d4e5f6a7b8', members: new Set([member.id]), since: Date.now() }
+    // The newcomer's own record names a victim's address.
+    const rec = makeRecord(newcomer, { addrs: ['127.0.0.1:9', '127.0.0.1:19'], compat, now: Date.now })
+    const from = (peer) => ({ peer, path: 'udp:127.0.0.1:40000', waiters: [], pings: new Map() })
+    P.handle(from(newcomer.id), { k: 'punch', rec, at: '127.0.0.1:7777' })
+    assert.equal(dials.length, 0, 'not from a stranger')
+    P.handle(from(member.id), { k: 'punch', rec, at: '127.0.0.1:7777' })
+    assert.equal(dials.length, 0, 'not for a player nobody vouched for')
+    P.expected.add(newcomer.id)
+    P.handle(from(member.id), { k: 'punch', rec })
+    assert.equal(dials.length, 0, 'not without the address the member saw')
+    P.handle(from(member.id), { k: 'punch', rec, at: '127.0.0.1:7777' })
+    assert.deepEqual(dials, ['udp:127.0.0.1:7777'], 'only that address, never the record\'s')
+    P.handle(from(member.id), { k: 'punch', rec, at: '127.0.0.1:7777' })
+    assert.equal(dials.length, 1, 'and once in a while')
+    // An intro is answered only for members.
+    const sent = []
+    P.message = (l, m) => sent.push(m)
+    P.onIntro(from(newcomer.id), member.id)
+    P.handle(from(newcomer.id), { k: 'intro', to: member.id })
+    assert.equal(sent.length, 0)
+  } finally { await P.close() }
 })

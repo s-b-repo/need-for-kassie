@@ -99,6 +99,8 @@ export const ITEMS = {
   // Cargo: crews' goods on a run. Delivered, the crew pays; found, it is a charge.
   bale: { name: 'Bale of dagga', short: 'Bale', kind: 'cargo', size: 4, value: 6000, stack: 6, law: 'dealing', hide: 0 },
   crate: { name: 'Crate of mushrooms', short: 'Crate', kind: 'cargo', size: 3, value: 7500, stack: 6, law: 'dealing', hide: 0 },
+  brick: { name: 'Brick of cocaine', short: 'Bricks', kind: 'cargo', size: 1, value: 4000, stack: 24, law: 'dealing', hide: 0.1,
+    about: 'Taped tight, stamped with a mark nobody will explain.' },
   sweetbox: { name: 'Box of sweets (something under the sweets)', short: 'Sweets box', kind: 'cargo', size: 2, value: 5500, stack: 8, law: 'dealing', hide: 0.55,
     about: 'Lollipops on top, the rest underneath. A quick look finds sweets.' },
   smokes: { name: 'Untaxed cigarettes', short: 'Smokes', kind: 'cargo', size: 4, value: 4500, stack: 6, law: 'smuggling', hide: 0 },
@@ -174,7 +176,8 @@ export function createInventory(storage = memory()) {
   }
   try {
     const s = JSON.parse(storage?.getItem(key) ?? 'null')
-    for (const [id, n] of Object.entries(s?.items ?? {})) if (ITEMS[id]) items.set(id, Math.min(whole(n), ITEMS[id].stack))
+    // Own keys only: a save naming 'constructor' or '__proto__' must not count as an item.
+    for (const [id, n] of Object.entries(s?.items ?? {})) if (Object.hasOwn(ITEMS, id)) items.set(id, Math.min(whole(n), ITEMS[id].stack))
   } catch {}
   function save() {
     try {
@@ -197,7 +200,7 @@ export function createInventory(storage = memory()) {
     return { pocket: POCKET, boot, used: pocketUsed + usedBoot - spill, usedBoot, free: Math.max(0, POCKET - Math.min(pocketUsed, POCKET)) + Math.max(0, boot - usedBoot) }
   }
   function fits(id, n = 1, vehicle) {
-    const it = ITEMS[id]
+    const it = Object.hasOwn(ITEMS, id) ? ITEMS[id] : null
     if (!it || !(n >= 1) || count(id) + n > it.stack) return false
     const s = space(vehicle), need = it.size * n
     if (it.pocket) return need <= s.free

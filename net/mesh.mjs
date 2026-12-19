@@ -11,8 +11,13 @@
 // Finding a world. Every player announces itself on the DHT under the lobby info-hash
 // sha1('nfk-mesh-1|<compat>|lobby'), so only identical game builds and map packs meet. A newcomer
 // looks that up, opens sessions with up to 12 of the players found, learns their signed records
-// (which world, how full) and more records by peer exchange, pings them, and joins the world whose
-// nearest member answers fastest. If no world has room it starts one.
+// (which world, how full) and more records by peer exchange, pings them, and joins one of the open
+// worlds at random among those whose nearest member answers quickly (within GOOD_RTT, or 1.5 times the
+// best). If no world has room it starts one. A world holds MAX_PLAYERS (70) players.
+//
+// Seventy cars at 20 states a second to everyone would be about 1,400 packets a second out. A car is
+// sent at full rate only to members within NEAR metres of it, at FAR_MS to those within MID, and at
+// DISTANT_MS to the rest; a state carrying shots or a dance-off invite goes to everyone it concerns.
 //
 // Layers of protection, outermost first:
 //   1. DNS for the DHT bootstrap routers goes over HTTPS to three resolvers; two must agree (doh.mjs).
@@ -51,12 +56,19 @@ export const BOOTSTRAP = [
   { host: 'router.utorrent.com', port: 6881 },
 ]
 export const BAN_MS = 30 * 60e3
-const MAX_MSG = 16 * 1024, MAX_LINKS = 96, IDLE = 60e3, KEEPALIVE = 15e3, REANNOUNCE = 10 * 60e3
+const MAX_MSG = 40 * 1024, MAX_LINKS = 160, IDLE = 60e3, KEEPALIVE = 15e3, REANNOUNCE = 10 * 60e3
+// Records last 600 s: each player sends a fresh one to its sessions this often, so members can always
+// renew a session and vouch for each other. A member silent for MEMBER_IDLE has gone (no 'bye' needed).
+const REFRESH = 4 * 60e3, MEMBER_IDLE = 90e3, REPORT_MS = 10 * 60e3
+// Answers to strangers' HELLOs that are not sessions yet are capped on their own (HALF_OPEN), and all
+// HELLOs share one budget, so a few hosts cannot hold every slot. A peer holds at most PER_PEER links.
+const HALF_OPEN = 32, PER_PEER = 4
+export const NEAR = 600, MID = 2500, FAR_MS = 200, DISTANT_MS = 1000, GOOD_RTT = 120
 const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/
 const RELAY = 1, RELAYED = 2, FRAG = 3 // binary frame kinds (JSON messages start with '{')
 // One sealed datagram carries at most ONE bytes of message, even when a relay wraps it again
 // (+64 bytes); bigger messages go as sealed fragments of PIECE bytes, at most MAX_FRAGS of them.
-const ONE = 1300, PIECE = 1280, MAX_FRAGS = Math.ceil(16 * 1024 / PIECE), PENDING_MS = 5000
+const ONE = 1300, PIECE = 1280, MAX_FRAGS = Math.ceil(MAX_MSG / PIECE), PENDING_MS = 5000
 export const infohash = (...parts) => createHash('sha1').update([PROTOCOL, ...parts].join('|')).digest()
 
 function bucket(rate, burst) { // token bucket: allow() -> bool
@@ -87,10 +99,17 @@ export class Mesh extends EventEmitter {
     this.world = null // { id, members: Set(peerId) }
     this.joins = new Map() // world -> { resolve, reject }
     this.expected = new Set() // newcomers a member has vouched for, admitted when their session is up
-    this.reports = new Map() // subject -> Set(reporter)
+    this.reports = new Map() // subject (a member) -> Map(reporter -> time)
+    this.voted = new Map() // peer -> the 'you' address it last told us (one vote each)
+    this.where = new Map() // member -> { x, z } from its last state, to pace what we send it
+    this.sentAt = new Map() // member -> when our last state went to it
     this.seenHello = new Map()
     this.helloLimits = new Map()
+    this.helloAll = bucket(40, 80)
     this.relayLimits = new Map()
+    this.reaching = new Set() // members we are trying to reach (reach()): a punch may name only these,
+    this.punched = new Map() // 'id@ip:port' -> when we last dialled it for a punch
+    this.punchAll = bucket(2, 4) // expected newcomers, or members; and punch dials are paced overall
     this.observed = new Map() // 'ip:port' -> Set of peers who saw us there (their 'you')
     this.seq = 0
     this.timers = []
@@ -145,15 +164,33 @@ export class Mesh extends EventEmitter {
       if (type === TYPE.HELLO) {
         const host = path.split(':')[1]
         let allow = this.helloLimits.get(host)
-        if (!allow) { if (this.helloLimits.size > 5000) this.helloLimits.clear(); this.helloLimits.set(host, (allow = bucket(4, 8))) }
-        if (!allow()) return
+        if (!allow) {
+          if (this.helloLimits.size >= 5000) this.helloLimits.delete(this.helloLimits.keys().next().value) // the oldest host
+          this.helloLimits.set(host, (allow = bucket(4, 8)))
+        }
+        if (!allow() || !this.helloAll()) return
         if (this.links.size >= MAX_LINKS) this.prunePending()
-        if (this.links.size >= MAX_LINKS) return
         const index = this.freshIndex()
         const w = welcome(this.me, packet, { index, now: this.now, seen: this.seenHello, difficulty: this.difficulty })
-        if (!w || this.book.isBanned(w.pending.peer.toString('hex'))) return
+        if (!w) return
+        const from = w.pending.peer.toString('hex')
+        if (this.book.isBanned(from) || from === this.me.id) return
+        const old = this.links.get(path)
+        // Both sides dialling at once (a hole punch does exactly this): the larger id answers, the smaller
+        // keeps its own dial, so both end with the same session. Likewise for a session made a moment ago.
+        if (old && !old.session && old.pendingInit) {
+          if (this.me.id < from || (old.expect && !old.expect.equals(w.pending.peer))) return
+          if (this.byIndex.get(old.index) === old) this.byIndex.delete(old.index)
+          old.pendingInit = null
+          old.yielded = true // connect() stops sending HELLOs; its waiters resolve when our answer is confirmed
+        }
+        if (old?.session && this.now() - (old.upAt ?? 0) < 2000 && this.me.id < from) return
+        // Strangers' half-open answers have their own cap: the oldest goes.
+        const half = [...this.links.values()].filter((l) => l.pendingResp && !l.session && !l.waiters.length && l !== old)
+        if (half.length >= HALF_OPEN) this.drop(half.sort((a, b) => a.seen - b.seen)[0])
         const link = this.link(path)
-        Object.assign(link, { pendingResp: w.pending, index })
+        if (link.respIndex !== undefined && this.byIndex.get(link.respIndex) === link) this.byIndex.delete(link.respIndex)
+        Object.assign(link, { pendingResp: w.pending, respIndex: index })
         this.byIndex.set(index, link)
         return this.transmit(path, w.packet)
       }
@@ -170,6 +207,9 @@ export class Mesh extends EventEmitter {
         const s = confirm(link.pendingResp, packet)
         if (!s) return
         link.pendingResp = null
+        // Our answer's index is now the session's; an older one (an abandoned dial, the old session) goes.
+        if (link.index !== undefined && link.index !== link.respIndex && this.byIndex.get(link.index) === link) this.byIndex.delete(link.index)
+        link.index = link.respIndex
         return this.up(link, s)
       }
       if (type === TYPE.DATA && link.session) {
@@ -177,7 +217,13 @@ export class Mesh extends EventEmitter {
         if (!out || out.length > MAX_MSG) return
         link.seen = this.now()
         // An authenticated packet from a new UDP address: the peer's NAT moved it. Follow it.
-        if (path !== link.path && path.startsWith('udp:') && link.path.startsWith('udp:')) { this.links.delete(link.path); link.path = path; this.links.set(path, link) }
+        if (path !== link.path && path.startsWith('udp:') && link.path.startsWith('udp:')) {
+          const there = this.links.get(path)
+          if (there && there !== link) this.drop(there)
+          if (this.links.get(link.path) === link) this.links.delete(link.path)
+          link.path = path
+          this.links.set(path, link)
+        }
         if ((out[0] === RELAY || out[0] === RELAYED) && out.length > 33) {
           const peer = out.subarray(1, 33).toString('hex'), inner = out.subarray(33)
           if (this.book.isBanned(link.peer) && out[0] === RELAY) return
@@ -218,9 +264,10 @@ export class Mesh extends EventEmitter {
   link(path) {
     let l = this.links.get(path)
     if (!l) {
-      if (this.links.size >= MAX_LINKS) { // evict a stranger's half-open link first, a world member's last
-        const rank = (x) => (x.session ? 1 : 0) + (this.world?.members.has(x.peer) ? 2 : 0)
-        this.drop([...this.links.values()].sort((a, b) => rank(a) - rank(b) || a.seen - b.seen)[0])
+      if (this.links.size >= MAX_LINKS) { // evict a stranger's half-open link first, then our own dials, never a member
+        const rank = (x) => (this.world?.members.has(x.peer) ? 9 : x.session ? 2 : x.waiters.length || x.pendingInit ? 1 : 0)
+        const victim = [...this.links.values()].filter((x) => rank(x) < 9).sort((a, b) => rank(a) - rank(b) || a.seen - b.seen)[0]
+        if (victim) this.drop(victim)
       }
       l = { path, session: null, peer: null, seen: this.now(), rtt: null, pings: new Map(), waiters: [] }
       this.links.set(path, l)
@@ -229,9 +276,14 @@ export class Mesh extends EventEmitter {
   }
   up(link, session) {
     if (link.index !== undefined) this.byIndex.set(link.index, link)
+    if (link.respIndex !== undefined && link.respIndex !== link.index && this.byIndex.get(link.respIndex) === link) this.byIndex.delete(link.respIndex)
     link.session = session
     link.peer = session.peer
-    link.seen = this.now()
+    link.seen = link.upAt = this.now()
+    link.yielded = false
+    // One peer, at most PER_PEER links (paths): the least recently heard go.
+    const theirs = [...this.links.values()].filter((l) => l !== link && l.peer === session.peer && l.session).sort((a, b) => a.seen - b.seen)
+    while (theirs.length >= PER_PEER) this.drop(theirs.shift())
     if (this.world && this.expected.delete(session.peer)) { this.world.members.add(session.peer); this.emit('join', session.peer) }
     const best = this.byPeer.get(session.peer)
     if (!best || !best.session || (best.path.startsWith('relay:') && link.path.startsWith('udp:'))) this.byPeer.set(session.peer, link)
@@ -244,29 +296,36 @@ export class Mesh extends EventEmitter {
   connect(path, expect = null, { tries = 3, gap = 700 } = {}) {
     const old = this.links.get(path)
     if (old?.session && !old.session.expired) return Promise.resolve(old)
+    // A dial already on its way along this path, to the same peer: wait for it rather than restart it.
+    if (old && !old.session && old.waiters.length && (old.pendingInit || old.yielded) && (!expect || old.expect?.toString('hex') === expect))
+      return new Promise((resolve, reject) => old.waiters.push({ resolve, reject }))
     if (old) this.drop(old)
     const link = this.link(path)
     link.expect = expect ? Buffer.from(expect, 'hex') : null
+    link.dialled = true
     const done = new Promise((resolve, reject) => link.waiters.push({ resolve, reject }))
     ;(async () => {
       for (let i = 0; i < tries && !link.session && this.links.get(path) === link; i++) {
-        // A fresh HELLO each try: a repeated one is refused as a replay.
-        if (link.index !== undefined) this.byIndex.delete(link.index)
-        link.index = this.freshIndex()
-        const h = hello(this.me, { index: link.index, now: this.now })
-        link.pendingInit = h.state
-        this.byIndex.set(link.index, link)
-        this.transmit(path, h.packet)
+        // A fresh HELLO each try: a repeated one is refused as a replay. Not once we answered theirs.
+        if (!link.yielded) {
+          if (link.index !== undefined && this.byIndex.get(link.index) === link) this.byIndex.delete(link.index)
+          link.index = this.freshIndex()
+          const h = hello(this.me, { index: link.index, now: this.now })
+          link.pendingInit = h.state
+          this.byIndex.set(link.index, link)
+          this.transmit(path, h.packet)
+        }
         await wait(gap)
       }
       if (!link.session) { for (const w of link.waiters.splice(0)) w.reject(new Error('no answer')); this.drop(link) }
     })()
     return done
   }
+  // Only what still points at this link is removed: a newer link on the same path keeps its entries.
   drop(link) {
     if (!link) return
-    this.links.delete(link.path)
-    if (link.index !== undefined) this.byIndex.delete(link.index)
+    if (this.links.get(link.path) === link) this.links.delete(link.path)
+    for (const [i, l] of this.byIndex) if (l === link) this.byIndex.delete(i)
     if (link.peer && this.byPeer.get(link.peer) === link) {
       this.byPeer.delete(link.peer)
       const other = [...this.links.values()].find((l) => l.peer === link.peer && l.session)
@@ -299,13 +358,23 @@ export class Mesh extends EventEmitter {
   handle(link, m) {
     const peer = link.peer, k = m.k
     if (this.book.isBanned(peer)) return
+    // What a peer may send us: states at 30 a second (the bridge sends at most 20), anything else at 10.
+    const allow = k === 'state' ? (link.statesIn ??= bucket(30, 30)) : (link.msgsIn ??= bucket(10, 40))
+    if (!allow()) return
     if (k === 'rec') {
       if (m.rec?.r?.id !== peer) return // a player speaks only for itself here
       this.book.add(m.rec)
-      if (typeof m.you === 'string' && /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(m.you)) {
+      // Where they see us: counted only from peers we dialled or world members, not strangers who dialled us.
+      if (typeof m.you === 'string' && (link.dialled || this.world?.members.has(peer)) && /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(m.you)) {
         const [h, p] = m.you.split(':')
+        // One vote per peer: a new address from the same peer moves its vote, so no peer can fill the slots.
+        const before = this.voted.get(peer)
+        if (before && before !== m.you) { const v = this.observed.get(before); v?.delete(peer); if (v && !v.size) this.observed.delete(before) }
         const voters = this.observed.get(m.you) ?? (this.observed.size < 16 ? new Set() : null)
-        if (usable(h, +p, this.lan) && voters && voters.size < 64) this.observed.set(m.you, voters.add(peer)) // one vote per peer
+        if (usable(h, +p, this.lan) && voters && voters.size < 64) {
+          this.observed.set(m.you, voters.add(peer))
+          if (this.voted.size < 4096 || this.voted.has(peer)) this.voted.set(peer, m.you)
+        }
       }
       return this.emit('record', peer)
     }
@@ -320,7 +389,11 @@ export class Mesh extends EventEmitter {
     if (k === 'pexq') return this.message(link, { k: 'pex', recs: this.book.pick(20, (r) => r.id !== peer).map((e) => e.signed).concat(this.record()) })
     if (k === 'pex' && Array.isArray(m.recs)) { let n = 0; for (const r of m.recs.slice(0, 24)) if (this.book.add(r)) n++; return this.emit('pex', peer, n) }
     if (k === 'join' && typeof m.world === 'string') return this.onJoin(link, m.world)
-    if (k === 'welcome' || k === 'full') { const j = this.joins.get(m.world); if (j) { this.joins.delete(m.world); k === 'welcome' ? j.resolve(m) : j.reject(new Error('world full')) } return }
+    if (k === 'welcome' || k === 'full') { // only from the member we asked
+      const j = this.joins.get(m.world)
+      if (j && j.via === peer) { this.joins.delete(m.world); k === 'welcome' ? j.resolve(m) : j.reject(new Error('world full')) }
+      return
+    }
     if (k === 'member' && this.world && m.world === this.world.id && this.world.members.has(peer)) {
       // A member vouches for a newcomer: admit it once its own session with us is up.
       const rec = this.book.add(m.rec) ?? this.book.get(m.rec?.r?.id)
@@ -329,12 +402,24 @@ export class Mesh extends EventEmitter {
       return
     }
     if (k === 'state' && this.world?.members.has(peer) && m.u && typeof m.u === 'object') return this.onState(peer, m.u)
-    if (k === 'bye' && this.world?.members.delete(peer)) { this.referee.forget(peer); return this.emit('leave', peer) }
+    if (k === 'bye' && this.world?.members.has(peer)) return this.gone(peer)
     if (k === 'report' && this.world?.members.has(peer) && HEX64.test(m.subject)) return this.onReport(peer, m.subject)
-    if (k === 'intro' && HEX64.test(m.to)) return this.onIntro(link, m.to)
-    if (k === 'punch' && m.rec && (link.punches ??= bucket(1, 3))()) {
-      const rec = this.book.add(m.rec) ?? this.book.get(m.rec?.r?.id)
-      if (rec && rec.id === m.rec.r.id) for (const a of rec.addrs) this.connect('udp:' + a, rec.id, { tries: 4, gap: 300 }).catch(() => {})
+    if (k === 'intro' && HEX64.test(m.to) && this.world?.members.has(peer)) return this.onIntro(link, m.to)
+    // A punch: a member tells us where it sees a player we are about to meet. We dial only that address
+    // (never addresses a record claims), only for a player we are reaching, expect or play with and have
+    // no session with, and at a paced rate: a punch cannot turn us into a reflector.
+    if (k === 'punch' && m.rec && this.world?.members.has(peer) && typeof m.at === 'string' && (link.punches ??= bucket(1, 3))()) {
+      const id = m.rec?.r?.id
+      if (!HEX64.test(id) || id === peer || id === this.me.id || this.byPeer.get(id)?.session) return
+      if (!this.reaching.has(id) && !this.expected.has(id) && !this.world.members.has(id)) return
+      if (!/^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(m.at)) return
+      const [h, p] = m.at.split(':')
+      if (!usable(h, +p, this.lan)) return
+      const t = this.now(), mark = id + '@' + m.at
+      if (t - (this.punched.get(mark) ?? -Infinity) < 10e3 || !this.punchAll()) return
+      if (this.punched.size >= 512) this.punched.delete(this.punched.keys().next().value)
+      this.punched.set(mark, t)
+      if (this.book.add(m.rec) || this.book.get(id)) this.connect('udp:' + m.at, id, { tries: 3, gap: 300 }).catch(() => {})
       return
     }
   }
@@ -384,7 +469,10 @@ export class Mesh extends EventEmitter {
       w.players = Math.max(w.players, rec.players)
       worlds.set(rec.world, w)
     }
-    const choice = [...worlds.values()].filter((w) => w.via).sort((a, b) => a.rtt - b.rtt || b.players - a.players)[0]
+    // Any open world whose nearest member answers quickly, picked at random: players meet anyone.
+    const open = [...worlds.values()].filter((w) => w.via).sort((a, b) => a.rtt - b.rtt)
+    const good = open.filter((w) => w.rtt <= Math.max(GOOD_RTT, (open[0]?.rtt ?? 0) * 1.5))
+    const choice = good[Math.floor(Math.random() * good.length)]
     if (choice) {
       try { return await this.join(choice.id, choice.via) } catch (e) { this.emit('warning', e) }
     }
@@ -393,7 +481,7 @@ export class Mesh extends EventEmitter {
   async create() {
     await this.start()
     await this.leave()
-    this.world = { id: randomBytes(8).toString('hex'), members: new Set() }
+    this.world = { id: randomBytes(8).toString('hex'), members: new Set(), since: this.now() }
     this.announce().catch(() => {})
     this.emit('world', this.world.id, [])
     return { world: this.world.id, members: [], created: true }
@@ -402,10 +490,10 @@ export class Mesh extends EventEmitter {
     if (!HEX16.test(worldId)) throw new Error('bad world')
     if (!this.byPeer.get(via)?.session) throw new Error('no session with ' + String(via).slice(0, 8))
     await this.leave()
-    const answer = within(new Promise((resolve, reject) => this.joins.set(worldId, { resolve, reject })), 4000, 'join timed out')
+    const answer = within(new Promise((resolve, reject) => this.joins.set(worldId, { resolve, reject, via })), 4000, 'join timed out')
     this.to(via, { k: 'join', world: worldId })
     const w = await answer
-    this.world = { id: worldId, members: new Set([via]) }
+    this.world = { id: worldId, members: new Set([via]), since: this.now() }
     const others = (Array.isArray(w.members) ? w.members.slice(0, this.maxPlayers) : []).map((s) => this.book.add(s) ?? this.book.get(s?.r?.id)).filter((r) => r && r.id !== this.me.id && r.id !== via)
     await Promise.allSettled(others.map((r) => this.reach(r, via)))
     for (const r of others) if (this.byPeer.get(r.id)?.session) this.world.members.add(r.id)
@@ -415,6 +503,10 @@ export class Mesh extends EventEmitter {
   }
   // Reach a world member: directly, then by an introduction (hole punch), then through a relay.
   async reach(rec, via) {
+    this.reaching.add(rec.id)
+    try { return await this.reachOnce(rec, via) } finally { this.reaching.delete(rec.id) }
+  }
+  async reachOnce(rec, via) {
     for (const a of rec.addrs) { try { return await this.connect('udp:' + a, rec.id, { tries: 2, gap: 500 }) } catch {} }
     this.to(via, { k: 'intro', to: rec.id })
     for (let i = 0; i < 12 && !this.byPeer.get(rec.id)?.session; i++) await wait(150)
@@ -442,10 +534,28 @@ export class Mesh extends EventEmitter {
   send(update) {
     if (!this.world) return 0
     let n = 0
-    for (const id of this.world.members) if (this.to(id, { k: 'state', u: update })) n++
+    const t = this.now(), urgent = Array.isArray(update.shots) && update.shots.length
+    for (const id of this.world.members) {
+      const w = this.where.get(id)
+      const d = w && Number.isFinite(update.x) ? Math.hypot(w.x - update.x, w.z - update.z) : 0
+      const gap = urgent && d < NEAR ? 0 : update.invite === id ? 0 : d < NEAR ? 0 : d < MID ? FAR_MS : DISTANT_MS
+      if (gap && t - (this.sentAt.get(id) ?? -Infinity) < gap) continue
+      if (this.to(id, { k: 'state', u: update })) { n++; this.sentAt.set(id, t) }
+    }
     return n
   }
+  // A member left (a 'bye', a kick, or silence): forget what we kept about it, and its reports.
+  gone(peer, why = 'leave') {
+    this.world?.members.delete(peer)
+    this.referee.forget(peer)
+    this.where.delete(peer)
+    this.sentAt.delete(peer)
+    this.reports.delete(peer)
+    for (const [subject, by] of this.reports) { by.delete(peer); if (!by.size) this.reports.delete(subject) }
+    if (why === 'leave') this.emit('leave', peer)
+  }
   onState(peer, u) {
+    if (Number.isFinite(u.x) && Number.isFinite(u.z)) this.where.set(peer, { x: u.x, z: u.z })
     const v = this.referee.observe(peer, u)
     if (v.verdict === 'kick') return this.kick(peer, v.flags)
     if (v.ok) this.emit('state', peer, u, v)
@@ -453,31 +563,36 @@ export class Mesh extends EventEmitter {
   }
   kick(peer, flags = []) {
     if (!this.world?.members.has(peer)) return
-    this.world.members.delete(peer)
+    this.gone(peer, 'kicked')
     this.book.ban(peer, BAN_MS)
     for (const id of this.world.members) this.to(id, { k: 'report', subject: peer })
     this.to(peer, { k: 'bye' })
     for (const l of [...this.links.values()]) if (l.peer === peer) this.drop(l)
-    this.referee.forget(peer)
     this.emit('kicked', peer, flags)
   }
+  // A member's report of another member. It counts while the reporter is still in the world and for
+  // REPORT_MS; enough current members agreeing kicks the subject here too.
   onReport(reporter, subject) {
     if (subject === this.me.id) return this.emit('reported', reporter)
-    const set = this.reports.get(subject) ?? new Set()
-    set.add(reporter)
-    this.reports.set(subject, set)
-    const others = this.world ? this.world.members.size : 1
-    if (set.size >= Math.max(2, Math.ceil(others / 2))) this.kick(subject, ['reported'])
+    if (!this.world?.members.has(subject)) return
+    const by = this.reports.get(subject) ?? new Map()
+    by.set(reporter, this.now())
+    this.reports.set(subject, by)
+    const t = this.now()
+    const live = [...by].filter(([id, at]) => t - at < REPORT_MS && this.world.members.has(id)).length
+    if (live >= Math.max(2, Math.ceil(this.world.members.size / 2))) this.kick(subject, ['reported'])
   }
 
   // ---- NAT help -------------------------------------------------------------------------------
+  // A member asks us to introduce it to another member: each is told the address we see the other at.
   onIntro(link, target) {
+    if (!link.peer || target === link.peer || !this.world?.members.has(target)) return
     const there = this.byPeer.get(target)
-    if (!there?.session || !link.peer) return
+    if (!there?.session || !link.path.startsWith('udp:') || !there.path.startsWith('udp:')) return
     const a = this.book.signed(link.peer), b = this.book.signed(target)
     if (!a || !b) return
-    this.message(there, { k: 'punch', rec: a })
-    this.message(link, { k: 'punch', rec: b })
+    this.message(there, { k: 'punch', rec: a, at: link.path.slice(4) })
+    this.message(link, { k: 'punch', rec: b, at: there.path.slice(4) })
   }
   onRelay(link, to, p) {
     if (!this.relay || !link.peer || to === link.peer) return
@@ -485,13 +600,23 @@ export class Mesh extends EventEmitter {
     if (!there?.session || !there.path.startsWith('udp:') || p.length > 1400) return
     const pair = link.peer + to
     let allow = this.relayLimits.get(pair)
-    if (!allow) { if (this.relayLimits.size > 2000) this.relayLimits.clear(); this.relayLimits.set(pair, (allow = bucket(60, 120))) }
+    if (!allow) { if (this.relayLimits.size >= 2000) this.relayLimits.delete(this.relayLimits.keys().next().value); this.relayLimits.set(pair, (allow = bucket(60, 120))) }
     if (allow()) this.binary(there, RELAYED, link.peer, p)
   }
 
   // ---- housekeeping -----------------------------------------------------------------------------
   tick() {
     const t = this.now()
+    // A fresh signed record to every session now and then: records expire after 600 s.
+    const refresh = t - (this.refreshed ?? t) >= REFRESH
+    if (refresh || this.refreshed === undefined) this.refreshed = t
+    if (refresh) { const rec = this.record(); for (const l of this.links.values()) if (l.session && !l.session.expired) this.message(l, { k: 'rec', rec }) }
+    // A member nobody has heard from for MEMBER_IDLE has gone.
+    for (const id of [...(this.world?.members ?? [])]) {
+      const heard = Math.max(0, ...[...this.links.values()].filter((l) => l.peer === id).map((l) => l.seen))
+      if (t - (heard || this.world.since || t) > MEMBER_IDLE) this.gone(id)
+    }
+    for (const [subject, by] of this.reports) { for (const [id, at] of by) if (t - at >= REPORT_MS) by.delete(id); if (!by.size) this.reports.delete(subject) }
     for (const l of [...this.links.values()]) {
       if (t - l.seen > IDLE && !(this.world?.members.has(l.peer))) { this.drop(l); continue }
       if (l.session?.expired) { // a session lives LIFETIME; a member's is renewed, through another member if need be
