@@ -241,6 +241,14 @@ Nothing in this section is in the map pack or in any source. The game makes it w
 - **Street extras.** Pole cameras near bigger junctions and along main streets, rubbish bags and litter, roadworks (about one longer residential or secondary street in 25 has a 25 to 45 m strip coned off at the left kerb), scaffolding on about one building in 60, and potholes (none on motorways and trunk roads, about one per 650 m on secondary, 170 m on tertiary and 77 m on residential streets, clustered so some streets are bad and about a fifth are clean). All are placed from a hash of the mapped street or outline, so they are the same on every visit, and none marks a real camera, site or pothole. Skips, brick stacks, sand piles and scaffold legs are solid to cars; traffic moves over for the coned strips.
 - **Raised parts and spans.** A mapped building part that starts above the ground (`min_height`) with no other outline under its centre or corners in the same cell is drawn from the ground up instead of hanging in the air. A block whose outline crosses a street is carried over it at 4.6 m on columns placed at the corners that are clear of the carriageway.
 
+## Centurion accuracy notes
+
+Measured on the shipped pack (tiles around the Centurion place, tile window ±2 tiles), 2026-12-19:
+
+- The ground at the Centurion place (world x 18074, z -18114) reads 42.7 m above the height datum; over a ±2000 m box the surface varies only about 7.9 to 81.5 m, so the Centurion area itself is gentle. The pack's place list has no entry named "Centurion Hills"; the hill relief around Centurion is unnamed.
+- Ground-level roads: for 4,436 samples along non-deck edges, the road surface the game drives on (`City.roadY`) equals the terrain height exactly (worst deviation 0 m). Deck edges carry lifts (for example Sam Green Street up to about 4.1 m, North Reef Road up to about 5.2 m, and an unnamed kind-3 edge 1.7 to 3.6 m), blended between the ground and the deck top.
+- Roads are polylines through their mapped OSM vertices. Between two vertices the terrain can deviate from the straight vertex interpolation by up to about 3.5 m on the worst segment (326 m) in the Centurion window; the drawn ribbons are draped onto the terrain, so the road follows the terrain at the ribbon vertices, not between them.
+
 ## Scale and other limitations
 
 The horizontal coordinate system is WGS84 Transverse Mercator centred at 26° S, 28° E with central scale 1. The importer rounds to 0.1 m and stores tile-relative coordinates. Game X points east and game Z points south. One game unit represents one projected metre. Quantisation describes storage precision. Real-world positional accuracy depends on the original mapping. Six numerical reference points in the manifest allow the game projection to be checked against the importer.

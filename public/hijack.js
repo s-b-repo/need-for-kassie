@@ -78,14 +78,25 @@ export function createHijack({ random = Math.random } = {}) {
       }
       if (state === 'approach') {
         const doors = [[1.3, 0.4], [1.3, -1.2]] // beside the driver's door and the rear door on that side
+        let arrived = true
         people.forEach((p, i) => {
           const tx = car.x + Math.cos(car.h) * doors[i][0] + Math.sin(car.h) * doors[i][1], tz = car.z + Math.sin(car.h) * doors[i][0] - Math.cos(car.h) * doors[i][1]
           const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz)
           p.h = Math.atan2(dx, -dz)
           p.walking = d > 0.3
+          if (d > 0.6) arrived = false
           if (d > 0.3) { const s = Math.min(d, 1.6 * dt); p.x += (dx / d) * s; p.z += (dz / d) * s }
         })
-        if (left <= 0) {
+        // They have to get to the car: creeping away (or just being far from the men on foot)
+        // gets clear, however the glass timer stands. The old code resolved on the timer alone,
+        // taking the car from men still walking up behind it.
+        if (people.every((p) => Math.hypot(p.x - car.x, p.z - car.z) > 20) || Math.hypot(car.x - start.x, car.z - start.z) > 25) {
+          news.push({ name: 'hijack-escaped' })
+          cool = WAIT
+          jack.clear()
+          return news
+        }
+        if (left <= 0 && arrived) {
           cool = WAIT
           if (glass >= 2 || (glass >= 1 && armour >= 0.5)) news.push({ name: 'hijack-held' })
           else news.push({ name: 'hijacked' })

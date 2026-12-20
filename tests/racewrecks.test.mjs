@@ -118,6 +118,6 @@ test('out of sight a rival may crash out on its own, rarely', () => {
     r.car = null
     for (let t = 0; t < 360; t += 0.5) if (w.glide(r, 0.5)) { out++; break }
   }
-  // Six minutes out of sight: about one rival in nine crashes out (1 - e^(-360 * 0.91 / 3000)).
+  // Six minutes out of sight: about one rival in seven crashes out (1 - e^(-360 * 0.91 / 2200)).
   assert.ok(out >= 10 && out <= 40, `${out} of 200 crashed out`)
 })

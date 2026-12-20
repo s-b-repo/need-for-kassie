@@ -26,12 +26,12 @@ export const SMOKE = 0.55 // and from which it smokes
 export const CREDIT = 4 // seconds a touch counts towards who put it out
 // A mistake per second for one racer: base, times how hard the bend ahead is, the racer's skill, its damage.
 export const MISTAKES = {
-  base: 1 / 90, // a middling racer on a hard bend, undamaged
+  base: 1 / 55, // a middling racer on a hard bend, undamaged
   straight: 0.25, bend: 2.2, // (straight + bend * how hard the bend is), so mistakes come mostly in bends
   skill: 0.75, // the best crews (level 1) err a quarter as often as the worst
   hurt: 1.5, // a car at full damage errs 2.5 times as often
   town: 1.3, // city streets: walls closer, kerbs, junctions
-  away: 1 / 3000, // out of sight: a crash that ends its race, per second
+  away: 1 / 2200, // out of sight: a crash that ends its race, per second
 }
 const KINDS = {
   wide: [0.7, 1.2], // late turn-in: barely steers, keeps the throttle, runs wide

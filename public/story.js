@@ -1,3 +1,4 @@
+import { activeStorage } from './accounts.js'
 import { tracks } from './model.js'
 import { wallet, money } from './career.js'
 import { createReputation } from './reputation.js'
@@ -133,12 +134,16 @@ export function campaign({race,exit,roam,voice=null,world=null}){
   const find=id=>root.querySelector('#sk-'+id)
   // screen, scenePos and sceneLen are read by the scripted checks through window.kassieStory.
   let progress=0,selected=0,frame=0,action=null,saveError=false,flags={},onKey=null,screen='hidden',scenePos=0,sceneLen=0
+  // Story progress and choices are saved per local profile (accounts.js): the active
+  // profile's namespaced storage. Switching profile reloads the page, so this is stable.
+  let store
+  try{store=activeStorage()}catch{store=localStorage}
   try{
-    const saved=localStorage.getItem(storageKey)
+    const saved=store.getItem(storageKey)
     const n=Number(saved)
     if(saved!==null&&Number.isInteger(n)&&n>=0&&n<=stages.length)progress=n
     else{
-      const old=Number(localStorage.getItem(legacyKey))
+      const old=Number(store.getItem(legacyKey))
       if(Number.isInteger(old)&&old>0&&old<legacy.length){
         progress=legacy[old]
         // Those chapters were won before the wallet existed. Pay their prizes once.
@@ -146,17 +151,17 @@ export function campaign({race,exit,roam,voice=null,world=null}){
           const s=stages.find(stage=>stage.id===id)
           wallet.award('story:'+id,s.prize||0,'Story · '+s.title)
         }
-        localStorage.setItem(storageKey,String(progress))
+        store.setItem(storageKey,String(progress))
       }
     }
   }catch{saveError=true}
   try{
-    const saved=JSON.parse(localStorage.getItem(choiceKey)??'{}')
+    const saved=JSON.parse(store.getItem(choiceKey)??'{}')
     for(const [key,c] of Object.entries(choices))if(c.options.some(o=>o.value===saved?.[key]))flags[key]=saved[key]
   }catch{}
   function remember(key,value){
     flags={...flags,[key]:value}
-    try{localStorage.setItem(choiceKey,JSON.stringify(flags))}catch{saveError=true}
+    try{store.setItem(choiceKey,JSON.stringify(flags))}catch{saveError=true}
   }
   // Scene text follows the voice rating chosen in the pause menu (soundstage.js); strong unless set lower.
   const rating=()=>{try{return localStorage.getItem('kassie-voice-rating')||'strong'}catch{return 'strong'}}
@@ -446,11 +451,11 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     if(won){
       if(selected===progress){
         progress++
-        try{localStorage.setItem(storageKey,String(progress))}catch{saveError=true}
+        try{store.setItem(storageKey,String(progress))}catch{saveError=true}
       }
       wallet.award('story:'+s.id,s.prize||0,'Story · '+s.title)
       // The first win of a chapter is talked about on the street (reputation.js). A replay is not.
-      if(!replay)try{createReputation(localStorage).note('chapter',{id:s.id})}catch{}
+      if(!replay)try{createReputation(store).note('chapter',{id:s.id})}catch{}
     }
     const time=Number.isFinite(seconds)?' • '+Number(seconds).toFixed(2)+' s':''
     const caption=s.foe?'Showdown • '+s.foe:s.roam?'Free roam • '+s.short+time:tracks[s.track].name+time

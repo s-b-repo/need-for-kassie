@@ -23,7 +23,8 @@
 //   principal; docket 'convoy' { level: 2 } for the principal), 'vip-shoved' { role } (run off the road;
 //   no offence), 'vip-draft', 'vip-gone'
 //
-// Collisions are the host's: the convoy cars are moved along their path and not pushed by anything.
+// Collisions are the host's: the convoy cars are moved along their path and not pushed by anything,
+// but ramming them hurts them (contact's damage): break one and the convoy stops around it.
 
 export const EVERY = [120, 300] // seconds between convoys
 export const SPEED = { fast: 39, main: 31, turn: 14 } // m/s: kind 0-1, kind 2-3, a sharp turn
@@ -58,6 +59,11 @@ export function createBlueLights(city, { random = Math.random } = {}) {
   let wait = EVERY[0] + random() * (EVERY[1] - EVERY[0])
   let path = null // { xs, zs, cum, edge, node, h }
   let s = 0, v = 0, gone = 0, blocked = 0, hoot = 0, drafted = false, told = false, rammed = 0
+  // Damage the player has done by ramming, per car (ROLES order). A car at 1 is broken: the
+  // convoy stops around it and leaves once the player does. Before this the cars could not be
+  // hurt at all — "moved along their path and not pushed by anything" read as unbreakable.
+  const hurt = [0, 0, 0, 0]
+  let brokenAge = 0, toldBroken = false
   const cars = []
   const vip = {
     cars,
@@ -120,6 +126,9 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       s = Math.max(GAP * 3 + 20, at - BEHIND)
       v = SPEED.main
       gone = blocked = hoot = rammed = 0
+      hurt.fill(0)
+      brokenAge = 0
+      toldBroken = false
       drafted = told = false
       extend()
       return true
@@ -142,6 +151,13 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       const inFront = d < 30 && Math.sin(lead.h) * dx - Math.cos(lead.h) * dz > 2 && Math.abs(Math.cos(lead.h) * dx + Math.sin(lead.h) * dz) < 3.5
       // Somebody in the way is not waited for: the lead car comes on, a little faster than they go.
       if (inFront) want = Math.min(want, Math.max(car.speed + SHOVE.closing, 8))
+      // A broken car stops the convoy dead around it.
+      const brokenAt = hurt.findIndex((h) => h >= 1)
+      if (brokenAt >= 0) {
+        want = 0
+        brokenAge += dt
+        if (!toldBroken) { toldBroken = true; news.push({ name: 'vip-broken', role: ROLES[brokenAt] }) }
+      }
       v += Math.max(-9 * dt, Math.min(4 * dt, want - v))
       s += v * dt
       gone += v * dt
@@ -149,7 +165,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       cars.length = 0
       ROLES.forEach((role, i) => {
         const p = point(s - i * GAP)
-        cars.push({ x: p.x, z: p.z, h: p.h, speed: v, role, build: BUILDS[role] })
+        cars.push({ x: p.x, z: p.z, h: p.h, speed: v, role, build: BUILDS[role], hurt: hurt[i], broken: hurt[i] >= 1 })
       })
       vip.siren = { x: lead.x, z: lead.z, distance: d }
       vip.clearAhead = { x: lead.x, z: lead.z, h: lead.h, reach: 90 }
@@ -167,7 +183,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       vip.draft = td < 35 && car.speed > 22 && Math.cos(wrap(car.h - tail.h)) > 0.94 && -(Math.sin(tail.h) * tx - Math.cos(tail.h) * tz) > 3
       if (vip.draft && !drafted) { drafted = true; news.push({ name: 'vip-draft' }) }
       rammed = Math.max(0, rammed - dt)
-      if (gone > TRIP || d > 1100) { news.push({ name: 'vip-gone' }); vip.clear() }
+      if (gone > TRIP || d > 1100 || (brokenAge > 0 && (d > 300 || brokenAge > 30))) { news.push({ name: 'vip-gone' }); vip.clear() }
       return news
     },
     // The player's car touching a convoy car. Either the convoy is running the player off the road
@@ -176,7 +192,8 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     // hit the convoy: { role, rel, news 'vip-rammed' }. Null when nothing touches, or too gently.
     contact(x, z, vx = 0, vz = 0) {
       if (!path || rammed > 0) return null
-      for (const c of cars) {
+      for (let ci = 0; ci < cars.length; ci++) {
+        const c = cars[ci]
         const dx = x - c.x, dz = z - c.z
         const lon = Math.sin(c.h) * dx - Math.cos(c.h) * dz, lat = Math.cos(c.h) * dx + Math.sin(c.h) * dz
         if (Math.abs(lon) > 4.4 || Math.abs(lat) > 1.9) continue
@@ -192,9 +209,10 @@ export function createBlueLights(city, { random = Math.random } = {}) {
           }
         }
         const rel = Math.hypot(vx - Math.sin(c.h) * c.speed, vz + Math.cos(c.h) * c.speed)
-        if (rel < 3) return null
+        if (rel < 3) continue // a gentle touch: keep checking the other cars, do not end the search
         rammed = 3
-        return { role: c.role, rel, news: { name: 'vip-rammed', role: c.role } }
+        hurt[ci] = Math.min(1, hurt[ci] + rel / 14)
+        return { role: c.role, rel, damage: hurt[ci], broken: hurt[ci] >= 1, news: { name: 'vip-rammed', role: c.role } }
       }
       return null
     },

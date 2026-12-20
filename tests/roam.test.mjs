@@ -352,7 +352,7 @@ test('from six stars a Kestrel throws a stinger that covers most of the street a
   assert.ok(chase.news.includes('spiked'))
 })
 
-test('armour takes its share off rams and knocks, does not slow the police, and a hidden car is unseen', () => {
+test('armour takes its share off rams and knocks, caps the police at the player top speed, and a hidden car is unseen', () => {
   const road = city.nearestRoad(centre[0], -centre[1], 200, (e) => e.kind < 8)
   // A ram by a unit, with and without plating (model.js spec.armour 0.5 for 'Armoured').
   const rammed = (armour) => {
@@ -387,10 +387,13 @@ test('armour takes its share off rams and knocks, does not slow the police, and 
     const player = makeCar(road.x, road.z, road.h)
     chase.raise(2)
     let far = 0
-    for (let i = 0; i < 120 * 6; i++) { chase.update(env.dt, player, sp, env); for (const u of chase.units) far = Math.max(far, u.car.speed) }
+    for (let i = 0; i < 120 * 20; i++) { chase.update(env.dt, player, sp, env); for (const u of chase.units) far = Math.max(far, u.car.speed) }
     return far
   }
-  assert.equal(run(armoured), run(s), 'units are as fast against an armoured car')
+  // Units drive on spec.base (no armour weight of their own), but no unit's top speed exceeds
+  // the player car's own top speed as driven: plating lowers the ceiling for both.
+  assert.ok(run(armoured) <= armoured.top * 1.02 && run(s) <= s.top * 1.02, 'units capped at the player car top speed')
+  assert.ok(run(armoured) < run(s), 'the armoured car lowers the police ceiling too')
   // Hidden (laid low in a hideout): no unit further than 45 m and no air unit sees the car.
   const chase = new Pursuit(city, 4)
   const player = makeCar(road.x, road.z, road.h)

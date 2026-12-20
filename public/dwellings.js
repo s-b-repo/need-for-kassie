@@ -49,9 +49,9 @@ export const MODELS = {
   room: { size: [4.4, 3.4], wall: 2.4, roof: [1, 2.1 / 2.4, 1, 0.5] },
   outbuild: { size: [6.2, 4.2], wall: 2.5, roof: [1, 2.15 / 2.5, 1, 0.5] },
   garage: { size: [6.4, 4.2], wall: 2.6, roof: [1, 2.3 / 2.6, 1, 0.5] },
-  town1: { size: [6.8, 6.0], wall: 2.5, roof: [1, 1, 1 + (Math.tan((23 * PI) / 180) * 3.0) / 2.5, 0] },
-  town2: { size: [9.4, 7.0], wall: 2.55, roof: [1, 1, 1 + (Math.tan((17 * PI) / 180) * 3.5) / 2.55, 0] },
-  town3: { size: [12.8, 7.6], wall: 2.55, roof: [1, 1, 1 + (Math.tan((17 * PI) / 180) * 3.5) / 2.55, 0] },
+  town1: { size: [6.8, 6.0], wall: 2.5, roof: [1, 1, 1 + (Math.tan((8 * PI) / 180) * 3.0) / 2.5, 0] },
+  town2: { size: [9.4, 7.0], wall: 2.55, roof: [1, 1, 1 + (Math.tan((8 * PI) / 180) * 3.5) / 2.55, 0] },
+  town3: { size: [12.8, 7.6], wall: 2.55, roof: [1, 1, 1 + (Math.tan((8 * PI) / 180) * 3.8) / 2.55, 0] },
 }
 export const NAMES = Object.keys(MODELS)
 export const NEAR = 140 // metres: the detailed models within this of the car
@@ -59,10 +59,12 @@ export const CAP = 420 // copies of each model at most
 export const BIGGEST = [16, 11] // longer or deeper than this, an outline is not one small home
 
 // Colours (linear). Walls: [r, g, b, finish] with finish 0 plaster, 1 block, 2 face brick, 3 sheets.
-const PLASTER = [[0.72, 0.66, 0.52], [0.75, 0.68, 0.4], [0.5, 0.6, 0.68], [0.78, 0.56, 0.44], [0.55, 0.68, 0.54], [0.78, 0.78, 0.76], [0.66, 0.5, 0.62], [0.8, 0.72, 0.6]]
-const BLOCK = [0.44, 0.44, 0.42], BRICK = [0.42, 0.19, 0.11], SHEETWALL = [0.34, 0.3, 0.27]
-const ROOFS = [[0.45, 0.47, 0.48], [0.38, 0.4, 0.41], [0.3, 0.16, 0.09], [0.4, 0.1, 0.07], [0.13, 0.26, 0.15], [0.32, 0.32, 0.31], [0.16, 0.16, 0.17], [0.15, 0.22, 0.36]]
-const TRIMS = [[0.08, 0.2, 0.5], [0.08, 0.34, 0.14], [0.55, 0.08, 0.05], [0.3, 0.17, 0.08], [0.78, 0.78, 0.76], [0.05, 0.05, 0.05], [0.7, 0.45, 0.05], [0.4, 0.06, 0.2]]
+// South African houses: cream and ochre plaster and face brick, grey block, rusted brick, and for the
+// corrugated roofs rusty, then galvanised, tin and painted ones.
+const PLASTER = [[0.8, 0.75, 0.66], [0.78, 0.7, 0.52], [0.62, 0.66, 0.7], [0.8, 0.58, 0.45], [0.6, 0.7, 0.55], [0.8, 0.8, 0.78], [0.68, 0.55, 0.6], [0.82, 0.74, 0.62]]
+const BLOCK = [0.42, 0.42, 0.4], BRICK = [0.45, 0.2, 0.12], SHEETWALL = [0.4, 0.37, 0.34]
+const ROOFS = [[0.3, 0.16, 0.09], [0.4, 0.1, 0.07], [0.38, 0.4, 0.4], [0.45, 0.47, 0.48], [0.2, 0.34, 0.2], [0.32, 0.32, 0.31], [0.16, 0.16, 0.17], [0.15, 0.22, 0.36]]
+const TRIMS = [[0.08, 0.2, 0.5], [0.08, 0.34, 0.14], [0.55, 0.08, 0.05], [0.3, 0.17, 0.08], [0.78, 0.78, 0.76], [0.05, 0.05, 0.05], [0.7, 0.45, 0.05], [0.4, 0.06, 0.2], [0.25, 0.12, 0.05]]
 
 function hash(...v) {
   let h = 2166136261
@@ -121,7 +123,7 @@ function paints(model, look, u, v, w) {
   else if (model === 'room') wall = v < 0.6 ? [...BLOCK, 1] : [...pick(PLASTER, u), 0]
   else wall = v < 0.28 ? [...BLOCK, 1] : v < 0.38 ? [...BRICK, 2] : [...pick(PLASTER, u), 0]
   const roof = look === LOOK.township ? pick(ROOFS, w) : pick(ROOFS.slice(0, 6), w)
-  return [wall, [...roof, model === 'room' ? 0.5 : 0.15 + 0.3 * u], [...pick(TRIMS, (u * 7.31 + w) % 1), v]]
+  return [wall, [...roof, model === 'room' ? 0.5 : 0.3 + 0.5 * u], [...pick(TRIMS, (u * 7.31 + w) % 1), v]]
 }
 
 // One tile's homes: [{ i, model, x, y, z, angle, L, D, h, wall, roof, trim, key }] in record order.
@@ -269,6 +271,7 @@ vTrim = aTrim;
 const PARS_F = /* glsl */ `
 uniform float uNight;
 uniform float uLow;
+uniform float uSnow;
 varying vec4 vPaint;
 varying vec4 vWall;
 varying vec4 vRoof;
@@ -352,6 +355,8 @@ if (dwKind > 0.5 && dwKind < 1.5 || dwKind > 2.5 && dwKind < 3.5 || sheetWall) {
   if (fract(vTrim.a * 7.13) > 0.42) dwGlow = vec3(1.0, 0.6, 0.28) * 0.45 * uNight;
 }
 diffuseColor.rgb = dwC;
+// Settled snow on the roof sheets (kind 3); walls and windows keep their own weather.
+if (dwKind > 2.5 && dwKind < 3.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.82, .85, .9), uSnow * .92);
 `
 const ROUGH_F = /* glsl */ `
 #include <metalnessmap_fragment>
@@ -392,7 +397,7 @@ export function createDwellings({ scene = null, low = false, stamp = '', base, l
   const group = new THREE.Group()
   group.name = 'dwellings'
   scene?.add(group)
-  const uniforms = { uNear: { value: new THREE.Vector3(0, 0, -1) }, uNight: { value: 0 }, uLow: { value: low ? 1 : 0 } }
+  const uniforms = { uNear: { value: new THREE.Vector3(0, 0, -1) }, uNight: { value: 0 }, uLow: { value: low ? 1 : 0 }, uSnow: { value: 0 } }
   const nearMaterial = material(false, uniforms), farMaterial = material(true, uniforms)
   const reach = low ? NEAR * 0.6 : NEAR, cap = low ? CAP >> 1 : CAP
   const tiles = new Map() // tile -> { entries, byIndex, far }
@@ -496,8 +501,9 @@ export function createDwellings({ scene = null, low = false, stamp = '', base, l
   }
 
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3()
-  function update({ x = 0, z = 0, night = 0 } = {}) {
+  function update({ x = 0, z = 0, night = 0, snow = 0 } = {}) {
     uniforms.uNight.value = night
+    uniforms.uSnow.value = snow
     const now = performance.now() / 1000
     if (falling) {
       falling = 0

@@ -7,7 +7,7 @@ import * as THREE from './three.module.min.js'
 import { flags as F, rng, laneCount, laneOffset, laneWidth } from './roam.js'
 import { applySurfaces } from './surfaces.js'
 import { Terrain, drape } from './terrain.js'
-import { style as lookStyle, shopfront, SIGN_WORDS } from './looks.js'
+import { LOOKS, style as lookStyle, shopfront, SIGN_WORDS } from './looks.js'
 import { drawn } from './dwellings.js'
 import { drawPictogram } from './pictograms.js'
 
@@ -333,14 +333,15 @@ function quad(batch, a, b, c, d, col) {
 const rgb = (h) => [((h >> 16) & 255) / 255, ((h >> 8) & 255) / 255, (h & 255) / 255].map((v) => v ** 2.2)
 const PLASTER = [0xd9cfb8, 0xcfc3a4, 0xe2d8c6, 0xc8b79a, 0xb9a98e, 0xd6c9b9, 0xe4dccb].map(rgb)
 // House paint as seen in Gauteng suburbs and townships: creams, ochres, a few strong colours.
-const PAINT = [0xe6cf8a, 0xe3b98f, 0xd9a273, 0xc98d63, 0xa9c6c9, 0x9fc3d6, 0xb4cfa6, 0xe0aaa0, 0xeeeae0, 0xf0e6cf, 0xd7c27a, 0xc7b8d0].map(rgb)
-const BRICK = [0x9a4f3a, 0x8a4634, 0xa65f45, 0x7c4636, 0xb06b4c].map(rgb)
+const PAINT = [0xe6cf8a, 0xe3b98f, 0xd9a273, 0xc98d63, 0xa9c6c9, 0x9fc3d6, 0xb4cfa6, 0xe0aaa0, 0xeeeae0, 0xf0e6cf, 0xd7c27a, 0xc7b8d0,
+  0xe8d9a0, 0xe2d3b8, 0xc9b98c, 0x9fb8a4, 0x7fa8b8].map(rgb)
+const BRICK = [0x9a4f3a, 0x8a4634, 0xa65f45, 0x7c4636, 0xb06b4c, 0x6b3a2e, 0x5d3a1e].map(rgb)
 const CONCRETE = [0xa9a8a2, 0x8f9196, 0xb8b4aa, 0x9c9a92, 0x7f858c, 0xbfb9ad].map(rgb)
 const GLASS = [0x51667a, 0x3f5568, 0x60717a, 0x4a5a63].map(rgb)
 const SHEET = [0x8d979e, 0x77858f, 0xa4a9a8, 0x6f8795, 0x9aa08f].map(rgb)
-const ZINC = [0x8b8f91, 0x7b6a5c, 0x9a7b62, 0x6f7a80, 0xa09a8f].map(rgb)
-const TILEROOF = [0x8f4a36, 0x7a3f30, 0x5d5a58, 0x9a5b40, 0x4f4b4a, 0x6b3a2e].map(rgb)
-const FLATROOF = [0x8b8a86, 0x777a7c, 0x9a968c, 0x6d6f70].map(rgb)
+const ZINC = [0x8b8f91, 0x7b6a5c, 0x9a7b62, 0x6f7a80, 0xa09a8f, 0x4a4a48].map(rgb)
+const TILEROOF = [0x8f4a36, 0x7a3f30, 0x5d5a58, 0x9a5b40, 0x4f4b4a, 0x6b3a2e, 0x3a2a1a, 0x2e2018].map(rgb)
+const FLATROOF = [0x8b8a86, 0x777a7c, 0x9a968c, 0x6d6f70, 0x5c5a58, 0x4a4846].map(rgb)
 const PRECAST = [0xa9a69d, 0x98968f, 0xb5b1a6].map(rgb), TUNNEL = rgb(0x7d7c75)
 const DECK = rgb(0x9a988f), PIER = rgb(0x8c8a82), SOFFIT = rgb(0x6c6b66)
 // Facade style per building type index (see index.json building_types):
@@ -572,7 +573,9 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       if (style === 2 && b.h > 60 && seed > 0.35) style = 5
       const wall = b.made ? (b.made === 'tunnel' ? TUNNEL : b.look === 1 ? pick(BRICK) : b.look === 2 ? pick(PRECAST) : pick(PLASTER)) : style === 0 ? (seed < 0.42 ? pick(BRICK) : seed > 0.7 ? pick(PAINT) : pick(PLASTER)) : style === 1 ? (seed < 0.3 ? pick(BRICK) : pick(PLASTER)) : style === 2 ? pick(CONCRETE) : style === 3 ? pick(SHEET) : style === 4 ? pick(ZINC) : style === 5 ? pick(GLASS) : pick(CONCRETE)
       const shader = b.made === 'wall' || b.made === 'mapped' ? 6 + b.look : style === 5 ? 4 : style === 4 ? 5 : style === 6 ? 6 : style
-      const hipped = style === 0 && n <= 10 && !b.holes.length && b.base === 0
+      // A gable roof with a ridge belongs to a suburban house; a matchbox house (and the other
+      // small style-0 outlines) get a flat, corrugated roof instead.
+      const hipped = style === 0 && n <= 10 && !b.holes.length && b.base === 0 && b.type !== LOOKS.indexOf('township')
       // A small home dwellings.js draws as a model: no walls or roof here, only its sign if it has one.
       const own = b.type !== undefined && drawn(b.type, b)
       const top = b.g + b.h, y0 = b.g + b.base, foot = b.low - 0.4
@@ -761,12 +764,9 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       signs.emissiveIntensity = .12 + .58 * night
       roads.roughness = 0.92 - 0.72 * wetness * (1 - snow)
       roads.color.setScalar(1 - 0.38 * wetness * (1 - snow))
-      roads.emissive.setScalar(snow * 0.28 * (1 - night * 0.85))
-      paving.roughness = 0.95 - 0.5 * wetness
-      paving.emissive.setScalar(snow * 0.3 * (1 - night * 0.85))
-      roofs.emissive.setScalar(snow * 0.34 * (1 - night * 0.85))
-      land.emissive.setScalar(snow * 0.3 * (1 - night * 0.85))
-      concrete.emissive.setScalar(snow * 0.12 * (1 - night * 0.85))
+      // Snow itself is in surfaces.js (diffuse, patchy, markings showing through): an emissive
+      // wash here made every surface glow the same white, roads and pavements indistinguishable.
+      paving.roughness = 0.95 - 0.5 * wetness * (1 - snow)
       ground.material.color.copy(groundBase).lerp(wetGround, wetness * 0.6).lerp(snowColor, snow * 0.85)
     },
     follow(x, z) {

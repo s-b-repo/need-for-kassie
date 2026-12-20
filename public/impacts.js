@@ -206,7 +206,7 @@ export function apply(car, part, { armour = 0, spin = 'w', move = true } = {}) {
   car.vz += part.dvz
   if (spin) car[spin] = (car[spin] ?? 0) + part.dw
   if (move) { car.x += part.px; car.z += part.pz }
-  const harm = part.damage * (1 - max(0, min(0.9, armour)))
+  const harm = part.damage * (1 - max(0, min(1, armour)))
   if (harm <= 0) return 0
   car.damage = min(1, (car.damage ?? 0) + harm)
   dent(car, part.zone, harm, part.at)
@@ -245,3 +245,12 @@ export const BUILT = {
   tactical: { mass: 1.5, tough: 0.6 },
   rhino: { mass: 4, tough: 3 },
 }
+// Crash mass and toughness for each vehicle index (model.js vehicles), by the body's tier: the
+// minibus taxis are taxis, the bakkies are bakkies, the muscle saloon and bigger are lorries,
+// and the hatchbacks, coupes and spinners are traffic.
+export const VEHICLE_BUILT = [
+  BUILT.taxi, BUILT.traffic, BUILT.traffic, BUILT.bakkie, BUILT.traffic,
+  BUILT.taxi, BUILT.traffic, BUILT.traffic, BUILT.bakkie, BUILT.traffic,
+  BUILT.traffic, BUILT.lorry, BUILT.lorry, BUILT.traffic, BUILT.lorry,
+  BUILT.lorry, BUILT.bakkie,
+]

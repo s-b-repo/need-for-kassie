@@ -1,3 +1,5 @@
+import { activeStorage } from './accounts.js'
+
 // The blue side: driving for the KSS. Sbu gets here only one way: caught at the first race with every
 // unit of the raid on him, in court, and offered a deal by Lieutenant (later Captain) Thandi Mokoena:
 // drive for the force instead of taking the sentence (saga.js `court`, `courtCase`, `scenes`). Joined, the KSS gives jobs against the crime networks; each job counts towards ranks that
@@ -149,10 +151,10 @@ export function createBlueSide(storage = memory()) {
   return side
 }
 
+// The deal and its ranks belong to the active local profile (accounts.js); switching reloads.
 let local
 try {
-  local = globalThis.localStorage
-  local?.getItem(key)
+  local = activeStorage(globalThis.localStorage ?? undefined)
 } catch {
   local = undefined
 }

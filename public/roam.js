@@ -698,12 +698,37 @@ export class City {
   // Shortest street route between two nodes (A*). Returns a list of { e, dir } or null.
   route(from, to, limit = 6000) {
     if (!from || !to) return null
-    const open = [[0, from]], g = new Map([[from, 0]]), came = new Map()
+    // A binary heap on the estimated cost: the old linear scan for the minimum made this
+    // O(n^2) (tens of millions of steps on a suburb-wide graph), which froze the game on every
+    // sat-nav replan. Entries carry their g, so a superseded one is skipped when popped.
+    const open = [], g = new Map([[from, 0]]), came = new Map()
+    const push = (f, node, gv) => {
+      open.push([f, node, gv])
+      let i = open.length - 1
+      while (i > 0) { const p = (i - 1) >> 1; if (open[p][0] <= open[i][0]) break; [open[p], open[i]] = [open[i], open[p]]; i = p }
+    }
+    const pop = () => {
+      const top = open[0], last = open.pop()
+      if (open.length) {
+        open[0] = last
+        let i = 0
+        for (;;) {
+          const l = 2 * i + 1, r = l + 1
+          let m = i
+          if (l < open.length && open[l][0] < open[m][0]) m = l
+          if (r < open.length && open[r][0] < open[m][0]) m = r
+          if (m === i) break
+          [open[m], open[i]] = [open[i], open[m]]
+          i = m
+        }
+      }
+      return top
+    }
+    push(hypot(from.x - to.x, from.z - to.z) / 34, from, 0)
     let count = 0
     while (open.length && count++ < limit) {
-      let bi = 0
-      for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i
-      const [, node] = open.splice(bi, 1)[0]
+      const [, node, gv] = pop()
+      if (gv !== g.get(node)) continue
       if (node === to) {
         const path = []
         for (let n = to; came.has(n); n = came.get(n).from) path.unshift(came.get(n))
@@ -714,11 +739,11 @@ export class City {
         if (!forward && e.flags & F.oneway) continue
         const next = this.nodes.get(forward ? e.b : e.a)
         if (!next) continue
-        const cost = g.get(node) + e.len / max(4, e.speed)
+        const cost = gv + e.len / max(4, e.speed)
         if (cost < (g.get(next) ?? Infinity)) {
           g.set(next, cost)
           came.set(next, { from: node, e, dir: forward ? 1 : -1 })
-          open.push([cost + hypot(next.x - to.x, next.z - to.z) / 34, next])
+          push(cost + hypot(next.x - to.x, next.z - to.z) / 34, next, cost)
         }
       }
     }
@@ -922,24 +947,32 @@ export class Traffic {
       if (!r || (r.mask >> this.lane[i]) & 1) return
       let best = -1
       for (let l = 0; l < n; l++) if ((r.mask >> l) & 1 && (best < 0 || Math.abs(l - this.lane[i]) < Math.abs(best - this.lane[i]))) best = l
-      if (best >= 0) { this.lane[i] = best; this.off[i] = this.offset(e, best) }
+      if (best >= 0) this.lane[i] = best
       return
     }
     if (!busLane(e, d, this.lane[i], s)) return
     for (let k = 1; k < n; k++)
       for (const l of [this.lane[i] - k, this.lane[i] + k])
-        if (l >= 0 && l < n && !busLane(e, d, l, s)) { this.lane[i] = l; this.off[i] = this.offset(e, l); return }
+        // Change the lane, not the offset: update() slews off towards the new lane, so the car
+        // moves over instead of jumping sideways in one frame.
+        if (l >= 0 && l < n && !busLane(e, d, l, s)) { this.lane[i] = l; return }
   }
   place(i, e, dir, s, px, pz, keep = 0) {
+    const prevLane = this.lane[i], prevOff = this.off[i], prevH = this.h[i]
     this.leave(i)
     this.edge[i] = e
     this.dir[i] = dir
     this.s[i] = s
     // Drivers settle in the lane they like (dawdlers and speedsters beside the centre line); a car turning
-    // in from another street keeps to the side it was on.
+    // in from another street keeps the lane and the offset it turned in with (clamped to this street),
+    // and update() slews it the rest of the way, instead of jumping sideways at the corner.
     const n = this.lanes(e), dv = this.drv[i]
-    this.lane[i] = dv && n > 1 && !keep ? laneFor(dv, n, this.random) : keep && n > 1 && this.sig[i] ? (this.sig[i] > 0 ? 0 : n - 1) : floor(this.random() * n)
-    this.off[i] = this.offset(e, this.lane[i])
+    this.lane[i] = !keep && dv && n > 1 ? laneFor(dv, n, this.random) : keep && n > 1 && this.sig[i] ? (this.sig[i] > 0 ? 0 : n - 1) : keep ? clamp(prevLane, 0, n - 1) : floor(this.random() * n)
+    if (keep) {
+      // Carried over below, once the cursor exists: the offset projected into this street's frame.
+      const lo = this.offset(e, 0), hi = this.offset(e, n - 1)
+      this.off[i] = clamp(prevOff, min(lo, hi), max(lo, hi))
+    } else this.off[i] = this.offset(e, this.lane[i])
     this.halt[i] = -1
     this.hold[i] = 0
     this.verge[i] = 0
@@ -959,8 +992,19 @@ export class Traffic {
     e.cars.push(i)
     this.cursor[i] ??= {}
     if (keep) this.keepOut(i) // a new car's kind is not known yet: spawn() calls it
+    if (keep && Number.isFinite(prevH) && prevOff) {
+      // Continuity at the corner: the car's offset vector turns with the street, so what carries
+      // over is its component along the new street's right-hand side (nothing on a right angle,
+      // the same on a straight on). update() then slews it to the lane's own offset.
+      const p0 = along(e, s, this.cursor[i]), hNew = dir > 0 ? p0.h : p0.h + PI
+      this.off[i] = clamp(prevOff * cos(prevH - hNew), -e.width / 2 + 0.6, e.width / 2 - 0.6)
+    }
     this.pose(i)
-    return keep ? true : px === undefined || hypot(this.x[i] - px, this.z[i] - pz) > 70
+    // The heading turns at a car's rate, not in one step: at a junction the new street's tangent
+    // can be a right angle from the old one's.
+    if (keep && Number.isFinite(prevH)) { const mt = 2.4 * (this._dt || 1 / 60); this.h[i] = prevH + clamp(wrap(this.h[i] - prevH), -mt, mt) }
+    // A fresh car only takes a slot well away from the player, where appearing is not seen.
+    return keep ? true : px === undefined || hypot(this.x[i] - px, this.z[i] - pz) > 200
   }
   leave(i) {
     const e = this.edge[i]
@@ -980,12 +1024,19 @@ export class Traffic {
     // Over a speed hump on a ground-level street (barriers.js).
     if (!e.lift && this.city.mapped?.rise) this.y[i] += this.city.mapped.rise(this.x[i], this.z[i], h)
   }
-  spawn(i, px, pz) {
+  spawn(i, px, pz, ph) {
     for (let tries = 0; tries < 6; tries++) {
       const e = this.pick()
       if (!e) return false
       const dir = e.flags & F.oneway || this.random() < 0.5 ? 1 : -1
       if (this.place(i, e, dir, this.random() * e.len, px, pz)) {
+        // Never materialise in plain sight: past 650 m a car appearing is lost in the distance,
+        // and inside that, only accept a place the player cannot see — outside their forward
+        // cone, or screened by a building. (place() already refuses anything within 200 m.)
+        if (ph !== undefined && px !== undefined) {
+          const dx = this.x[i] - px, dz = this.z[i] - pz, dist = hypot(dx, dz)
+          if (dist <= 650 && dist > 1 && (dx * sin(ph) - dz * cos(ph)) / dist > 0.57 && !this.city.blocked(px, pz, this.x[i], this.z[i], 1.6, false)) { this.leave(i); continue }
+        }
         // The kinds by the host's mix (rhythm.js: the hour, the day, the season) or the weekday split.
         const r = this.random(), w = e.kind <= 1 ? this.mix?.freeway : this.mix?.town
         let k = 4
@@ -1013,9 +1064,9 @@ export class Traffic {
     return false
   }
   // Keep the population up and recycle cars that drove out of the loaded streets.
-  populate(px, pz, budget = 60) {
+  populate(px, pz, budget = 60, ph) {
     while (this.n < this.target && budget-- > 0) {
-      if (!this.spawn(this.n, px, pz)) break
+      if (!this.spawn(this.n, px, pz, ph)) break
       this.n++
     }
     while (this.n > this.target) this.leave(--this.n)
@@ -1052,6 +1103,8 @@ export class Traffic {
   update(dt, player, env = {}) {
     this.time += dt
     const { city } = this, px = player?.x ?? 0, pz = player?.z ?? 0
+    // Where the player is looking (their travel heading when moving): spawns are kept out of it.
+    const ph = player && hypot(player.vx ?? 0, player.vz ?? 0) > 3 ? atan2(player.vx, -player.vz) : player?.h
     const slow = env.grip !== undefined ? 0.72 + 0.28 * env.grip : 1
     let respawn = 12
     // Cars far from the player move in longer, less frequent steps.
@@ -1061,6 +1114,7 @@ export class Traffic {
       const far = abs(this.x[i] - px) > 420 || abs(this.z[i] - pz) > 420
       if (far && i % 3 !== turn && e && !e.dead) continue
       const dt = far ? step * 3 : step
+      this._dt = dt
       if (this.state[i]) {
         // Knocked loose: slide, spin, hit walls, rest, then return to the flow elsewhere.
         const sp = hypot(this.vx[i], this.vz[i])
@@ -1077,11 +1131,11 @@ export class Traffic {
           this.spin[i] *= exp(-dt * 1.4)
         }
         this.v[i] = sp
-        if ((this.timer[i] -= dt) < 0 && hypot(this.x[i] - px, this.z[i] - pz) > 90 && respawn-- > 0) this.spawn(i, px, pz)
+        if ((this.timer[i] -= dt) < 0 && hypot(this.x[i] - px, this.z[i] - pz) > 90 && respawn-- > 0) this.spawn(i, px, pz, ph)
         continue
       }
       if (!e || e.dead) {
-        if (respawn-- > 0) this.spawn(i, px, pz)
+        if (respawn-- > 0) this.spawn(i, px, pz, ph)
         continue
       }
       const d = this.dir[i], s = this.s[i], v = this.v[i]
@@ -1336,6 +1390,7 @@ export class Traffic {
       const sway = this.verge[i] > 0 ? 6 : taxi ? 2.6 : plan ? plan.rate : 1.5 // shoved off the road: fast
       // Wander inside the lane: a few centimetres, or half a lane for a driver who has been drinking.
       if (dv && dv.weave > 0.1 && this.verge[i] <= 0) aim += wander(dv, this.time)
+      const offBefore = this.off[i]
       if (this.off[i] !== aim) this.off[i] += clamp(aim - this.off[i], -sway * dt, sway * dt)
       // Taxis sit closer to the car ahead and brake later and harder.
       if (gap < Infinity) want = min(want, sqrt(max(0, 2 * 4.2 * (gap - 2.2 - (dv ? dv.headway * v * 0.3 : 0)))))
@@ -1351,10 +1406,12 @@ export class Traffic {
           if (node && node.edges.length === 1 && !(e.flags & F.oneway) && hypot(this.x[i] - px, this.z[i] - pz) < 900) {
             this.dir[i] = -d
             this.ahead[i] = null
-            this.off[i] = this.offset(e, this.lane[i])
+            // The same side of the road, seen from the other way: negating the offset keeps the
+            // car where it is while the heading slews round, instead of jumping across the road.
+            this.off[i] = clamp(-this.off[i], -e.width / 2 + 0.6, e.width / 2 - 0.6)
             ns = clamp(ns, 0, e.len)
           } else {
-            if (respawn-- > 0) this.spawn(i, px, pz)
+            if (respawn-- > 0) this.spawn(i, px, pz, ph)
             else this.v[i] = 0
             continue
           }
@@ -1365,9 +1422,15 @@ export class Traffic {
         }
       }
       this.s[i] = ns
+      const beforeH = this.h[i]
       this.pose(i)
+      // Turn at a car's rate (a junction, a bend in the street), and crab a little into a lane
+      // change: the car yaws towards where it is moving instead of strafing sideways.
+      const lat = dt > 0 ? (this.off[i] - offBefore) / dt : 0
+      const target = this.h[i] + clamp(atan2(lat, max(2.5, nv)), -0.22, 0.22)
+      this.h[i] = beforeH + clamp(wrap(target - beforeH), -2.4 * dt, 2.4 * dt)
     }
-    this.populate(px, pz)
+    this.populate(px, pz, 60, ph)
   }
   // Knock a car out of the flow with a velocity.
   knock(i, vx, vz, spin = 0) {
@@ -1382,8 +1445,8 @@ export class Traffic {
   // Resolve contact between a driven car and the traffic around it, as two boxes crashing (impacts.js):
   // where each was struck, how hard, the spin a blow off-centre gives, and the damage, a door taking
   // more than a bonnet. Returns the hardest hit (closing speed, m/s); lastHit is that crash.
-  // mass and tough: the driven car's (impacts.js BUILT); armour: its plating (model.js spec.armour, 0 to
-  // 0.5), the share of damage it stops.
+  // mass and tough: the driven car's (impacts.js BUILT), or its own mass and toughness when the car
+  // carries them; armour: its plating (model.js spec.armour, 0 to 0.5), the share of damage it stops.
   // A slow, side-on touch is a scrape, not a crash: c slides along the other car, slowed a little and
   // scuffed down that side (scraped: { side, harm } this call, harm after armour); the other car drives on.
   // touched: the traffic cars c touched this call, crash or scrape.
@@ -1396,7 +1459,7 @@ export class Traffic {
     const me = (this.me ??= {}), them = (this.them ??= {})
     me.x = c.x; me.z = c.z; me.vx = c.vx; me.vz = c.vz; me.w = c.w ?? 0
     me.h = Number.isFinite(c.h) ? c.h : atan2(c.vx, -c.vz) || 0
-    me.hw = c.hw ?? 0.95; me.hl = c.hl ?? 2.25; me.mass = mass; me.tough = tough
+    me.hw = c.hw ?? 0.95; me.hl = c.hl ?? 2.25; me.mass = c.mass ?? mass; me.tough = c.tough ?? tough
     me.damage = c.damage ?? 0; me.dents = c.dents ?? null
     for (let i = 0; i < this.n; i++) {
       const dx = this.x[i] - me.x, dz = this.z[i] - me.z
@@ -1507,6 +1570,9 @@ export class Pursuit {
     this.unseen = 0
     this.held = 0
     this.busted = false
+    // Seconds after a unit crash on the player during which the arrest (frame) is suppressed:
+    // a police ram that stops the car does not also count as you holding it still.
+    this.crashGrace = 0
     this.seen = false
     this.escaped = 0
     this.block = null // { x, z, y, h, half, cx, cz, age, hit, hard }
@@ -1552,6 +1618,7 @@ export class Pursuit {
     this.heat = this.meter = 0
     this.units.length = 0
     this.unseen = this.held = this.blind = 0
+    this.crashGrace = 0
     this.busted = false
     this.block = this.stinger = null
     this.blockIn = 12
@@ -1589,9 +1656,13 @@ export class Pursuit {
     for (let tries = 0; tries < 12; tries++) {
       // Interceptors come from where the player is heading, the rest from anywhere around.
       const a = role === 1 && player.speed > 6 ? player.h + (this.random() - 0.5) * 1.3 : this.random() * 2 * PI
-      const d = 150 + this.random() * 110
+      // A unit must not materialise in plain sight ahead: ahead of the player it joins far off
+      // (or screened by a building); behind and beside, the old 150-260 m ring is unseen.
+      const ahead = cos(wrap(a - player.h)) > 0.5
+      const d = ahead ? 480 + this.random() * 270 : 150 + this.random() * 110
       const r = city.nearestRoad(player.x + sin(a) * d, player.z - cos(a) * d, 90, (e) => e.kind < 9)
       if (!r || hypot(r.x - player.x, r.z - player.z) < 110) continue
+      if (ahead && hypot(r.x - player.x, r.z - player.z) < 450 && !city.blocked(player.x, player.z, r.x, r.z, 1.6, false)) continue
       const c = makeCar(r.x, r.z, atan2(player.x - r.x, -(player.z - r.z)))
       c.y = r.y
       const marked = this.units.filter((u) => u.kind === 'patrol').length
@@ -1736,7 +1807,11 @@ export class Pursuit {
         for (const o of [-1.25, 1.25]) this.shoulder(u, player, c.x + sin(c.h) * o, c.z - cos(c.h) * o, 2.5, heavy)
         continue
       }
-      if (d < 8.5 && !(abs((player.y ?? c.y) - c.y) > 4)) close = true
+      // Close enough to arrest: bumpers nearly touching (centres ~5 m), on the same level.
+      // At 8.5 m the hold started with a visible gap — being taken down from across the road.
+      // The frame needs a unit at bumper distance with the player holding still on its own:
+      // a unit that just crashed the player does not count for a grace period after.
+      if (this.crashGrace <= 0 && d < 5.6 && !(abs((player.y ?? c.y) - c.y) > 2.5) && (player.damage ?? 0) < 1) close = true
       const lead = u.role === 1 ? min(1.4, d / 40) : 0.5
       let tx = player.x + player.vx * lead, tz = player.z + player.vz * lead
       // Close in, a second car comes at a flank rather than queue behind the first: that is how a car is boxed.
@@ -1807,7 +1882,9 @@ export class Pursuit {
       }
       // Faster with every star, the firms keener from seven, and a car left far behind makes up ground.
       const pace = 0.94 + 0.035 * min(level, 5) + 0.02 * max(0, level - 5) + (KEEN[u.kind] ?? 0) + (u.firm && level >= 7 ? 0.05 : 0) + (!sight && d > 140 ? 0.05 : 0)
-      drive(c, k, { ...unit, top: unit.top * pace, acc: unit.acc * (pace + 0.08) }, env, city)
+      // A unit never outruns the player's car's own top speed on the straight, however many
+      // stars: pace buys acceleration and cornering, not a higher ceiling than the player has.
+      drive(c, k, { ...unit, top: min(unit.top * pace, spec?.top ?? Infinity), acc: unit.acc * (pace + 0.08) }, env, city)
       // Units and the player crash as two boxes (impacts.js), each taking its share.
       this.crash(u, player, dt)
       if (d > 520) u.gone = true
@@ -1915,6 +1992,7 @@ export class Pursuit {
     } else this.meter = 0
     // Lost for long enough, the stars go one at a time, slower from a big chase.
     if (this.unseen > 8 + min(level, 5)) this.heat = max(0.5, this.heat - dt / (4 + 1.5 * level))
+    this.crashGrace = max(0, this.crashGrace - dt)
     this.held = close && player.speed < 2.5 ? this.held + dt : max(0, this.held - dt * 2)
     if (this.held > 2.6) this.busted = true
   }
@@ -1930,9 +2008,15 @@ export class Pursuit {
     if (abs((player.y ?? c.y) - c.y) > 2.5 || abs(player.x - c.x) > 8 || abs(player.z - c.z) > 8) return null
     const [a, b] = this.boxes(u, player), touch = overlap(a, b)
     if (!touch) return null
+    // A unit that touches the player has crashed it: the arrest is suppressed for a short
+    // grace, so a police ram that stops the car does not also frame you for stopping.
+    this.crashGrace = 3
+    // Full plating turns ordinary rams aside entirely; army armour (Tactical, Rhino, the
+    // Ndlovu carriers, roadblock armour) still hits with its full weight.
+    const armour = this.armour >= 0.5 && !HEAVY[u.kind] ? 1 : this.armour
     const sc = scrape(a, b, touch)
     if (sc) {
-      const k = min(1, RUB * dt), keep = sc.keep ** k, h = sc.harm * k * (1 - this.armour)
+      const k = min(1, RUB * dt), keep = sc.keep ** k, h = sc.harm * k * (1 - armour)
       player.x += sc.push[0]; player.z += sc.push[1]; player.vx *= keep; player.vz *= keep
       if (h > 0) { player.damage = min(1, (player.damage ?? 0) + h); dent(player, sc.side, h, 0) }
       this.scraped = { side: sc.side, harm: (this.scraped?.harm ?? 0) + h }
@@ -1940,7 +2024,7 @@ export class Pursuit {
     }
     const r = collide(a, b)
     if (!r) return null
-    r.harm = hit(player, r.a, { armour: this.armour }) // what it added to the player's car, after armour
+    r.harm = hit(player, r.a, { armour }) // what it added to the player's car, after armour
     hit(c, r.b)
     // A unit the player's car has crashed into is the player's takedown if it is wrecked (takedowns.js).
     if ((c.damage ?? 0) > 0) u.byPlayer = true
@@ -1961,7 +2045,7 @@ export class Pursuit {
   boxes(u, player) {
     const c = u.car, built = builtFor(u), a = (this.pa ??= {}), b = (this.pb ??= {})
     a.x = player.x; a.z = player.z; a.h = player.h; a.vx = player.vx; a.vz = player.vz; a.w = player.w ?? 0
-    a.hw = player.hw ?? 0.95; a.hl = player.hl ?? 2.25; a.mass = 1; a.tough = 1
+    a.hw = player.hw ?? 0.95; a.hl = player.hl ?? 2.25; a.mass = player.mass ?? 1; a.tough = player.tough ?? 1
     b.x = c.x; b.z = c.z; b.h = c.h; b.vx = c.vx; b.vz = c.vz; b.w = c.w ?? 0
     b.hw = built.hw; b.hl = built.hl; b.mass = built.mass; b.tough = built.tough
     return [a, b]
@@ -1972,7 +2056,7 @@ export class Pursuit {
     if (abs((player.y ?? c.y) - c.y) > 2.5 || abs(player.x - c.x) > 8 || abs(player.z - c.z) > 8) return
     const r = collide(...this.boxes(w, player))
     if (!r) return
-    r.harm = hit(player, r.a, { armour: this.armour })
+    r.harm = hit(player, r.a, { armour: this.armour >= 0.5 && !HEAVY[w.kind] ? 1 : this.armour })
     hit(c, r.b)
     if (r.harm > 0) (this.hits ??= []).push(r)
   }
@@ -1988,6 +2072,7 @@ export class Pursuit {
       const give = u.hard ? 1.25 : min(0.95, 0.5 * heavy)
       player.vx += nx * rel * give; player.vz += nz * rel * give
       if (rel > 6) player.damage = min(1, player.damage + (rel - 6) * 0.006 * (u.hard ? 3 : heavy) * (1 - this.armour))
+      this.crashGrace = 3
       u.rammed = rel
       if (u.role === 3 && !u.hard && rel > 7 && this.block && !this.block.rammed) {
         this.block.rammed = true

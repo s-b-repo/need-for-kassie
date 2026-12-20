@@ -188,6 +188,8 @@ const paving = /* glsl */ `
     diffuseColor.rgb*=1.-nearDetail*(.55*seam+.25*dirt.b);
     diffuseColor.rgb*=.7+.3*smoothstep(0.,.35,p.x);
   }
+  // Settled snow on the paving and margins, patchy with the ground's own variation.
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.82,.87),uSnow*.8*(.65+.35*speck(floor(vSurface.xz*.45))));
 `
 const road = /* glsl */ `
   vec4 tar=texture2D(uPatina,vSurface.xz*.098);
@@ -216,6 +218,9 @@ const road = /* glsl */ `
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.07,.066,.06)*(.75+.5*tread)+.05*edgeLine(length(mf)-.3,.02,.02),bare*cover);
   float pool=clamp(smoothstep(.42,.79,tar.g+.15*(stone.g-.5))+hole,0.,1.)*uWet;
   diffuseColor.rgb*=1.-.35*pool;
+  // Settled snow lies patchy on the tar, thinner over the paint (the markings slush through first).
+  float drift=smoothstep(.3,.78,tar.g*.55+stone.g*.45);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.84,.9),uSnow*(.62+.33*drift)*(1.-.3*paint));
 `
 const roof = /* glsl */ `
   vec4 dust=texture2D(uPatina,vSurface.xz*.074);
@@ -226,6 +231,8 @@ const roof = /* glsl */ `
   // Rust and water staining gather in patches and run down the sheets.
   float rust=smoothstep(.52,.78,dust.g*.55+texture2D(uPatina,vSurface.xz*vec2(.31,.045)).g*.45);
   diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.08,.7,.47),.42*rust*step(diffuseColor.b,diffuseColor.r*1.15));
+  // Snow settles on the roof: near-full cover, broken a little by the dust's own patches.
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.82,.85,.9),uSnow*.92*(.8+.2*dust.r));
 `
 // share: how far the satellite picture replaces the generated colour (1 on open ground, less on
 // mapped parks, car parks and sand, which keep some of their own).
@@ -348,8 +355,10 @@ const facade=/* glsl */ `
   }
   bool entry=cell.y==0.&&mod(cell.x+floor(seed*11.),home?4.:3.)==0.;
   bool shop=cell.y==0.&&(flats||office||factory||tower);
-  vec2 lo=home?vec2(.25,.32):flats?vec2(.17,.24):office?vec2(.086,.18):factory?vec2(.06,.62):vec2(.012,.035);
-  vec2 hi=home?vec2(.75,.78):flats?vec2(.83,.83):office?vec2(.914,.88):factory?vec2(.94,.87):vec2(.988,.965);
+  // Matchbox houses get few small windows and a door; suburban houses and flats get larger window
+  // grids; offices and flats get three mullion columns.
+  vec2 lo=home?vec2(.3,.4):flats?vec2(.15,.2):office?vec2(.12,.22):factory?vec2(.06,.62):vec2(.012,.035);
+  vec2 hi=home?vec2(.7,.68):flats?vec2(.85,.9):office?vec2(.88,.8):factory?vec2(.94,.87):vec2(.988,.965);
   if(shop){
     lo=vec2(.065,.02);
     hi=vec2(.935,factory?.73:2.5/size.y);
@@ -358,10 +367,10 @@ const facade=/* glsl */ `
   if(home&&entry){lo=vec2(.36,.02);hi=vec2(.65,.74);}
   vec2 pane=(f-lo)/(hi-lo);
   float edge=border(pane);
-  float has=(style<4.5&&(entry||!home||r>.22))?1.:0.;
+  float has=(style<4.5&&(entry||!home||r>.34))?1.:0.;
   float win=smoothstep(.0,.012+px,edge)*has;
   float frame=edgeLine(edge,.026,px)*has;
-  float verticalBars=edgeLine(fract(pane.x*(shop?4.:2.))-.5,.022,px);
+  float verticalBars=edgeLine(fract(pane.x*(shop?4.:(flats||office)?3.:2.))-.5,.022,px);
   float mullion=max(verticalBars,edgeLine(pane.y-.77,.009,px));
   float opacity=1.-smoothstep(.13,.46,px);
   vec3 glass=mix(vec3(.022,.051,.068),vec3(.114,.145,.168),r*r);
@@ -377,7 +386,7 @@ const facade=/* glsl */ `
   vec3 wall=mix(base,glass,win);
   wall=mix(wall,vec3(.067,.066,.061),close*max(frame,win*mullion));
   float clear=win*(1.-close*mullion)*(1.-blind*.65);
-  if(shop&&(factory||r<.39)&&!entry){
+  if(shop&&(r<.39)&&!entry){
     float slat=fract(vBay.y*11.5);
     vec3 steel=mix(vec3(.12,.15,.18),vec3(.34,.31,.28),seed);
     steel*=.83+stain-.31*detail*edgeLine(slat-.15,.05,.13);

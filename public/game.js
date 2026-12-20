@@ -34,11 +34,25 @@ import { createRewards, rewardVehicles } from './rewards.js'
 import { createTakedowns } from './takedowns.js'
 import { createZones } from './zones.js'
 import { CONSENT as ADS_CONSENT, CONSENT_KEY as ADS_KEY } from './adnetwork.js'
+import { createAccounts } from './accounts.js'
 
 const $ = (id) => document.getElementById(id)
+// Local profiles on this PC (accounts.js): no passwords, no online accounts — each named
+// profile is a separate save namespace in this browser. On a first run this migrates the
+// old single-profile save into "Player 1", losslessly. Every save below goes through
+// acctStorage, so cash, cars, story and free-roam progress stay with the chosen profile.
+// Switching profile (Player button) reloads the page into that profile.
+let accountManager, acctStorage
+try {
+  accountManager = createAccounts(globalThis.localStorage ?? undefined)
+} catch {
+  accountManager = createAccounts()
+}
+acctStorage = accountManager.storageFor(accountManager.activeId())
+const GARAGE_KEY = 'need-for-kassie:garage:1'
 let saved = {}
 try {
-  saved = JSON.parse(localStorage.needForKassie || '{}') || {}
+  saved = JSON.parse(acctStorage.getItem(GARAGE_KEY) || '{}') || {}
 } catch {}
 // The player's cars by vehicle number; 5 to 8 (the KSS units) are left empty.
 const fleet = []
@@ -54,17 +68,17 @@ if (saved.fleet && saved.v !== 2 && !wallet.earned && !wallet.spent) [1, 2, save
 // Parts are paid for (upgrades.js): bought once per car, then switched between freely. A save from before
 // that keeps, once, everything its owned cars have fitted.
 let shop
-try { shop = createUpgrades(localStorage) } catch { shop = createUpgrades() }
+try { shop = createUpgrades(acctStorage) } catch { shop = createUpgrades() }
 if (saved.paid !== 1) fleet.forEach((build, i) => { if (wallet.owns(i)) shop.adopt(build) })
 const PRICED = Object.keys(parts).filter((k) => k !== 'vehicle')
 // The four reward cars (rewards.js) are won, never bought: no price, a 'Won by' line while locked.
-const rewards = createRewards(localStorage)
+const rewards = createRewards(acctStorage)
 let zoneCount = 0
 function rewardState() {
-  const state = { progress: Number(localStorage.getItem('need-for-kassie:career:2')) || 0, zoneCount }
-  try { state.reputation = createReputation(localStorage).level } catch {}
-  try { state.takedowns = createTakedowns(localStorage).state.total } catch {}
-  try { state.zones = createZones(null, localStorage).bests } catch {}
+  const state = { progress: Number(acctStorage.getItem('need-for-kassie:career:2')) || 0, zoneCount }
+  try { state.reputation = createReputation(acctStorage).level } catch {}
+  try { state.takedowns = createTakedowns(acctStorage).state.total } catch {}
+  try { state.zones = createZones(null, acctStorage).bests } catch {}
   return state
 }
 const prize = (i) => rewardVehicles.includes(i)
@@ -165,7 +179,7 @@ let animation,
 const keys = new Set()
 function save() {
   try {
-    localStorage.needForKassie = JSON.stringify({
+    acctStorage.setItem(GARAGE_KEY, JSON.stringify({
       v: 2,
       paid: 1,
       fleet,
@@ -176,7 +190,7 @@ function save() {
       music,
       station,
       heat,
-    })
+    }))
   } catch {
     $('save').textContent = 'Storage unavailable'
   }
@@ -661,6 +675,90 @@ function crews() {
   )
 }
 $('crews').onclick = crews
+// Local profiles (accounts.js): several named saves on this PC. No passwords and no online
+// accounts — a profile is just a name, and its cash, cars, story and free-roam progress are
+// kept separate in this browser on this computer. Switching reloads into that profile.
+$('crews').insertAdjacentHTML('afterend', '<button id="player">Player</button>')
+function playerLabel() {
+  const a = accountManager.active()
+  $('player').textContent = 'Player: ' + (a?.name ?? '')
+}
+playerLabel()
+function accountsPanel() {
+  const active = accountManager.activeId()
+  const rows = accountManager
+    .list()
+    .map(
+      (a) =>
+        `<div class="row" style="align-items:center"><span>${esc(a.name)}${a.id === active ? ' <b style="color:#ffce38">· current</b>' : ''}</span><span style="white-space:nowrap">` +
+        (a.id === active
+          ? ''
+          : `<button class="choice" data-acct-switch="${esc(a.id)}">Switch</button> `) +
+        `<button class="choice" data-acct-rename="${esc(a.id)}">Rename</button> ` +
+        `<button class="choice" data-acct-delete="${esc(a.id)}">Delete</button></span></div>`,
+    )
+    .join('')
+  modal(
+    'Local profiles on this PC',
+    'Player profiles',
+    '<p>Each profile below is a separate save on <b>this computer only</b>. There are no passwords and no online accounts, and nothing about a profile leaves this PC. Switching profile reloads the game into that profile; its cash, cars, story progress, street name, wanted docket and free-roam progress are its own.</p>' +
+      rows +
+      '<div class="row"><span>New profile</span><span><input id="acct-new-name" maxlength="24" placeholder="Name" aria-label="New profile name" style="background:#10151d;color:#e9eef5;border:1px solid #33404f;border-radius:6px;padding:7px 9px;font:inherit" /> <button class="action" id="acct-create">Create profile</button></span></div>' +
+      '<div id="acct-rename-box" hidden><div class="row"><span>Rename profile</span><span><input id="acct-rename-name" maxlength="24" aria-label="Profile name" style="background:#10151d;color:#e9eef5;border:1px solid #33404f;border-radius:6px;padding:7px 9px;font:inherit" /> <button class="action" id="acct-rename-save">Save name</button> <button class="choice" id="acct-rename-cancel">Cancel</button></span></div></div>' +
+      '<div id="acct-delete-box" hidden><p id="acct-delete-text"></p><button class="action" id="acct-delete-confirm">Delete profile</button> <button class="choice" id="acct-delete-cancel">Cancel</button></div>',
+  )
+  const reloadInto = (id) => {
+    save()
+    accountManager.switchTo(id)
+    location.reload()
+  }
+  document.querySelectorAll('[data-acct-switch]').forEach((b) => (b.onclick = () => reloadInto(b.dataset.acctSwitch)))
+  document.querySelectorAll('[data-acct-rename]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const a = accountManager.list().find((x) => x.id === b.dataset.acctRename)
+        $('acct-rename-box').hidden = false
+        $('acct-delete-box').hidden = true
+        $('acct-rename-name').value = a?.name ?? ''
+        $('acct-rename-save').dataset.id = b.dataset.acctRename
+        $('acct-rename-name').focus()
+      }),
+  )
+  document.querySelectorAll('[data-acct-delete]').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const a = accountManager.list().find((x) => x.id === b.dataset.acctDelete)
+        $('acct-delete-box').hidden = false
+        $('acct-rename-box').hidden = true
+        $('acct-delete-text').textContent = `Delete “${a?.name ?? ''}” and all of its saves on this PC? This cannot be undone.`
+        $('acct-delete-confirm').dataset.id = b.dataset.acctDelete
+      }),
+  )
+  $('acct-create').onclick = () => {
+    const made = accountManager.create($('acct-new-name').value)
+    save()
+    accountManager.switchTo(made.id)
+    location.reload()
+  }
+  $('acct-new-name').onkeydown = (e) => {
+    if (e.key === 'Enter') $('acct-create').click()
+  }
+  $('acct-rename-cancel').onclick = () => ($('acct-rename-box').hidden = true)
+  $('acct-rename-save').onclick = (e) => {
+    accountManager.rename(e.currentTarget.dataset.id, $('acct-rename-name').value)
+    playerLabel()
+    accountsPanel()
+  }
+  $('acct-delete-cancel').onclick = () => ($('acct-delete-box').hidden = true)
+  $('acct-delete-confirm').onclick = (e) => {
+    const id = e.currentTarget.dataset.id
+    const wasActive = id === accountManager.activeId()
+    accountManager.remove(id)
+    if (wasActive) location.reload()
+    else accountsPanel()
+  }
+}
+$('player').onclick = accountsPanel
 $('controls').onclick = () =>
   modal(
     'Keyboard',
@@ -910,7 +1008,7 @@ function leaveOnline() {
 }
 function goOnline(stay = false) {
   let agreed = false
-  try { agreed = localStorage.getItem(consentKey) === 'yes' } catch {}
+  try { agreed = acctStorage.getItem(consentKey) === 'yes' } catch {}
   if (agreed) return joinOnline(stay)
   modal(
     'Online world',
@@ -928,7 +1026,7 @@ function goOnline(stay = false) {
   const done = () => { $('overlay').hidden = true; $('overlay').style.zIndex = ''; $('close').onclick = shut }
   if (stay) { $('close').onclick = done; $('mesh-later').onclick = done }
   $('mesh-agree').onclick = () => {
-    try { localStorage.setItem(consentKey, 'yes') } catch {}
+    try { acctStorage.setItem(consentKey, 'yes') } catch {}
     done()
     joinOnline(stay)
   }
@@ -956,6 +1054,8 @@ async function explore(mission = null, after = null, drive = ride(), race = null
     story.hide()
     await openWorld({
       build: { ...drive },
+      // Per-profile storage (accounts.js): free roam's saves stay with this profile.
+      storage: acctStorage,
       race,
       mission,
       audio: audio ?? null,
@@ -1123,6 +1223,11 @@ function back() {
 }
 $('close').onclick = back
 window.onblur = () => keys.clear()
+// Keep the garage save (builds, records, settings) current when the page goes away.
+window.addEventListener('pagehide', () => save())
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) save()
+})
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && mode === 'solo' && !paused) pause()
 })
@@ -1228,7 +1333,7 @@ function frame(now) {
     soundStage()
     // The scanner bought in free roam, and the street name, carry into the sprints. Read once a race.
     if (stage && !launched) {
-      try { const street = createReputation(localStorage); stage.scanner = street.scanner; stage.rep = street.level } catch {}
+      try { const street = createReputation(acctStorage); stage.scanner = street.scanner; stage.rep = street.level } catch {}
     }
     if (input.gas && elapsed < 0.35 && launchKey >= -180 && launchKey <= 300) self.launch = true
     if (!launched) {
@@ -1307,6 +1412,8 @@ const story = campaign({
 window.kassieProbe = () => ({
   mode,
   track: id,
+  account: accountManager.active()?.name ?? null,
+  accounts: accountManager.list().map((a) => a.name),
   cash: wallet.cash,
   car: d.vehicle,
   ...(self

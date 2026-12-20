@@ -5,7 +5,7 @@ import { planLeg, guidance } from './navigation.js'
 import * as THREE from './three.module.min.js'
 import { projection } from './geo.js'
 import { City, Traffic, Pursuit, makeCar, drive, recover, street, along, inside, clamp, wrap, rng, TILE, flags as F, trafficLength, builtFor, RUB, laneCount, laneOffset, busLane } from './roam.js'
-import { mend, dent, overlap, collide, apply as impact } from './impacts.js'
+import { mend, dent, overlap, collide, apply as impact, BUILT, VEHICLE_BUILT } from './impacts.js'
 import { createDamage, faceOf } from './carDamage.js'
 import { createCloseCalls, scrape } from './closecalls.js'
 import { createHustle } from './hustle.js'
@@ -75,6 +75,7 @@ import { showFarewell } from './farewell.js'
 import { createRewards } from './rewards.js'
 import { createNightlife } from './nightlife.js'
 import { createNetplay } from './netplay.js'
+import { createWorldEvents } from './worldevents.js'
 import { content as contentNow } from './rating.js'
 import { createRobots, ASK } from './robots.js'
 import { createBlueLights } from './bluelights.js'
@@ -242,7 +243,7 @@ class Pool {
   }
 }
 
-export async function openWorld({ build, race = null, mission = null, audio = null, sound = () => true, music = null, musicEnabled = () => true, earn = () => {}, fine = () => 0, cash = () => 0, exit = () => {}, quality, online = null } = {}) {
+export async function openWorld({ build, race = null, mission = null, audio = null, sound = () => true, music = null, musicEnabled = () => true, earn = () => {}, fine = () => 0, cash = () => 0, exit = () => {}, quality, online = null, storage: accountStorage = null } = {}) {
   if (!valid(build)) build = { ...stock }
   const base = new URL('./map/', import.meta.url)
   const get = async (name) => {
@@ -282,8 +283,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
   const root = el('section')
   // Sbu's street name (reputation.js), made first: the HUD, the menus and arrive() read it.
-  let storage = null
-  try { storage = localStorage } catch {}
+  // The caller passes the active local profile's storage (accounts.js, via game.js) so every
+  // save below stays with that profile; without one, free roam uses localStorage as before.
+  let storage = accountStorage ?? null
+  if (!storage) try { storage = localStorage } catch {}
   const fame = storage ? createReputation(storage) : createReputation()
   let hotPeak = 0, wasHot = 0
   root.id = 'roam-world'
@@ -525,7 +528,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // The takedown camera: a moment's look back, in slow motion, at a unit the player has just wrecked.
   let shot = null, shotAt = -99
   // The one paid-advert counter that breakers.js and adboards.js use too.
-  const paidAds = adSlots()
+  const paidAds = adSlots({ storage: storage ?? undefined })
   // An ad network's adverts (dev-tools' adnetwork.js, Anzu) in the cells no sponsor has. Nothing is loaded
   // unless the SDK is installed in public/vendor/anzu/ and the player said yes to the question (game.js).
   // The pause menu offers the switch only where the SDK is installed (adsInstalled).
@@ -579,6 +582,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const s = street(spec(build))
   // Armour and tyre casing weigh the player's car down; the police drive the same car without them.
   if (s.armour || s.casing) s.base = street(spec({ ...build, armour: 0, casing: 0 }))
+  // Full plating comes with bulletproof glass: every system that reads the player's glass
+  // (gunfire, smash-and-grabs, the hijackers' door work) sees the glass as built and plated.
+  const glassOf = () => Math.max(s.glass ?? 0, (s.armour ?? 0) >= 0.5 ? 2 : 0)
   const mesh = buildCar(build)
   scene.add(mesh)
   // Soft tyre contact shadow, including on devices without a realtime shadow pass.
@@ -641,6 +647,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Its footprint in a crash (impacts.js): half the body's width and length.
   car.hw = body.width / 2
   car.hl = body.length / 2
+  // Its crash weight (impacts.js BUILT) from its vehicle: a bigger vehicle takes less damage.
+  const built = VEHICLE_BUILT[build.vehicle] ?? BUILT.player
+  car.mass = built.mass
+  car.tough = built.tough
   // Where the car has been hit decides what breaks (carDamage.js), and what that does to the driving:
   // the spec handed to drive() each frame is this one, with the parts' effects on it.
   const wear = createDamage()
@@ -656,7 +666,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     for (const n of news ?? []) { say(n.label, 3); cue(n.name, { part: n.part }) }
   }
   // A crash the car took (impacts.js part, harm already added to car.damage): the parts under it.
-  const crashed = (part, harm) => { if (part && harm > 0) worn(wear.hit({ zone: part.zone, at: part.at, harm, glass: s.glass ?? 0 }).news) }
+  const crashed = (part, harm) => { if (part && harm > 0) worn(wear.hit({ zone: part.zone, at: part.at, harm, glass: glassOf() }).news) }
   // A scrape (already on car.damage and its dents): the side's parts.
   const scuffed = (sc) => {
     if (!sc) return
@@ -666,7 +676,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     rubbing = 1
     const k = sc.side === 'right' ? 1 : -1
     sparks.emit(car.x + cos(car.h) * car.hw * k, car.y + 0.35, car.z + sin(car.h) * car.hw * k, car.vx, car.vz, min(1, car.speed / 20))
-    if (sc.harm > 0) worn(wear.hit({ zone: sc.side, at: 0, harm: sc.harm, glass: s.glass ?? 0 }).news)
+    if (sc.harm > 0) worn(wear.hit({ zone: sc.side, at: 0, harm: sc.harm, glass: glassOf() }).news)
   }
   const paints = [0xe9ecef, 0xe9ecef, 0xe9ecef, 0xc9ccd1, 0x8e9499, 0x2a2d33, 0x15171a, 0x9c1f1f, 0x1f3f7a, 0xc8a24a, 0x3d5a3a, 0x6b6f7a].map((h) => new THREE.Color(h))
   const glass = 0x10161c, tyre = 0x0b0b0c
@@ -943,6 +953,22 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
     return data
   }
+  // Streets only, cached: route planning (planLeg, planRace) needs names and roads, not the
+  // building outlines or the looks. Fetching, parsing and decoding whole tiles on every replan
+  // is what made the sat-nav recalculation freeze the game; a light tile is cached for the run.
+  const streetsCache = new Map()
+  async function readStreets(x, y) {
+    const id = x + '_' + y
+    if (streetsCache.has(id)) return streetsCache.get(id)
+    if (!exists(x, y)) return null
+    const r = await fetch(new URL(`t_${x}_${y}.json?v=${manifest.stamp}`, base))
+    if (r.status !== 200) return null
+    const data = await r.json()
+    const light = { n: data.n, r: data.r }
+    if (streetsCache.size > 600) streetsCache.clear()
+    streetsCache.set(id, light)
+    return light
+  }
   const pending = new Map(), ready = [], views = new Map()
   // Tiles whose fetch failed: id -> when it may be fetched again. A failed tile must not be
   // cached as an empty one, or its streets stay missing until the player drives a tile beyond R.
@@ -1108,7 +1134,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // The hustle meter (hustle.js): risky driving chained into a combo that banks as cash. Every sound event
   // also goes to it (cue), with the few it needs that make no sound (hustleOnly). Off in races, as the traps
   // and convoys are. A new outing starts a new run.
-  const hustle = createHustle(localStorage, { rating: () => { try { return localStorage.getItem('kassie-voice-rating') || 'strong' } catch { return 'strong' } } })
+  const hustle = createHustle(storage ?? undefined, { rating: () => { try { return localStorage.getItem('kassie-voice-rating') || 'strong' } catch { return 'strong' } } })
   hustle.reset()
   let hustleCaption = '', hustleCaptionUntil = 0, scrapedAt = -9, roadAhead = null, roadAt = -9
   function hustled(news) {
@@ -1253,7 +1279,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const gates = route.gates.map(([lat, lon], i) => [i === route.gates.length - 1 ? 'Finish' : 'Gate ' + i, ...proj.world(lat, lon)])
     const RIVALS = town ? SPRINT_RIVALS : FREEWAY_RIVALS
     let legs = null
-    try { legs = await planRace(gates, readTile, town ? { roads: SPRINT_ROADS, reach: SPRINT_REACH } : undefined) } catch { legs = null } finally { setting = false }
+    try { legs = await planRace(gates, readStreets, town ? { roads: SPRINT_ROADS, reach: SPRINT_REACH } : undefined) } catch { legs = null } finally { setting = false }
     if (!running || job || mission || travelling) return
     if (!legs) { closePanel(); return say('That race could not be laid out on this map.', 5) }
     // Enough rows of the carriageway's lanes for the whole field, 11 m apart, behind the start.
@@ -1305,7 +1331,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (abs(a.x - b.x) > 7 || abs(a.z - b.z) > 7 || abs((a.y || 0) - (b.y || 0)) > 2.5) return 0
     const touch = overlap(a, b)
     if (!touch) return 0
-    const armour = a === car ? s.armour ?? 0 : 0
+    const armour = a === car ? ((s.armour ?? 0) >= 0.5 ? 1 : s.armour ?? 0) : 0
     const sc = scrape(a, b, touch)
     if (sc) {
       const k = min(1, RUB * dt), keep = sc.keep ** k, h = sc.harm * k * (1 - armour)
@@ -1339,7 +1365,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       const live = d < 380 && city.has(floor(p.x / TILE), floor(-p.z / TILE))
       if (live && !r.car) {
         const q = lineAt(line, r.s, r.off), road = city.nearestRoad(q.x, q.z, 12)
-        if (road) { r.car = makeCar(q.x, q.z, q.h); Object.assign(r.car, { hw: 0.93, hl: 2.25, vx: sin(q.h) * r.v, vz: -cos(q.h) * r.v, speed: r.v, y: road.y }); r.lean = { pitch: 0, roll: 0 } }
+        if (road) { r.car = makeCar(q.x, q.z, q.h); Object.assign(r.car, { hw: 0.93, hl: 2.25, vx: sin(q.h) * r.v, vz: -cos(q.h) * r.v, speed: r.v, y: road.y }); r.lean = { pitch: 0, roll: 0 }; if (car.mass) { r.car.mass = car.mass; r.car.tough = car.tough } }
       } else if (!live && r.car) {
         // A wreck left behind stays where it stopped: dropped, never moved along the line.
         if (wrecks?.out(r)) { r.car = null; continue }
@@ -1365,18 +1391,33 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         const tune = wrecks ? wrecks.tune(r) : r.tune
         for (let left = dt; left > 1e-5; left -= 1 / 120) drive(c, r.input, tune, { ...env, dt: min(1 / 120, left) }, city)
         props(c, false)
-        // A racer meets traffic as a heavier, tougher car than it is (a game choice): the AI cannot read
-        // the traffic as a driver can, and with true weights it spins off on every car it clips.
-        traffic.contact(c, 2.5, 0, 3, dt)
+        // A racer meets traffic on the player's terms: same mass and toughness, so what would
+        // crash the player's car crashes theirs (it used to shrug traffic off at 2.5x mass and
+        // 3x toughness, and ghost through its own mistakes).
+        traffic.contact(c, car.mass ?? 1, tune.armour ?? 0, car.tough ?? 1, dt)
         const hit = rub(car, c, dt)
         if (hit > 0.3) { calls.touched(1000 + list.indexOf(r)); wrecks?.touched(r, 'player') }
         if (hit > 2.5) bump(hit)
         for (const o of list) if (o !== r && o.car && rub(c, o.car, dt) > 0.3) { wrecks?.touched(r, 'rival'); wrecks?.touched(o, 'rival') }
         wrecks?.frame(r)
         if (wrecks?.out(r)) continue
-        // Wedged or spun for three seconds: back on the line, as a driver would sort himself out.
+        // Wedged or spun: back out like a driver would (brake pedal reverses a standing car),
+        // steering back towards the line. Only a car still stuck after three tries — truly
+        // wedged in geometry — is put back on the line, clear of the cars that stopped it.
         r.idle = c.speed < 2 ? r.idle + dt : 0
-        if (r.idle > 3) {
+        if (r.recover > 0) {
+          r.recover -= dt
+          r.input.gas = 0; r.input.brake = 1; r.input.hand = false; r.input.dir = r.recoverDir
+          if (c.speed > 3) { r.recover = 0; r.idle = 0; r.tries = 0 }
+        } else if (r.idle > 3) {
+          r.idle = 0
+          r.tries = (r.tries || 0) + 1
+          if (r.tries < 3) {
+            const q0 = lineAt(line, r.s, r.aim)
+            const side = Math.sign((c.x - q0.x) * cos(q0.h) + (c.z - q0.z) * sin(q0.h)) || 1
+            r.recover = 1.3
+            r.recoverDir = -side * (0.6 + random() * 0.4)
+          } else {
           // Back on the line, in a lane clear of the cars that stopped it (a queue, a pile-up, a
           // wreck): round them, as a racer would, not back into them.
           const clear = (x, z) => {
@@ -1393,6 +1434,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           const y = city.nearestRoad(q.x, q.z, 12)?.y
           Object.assign(c, { x: q.x, z: q.z, h: q.h, vx: 0, vz: 0, w: 0, speed: 0, y: y ?? c.y })
           r.idle = 0
+          r.tries = 0
+          }
         }
       } else {
         // Out of sight: once in a long while a rival crashes out on its own; a wreck is not moved.
@@ -1461,7 +1504,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (current.legs?.[i]) { current.route = current.legs[i]; current.routing = false; return }
     current.route = null
     current.routing = true
-    const leg = await planLeg({x: car.x, z: car.z}, current.stops[i], readTile).catch(() => null)
+    const leg = await planLeg({x: car.x, z: car.z}, current.stops[i], readStreets).catch(() => null)
     if (!running || current !== job || i !== current.step) return
     current.routing = false
     if (!leg) {
@@ -1498,7 +1541,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     let from = { x: car.x, z: car.z }, metres = 0, first = null
     try {
       for (let i = 0; i < gates.length; i++) {
-        const leg = await planLeg(from, gates[i], readTile).catch(() => null)
+        const leg = await planLeg(from, gates[i], readStreets).catch(() => null)
         if (!leg) { metres = 0; break }
         if (!i) first = leg
         gates[i] = leg.stop
@@ -1664,7 +1707,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       const finish = distance >= dash.length && dash.insideGate(car)
       const seconds = max(0, t - (finish ? clamp((distance-dash.length)/max(1,car.speed),0,dt) : 0))
       const won = finish && seconds < dash.rivalTime
-      const pb = dash.record(build.vehicle, finish ? seconds : null)
+      const pb = dash.record(build.vehicle, finish ? seconds : null, storage ?? undefined)
       end(won, 'Dash ended')
       say(won ? 'Simmonds Dash   +R900' : 'Simmonds Dash finished')
       panel(won ? 'Victory' : finish ? 'Second place' : 'Missed finish', [
@@ -1735,11 +1778,12 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const d = gpsDest
     if (!d || d.routing) return
     d.routing = true
+    d.planned = clock
     const dist = hypot(d.x - car.x, d.z - car.z)
     let leg = null
     for (const reach of dist > 4500 ? [4000, 2800, 1800] : [Infinity]) {
       const k = min(1, reach / dist)
-      leg = await planLeg({ x: car.x, z: car.z }, [d.name, car.x + (d.x - car.x) * k, car.z + (d.z - car.z) * k], readTile).catch(() => null)
+      leg = await planLeg({ x: car.x, z: car.z }, [d.name, car.x + (d.x - car.x) * k, car.z + (d.z - car.z) * k], readStreets).catch(() => null)
       if (gpsDest !== d || !running) return
       if (leg) { leg.partial = k < 1; break }
     }
@@ -1792,7 +1836,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     beacon.position.set(d.x, ground(d.x, d.z) + 60, d.z)
     $('route').hidden = false
     $('route').firstChild.style.transform = 'rotate(' + nav.angle + 'rad)'
-    if (route.partial && nav.left < 350 && !d.routing) gpsPlan()
+    if (route.partial && nav.left < 350 && !d.routing && clock - (d.planned ?? -99) > 6) gpsPlan()
     if (!route.partial && nav.left < 25 && car.speed < 12) {
       gpsDest = null
       beacon.visible = false
@@ -1962,6 +2006,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     last = performance.now()
   }
   function panel(title, body, pause = true) {
+    flushSaves() // opening any panel (pause included) banks the throttled savers' last seconds
     const p = $('panel')
     p.hidden = false
     p.replaceChildren(el('label', '', 'Free roam'), el('h2', '', title), ...body)
@@ -2077,7 +2122,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       // What it pays (a delivery by distance: startJob picks a stop 1.6 to 3.2 km away), how hot it is, what kind.
       const rate = path ? crime.rate(path) : 1, r10 = (n) => round((n * rate) / 10) * 10
       const pays = j.race ? 'Purse by lap' : j.kind === 'run' && j.base ? `${money(r10(j.base + j.per * 1.6))}–${money(r10(j.base + j.per * 3.2))}` : j.pay ? money(r10(j.pay)) : ''
-      const best = j.kind === 'dash' ? dash.record(build.vehicle) : 0
+      const best = j.kind === 'dash' ? dash.record(build.vehicle, undefined, storage ?? undefined) : 0
       b.append(tags([
         pays && ['pay', pays],
         ['', j.race ? 'Race' : { run: 'Delivery', stop: 'Takedown', dash: 'Race' }[j.kind] ?? 'Job'],
@@ -2638,7 +2683,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // ---- input ------------------------------------------------------------------------------------
   const down = (...list) => list.some((k) => keys.has(k))
   // nightlife.js and netplay.js (dev-tools session), made after the gun below; tripFilter: the canvas filter set.
-  let nightOut = null, netplay = null, tripFilter = ''
+  let nightOut = null, netplay = null, worldEvents = null, tripFilter = ''
   let farewell = null // farewell.js, once Sbu has left Gauteng
   let cutting = null // a crew cut scene: 'waiting' for a calm moment, then the playing scene (crewScene)
   function onKey(e) {
@@ -2719,8 +2764,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const marshals = [0, 1, 2].map(() => {
     const group = createMarshal()
     group.visible = false
+    group.rotation.order = 'YXZ' // yaw, then pitch/roll: a driven-over marshal tips around his own feet
     scene.add(group)
-    return { group, node: null, unit: null, heading: 0 }
+    return { group, node: null, unit: null, heading: 0, down: false, fall: 0, fallX: 0, fallZ: 0 }
   })
   const commuters = createCommuters(scene, { low })
   // Parked cars near the player get the same full models as the traffic, standing unlit, and their
@@ -2914,6 +2960,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         m.group.position.set(x,ground(x,z)+lift+.105,z)
         m.heading = a.h
         m.group.rotation.y = -a.h
+        m.group.rotation.x = m.group.rotation.z = 0
+        m.down = false
+        m.fall = 0
         const [px,pz] = roadside(n,a.h,-a.w/2-.32,a.line+4.2)
         if (lift<.4 && a.e.len>a.line+7 && !city.inBuilding(px,pz) && !city.inWater(px,pz)) {
           if (!m.unit) {
@@ -2930,6 +2979,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       const arm = armFor(n,car.h)
       if (arm && cos(arm.h-car.h)>.72 && (n.x-car.x)*sin(arm.h)-(n.z-car.z)*cos(arm.h)>0) m.heading = arm.h
       m.group.rotation.y += wrap(-m.heading-m.group.rotation.y)*.17
+      if (m.down && m.fall < 1) { m.fall = min(1, m.fall + env.dt * 2.4); m.group.rotation.x = m.fallX * m.fall; m.group.rotation.z = m.fallZ * m.fall }
       m.group.userData.update(clock, signal(n,m.heading,traffic.time,traffic.signalMode)==='hold')
     }
   }
@@ -3088,14 +3138,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     owns: (id) => fame.owns(id), bent, wallet, audio, sound, enabled: keysFree, low, blocked: (x0, z0, x1, z1) => city.blocked(x0, z0, x1, z1), random })
   // A round that hit the car: the parts it broke, and its harm on the damage bar.
   function hurtBy(b) {
-    const r = wear.hit({ ...b, glass: s.glass ?? 0 })
+    const r = wear.hit({ ...b, glass: glassOf() })
     car.damage = min(1, car.damage + (r.harm ?? 0))
     worn(r.news)
   }
   const guns = createGunwork({ scene, root, storage: storage ?? undefined, sparks, walkers, traffic, chase, hunters, cases, say, cue,
     raise: raiseChase, offence, filed, pay: (n, label) => earn(n, label), hurt: hurtBy,
-    glass: () => s.glass ?? 0, armour: () => s.armour ?? 0, ground, nearestRoad: (x, z, reach) => city.nearestRoad(x, z, reach, (e) => e.kind >= 1 && e.kind <= 5 && !(e.flags & F.tunnel)),
-    route: (a, b) => planLeg(a, ['', b.x, b.z], readTile), owns: (id) => fame.owns(id), enabled: keysFree, low, random,
+    glass: () => glassOf(), armour: () => s.armour ?? 0, ground, nearestRoad: (x, z, reach) => city.nearestRoad(x, z, reach, (e) => e.kind >= 1 && e.kind <= 5 && !(e.flags & F.tunnel)),
+    route: (a, b) => planLeg(a, ['', b.x, b.z], readStreets), owns: (id) => fame.owns(id), enabled: keysFree, low, random,
     extra: () => netplay?.targets() ?? [], onShot: (r) => netplay?.shot(r.aimed),
     pocket: (id) => nightOut?.inv?.add(id, 1, build.vehicle) })
   // ---- job offers by phone -----------------------------------------------------------------------
@@ -3187,7 +3237,21 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     lose: (id) => fame.lose?.(id), seize: () => guns.gun?.seize?.(), use: useItem,
     adult: () => contentNow(localStorage).venues })
   netplay = createNetplay({ scene, root, online, build: () => build, say, cue, hurt: hurtBy,
-    glass: () => s.glass ?? 0, armour: () => s.armour ?? 0, detail: low ? 1 : 2 })
+    glass: () => glassOf(), armour: () => s.armour ?? 0, detail: low ? 1 : 2 })
+  // World events (worldevents.js): the other drivers' 3D events for this map, and the shared start
+  // of the world we joined. The events table holds at least one handler; onStart parks our car
+  // at the shared start (the same pose every driver was given).
+  const worldEventHandlers = {
+    note: (event, ctx) => say('World event: ' + (event?.type ?? 'unknown'), 3)
+  }
+  worldEvents = createWorldEvents({
+    online,
+    events: worldEventHandlers,
+    onStart: (start) => {
+      if (!start || !car) return
+      car.x = start.x; car.z = start.z; car.vx = 0; car.vz = 0; car.air = 0
+    }
+  })
   // An item used from the pockets or the boot (inventory.js events).
   function useItem(ev) {
     if (ev === 'repair') { car.damage = max(0, car.damage - 0.15); wear.repair(0.15) }
@@ -3208,9 +3272,16 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Speed cameras and the licence's demerit points (cameras.js, after AARTO). The licence keeps the times
   // of its fines, so it runs on a clock that keeps counting between sessions: total seconds played.
   const PLAYED = 'need-for-kassie:played:1'
-  let played = Number(localStorage.getItem(PLAYED)) || 0, playedSaved = played, owedTotal = 0, orderIn = 20, wasSuspended = false
-  const cams = createCameras(cameraRows), licence = createLicence(localStorage), camWarned = new Map()
-  const savePlayed = () => { try { localStorage.setItem(PLAYED, String(round(played))); playedSaved = played } catch {} }
+  let played = Number((storage ?? localStorage).getItem(PLAYED)) || 0, playedSaved = played, owedTotal = 0, orderIn = 20, wasSuspended = false
+  const cams = createCameras(cameraRows), licence = createLicence(storage ?? undefined), camWarned = new Map()
+  const savePlayed = () => { try { (storage ?? localStorage).setItem(PLAYED, String(round(played))); playedSaved = played } catch {} }
+  // The throttled savers (docket points, bent-contact clocks, hustle lifetime) only write every
+  // few seconds while driving. Flush them when a panel opens (above), when free roam is left
+  // (leave()) and when the page goes away, so the last seconds are not lost on reload.
+  function flushSaves() { try { docket.save(); bent.save(); hustle.save(); licence.tick(played); savePlayed() } catch {} }
+  const flushOnHide = (e) => { if (e?.type !== 'visibilitychange' || document.hidden) flushSaves() }
+  window.addEventListener('pagehide', flushOnHide)
+  document.addEventListener('visibilitychange', flushOnHide)
   function cameraRules(dt, limitKmh) {
     played += dt
     if (played - playedSaved > 15) savePlayed()
@@ -3502,7 +3573,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         }
       }
     // The people at the robots.
-    for (const n of robots.frame(dt, car, { night: weather?.night ?? 0, glass: s.glass ?? 0, cash: wallet.cash, random, danger: zone?.danger ?? 0, open: worse.windows.left })) {
+    for (const n of robots.frame(dt, car, { night: weather?.night ?? 0, glass: glassOf(), cash: wallet.cash, random, danger: zone?.danger ?? 0, open: worse.windows.left })) {
       cue(n.name, n) // the kind decides the line (washer, vendor) and whether the glass held
       if (n.name === 'robot-ask') ask = n
       else if (n.name === 'robot-thanks') say(n.kind === 'vendor' ? 'Sharp, thank you' : n.kind === 'washer' ? 'Clean windscreen. Thank you' : 'Thank you. God bless', 3)
@@ -3525,7 +3596,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // A try only out of a chase, in free roam or an ordinary job; never in a race or a story drive.
     if (racing() || bust || mission || chase.heat > 0 || car.hidden || traps.state === 'stopped') { if (jack.state !== 'none') jack.clear() }
     else
-      for (const n of jack.frame(dt, car, { danger: zone?.danger ?? 0, night: weather?.night ?? 0, glass: s.glass ?? 0, armour: s.armour ?? 0 })) {
+      for (const n of jack.frame(dt, car, { danger: zone?.danger ?? 0, night: weather?.night ?? 0, glass: glassOf(), armour: s.armour ?? 0 })) {
         cue(n.name)
         if (n.name === 'hijack-start') { say('Boxed in! A car has cut across your nose. Drive, now', 4); music?.track?.(2) }
         else if (n.name === 'hijack-escaped') say('You got away from a carjacking', 4)
@@ -3553,6 +3624,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       for (const n of vip.frame(dt, car, chase.heat)) {
         cue(n.name)
         if (n.name === 'vip-coming') say('Blue lights in the mirror: a minister’s convoy. Keep left and let it by', 5)
+        else if (n.name === 'vip-broken') say(n.role === 'principal' ? 'The minister’s car is broken. The convoy has stopped around it' : 'A convoy car is broken. They have stopped around it', 5)
         else if (n.name === 'vip-obstructed') {
           chase.raise(2)
           filed('convoy', { level: 1 })
@@ -3568,14 +3640,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         // The escort drove into you to clear the road: shoved towards the kerb, spun a little. No offence.
         car.vx += hit.push[0]; car.vz += hit.push[1]
         car.w = (car.w ?? 0) + hit.spin
-        car.damage = min(1, car.damage + (hit.damage ?? 0.05) * (1 - (s.armour ?? 0)))
+        car.damage = min(1, car.damage + (hit.damage ?? 0.05) * (1 - ((s.armour ?? 0) >= 0.5 ? 1 : s.armour ?? 0)))
         bump(min(12, 4 + (hit.rel ?? 0) * 0.5))
         cue(hit.news?.name ?? 'vip-shoved', { role: hit.role })
         say('The minister’s escort shoved you out of the way', 3)
       } else if (hit) {
         bump(min(12, hit.rel * 0.6))
         car.vx *= 0.6; car.vz *= 0.6
-        car.damage = min(1, car.damage + max(0, hit.rel - 5) * 0.01 * (1 - (s.armour ?? 0)))
+        car.damage = min(1, car.damage + max(0, hit.rel - 5) * 0.01 * (1 - ((s.armour ?? 0) >= 0.5 ? 1 : s.armour ?? 0)))
         cue('vip-rammed', { role: hit.role })
         if (hit.role === 'principal') {
           chase.raise(4, 5)
@@ -3963,12 +4035,18 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       // An ordinary-looking car and two men in ordinary clothes. No weapon is shown.
       // A hatchback or a coupé: not a minibus taxi, so no trade is cast as the criminals.
       const look = { ...stock, vehicle: 1 + floor(random() * 2), paint: [0, 1, 3, 6][floor(random() * 4)], glow: 0 }
-      jackView = { car: buildCar(look, { detail: low ? 0 : 1 }), men: [0, 1].map((i) => createCornerPerson({ kind: 'plain', seed: floor(random() * 1e6) + i })) }
+      jackView = { car: buildCar(look, { detail: low ? 0 : 1 }), men: [0, 1].map((i) => createCornerPerson({ kind: 'plain', seed: floor(random() * 1e6) + i })), at: clock, h0: car.h }
       scene.add(jackView.car, ...jackView.men)
     }
-    jackView.car.position.set(b.x, ground(b.x, b.z) + 0.07, b.z)
-    jackView.car.rotation.set(0, -b.h, 0, 'YXZ')
-    jackView.car.userData.update?.({ speed: 0, steer: 0, lights: night > 0.3, siren: false, time: clock, dt })
+    // The blocking car swings in across the nose over the boxing seconds (hijack.js BOX),
+    // instead of appearing already across it.
+    const bk = min(1, max(0, (clock - jackView.at) / 1.2)), be = bk * bk * (3 - 2 * bk)
+    const side = Math.sign(wrap(b.h - jackView.h0)) || 1
+    const bx = b.x + (sin(jackView.h0) * 20 + cos(jackView.h0) * side * 7) * (1 - be)
+    const bz = b.z + (-cos(jackView.h0) * 20 + sin(jackView.h0) * side * 7) * (1 - be)
+    jackView.car.position.set(bx, ground(bx, bz) + 0.07, bz)
+    jackView.car.rotation.set(0, -(jackView.h0 + wrap(b.h - jackView.h0) * be), 0, 'YXZ')
+    jackView.car.userData.update?.({ speed: bk < 1 ? 14 : 0, steer: 0, lights: night > 0.3, siren: false, time: clock, dt })
     jackView.men.forEach((m, i) => {
       const p = jack.people[i]
       m.visible = !!p
@@ -4022,8 +4100,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       }
       v.y = city.surface(c.x, c.z, v.y + 2.5, SUP).y
       v.mesh.position.set(c.x, v.y + 0.07, c.z)
-      v.mesh.rotation.set(0, -c.h, 0, 'YXZ')
-      v.mesh.userData.update?.({ speed: c.speed, steer: 0, lights: true, siren: c.role !== 'principal', time: clock, dt })
+      v.mesh.rotation.set(0, -c.h, c.broken ? 0.045 : 0, 'YXZ')
+      v.mesh.userData.update?.({ speed: c.speed, steer: 0, lights: true, siren: c.role !== 'principal' && !c.broken, hazard: !!c.broken, time: clock, dt })
+      if (c.broken) v.mesh.userData.wear?.({ smoke: 0.75 }, {})
       c.y = v.y
     }
     vipViews.length = cars.length
@@ -4078,7 +4157,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const added = car.damage - before
     if (added > 0) {
       if (car.impact > 4 && (car.nx || car.nz)) {
-        const f = faceOf(car, car.nx, car.nz), r = wear.hit({ zone: f.zone, at: f.at, harm: added, glass: s.glass ?? 0, wall: true })
+        const f = faceOf(car, car.nx, car.nz), r = wear.hit({ zone: f.zone, at: f.at, harm: added, glass: glassOf(), wall: true })
         car.damage = min(1, before + r.harm)
         dent(car, f.zone, r.harm, f.at)
         worn(r.news)
@@ -4097,7 +4176,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
     if (car.landed > 4) say(car.landed > 9 ? 'Hard landing' : 'Landed', 2)
     props(car, true)
-    const hit = traffic.contact(car, 1, s.armour ?? 0, 1, dt)
+    const hit = traffic.contact(car, 1, (s.armour ?? 0) >= 0.5 ? 1 : s.armour ?? 0, 1, dt)
     if (traffic.lastHarm > 0) crashed(traffic.lastHit?.a, traffic.lastHarm)
     scuffed(traffic.scraped)
     for (const i of traffic.touched) calls.touched(i)
@@ -4136,11 +4215,25 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           if (vn < -3) { bump(-vn); offence(1,150) }
         }
       }
+      if (m.down) continue // already under: the car goes over him and the cones where he fell
       const dx = car.x - m.group.position.x, dz = car.z - m.group.position.z, d = hypot(dx, dz)
       if (d > 1.3 || d < 1e-3 || abs(m.group.position.y - car.y) > 2) continue
       const nx = dx / d, nz = dz / d, vn = car.vx * nx + car.vz * nz
-      car.x += nx * (1.3 - d); car.z += nz * (1.3 - d)
-      if (vn < 0) { car.vx -= 1.1 * vn * nx; car.vz -= 1.1 * vn * nz }
+      if (vn < -1.2) {
+        // Driven over like anyone else on foot: he goes down along the car's travel, the car
+        // slows a little and carries on. Slow nudges still turn the car aside, as before.
+        m.down = true
+        m.fall = 0
+        const ry = m.group.rotation.y, ffx = sin(car.h), ffz = -cos(car.h)
+        m.fallX = 1.45 * (ffx * sin(ry) + ffz * cos(ry))
+        m.fallZ = -1.45 * (ffx * cos(ry) - ffz * sin(ry))
+        car.vx *= 0.93; car.vz *= 0.93
+        bump(-vn * 0.5)
+        if (vn < -3) offence(1, 150)
+      } else {
+        car.x += nx * (1.3 - d); car.z += nz * (1.3 - d)
+        if (vn < 0) { car.vx -= 1.1 * vn * nx; car.vz -= 1.1 * vn * nz }
+      }
     }
     // A car taken for Ghost Plates carries a tracker that a recovery firm follows.
     chase.taken = job?.path === 'syndicate' || !!job?.taken
@@ -4361,7 +4454,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       weather.setTime(hours)
       if ((weatherTimer -= dt) < 0) {
         const r = random()
-        nextWeather(r < 0.4 ? 'clear' : r < 0.62 ? 'cloudy' : r < 0.8 ? 'rain' : r < 0.93 ? 'storm' : 'snow')
+        // Snow is Highveld-night weather: the random change only brings it in the cold hours.
+        nextWeather(r < 0.4 ? 'clear' : r < 0.62 ? 'cloudy' : r < 0.8 ? 'rain' : r < 0.93 ? 'storm' : hours < 8 || hours >= 19 ? 'snow' : 'rain')
       }
     }
     // Roadblocks appear on larger streets ahead and are cleared once left behind.
@@ -4406,7 +4500,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       a[o + 12] = traffic.x[i]; a[o + 13] = y; a[o + 14] = traffic.z[i]; a[o + 15] = 1
       const col = k === 3 ? paints[0] : k === 5 ? paints[0] : paints[traffic.tint[i]]
       mesh.instanceColor.array[n * 3] = col.r; mesh.instanceColor.array[n * 3 + 1] = col.g; mesh.instanceColor.array[n * 3 + 2] = col.b
-      if (night > 0.3 && abs(dx) < 500 && abs(dz) < 500) {
+      if (night > 0.3 && abs(dx) < 1000 && abs(dz) < 1000) {
         const l = trafficLength[k], q = lit++ * 16
         la[q] = c; la[q + 1] = 0; la[q + 2] = sn; la[q + 3] = 0; la[q + 4] = 0; la[q + 5] = 1; la[q + 6] = 0; la[q + 7] = 0
         la[q + 8] = -sn * l; la[q + 9] = 0; la[q + 10] = c * l; la[q + 11] = 0; la[q + 12] = traffic.x[i]; la[q + 13] = y; la[q + 14] = traffic.z[i]; la[q + 15] = 1
@@ -4924,7 +5018,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     highway.update({ x: car.x, z: car.z, night: weather?.night ?? 0 })
     barriers.update({ x: car.x, z: car.z, night: weather?.night ?? 0 })
     // In a blackout only candles and paraffin lamps light the homes' windows.
-    homes.update({ x: car.x, z: car.z, night: (weather?.night ?? 0) * (blackout ? 0.2 : 1) })
+    homes.update({ x: car.x, z: car.z, night: (weather?.night ?? 0) * (blackout ? 0.2 : 1), snow: weather?.snow ?? 0 })
     // Wind from the weather (m/s) bends the trees and the grass alike.
     if (weather?.wind) {
       const w = weather.wind, ms = hypot(w.x, w.z)
@@ -5025,12 +5119,15 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
   function leave(failed = false) {
     if (!running) return
-    savePlayed()
+    flushSaves()
+    window.removeEventListener('pagehide', flushOnHide)
+    document.removeEventListener('visibilitychange', flushOnHide)
     running = false
     cancelAnimationFrame(frameId)
     window.removeEventListener('keydown', onKey)
     nightOut?.dispose()
     netplay?.dispose()
+    worldEvents?.dispose()
     window.removeEventListener('keyup', onKey)
     window.removeEventListener('pointermove', onPointer)
     cutting?.skip?.()

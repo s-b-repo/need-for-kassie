@@ -11,6 +11,8 @@
 //   crime.lock(key, i)        null, or { path, rank, crew, title } for the label on a locked part
 //   crime.settle(wallet)      pay every bonus and hand over every car earned so far, once each
 //
+import { activeStorage } from './accounts.js'
+
 // Ranks are indexed from 0 (no standing). 'jobs' is the number of jobs that reaches the rank.
 // 'cars' index model.js vehicles; 'parts' are [key, index] pairs into model.js parts.
 export const paths = {
@@ -203,10 +205,10 @@ export function createCrime(storage = memory()) {
   return crime
 }
 
+// Crew standing belongs to the active local profile (accounts.js); switching profile reloads.
 let local
 try {
-  local = globalThis.localStorage
-  local?.getItem(key)
+  local = activeStorage(globalThis.localStorage ?? undefined)
 } catch {
   local = undefined
 }

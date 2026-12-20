@@ -19,7 +19,9 @@ export async function planLeg(start, stop, read) {
     await Promise.all(
       queue.splice(0, 6).map(async ([tx, ty]) => {
         const t = await read(tx, ty)
-        if (t) graph.add(tx, ty, { n: t.n, r: t.r, b: t.b })
+        // Streets only: decoding every building outline in 144 tiles just to route over the
+        // roads stalled the game for seconds on every replan (freeway.js already loads light).
+        if (t) graph.add(tx, ty, { n: t.n, r: t.r })
       }),
     )
   }

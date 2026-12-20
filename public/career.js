@@ -1,3 +1,5 @@
+import { activeStorage } from './accounts.js'
+
 // Sbu's money. One wallet pays for cars and collects every purse, so the story and the garage agree.
 // Indexed like model.js vehicles. Only the drivable cars are for sale: 5 to 8, the KSS units, are holes.
 export const prices = [0, 4500, 120000, 38000, 650000, , , , , 3000, 85000, 220000, 1200000]
@@ -133,10 +135,11 @@ export function createWallet(storage = memory()) {
   return wallet
 }
 
+// The shared wallet is kept in the active local profile's storage (accounts.js). Switching
+// profile reloads the page, so this singleton always starts bound to the right profile.
 let local
 try {
-  local = globalThis.localStorage
-  local?.getItem(key)
+  local = activeStorage(globalThis.localStorage ?? undefined)
 } catch {
   local = undefined
 }

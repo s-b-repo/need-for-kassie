@@ -11,10 +11,9 @@
 #
 # Sizes: the outlines' oriented boxes over a sample of the pack (shack 6.4 x 4.2 m at the median, 4.3
 # to 10 m long; backyard 6.4 x 4.1; outbuilding 6.2 x 4.2; township house 9.7 x 7.1, 7.6 to 13 m long).
-# The 40 m2 subsidised house and its 23 degree roof with a 300 mm overhang follow the Polokwane
-# municipality's standard RDP plans (2023/24). Each model is drawn at a typical size and stretched by
-# dwellings.js to its outline: length along x, depth along y, wall height to `wall` (the pack's height
-# is the walls'; the roof sits on top).
+# The 40 m2 subsidised house has a low-pitched roof with a 300 mm overhang. Each model is drawn at a
+# typical size and stretched by dwellings.js to an outline: length along x, depth along y, wall height
+# to `wall` (the pack's height is the walls'; the roof sits on top).
 #
 # Face kinds (paint alpha), read by dwellings.js:
 #   0 PLAIN   its own colour
@@ -244,7 +243,7 @@ def dw_town1():
     # The 40 m2 subsidised house: two bedrooms, a living room and a kitchen under a gable sheet roof.
     L, D = 6.8, 6.0
     p = Home('town1', (L, D), 2.5, 'gable')
-    gable_house(p, -L / 2, L / 2, -D / 2, D / 2, 2.5, 23)
+    gable_house(p, -L / 2, L / 2, -D / 2, D / 2, 2.5, 8)
     p.door(-0.9, -D / 2)
     p.box((1.2, 0.6, 0.16), (-0.9, -D / 2 - 0.3, 0.02), CONCRETE)
     for x in (-2.4, 1.3):
@@ -256,7 +255,7 @@ def dw_town1():
     return p
 
 
-def matchbox(p, x0, x1, D, wall=2.55, pitch=17, stoep=True):
+def matchbox(p, x0, x1, D, wall=2.55, pitch=8, stoep=True):
     y0, y1 = -D / 2, D / 2
     zr = gable_house(p, x0, x1, y0, y1, wall, pitch)
     L = x1 - x0

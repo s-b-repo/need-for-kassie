@@ -192,7 +192,7 @@ function falloff() {
 // and the ground decals never do. limit: how many cars at most, reach: out to how many metres.
 // parked: cars standing with nobody in them, so no lamps lit, no brake lights and no beams.
 export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:32,reach=110,parked=false}={}) {
-  const root=new THREE.Group(), far=reach*reach
+  const root=new THREE.Group(), far=reach*reach, farHold=far*1.69 // reach*1.3, squared: selected cars keep their model out to here
   root.name=parked?'parked-cars':'commuters'
   scene.add(root)
   const batches=[], resources=new Set()
@@ -234,22 +234,18 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
   const selected=new Set()
   const slots=new Int32Array(limit), distances=new Float64Array(limit)
   function nearest(t,player){
-    selected.clear()
-    let n=0
+    // Rank by distance, but a car already modelled ranks a quarter closer than it is: at the
+    // limit's edge it keeps its model until another car is plainly nearer, instead of the two
+    // swapping model and box every frame (a visible pop). The reach itself also holds to 1.3x.
+    const scored=[]
     for(let i=0;i<t.n;i++){
       const dx=t.x[i]-player.x, dz=t.z[i]-player.z, d=dx*dx+dz*dz
-      if(!(d<=far)||!fleet[t.kind[i]]||!Number.isFinite(t.h[i])||(n===limit&&d>=distances[n-1])) continue
-      let j=Math.min(n,limit-1)
-      while(j>0&&d<distances[j-1]) {
-        slots[j]=slots[j-1]
-        distances[j]=distances[j-1]
-        j--
-      }
-      slots[j]=i
-      distances[j]=d
-      if(n<limit)n++
+      if(!(d<=farHold)||!fleet[t.kind[i]]||!Number.isFinite(t.h[i])) continue
+      scored.push([selected.has(i)?d*.75:d, i])
     }
-    for(let i=0;i<n;i++)selected.add(slots[i])
+    scored.sort((a,b)=>a[0]-b[0])
+    selected.clear()
+    for(let i=0;i<Math.min(limit,scored.length);i++)selected.add(scored[i][1])
   }
   const base=new THREE.Matrix4(), tmp=new THREE.Matrix4(), local=new THREE.Matrix4()
   const lamps=new THREE.Color(), tail=new THREE.Color(), amber=new THREE.Color(1,.5,.04)

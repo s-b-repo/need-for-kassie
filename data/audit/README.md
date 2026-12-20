@@ -145,7 +145,7 @@ Result: 1.62M houses, 1.17M township houses, 1.13M outbuildings, 821k shacks, 58
 
 Known limits:
 
-- In Alexandra and parts of Soweto, Microsoft and Google join neighbouring shacks into one outline. A joined outline in a dense pocket of small neighbours (at least 40 buildings a hectare, neighbour median under 90 m²) now reads as a shack; the rest still read as houses. At the Alexandra sample point that took shacks from 19 to 92 buildings and houses from 106 to 33.
+- In Alexandra and parts of Soweto, Microsoft and Google join neighbouring shacks into one outline. A joined outline in a dense pocket of small neighbours (at least 40 buildings a hectare, neighbour median under 90 m²) is only read as a shack when it is small enough to be one (drawn() in public/dwellings.js says); the rest still read as houses. At the Alexandra sample point that took shacks from 19 to 92 buildings and houses from 106 to 33.
 - Township extensions (RDP and bonded houses on their own plots) are told from suburbs by their neighbours' median size, under 80 m². Old suburbs of small cottages (Brixton, Melville) get some township houses as a result, about one house in ten.
 - Office parks with no land use mapped read as houses.
 - Low buildings in the pack are almost all exactly 3.0 m high (p10, p50 and p90 for houses), which is a wall height with no roof. `looks.js` `height()` caps absurd tagged heights per look; for example, a house over 20 m falls back to 3–9 m.

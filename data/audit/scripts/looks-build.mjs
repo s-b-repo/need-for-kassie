@@ -13,6 +13,7 @@ import { gzipSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
 
 const game = new URL('../../../', import.meta.url)
+const { box, BIGGEST } = await import(new URL('../../../public/dwellings.js', import.meta.url))
 const { tile } = await import(new URL('tests/tiles.mjs', game))
 const { projection } = await import(new URL('public/geo.js', game))
 const { LOOKS, SIGNS } = await import(new URL('public/looks.js', game))
@@ -82,7 +83,7 @@ function decode(tx, ty) {
     }
     a /= 2
     if (abs(a) > 1e-6) { cx /= 6 * a; cz /= 6 * a } else { cx = pts[0]; cz = pts[1] }
-    return { key: keyOf(tx, ty), i, h: b[0] / 10, base: b[1] / 10, src: b[2], type: TYPES[b[3]] ?? 'yes', pts, area: abs(a), cx, cz, ang, sign: 0 }
+    return { key: keyOf(tx, ty), i, h: b[0] / 10, base: b[1] / 10, src: b[2], type: TYPES[b[3]] ?? 'yes', over: b[4] > 0, pts, area: abs(a), cx, cz, ang, sign: 0 }
   })
 }
 
@@ -148,14 +149,19 @@ function features(b, h) {
 }
 
 // ---- the looks -------------------------------------------------------------------------------------
-function lookOf(b, f, cls) {
-  const look = guess(b, f, cls)
-  // A raised part (a tower on a podium) has no street frontage: it takes the look of the floors over the shops.
-  if (b.base > 0.5 && (look === 'shop' || look === 'mixed')) return cls.has('residential') || cls.has('flats') ? 'flats' : 'office'
-  return look
+
+// An outline takes a small-home look only when it is small enough to be one (drawn() in
+// public/dwellings.js): on the ground, not carried over a street, and an oriented box within BIGGEST
+// and at least 1.6 deep.
+function smallEnough(b) {
+  if ((b.base ?? 0) > 0.5 || b.over) return false
+  const bx = box(b.pts)
+  return !!bx && bx.L <= BIGGEST[0] && bx.D <= BIGGEST[1] && bx.D >= 1.6
 }
-function guess(b, f, cls) {
-  const t = b.type, h = b.h, a = b.area, tagged = b.src === 1 || b.src === 2
+
+// The features the look rules read: shacks, townships, township extensions, an inner city, industry,
+// retail and commercial land, and what counts as residential.
+function signals(b, f, cls) {
   // Shacks: small outlines packed close. Informal settlements here are often laid out in rows, so the
   // orientation of the outlines says little; their size and number say most.
   const informal = cls.has('informal') || (f.small >= 0.6 && f.median < 45 && f.density >= 30) || (f.density >= 70 && f.small >= 0.45 && f.median < 60)
@@ -171,6 +177,21 @@ function guess(b, f, cls) {
   const works = !informal && !centre && f.median >= 600 && f.height < 9
   const industrial = cls.has('industrial') || (works && !cls.has('residential')), retail = cls.has('retail') || cls.has('mall'), commercial = cls.has('commercial')
   const resi = cls.has('residential') || cls.has('flats') || cls.has('suburb') || cls.has('informal')
+  return { informal, township, extension, suburb, centre, industrial, retail, commercial, resi }
+}
+
+// The small-home looks (dwellings.js MINE).
+const SMALL_LOOKS = new Set(['shack', 'backyard', 'outbuilding', 'township'])
+
+function lookOf(b, f, cls) {
+  const look = guess(b, f, cls)
+  // A raised part (a tower on a podium) has no street frontage: it takes the look of the floors over the shops.
+  if (b.base > 0.5 && (look === 'shop' || look === 'mixed')) return cls.has('residential') || cls.has('flats') ? 'flats' : 'office'
+  return look
+}
+function guess0(b, f, cls, allowSmall = true) {
+  const t = b.type, h = b.h, a = b.area, tagged = b.src === 1 || b.src === 2
+  const { informal, township, extension, centre, industrial, retail, commercial, resi } = signals(b, f, cls)
   const sign = SIGNS[b.sign]
   // OpenStreetMap's own building type comes first.
   // A building:part is read like any other outline; the structures below keep city.js's own look.
@@ -184,8 +205,8 @@ function guess(b, f, cls) {
   if (t === 'retail') return a >= 3000 ? 'mall' : h >= 9 ? 'mixed' : 'shop'
   if (t === 'commercial') return h >= 13 ? (h >= 45 ? 'tower' : 'office') : a >= 3000 ? 'mall' : 'shop'
   if (t === 'hotel') return h >= 13 ? 'flats' : 'house'
-  if (t === 'shed' || t === 'garage') return informal ? 'shack' : township ? 'backyard' : 'outbuilding'
-  if (t === 'hut') return informal || township ? 'shack' : 'outbuilding'
+  if (t === 'shed' || t === 'garage') { if (allowSmall) return informal ? 'shack' : township ? 'backyard' : 'outbuilding' }
+  if (t === 'hut') { if (allowSmall) return informal || township ? 'shack' : 'outbuilding' }
   // A business inside: its sign, on a shop, a shop with floors over it, or a mall.
   if (sign && !['church', 'school', 'clinic'].includes(sign)) {
     if (a >= 4000 && h < 25) return 'mall'
@@ -208,22 +229,52 @@ function guess(b, f, cls) {
   if (centre && !industrial && h >= 4 && a >= 80) return 'shop'
   if (h >= 13) return resi ? 'flats' : commercial || retail ? 'office' : industrial ? (a >= 1500 ? 'warehouse' : 'office') : 'keep'
   // Low.
-  if (informal && h < 4.5 && a < 120) return 'shack'
+  if (allowSmall && informal && h < 4.5 && a < 120) return 'shack'
   // Joined shacks: in a dense pocket of small neighbours, a big low outline is several shacks the
   // imagery joined into one (Alexandra, parts of Soweto). A suburb is far too sparse to be caught,
   // and a township's own houses are under 110 m².
-  if (h < 4.5 && a >= 110 && f.density >= 40 && f.median < 90 && f.small >= 0.25) return 'shack'
-  if (industrial) return a >= 150 ? 'warehouse' : 'outbuilding'
-  if (a < 45) return township ? 'backyard' : 'outbuilding'
+  if (allowSmall && h < 4.5 && a >= 110 && f.density >= 40 && f.median < 90 && f.small >= 0.25) return 'shack'
+  if (industrial) {
+    if (a >= 150) return 'warehouse'
+    if (allowSmall) return 'outbuilding'
+  }
+  if (allowSmall && a < 45) return township ? 'backyard' : 'outbuilding'
   // Shops where the land is for shops; office parks where it is only for business.
-  if (retail) return a >= 3000 ? 'mall' : a >= 100 ? (h >= 9 ? 'mixed' : 'shop') : 'outbuilding'
-  if (commercial) return a < 100 ? 'outbuilding' : h >= 6 ? 'office' : a >= 1500 ? 'warehouse' : 'shop'
-  if (h < 5.5 && (township ? a < 110 : extension && a < 160)) return 'township'
+  if (retail) {
+    if (a >= 3000) return 'mall'
+    if (a >= 100) return h >= 9 ? 'mixed' : 'shop'
+    if (allowSmall) return 'outbuilding'
+  }
+  if (commercial) {
+    if (a >= 100) return h >= 6 ? 'office' : a >= 1500 ? 'warehouse' : 'shop'
+    if (allowSmall) return 'outbuilding'
+  }
+  if (allowSmall && h < 5.5 && (township ? a < 110 : extension && a < 160)) return 'township'
   if (a < 110 && h < 5.5) return 'house'
   if (a < 700 && h < 10) return 'house'
   if (a >= 2500 && h < 13) return 'warehouse'
   if (h >= 7) return 'flats'
   return 'keep'
+}
+
+// An outline that is not small enough to be one (drawn() in public/dwellings.js) never takes a
+// small-home look: its look is decided by the general rules.
+function guess(b, f, cls) {
+  if (!smallEnough(b)) return guess0(b, f, cls, false)
+  let look = guess0(b, f, cls)
+  // A building that is small enough to be one home takes a small-home look, whatever the general
+  // rules concluded.
+  if (!SMALL_LOOKS.has(look)) look = pickSmallLook(b, f, cls)
+  return look
+}
+
+// Which small-home look a small enough outline falls back to: informal settlements are shacks,
+// townships are townships, everything else is an outbuilding.
+function pickSmallLook(b, f, cls) {
+  const s = signals(b, f, cls)
+  if (s.informal) return 'shack'
+  if (s.township || s.extension) return 'township'
+  return 'outbuilding'
 }
 
 // ---- run -------------------------------------------------------------------------------------------

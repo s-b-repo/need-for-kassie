@@ -1,3 +1,5 @@
+import { activeStorage } from './accounts.js'
+
 // What Sbu carries: a few things in his pockets and whatever fits in the boot of the car he drives.
 // Things to use on the road (dagga, mushrooms, a kota, tape, a nitrous bottle, cloned plates, a burner,
 // a stinger), and cargo that crews pay to have moved (network runs). A KSS search at a bust, a
@@ -328,10 +330,10 @@ export function createInventory(storage = memory()) {
   return inv
 }
 
+// The player's own inventory belongs to the active local profile (accounts.js); switching reloads.
 let local
 try {
-  local = globalThis.localStorage
-  local?.getItem(key)
+  local = activeStorage(globalThis.localStorage ?? undefined)
 } catch {
   local = undefined
 }

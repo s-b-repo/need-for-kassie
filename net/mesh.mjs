@@ -14,10 +14,16 @@
 // (which world, how full) and more records by peer exchange, pings them, and joins one of the open
 // worlds at random among those whose nearest member answers quickly (within GOOD_RTT, or 1.5 times the
 // best). If no world has room it starts one. A world holds MAX_PLAYERS (70) players.
+// Every world carries the same shared start pose (WORLD_START): a fixed pose in the map's
+// coordinate space, told to every member when the world is announced.
 //
 // Seventy cars at 20 states a second to everyone would be about 1,400 packets a second out. A car is
 // sent at full rate only to members within NEAR metres of it, at FAR_MS to those within MID, and at
 // DISTANT_MS to the rest; a state carrying shots or a dance-off invite goes to everyone it concerns.
+// 3D events: a page publishes one with mesh-world-event (the bridge checks it: the event must be an
+// object whose map is this machine's map stamp, with a non-empty type, at most 1024 bytes of JSON).
+// The bridge tells its own page and sends an internal k:'world-event' message to the other members,
+// each of which tells its own page.
 //
 // Layers of protection, outermost first:
 //   1. DNS for the DHT bootstrap routers goes over HTTPS to three resolvers; two must agree (doh.mjs).
@@ -71,6 +77,11 @@ const RELAY = 1, RELAYED = 2, FRAG = 3 // binary frame kinds (JSON messages star
 const ONE = 1300, PIECE = 1280, MAX_FRAGS = Math.ceil(MAX_MSG / PIECE), PENDING_MS = 5000
 export const infohash = (...parts) => createHash('sha1').update([PROTOCOL, ...parts].join('|')).digest()
 
+// The shared start of every world: a fixed pose in the map's coordinate space (see MAP.md: game x points
+// east, game z points south, and one game unit represents one projected metre). Members that join a
+// world are told this start when they get the world's mesh-world message.
+export const WORLD_START = { x: 0, z: 0 }
+
 function bucket(rate, burst) { // token bucket: allow() -> bool
   let tokens = burst, at = Date.now()
   return () => { const t = Date.now(); tokens = Math.min(burst, tokens + ((t - at) / 1000) * rate); at = t; if (tokens < 1) return false; tokens--; return true }
@@ -96,7 +107,7 @@ export class Mesh extends EventEmitter {
     this.links = new Map() // path -> link
     this.byIndex = new Map() // local session index -> link
     this.byPeer = new Map() // peer id -> link (the best one)
-    this.world = null // { id, members: Set(peerId) }
+    this.world = null // { id, members: Set(peerId), start }
     this.joins = new Map() // world -> { resolve, reject }
     this.expected = new Set() // newcomers a member has vouched for, admitted when their session is up
     this.reports = new Map() // subject (a member) -> Map(reporter -> time)
@@ -361,6 +372,11 @@ export class Mesh extends EventEmitter {
     // What a peer may send us: states at 30 a second (the bridge sends at most 20), anything else at 10.
     const allow = k === 'state' ? (link.statesIn ??= bucket(30, 30)) : (link.msgsIn ??= bucket(10, 40))
     if (!allow()) return
+    if (k === 'world-event') { // a 3D event to the world: tell our own bridge (which tells our page)
+      if (!this.world || !this.world.members.has(peer)) return
+      this.emit('world-event', { map: m.map, event: m.event, from: m.from })
+      return
+    }
     if (k === 'rec') {
       if (m.rec?.r?.id !== peer) return // a player speaks only for itself here
       this.book.add(m.rec)
@@ -481,7 +497,7 @@ export class Mesh extends EventEmitter {
   async create() {
     await this.start()
     await this.leave()
-    this.world = { id: randomBytes(8).toString('hex'), members: new Set(), since: this.now() }
+    this.world = { id: randomBytes(8).toString('hex'), members: new Set(), since: this.now(), start: { ...WORLD_START } }
     this.announce().catch(() => {})
     this.emit('world', this.world.id, [])
     return { world: this.world.id, members: [], created: true }
@@ -493,7 +509,7 @@ export class Mesh extends EventEmitter {
     const answer = within(new Promise((resolve, reject) => this.joins.set(worldId, { resolve, reject, via })), 4000, 'join timed out')
     this.to(via, { k: 'join', world: worldId })
     const w = await answer
-    this.world = { id: worldId, members: new Set([via]), since: this.now() }
+    this.world = { id: worldId, members: new Set([via]), since: this.now(), start: { ...WORLD_START } }
     const others = (Array.isArray(w.members) ? w.members.slice(0, this.maxPlayers) : []).map((s) => this.book.add(s) ?? this.book.get(s?.r?.id)).filter((r) => r && r.id !== this.me.id && r.id !== via)
     await Promise.allSettled(others.map((r) => this.reach(r, via)))
     for (const r of others) if (this.byPeer.get(r.id)?.session) this.world.members.add(r.id)
