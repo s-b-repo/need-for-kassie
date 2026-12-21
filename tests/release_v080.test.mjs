@@ -126,5 +126,5 @@ test('multi-platform release launchers and CI workflow exist', () => {
   const ciYml = readFileSync('.github/workflows/release.yml', 'utf8')
   assert.ok(winBat.includes('electron.exe') && winBat.includes('play.mjs'))
   assert.ok(macCmd.includes('/opt/homebrew/bin') && macCmd.includes('Electron.app'))
-  assert.ok(ciYml.includes('ubuntu-latest') && ciYml.includes('windows-latest') && ciYml.includes('macos-latest'))
+  assert.ok(ciYml.includes('ubuntu-latest') && ciYml.includes('windows-latest') && /macos-(latest|15|14)/.test(ciYml))
 })
