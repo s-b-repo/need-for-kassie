@@ -1299,19 +1299,9 @@ window.onkeydown = (e) => {
   keys.add(e.code)
 }
 window.onkeyup = (e) => keys.delete(e.code)
-// Optional host bridge hook (used only by the Playgama static build for rewarded ad payouts).
-globalThis.__kassieReward = (amount, label = 'Rewarded ad bonus') => {
-  const n = Math.max(0, Math.round(+amount || 0))
-  if (!n) return false
-  wallet.earn(n, label)
-  save()
-  update()
-  return true
-}
 function results(net) {
   const win = self.done && !self.busted && (!rival.done || self.time < rival.time)
   stage?.event(self.busted ? 'busted' : win ? 'job-won' : 'job-lost')
-  globalThis.__playgama?.interstitial?.(self.busted ? 'busted' : 'race_finish')
   if (quest) {
     // The chapter screen reports a story sprint and pays its prize.
     const seconds = self.done ? self.time : undefined
@@ -1364,21 +1354,8 @@ function results(net) {
       (self.busted ? '<p>KSS units boxed you in. Keep moving when one is close.</p>' : '') +
       '<button class="action" id="again">' +
       (net ? 'New pairing' : 'Race again') +
-      '</button>' +
-      (globalThis.__playgama?.rewarded ? '<button class="choice" id="watch-ad">Watch ad for +R5 000</button>' : '') +
-      '<button class="choice" id="exit">Return to garage</button>',
+      '</button><button class="choice" id="exit">Return to garage</button>',
   )
-  if ($('watch-ad')) {
-    $('watch-ad').onclick = () => {
-      $('watch-ad').disabled = true
-      $('watch-ad').textContent = 'Loading ad...'
-      globalThis.__playgama.rewarded('bonus_cash', (ok) => {
-        if ($('watch-ad')) {
-          $('watch-ad').textContent = ok ? '+R5 000 added!' : 'Ad unavailable'
-        }
-      })
-    }
-  }
   $('exit').onclick = home
   $('again').onclick = () => {
     home()

@@ -48,9 +48,9 @@ writeFileSync(join(outDir, 'playgama-bridge-config.json'), JSON.stringify(bridge
 
 writeFileSync(
   join(outDir, 'playgama-boot.js'),
-  `// Playgama Bridge v2 lifecycle, cloud storage, and advertising integration (Playgama build only).
+  `// Playgama Bridge v2 lifecycle and cloud storage (Playgama build only).
+// Ads run strictly on in-world billboards & posters (adslots.js / adnetwork.js) — never full-screen pop-ups.
 const SAVE_KEY = 'kassie_save'
-const REWARD_AMOUNT = 5000
 const rawSet = Storage.prototype.setItem
 const rawRemove = Storage.prototype.removeItem
 const rawClear = Storage.prototype.clear
@@ -69,10 +69,7 @@ const snapshotStorage = () => {
 
 async function boot() {
   const bridge = globalThis.bridge
-  let pendingReward = null
-  let lastInterstitial = -Infinity
   let saveTimer = null
-  let mutedByBridge = false
 
   const flushCloud = async () => {
     if (!bridge?.storage?.set) return
@@ -90,7 +87,6 @@ async function boot() {
   }
 
   const setAudioMuted = (muted) => {
-    mutedByBridge = muted
     try {
       for (const el of document.querySelectorAll('audio, video')) el.muted = muted
     } catch {}
@@ -102,7 +98,7 @@ async function boot() {
       document.documentElement.lang = bridge.platform.language || 'en'
       bridge.setGameLoadingProgress?.(15)
 
-      // 1. Hydrate localStorage from Playgama cloud storage before game.js reads any key.
+      // Hydrate localStorage from Playgama cloud storage before game.js reads any key.
       if (bridge.storage?.get) {
         try {
           const data = await bridge.storage.get([SAVE_KEY])
@@ -136,72 +132,13 @@ async function boot() {
         if (document.visibilityState === 'hidden') flushCloud()
       })
 
-      // 2. Wire Playgama Interstitial & Rewarded ads plus global pause/audio events.
+      // Global pause and audio state handling (no interstitial/rewarded pop-ups).
       const EV = bridge.EVENT_NAME ?? {}
-      bridge.advertisement?.setMinimumDelayBetweenInterstitial?.(60)
-      if (bridge.advertisement?.on) {
-        if (EV.INTERSTITIAL_STATE_CHANGED) {
-          bridge.advertisement.on(EV.INTERSTITIAL_STATE_CHANGED, (state) => {
-            if (state === 'opened') setAudioMuted(true)
-            else if (state === 'closed' || state === 'failed') setAudioMuted(false)
-          })
-        }
-        if (EV.REWARDED_STATE_CHANGED) {
-          bridge.advertisement.on(EV.REWARDED_STATE_CHANGED, (state) => {
-            if (state === 'opened') setAudioMuted(true)
-            else if (state === 'rewarded') {
-              globalThis.__kassieReward?.(REWARD_AMOUNT, 'Rewarded ad bonus')
-              flushCloud()
-              pendingReward?.(true)
-              pendingReward = null
-            } else if (state === 'closed' || state === 'failed') {
-              setAudioMuted(false)
-              if (pendingReward) {
-                pendingReward(false)
-                pendingReward = null
-              }
-            }
-          })
-        }
-      }
       if (bridge.platform?.on && EV.AUDIO_STATE_CHANGED) {
         bridge.platform.on(EV.AUDIO_STATE_CHANGED, (enabled) => setAudioMuted(!enabled))
       }
       if (bridge.platform?.on && EV.PAUSE_STATE_CHANGED) {
         bridge.platform.on(EV.PAUSE_STATE_CHANGED, (isPaused) => setAudioMuted(Boolean(isPaused)))
-      }
-
-      globalThis.__playgama = {
-        hasAds: true,
-        interstitial(placement = 'race_finish') {
-          if (!bridge.advertisement?.showInterstitial) return false
-          const now = Date.now()
-          if (now - lastInterstitial < 60_000) return false
-          lastInterstitial = now
-          try {
-            bridge.advertisement.showInterstitial(placement)
-            return true
-          } catch (e) {
-            console.warn('playgama interstitial:', e?.message ?? e)
-            return false
-          }
-        },
-        rewarded(placement = 'bonus_cash', done = null) {
-          if (!bridge.advertisement?.showRewarded) {
-            done?.(false)
-            return false
-          }
-          pendingReward = done
-          try {
-            bridge.advertisement.showRewarded(placement)
-            return true
-          } catch (e) {
-            pendingReward = null
-            done?.(false)
-            console.warn('playgama rewarded:', e?.message ?? e)
-            return false
-          }
-        },
       }
       bridge.setGameLoadingProgress?.(60)
     }
@@ -209,31 +146,7 @@ async function boot() {
     console.warn('playgama bridge init:', e?.message ?? e)
   }
 
-  // 3. Boot game.js only after bridge.initialize() + bridge.storage.get() complete.
   await import('./game.js')
-
-  // Expose a compact opt-in rewarded ad button inside the garage header.
-  if (globalThis.__playgama?.rewarded) {
-    const tools = document.querySelector('#garage .tools')
-    if (tools && !document.getElementById('pg-reward-btn')) {
-      const btn = document.createElement('button')
-      btn.id = 'pg-reward-btn'
-      btn.type = 'button'
-      btn.textContent = '+R5k Ad'
-      btn.title = 'Watch a rewarded ad for +R5 000'
-      btn.style.cssText = 'width:auto;padding:0 10px;font-weight:700;font-size:12px;color:#ffd400;border:1px solid rgba(255,212,0,0.45);border-radius:999px;background:rgba(16,18,22,0.85);cursor:pointer;white-space:nowrap;'
-      btn.onclick = () => {
-        btn.disabled = true
-        btn.textContent = 'Ad...'
-        globalThis.__playgama.rewarded('bonus_cash', (ok) => {
-          btn.textContent = ok ? '+R5 000!' : 'Try later'
-          setTimeout(() => { btn.disabled = false; btn.textContent = '+R5k Ad' }, 2500)
-        })
-      }
-      tools.prepend(btn)
-    }
-  }
-
   bridge?.setGameLoadingProgress?.(100)
   requestAnimationFrame(() => {
     if (bridge?.platform?.sendMessage) bridge.platform.sendMessage('game_ready')
