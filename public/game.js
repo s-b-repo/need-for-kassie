@@ -837,7 +837,15 @@ function courses() {
   }
 }
 $('course').onclick = courses
-const socket = new WebSocket('ws://' + location.host + '/' + location.hash.slice(1))
+const socket = (() => {
+  const localWs = !globalThis.bridge && location.protocol === 'http:' && !!location.host
+  if (!localWs) return { readyState: 3, send() {}, close() {}, onclose: null, onmessage: null }
+  try {
+    return new WebSocket('ws://' + location.host + '/' + location.hash.slice(1))
+  } catch {
+    return { readyState: 3, send() {}, close() {}, onclose: null, onmessage: null }
+  }
+})()
 let ips = []
 function send(m) {
   if (socket.readyState === 1) socket.send(JSON.stringify(m))

@@ -101,7 +101,10 @@ async function boot() {
       // Hydrate localStorage from Playgama cloud storage before game.js reads any key.
       if (bridge.storage?.get) {
         try {
-          const data = await bridge.storage.get([SAVE_KEY])
+          const data = await Promise.race([
+            bridge.storage.get([SAVE_KEY]),
+            new Promise((_, rej) => setTimeout(() => rej(new Error('storage timeout')), 3500)),
+          ])
           const raw = Array.isArray(data) ? data[0] : data
           if (typeof raw === 'string' && raw.startsWith('{')) {
             const parsed = JSON.parse(raw)
