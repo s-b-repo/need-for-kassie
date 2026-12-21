@@ -2,7 +2,7 @@
 // stand-in for the SDK, since the real one comes only with an account.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ANZU_SCRIPTS, CONSENT, CONSENT_KEY, cleanConfig, consented, createAdNetwork, loadAnzu, visibilityOf } from '../public/adnetwork.js'
+import { ANZU_SCRIPTS, CONSENT, CONSENT_KEY, NETWORK_ORDER, cleanConfig, consented, createAdNetwork, createMultiAdNetwork, loadAdNetworks, loadAnzu, visibilityOf } from '../public/adnetwork.js'
 
 // The SDK's documented surface (wiki.playgama.com .../intrinsic-ads/javascript), recording every call.
 function fakeSdk() {
@@ -120,4 +120,52 @@ test('visibility: off screen, back faces and bad numbers are zero', () => {
   const bad = { AnzuCore: { initialize() { throw new Error('no network') } }, AnzuAd: class {} }
   assert.equal(createAdNetwork({ sdk: bad, config: cleanConfig({ appKey: 'abc123-XYZ' }) }), null)
   assert.equal(createAdNetwork({}), null)
+})
+
+test('multi-network waterfall routes creatives per owner, isolates failures and respects consent', async () => {
+  assert.deepEqual(NETWORK_ORDER, ['anzu', 'gadsme', 'adverty', 'frameplay'])
+  const calls = { seen: [], click: [], frame: [], dispose: 0, notify: null }
+  const p1 = {
+    name: 'anzu',
+    creatives: [{ id: 'shared-1', places: ['billboard'], wide: true }],
+    draw: (id) => id === 'shared-1',
+    seen: (id, v) => calls.seen.push(['p1', id, v]),
+    frame: () => { throw new Error('boom') },
+    changed: (fn) => { calls.notify = fn; return () => {} },
+    click: (id) => calls.click.push(['p1', id]),
+    stats: () => ({ 'shared-1': { ok: 1 } }),
+    dispose: () => { calls.dispose++ },
+  }
+  const p2 = {
+    name: 'gadsme',
+    creatives: [{ id: 'shared-1', places: ['billboard'], wide: true }, { id: 'g-1', places: ['wall'], tall: true }],
+    draw: (id) => id === 'g-1',
+    seen: (id, v) => calls.seen.push(['p2', id, v]),
+    frame: (dt) => calls.frame.push(dt),
+    changed: () => () => {},
+    click: (id) => calls.click.push(['p2', id]),
+    stats: () => ({ 'g-1': { ok: 2 } }),
+    dispose: () => { calls.dispose++ },
+  }
+  const multi = createMultiAdNetwork([p1, p2])
+  assert.deepEqual(multi.names, ['anzu', 'gadsme'])
+  assert.deepEqual(multi.creatives.map((c) => c.id), ['shared-1', 'g-1'])
+  assert.equal(multi.draw('shared-1', {}, 0, 0, 512, 256), true)
+  assert.equal(multi.draw('g-1', {}, 0, 0, 256, 384), true)
+  multi.seen('shared-1', { share: 0.1 })
+  multi.seen('g-1', { share: 0.2 })
+  multi.click('g-1')
+  assert.deepEqual(calls.seen, [['p1', 'shared-1', { share: 0.1 }], ['p2', 'g-1', { share: 0.2 }]])
+  assert.deepEqual(calls.click, [['p2', 'g-1']])
+  multi.frame(0.016)
+  assert.deepEqual(calls.frame, [0.016], 'p1 error does not stop p2')
+  assert.deepEqual(multi.stats(), { 'shared-1': { ok: 1 }, 'g-1': { ok: 2 } })
+  let heard = 0
+  multi.changed(() => heard++)
+  calls.notify()
+  assert.equal(heard, 1)
+  multi.dispose()
+  assert.equal(calls.dispose, 2)
+  assert.equal(await loadAdNetworks({ storage: store('off'), doc: {} }), null)
+  assert.equal(createMultiAdNetwork([]), null)
 })

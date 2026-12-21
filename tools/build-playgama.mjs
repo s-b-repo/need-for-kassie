@@ -28,7 +28,7 @@ cpSync(pub, outDir, {
   filter(src) {
     const rel = src.slice(pub.length).replace(/\\/g, '/')
     if (rel === '/map/ground' || rel.startsWith('/map/ground/')) return false
-    if (rel === '/vendor/anzu' || rel.startsWith('/vendor/anzu/')) return false
+    if (rel === '/vendor' || rel.startsWith('/vendor/anzu') || rel.startsWith('/vendor/gadsme') || rel.startsWith('/vendor/adverty') || rel.startsWith('/vendor/frameplay')) return false
     if (rel.endsWith('.ktx2')) return false
     if (rel.endsWith('.part')) return false
     if (rel.includes('/__pycache__')) return false
@@ -79,7 +79,11 @@ patch('index.html', (s) =>
 )
 patch('radio.js', (s) => s.replaceAll("'/assets/music/", "'./assets/music/"))
 patch('soundstage.js', (s) => s.replace("base = '/assets/',", "base = new URL('./assets/', import.meta.url).href,"))
-patch('adnetwork.js', (s) => s.replace("base = '/vendor/anzu/'", "base = new URL('./vendor/anzu/', import.meta.url).href"))
+patch('adnetwork.js', (s) =>
+  s
+    .replace("base = '/vendor/anzu/'", "base = new URL('./vendor/anzu/', import.meta.url).href")
+    .replace("base = '/vendor/'", "base = new URL('./vendor/', import.meta.url).href"),
+)
 patch('adslots.js', (s) =>
   s.replace(
     "export const SOURCES = ['/ads/sponsors.json', new URL('./assets/sponsors.json', import.meta.url).href]",

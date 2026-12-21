@@ -72,6 +72,24 @@ counted views under **Adverts** in the pause menu (`kassie-ads-report` in localS
 (`tools/ads-worker/`, not deployed yet; see its README). `tools/sponsor.mjs report --rates rates.json` turns
 them into amounts to invoice at an agreed price per thousand views.
 
+## 3. Additional billboard ad networks (waterfall)
+
+`public/adnetwork.js` now supports multiple intrinsic ad networks behind the same opt-in consent gate
+(`kassie-ads-network`). Direct sponsors (`sponsors.json`) take atlas cells first, then networks fill the rest in
+`NETWORK_ORDER`:
+
+1. **Anzu (via Playgama)** — `public/vendor/anzu/anzu.json` (application submitted for `cmxxqs65e12llk10hfi0dvdc5`).
+2. **Gadsme** — `https://www.gadsme.com/` (`public/vendor/gadsme/config.json`).
+3. **Adverty** — `https://adverty.com/` (`public/vendor/adverty/config.json`).
+4. **Frameplay** — `https://frameplay.com/contact/` (`public/vendor/frameplay/config.json`).
+
+For Gadsme, Adverty, or Frameplay, copy the approved JS/WebGL adapter into `public/vendor/<id>/` (all gitignored)
+with `config.json`:
+```json
+{ "appKey": "your-app-key", "adapter": "adapter.js" }
+```
+`adapter.js` must export `createProvider({ config, consent })` returning `{ creatives, draw, seen, frame, changed, click, stats, dispose }`. Once installed, report the SDK's contacted domains so they can be added to the CSP in `play.mjs`.
+
 ## Content
 
 Brand adverts appear in an 18+ game with crime, drugs and nightlife. Advertisers and networks should know that

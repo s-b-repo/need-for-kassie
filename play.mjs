@@ -126,9 +126,9 @@ const local = http.createServer(async (req, res) => {
       req.headers.host !== address ||
       req.method !== 'GET' ||
       path.includes('..') ||
-      // vendor/anzu/: the ad network's SDK (dev-tools' adnetwork.js), installed by hand and gitignored. Absent, it
-      // is a 404, and adnetwork.js stays off; it is never loaded without the player's consent.
-      !/^\/(map\/(ground\/)?|assets\/(music\/)?|vendor\/anzu\/((core|utils)\/)?)?[\w-]+(\.[\w-]+)*\.(html|js|woff2|css|svg|json|bin|webp|ktx2|wasm|ogg|txt)$/.test(path) ||
+      // vendor/<id>/: optional ad-network SDKs (public/adnetwork.js), installed by hand and gitignored. Absent, they
+      // return 204/404, and adnetwork.js stays off; never loaded without the player's consent.
+      !/^\/(map\/(ground\/)?|assets\/(music\/)?|vendor\/(anzu|gadsme|adverty|frameplay)\/((core|utils)\/)?)?[\w-]+(\.[\w-]+)*\.(html|js|woff2|css|svg|json|bin|webp|ktx2|wasm|ogg|txt)$/.test(path) ||
       !mime
     )
       throw Error()
@@ -156,7 +156,7 @@ const local = http.createServer(async (req, res) => {
       // stale gzip member under the new timestamp. Statting first makes the cache self-correcting.
       // A GPU-compressed atlas is optional (tools/ktx2.sh makes them; textures.js falls back to the .webp).
       // The ad network's settings file is optional too: without it (the usual case) the answer is "nothing here", not an error.
-      const optional = path.endsWith('.ktx2') || path === '/vendor/anzu/anzu.json'
+      const optional = path.endsWith('.ktx2') || /^\/vendor\/(anzu|gadsme|adverty|frameplay)\/(anzu|config)\.json$/.test(path)
       const stats = await stat(new URL('public' + path, import.meta.url)).catch((e) => (e.code === 'ENOENT' && optional ? null : Promise.reject(e)))
       if (!stats) return res.writeHead(204, { 'Cache-Control': 'no-store' }).end()
       const { mtimeMs } = stats

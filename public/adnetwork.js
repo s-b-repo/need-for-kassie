@@ -170,3 +170,127 @@ export function createAdNetwork({ sdk, config = sdk?.config, consent = true } = 
     },
   }
 }
+
+// Supported intrinsic billboard/poster ad-network vendors, in waterfall priority order.
+// Direct sponsors (sponsors.json via adslots.js) always take atlas cells first, then these fill the rest.
+export const NETWORK_ORDER = ['anzu', 'gadsme', 'adverty', 'frameplay']
+
+// Combines multiple ad-network providers into one adslots.js-compatible provider.
+// Each creative is routed strictly to its owning network; a failing network never blocks the others.
+export function createMultiAdNetwork(providers = []) {
+  const list = providers.filter((p) => p && typeof p.draw === 'function')
+  if (!list.length) return null
+  if (list.length === 1) return list[0]
+  const listeners = new Set()
+  const owner = new Map() // creativeId -> provider
+  const unsubs = []
+  let gone = false
+
+  const sync = () => {
+    owner.clear()
+    const merged = []
+    for (const p of list) {
+      let items = []
+      try { items = p.creatives ?? [] } catch { continue }
+      for (const c of items) {
+        if (!c?.id || owner.has(c.id)) continue
+        owner.set(c.id, p)
+        merged.push(c)
+      }
+    }
+    return merged
+  }
+  const notify = () => {
+    if (gone) return
+    sync()
+    for (const fn of listeners) fn()
+  }
+  for (const p of list) {
+    try {
+      const off = p.changed?.(notify)
+      if (typeof off === 'function') unsubs.push(off)
+    } catch {}
+  }
+  sync()
+
+  return {
+    get names() { return list.map((p) => p.name ?? 'network') },
+    get creatives() { return sync() },
+    draw(id, ctx, x, y, w, h) {
+      const p = owner.get(id)
+      if (!p) return false
+      try { return !!p.draw(id, ctx, x, y, w, h) } catch { return false }
+    },
+    seen(id, v) {
+      const p = owner.get(id)
+      if (!p || gone) return
+      try { p.seen?.(id, v) } catch {}
+    },
+    frame(dt) {
+      if (gone) return
+      for (const p of list) { try { p.frame?.(dt) } catch {} }
+    },
+    changed(fn) { listeners.add(fn); return () => listeners.delete(fn) },
+    click(id) { try { owner.get(id)?.click?.(id) } catch {} },
+    stats() {
+      const out = {}
+      for (const p of list) {
+        try {
+          for (const [k, v] of Object.entries(p.stats?.() ?? {})) out[k] = v
+        } catch {}
+      }
+      return out
+    },
+    dispose() {
+      gone = true
+      listeners.clear()
+      for (const off of unsubs) { try { off() } catch {} }
+      unsubs.length = 0
+      for (const p of list) { try { p.dispose?.() } catch {} }
+      owner.clear()
+    },
+  }
+}
+
+// Generic opt-in vendor loader for custom WebGL/JS intrinsic ad adapters installed under public/vendor/<id>/.
+// Expects <base>/<id>/config.json with { appKey, scripts: [...], adapter: "<file>.js" } where the adapter
+// exports createProvider({ config, consent }). Never loads anything without player consent or installed files.
+export async function loadVendorNetwork(id, { base = '/vendor/', storage = globalThis.localStorage, doc = globalThis.document, fetcher = (u) => fetch(u, { cache: 'no-store' }) } = {}) {
+  if (!NAME.test(id ?? '') || !consented(storage) || !doc) return null
+  if (id === 'anzu') {
+    const sdk = await loadAnzu({ base: base + 'anzu/', storage, doc, fetcher })
+    if (!sdk) return null
+    const net = createAdNetwork({ sdk })
+    return net ? Object.assign(net, { name: 'anzu' }) : null
+  }
+  let config = null
+  try {
+    const r = await fetcher(`${base}${id}/config.json`)
+    if (!r.ok) return null
+    const json = await r.json()
+    if (!json || !KEY.test(json.appKey ?? '')) return null
+    config = json
+  } catch { return null }
+  if (!SCRIPT.test(config.adapter ?? '')) return null
+  try {
+    const mod = await import(`${base}${id}/${config.adapter}`)
+    const net = typeof mod?.createProvider === 'function' ? await mod.createProvider({ config, consent: true }) : null
+    return net ? Object.assign(net, { name: id }) : null
+  } catch (e) {
+    console.warn(`adnetwork: ${id} failed`, e?.message ?? e)
+    return null
+  }
+}
+
+// Loads every consented, installed network in NETWORK_ORDER and merges them into one waterfall provider.
+export async function loadAdNetworks(opts = {}) {
+  const { storage = globalThis.localStorage } = opts
+  if (!consented(storage)) return null
+  const loaded = []
+  for (const id of NETWORK_ORDER) {
+    const net = await loadVendorNetwork(id, opts).catch(() => null)
+    if (net) loaded.push(net)
+  }
+  if (!loaded.length) return null
+  return loaded.length === 1 ? loaded[0] : createMultiAdNetwork(loaded)
+}

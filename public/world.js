@@ -53,7 +53,7 @@ import { createZoneMarks } from './zonemarks.js'
 import { openPhotoMode } from './photomode.js'
 import { createNetworks, NETWORKS, routable } from './networks.js'
 import { adSlots, OPT_OUT as ADS_OPT_OUT } from './adslots.js'
-import { loadAnzu, createAdNetwork, consented, CONSENT_KEY as ADS_KEY } from './adnetwork.js'
+import { loadAdNetworks, consented, CONSENT_KEY as ADS_KEY, NETWORK_ORDER } from './adnetwork.js'
 import { plan as planRace, join as raceLine, at as lineAt, locate, lanes as laneCentres, Racer } from './freeway.js'
 import { rivals as rivalField } from './rivals.js'
 import { missions as SAGA } from './saga.js'
@@ -552,19 +552,19 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   let shot = null, shotAt = -99
   // The one paid-advert counter that breakers.js and adboards.js use too.
   const paidAds = adSlots({ storage: storage ?? undefined })
-  // An ad network's adverts (dev-tools' adnetwork.js, Anzu) in the cells no sponsor has. Nothing is loaded
-  // unless the SDK is installed in public/vendor/anzu/ and the player said yes to the question (game.js).
-  // The pause menu offers the switch only where the SDK is installed (adsInstalled).
+  // Ad networks (adnetwork.js: Anzu, Gadsme, Adverty, Frameplay) fill cells no direct sponsor has.
+  // Nothing loads unless an SDK is installed under public/vendor/<id>/ and the player consented (game.js).
+  // The pause menu shows the switch only where at least one SDK is installed (adsInstalled).
   let adNet = null, adOff = null, adGone = false, adsInstalled = false
-  const startAds = () => loadAnzu().then((sdk) => {
-    const net = !adNet && sdk && createAdNetwork({ sdk })
-    if (!net) return
+  const startAds = () => loadAdNetworks().then((net) => {
+    if (adNet || !net) return
     if (adGone) return net.dispose?.()
     adNet = net
     adOff = paidAds.attach(net)
   }).catch((e) => console.warn('adnetwork:', e?.message ?? e))
   const stopAds = () => { adOff?.(); adOff = null; adNet?.dispose?.(); adNet = null }
-  fetch('vendor/anzu/anzu.json', { cache: 'no-store' }).then((r) => { adsInstalled = r.status === 200 }, () => {})
+  Promise.all(NETWORK_ORDER.map((id) => fetch(`vendor/${id}/${id === 'anzu' ? 'anzu' : 'config'}.json`, { cache: 'no-store' }).then((r) => r.status === 200, () => false)))
+    .then((hits) => { adsInstalled = hits.some(Boolean) })
   startAds()
   // Crime networks (networks.js): five invented networks with turf, fronts and feuds. A network that has
   // marked the car sends its people on its own ground; the job board (U) gives their runs and hits.
@@ -2347,7 +2347,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           const flushed = paidAds.flush()
           say(flushed ? `Synced ${n} ad views` : `${n} ad views counted this run`, 2)
         }),
-        ...(adsInstalled ? [setting('Anzu brand adverts', adNet || consented() ? 'allowed' : 'off', () => {
+        ...(adsInstalled ? [setting('Brand ad networks', adNet || consented() ? (adNet?.names ? adNet.names.join(', ') : adNet?.name ?? 'allowed') : 'off', () => {
           const on = !consented()
           try { localStorage.setItem(ADS_KEY, on ? 'on' : 'off') } catch {}
           if (on) startAds(); else stopAds()
