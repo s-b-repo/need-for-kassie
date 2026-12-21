@@ -1002,13 +1002,50 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
 
   // ---- tile streaming ---------------------------------------------------------------------------
+  // Static-host fallback (e.g. Playgama CDN without play.mjs): slice gzipped members directly from
+  // tiles.pack / looks.pack using HTTP Range requests and native DecompressionStream('gzip').
+  let staticPacks = false
+  const packIdx = {}
+  async function readPackMember(name, key, asJson) {
+    if (!packIdx[name]) {
+      packIdx[name] = fetch(new URL(`${name}.idx.json`, base)).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+    }
+    const idx = await packIdx[name]
+    const span = idx?.[key]
+    if (!span) return null
+    const [off, len] = span
+    const r = await fetch(new URL(`${name}.pack`, base), { headers: { Range: `bytes=${off}-${off + len - 1}` } })
+    if (r.status !== 206 && r.status !== 200) return null
+    const raw = r.status === 206 ? await r.arrayBuffer() : (await r.arrayBuffer()).slice(off, off + len)
+    const ds = new DecompressionStream('gzip')
+    const out = new Response(new Blob([raw]).stream().pipeThrough(ds))
+    return asJson ? out.json() : new Uint8Array(await out.arrayBuffer())
+  }
   async function readTile(x, y) {
     if (!exists(x, y)) return null
+    const key = x + '_' + y
+    if (staticPacks) {
+      const [data, , lookBytes] = await Promise.all([
+        readPackMember('tiles', key, true),
+        imagery.move(car.x, car.z),
+        looksOn ? readPackMember('looks', key, false).catch(() => null) : null,
+      ])
+      if (!data) throw Error('Map pack missing or incomplete. Check public/map/tiles.pack.')
+      if (lookBytes) {
+        const d = decodeLooks(lookBytes)
+        if (d && d.count === (data.b?.length ?? 0)) data.looks = d
+      }
+      return data
+    }
     const [r, , lr] = await Promise.all([
       fetch(new URL(`t_${x}_${y}.json?v=${manifest.stamp}`, base)),
       imagery.move(car.x, car.z),
       looksOn ? fetch(new URL(`l_${x}_${y}.bin?v=${looksOn}`, base)).catch(() => null) : null,
     ])
+    if (r.status === 404 && typeof DecompressionStream !== 'undefined') {
+      staticPacks = true
+      return readTile(x, y)
+    }
     if (r.status !== 200) throw Error('Map pack missing or incomplete. Check public/map/tiles.pack.')
     const data = await r.json()
     // The tile's building looks, if they are for exactly these buildings.
@@ -1026,9 +1063,19 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const id = x + '_' + y
     if (streetsCache.has(id)) return streetsCache.get(id)
     if (!exists(x, y)) return null
-    const r = await fetch(new URL(`t_${x}_${y}.json?v=${manifest.stamp}`, base))
-    if (r.status !== 200) return null
-    const data = await r.json()
+    let data = null
+    if (staticPacks) {
+      data = await readPackMember('tiles', id, true)
+    } else {
+      const r = await fetch(new URL(`t_${x}_${y}.json?v=${manifest.stamp}`, base))
+      if (r.status === 404 && typeof DecompressionStream !== 'undefined') {
+        staticPacks = true
+        data = await readPackMember('tiles', id, true)
+      } else if (r.status === 200) {
+        data = await r.json()
+      }
+    }
+    if (!data) return null
     const light = { n: data.n, r: data.r }
     if (streetsCache.size > 600) streetsCache.clear()
     streetsCache.set(id, light)
