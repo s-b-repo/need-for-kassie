@@ -1,6 +1,8 @@
 // Real-world South African systems & driving control preferences. Pure logic, zero three.js,
 // so every rule is unit-testable under Node. All ministries, gantry tags and pitstops are fictional.
 
+import { GADGET_IDS } from './tactical.js'
+
 const { floor, max, min, hypot, round } = Math
 
 // ---- load-shedding schedule --------------------------------------------------------------------
@@ -166,6 +168,7 @@ export const CONTROL_DEFAULTS = {
   plateProv: 'GP',
   plateText: '',
   loadShed: 'auto',
+  gadget: 'none',
 }
 
 export function sanitiseControls(raw = {}) {
@@ -183,6 +186,7 @@ export function sanitiseControls(raw = {}) {
     plateProv: PROVINCES[s.plateProv] ? s.plateProv : CONTROL_DEFAULTS.plateProv,
     plateText: cleanPlate(s.plateText),
     loadShed: SHED_MODES.includes(s.loadShed) ? s.loadShed : CONTROL_DEFAULTS.loadShed,
+    gadget: GADGET_IDS.includes(s.gadget) ? s.gadget : CONTROL_DEFAULTS.gadget,
   }
 }
 

@@ -35,7 +35,8 @@ import { createTakedowns } from './takedowns.js'
 import { createZones } from './zones.js'
 import { CONSENT as ADS_CONSENT, CONSENT_KEY as ADS_KEY, NETWORK_ORDER } from './adnetwork.js'
 import { createAccounts } from './accounts.js'
-import { loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS } from './saFeatures.js'
+import { loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS, PROVINCES, PROVINCE_CODES } from './saFeatures.js'
+import { GADGETS, gadgetById, createTacticalStore, armourHud } from './tactical.js'
 
 const $ = (id) => document.getElementById(id)
 // Local profiles on this PC (accounts.js): no passwords, no online accounts — each named
@@ -70,6 +71,8 @@ if (saved.fleet && saved.v !== 2 && !wallet.earned && !wallet.spent) [1, 2, save
 // that keeps, once, everything its owned cars have fitted.
 let shop
 try { shop = createUpgrades(acctStorage) } catch { shop = createUpgrades() }
+let tacticalShop
+try { tacticalShop = createTacticalStore(acctStorage) } catch { tacticalShop = createTacticalStore() }
 if (saved.paid !== 1) fleet.forEach((build, i) => { if (wallet.owns(i)) shop.adopt(build) })
 const PRICED = Object.keys(parts).filter((k) => k !== 'vehicle')
 // The four reward cars (rewards.js) are won, never bought: no price, a 'Won by' line while locked.
@@ -333,7 +336,12 @@ function update() {
     's <small>0–100</small></div><div>' +
     s.duration +
     's <small>boost</small></div>'
-  const rows = tab ? ['engine', 'tyres', 'boost', ...protection] : ['graphics', 'rims', 'finish', 'wing', ...later]
+  const rows =
+    tab === 0
+      ? ['graphics', 'rims', 'wing', 'stance', 'front', 'roof', 'kit', 'exhaust']
+      : tab === 1
+        ? ['glowZone', 'headlight', 'tint', 'coat', 'finish', 'calipers']
+        : ['engine', 'tyres', 'boost', ...protection]
   const labels = {
     graphics: 'Livery',
     rims: 'Wheels',
@@ -367,21 +375,31 @@ function update() {
   const names = COLOURS
   // A part not bought for this car yet shows what it costs.
   const tag = (k, i = b[k]) => { const p = unit ? 0 : shop.price(b.vehicle, k, i); return p > 0 ? '  ·  ' + money(p) : '' }
-  const colors = ['paint', 'glow']
-    .map(
-      (
-        k,
-        j,
-      ) => `<div class="color">${j ? 'Underglow' : 'Body paint'}<small>${names[j][b[k]]}${tag(k)}</small></div>
- <div class="swatch">${parts[k].map((v, i) => `<button data-part="${k}" data-i="${i}" class="${b[k] === i ? 'chosen' : ''}" aria-label="${k} ${names[j][i]}" title="${names[j][i]}" style="background:${v === 'off' ? '#18212b' : v}">${v === 'off' ? '∅' : ''}</button>`).join('')}</div>`,
-    )
-    .join('') +
+  const swatchRow = (k, j) => `<div class="color">${j ? 'Underglow' : 'Body paint'}<small>${names[j][b[k]]}${tag(k)}</small></div>
+ <div class="swatch">${parts[k].map((v, i) => `<button data-part="${k}" data-i="${i}" class="${b[k] === i ? 'chosen' : ''}" aria-label="${k} ${names[j][i]}" title="${names[j][i]}" style="background:${v === 'off' ? '#18212b' : v}">${v === 'off' ? '∅' : ''}</button>`).join('')}</div>`
+  const paintSwatches = swatchRow('paint', 0)
+  const lightSwatches =
+    swatchRow('glow', 1) +
     `<div class="row">Glow pattern<button data-glowmode="1" aria-label="Glow pattern"><b>‹</b>${GLOW_MODE_LABELS[driveControls.glowMode] ?? 'Solid'}<b>›</b></button></div>`
+  const curGadget = gadgetById(driveControls.gadget)
+  const gadgetOwned = tacticalShop.owns(curGadget.id)
+  const gadgetPrice = gadgetOwned ? 'Owned' : money(curGadget.price)
+  const gadgetAction = !gadgetOwned && curGadget.price > 0
+    ? `<div class="row"><span>${curGadget.name}<small class="badge">${gadgetPrice}</small></span><button data-buygadget="${curGadget.id}">Buy &amp; fit</button></div>`
+    : ''
+  const techBlock =
+    `<span class="head">Unique tactical ability &amp; spike protection</span>` +
+    `<div class="row">Gadget · Key 1<button data-gadget="1" aria-label="Tactical gadget"><b>‹</b>${curGadget.name}${gadgetOwned ? '' : ' · ' + money(curGadget.price)}<b>›</b></button></div>` +
+    `<p class="tactical-desc">${curGadget.desc}</p>` +
+    gadgetAction +
+    `<div class="row">Plate province<button data-prov="1" aria-label="Plate province"><b>‹</b>${driveControls.plateProv} · ${PROVINCES[driveControls.plateProv]}<b>›</b></button></div>`
+  const def = armourHud(v, s, 0, 0)
   const stats = [
     ['Top speed', Math.round(s.top * 3.6) + ' km/h', s.top / 90],
     ['Acceleration', s.acc + ' m/s²', s.acc / 18],
     ['Road grip', Math.round(s.grip * 100) + '%', s.grip / 1.5],
     ['Boost', '+' + Math.round(s.power * 3.6) + ' km/h  ·  ' + s.duration + 's', s.power / 30],
+    ['Armour', def.label + (def.spikeProof ? ' · Spike-proof' : ''), def.barFill],
   ]
     .map(
       ([k, v, n]) =>
@@ -391,18 +409,20 @@ function update() {
   $('parts').innerHTML = unit
     ? '<p class="unit">The Kassie Street Squad is a fictional unit. The game drives its vehicles in police heat sprints and in free roam. They can’t be bought or raced.</p>' +
       stats
-    : (tab ? '' : colors) +
+    : (tab === 0 ? paintSwatches : tab === 1 ? '<span class="head">Underglow, headlights, tint &amp; gloss — also editable live in-game (F3)</span>' + lightSwatches : '') +
       rows
         .map((k) => {
           const gate = later.includes(k) || protection.includes(k) ? opens(k) : null
+          const extra = k === 'casing' && b.casing === 2 ? ' <small class="badge">Spike-proof</small>' : k === 'armour' && (b.armour ?? 0) > 0 ? ` <small class="badge">${def.short}</small>` : ''
           return (
-            (k === later[0] ? '<span class="head">Looks only · none of these changes how the car drives</span>' : '') +
-            `<div class="row">${labels[k]}${gate ? `<small>${gate.crew} · ${gate.title}</small>` : ''}` +
+            (k === 'stance' ? '<span class="head">Body &amp; trim · looks only</span>' : '') +
+            (k === 'armour' ? '<span class="head">Armour &amp; spike-proof tyres</span>' : '') +
+            `<div class="row">${labels[k]}${extra}${gate ? `<small>${gate.crew} · ${gate.title}</small>` : ''}` +
             `<button data-part="${k}" aria-label="${labels[k]}"><b>‹</b>${options[k][b[k]]}${tag(k)}<b>›</b></button></div>`
           )
         })
         .join('') +
-      (tab ? stats : '')
+      (tab === 2 ? techBlock + stats : '')
   save()
 }
 // The next part of this kind a crew has opened: a locked one is stepped over, never fitted.
@@ -426,14 +446,42 @@ $('parts').onclick = (e) => {
     update()
     return
   }
+  if (btn.dataset.gadget) {
+    const idx = GADGETS.findIndex((g) => g.id === driveControls.gadget)
+    const step = e.target.textContent === '‹' ? -1 : 1
+    const next = GADGETS[((idx < 0 ? 0 : idx) + step + GADGETS.length) % GADGETS.length]
+    driveControls.gadget = next.id
+    saveControls(acctStorage, driveControls)
+    update()
+    return
+  }
+  if (btn.dataset.buygadget) {
+    const res = tacticalShop.buy(btn.dataset.buygadget, wallet)
+    if (res.ok) {
+      driveControls.gadget = btn.dataset.buygadget
+      saveControls(acctStorage, driveControls)
+      beep(1040)
+    }
+    update()
+    return
+  }
+  if (btn.dataset.prov) {
+    const idx = PROVINCE_CODES.indexOf(driveControls.plateProv)
+    const step = e.target.textContent === '‹' ? -1 : 1
+    driveControls.plateProv = PROVINCE_CODES[((idx < 0 ? 0 : idx) + step + PROVINCE_CODES.length) % PROVINCE_CODES.length]
+    saveControls(acctStorage, driveControls)
+    update()
+    return
+  }
   const k = btn.dataset.part
   b[k] = btn.dataset.i !== undefined ? +btn.dataset.i : nextFree(k, e.target.textContent === '‹' ? -1 : 1)
   update()
 }
-$('looks').onclick = $('tune').onclick = (e) => {
-  tab = +(e.target.id === 'tune')
-  $('looks').classList.toggle('active', !tab)
-  $('tune').classList.toggle('active', !!tab)
+$('looks').onclick = $('lights').onclick = $('tune').onclick = (e) => {
+  tab = e.target.id === 'lights' ? 1 : e.target.id === 'tune' ? 2 : 0
+  $('looks').classList.toggle('active', tab === 0)
+  $('lights').classList.toggle('active', tab === 1)
+  $('tune').classList.toggle('active', tab === 2)
   update()
 }
 $('reset').onclick = () => {
@@ -1122,6 +1170,16 @@ async function explore(mission = null, after = null, drive = ride(), race = null
       build: { ...drive },
       // Per-profile storage (accounts.js): free roam's saves stay with this profile.
       storage: acctStorage,
+      upgrades: shop,
+      tactical: tacticalShop,
+      onBuildChange(nextBuild) {
+        if (valid(nextBuild) && fleet[nextBuild.vehicle]) {
+          Object.assign(fleet[nextBuild.vehicle], whole(nextBuild))
+          if (b.vehicle === nextBuild.vehicle) Object.assign(b, fleet[nextBuild.vehicle])
+          save()
+        }
+        driveControls = loadControls(acctStorage)
+      },
       race,
       mission,
       audio: audio ?? null,

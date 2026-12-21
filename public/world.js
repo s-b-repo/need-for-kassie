@@ -94,6 +94,8 @@ import { spec, valid, stock, factory, vehicles as FLEET, lights as GLOW_COLOURS,
 import { ITEMS as GOODS } from './inventory.js'
 import { cookie as lowBeamCookie, createBeams, SPREAD as BEAM_SPREAD } from './beams.js'
 import { gridStatus, SHED_MODES, PROVINCES, PROVINCE_CODES, formatPlate, createTolls, pitstopFor, loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS, compassOf, applySpeedLimiter } from './saFeatures.js'
+import { createUpgrades } from './upgrades.js'
+import { GADGETS, gadgetById, createTacticalStore, createTacticalRuntime, armourHud } from './tactical.js'
 
 const { sin, cos, hypot, abs, min, max, floor, atan2, PI, sqrt, round } = Math
 const el = (tag, cls, text) => {
@@ -268,7 +270,7 @@ class Pool {
   }
 }
 
-export async function openWorld({ build, race = null, mission = null, audio = null, sound = () => true, music = null, musicEnabled = () => true, earn = () => {}, fine = () => 0, cash = () => 0, exit = () => {}, quality, online = null, storage: accountStorage = null } = {}) {
+export async function openWorld({ build, race = null, mission = null, audio = null, sound = () => true, music = null, musicEnabled = () => true, earn = () => {}, fine = () => 0, cash = () => 0, exit = () => {}, quality, online = null, storage: accountStorage = null, upgrades: extUpgrades = null, tactical: extTactical = null, onBuildChange = null } = {}) {
   if (!valid(build)) build = { ...stock }
   const base = new URL('./map/', import.meta.url)
   const get = async (name) => {
@@ -324,12 +326,17 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     <div id="rw-gps" hidden><b id="rw-gps-sign"></b><span><strong id="rw-gps-dist"></strong><small id="rw-gps-name"></small></span><p id="rw-gps-line"></p></div>
     <div id="rw-telemetry" hidden></div>
     <canvas id="rw-map" width="232" height="232"></canvas>
-    <div id="rw-dash"><div id="rw-bars"><label>Boost</label><div><i id="rw-tank"></i></div><label>Body</label><div><i id="rw-body"></i></div><label>Slow</label><div><i id="rw-slow"></i></div></div>
-      <div id="rw-speed"><strong>0</strong><small>km/h</small><em id="rw-limit"></em></div></div>
+    <div id="rw-dash">
+      <div id="rw-def-badges"><span id="rw-armour-badge"></span><span id="rw-glass-badge"></span><span id="rw-tyre-badge"></span></div>
+      <button id="rw-gadget" type="button" title="Tactical gadget (1)" aria-label="Tactical gadget"></button>
+      <div id="rw-bars"><label>Boost</label><div><i id="rw-tank"></i></div><label>Body</label><div><i id="rw-body"></i></div><label>Armour</label><div><i id="rw-armour"></i></div><label>Slow</label><div><i id="rw-slow"></i></div></div>
+      <div id="rw-speed"><strong>0</strong><small>km/h</small><em id="rw-limit"></em></div>
+    </div>
     <div id="rw-signal" hidden></div>
     <div id="rw-offer" hidden></div>
     <div id="rw-toast" aria-live="polite"></div><div id="rw-flash"></div><div id="rw-result" hidden aria-live="polite"></div>
-    <div id="rw-hint">W A S D drive · Space handbrake · Shift boost · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · I carry · 4 walk in · U online · Y callout · F2 telemetry · F9 record · Tab map · R recover · Esc pause</div>
+    <aside id="rw-customizer" hidden aria-label="Live car customizer"></aside>
+    <div id="rw-hint" hidden>W A S D drive · Space handbrake · Shift boost · 1 tactical gadget · F3 live editor · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · I carry · 4 walk in · U online · Y callout · F2 telemetry · F9 record · Tab map · R recover · Esc menu</div>
     <a id="rw-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>
     <div id="rw-panel" hidden></div>
     <div id="rw-loading"><label>Gauteng &nbsp; / &nbsp; South Africa</label><strong>Loading streets…</strong><span>Reading the local map</span></div>`
@@ -596,6 +603,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const cityView = createCity(scene, { anisotropy: min(8, renderer.capabilities.getMaxAnisotropy()), terrain, low, clear: pierClear, joined: deckJoined, imagery, neon })
   const controls = loadControls(storage)
   const persistControls = () => saveControls(storage, controls)
+  const shop = extUpgrades ?? createUpgrades(storage ?? undefined)
+  const tacticalShop = extTactical ?? createTacticalStore(storage ?? undefined)
+  const activeGadgetId = () => (tacticalShop.owns(controls.gadget) ? controls.gadget : 'none')
+  const tactical = createTacticalRuntime(activeGadgetId)
+  let customTab = 'lights'
+  let tacPulseAge = 0
+  let tacPulseKind = ''
   const empire = createEmpire(storage ?? undefined)
   const guild = createGuild(storage ?? undefined)
   const mod = createModeration(storage ?? undefined)
@@ -923,6 +937,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (oldDents) mesh.userData.dents?.(oldDents)
     if (typeof beam !== 'undefined') beam.color.setHex(mesh.userData.headlightBeam ?? 0xfff2d8)
     scene.add(mesh)
+    syncBuildSpec()
+  }
+  function syncBuildSpec() {
+    const next = street(spec(build))
+    Object.assign(s, next)
+    if (s.armour || s.casing) s.base = street(spec({ ...build, armour: 0, casing: 0 }))
+    else delete s.base
+    onBuildChange?.({ ...build })
   }
   // Soft tyre contact shadow, including on devices without a realtime shadow pass.
   const shadowPaper = el('canvas')
@@ -1008,6 +1030,247 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const rearGlow = makeGlowPool(body.width * 1.65, 1.55, 0, body.length * 0.56)
   const underGlowCol = new THREE.Color()
   const underGlowAlt = new THREE.Color()
+  const tacRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.84, 1, 48),
+    new THREE.MeshBasicMaterial({ color: 0x45ffd0, side: THREE.DoubleSide, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+  )
+  tacRing.rotation.x = -PI / 2
+  tacRing.position.y = 0.25
+  mount.add(tacRing)
+  const triggerGadget = () => {
+    const cur = gadgetById(controls.gadget)
+    if (cur.id === 'none') {
+      say('No tactical gadget fitted — open F3 Tech tab', 3)
+      openCustomizer('tech')
+      return
+    }
+    if (!tacticalShop.owns(cur.id)) {
+      say(`Buy ${cur.name} (${money(cur.price)}) in F3 Tech tab`, 3)
+      openCustomizer('tech')
+      return
+    }
+    const r = tactical.activate({ chase, hunters, car, controls })
+    if (!r.ok) {
+      if (r.reason === 'active') say(`${r.name} active · ${Math.ceil(r.left)}s left`, 1.8)
+      else if (r.reason === 'cooldown') say(`${r.name} recharging · ${Math.ceil(r.left)}s`, 1.8)
+      return
+    }
+    tacPulseAge = 0.001
+    tacPulseKind = r.id
+    cue('radio')
+    if (r.id === 'jammer') say(`Radio jammer live · ${r.duration}s (KSS dispatch blocked)`, 4)
+    else if (r.id === 'emp') say(`EMP pulse! ${r.affected} pursuit car${r.affected === 1 ? '' : 's'} stalled`, 4)
+    else if (r.id === 'smoke') say(`Smoke screen deployed · sight cut to 20 m (${r.duration}s)`, 4)
+    else if (r.id === 'flipper') {
+      persistControls()
+      say(`Plate flipped to ${r.plate}${r.starsDropped > 0 ? ` · -${r.starsDropped} star` : ''}`, 4)
+    } else if (r.id === 'overdrive') say(`Boost overcharge · 100% tank + ${r.duration}s surge`, 4)
+    renderDefenseHud()
+  }
+  const renderDefenseHud = () => {
+    const def = armourHud(build, s, car.damage, car.flat)
+    const armEl = $('armour')
+    if (armEl) {
+      armEl.style.transform = `scaleX(${def.barFill})`
+      armEl.className = def.tier === 2 ? 'max' : def.tier === 1 ? 'mid' : ''
+    }
+    const ab = $('armour-badge'), gb = $('glass-badge'), tb = $('tyre-badge')
+    if (ab) { ab.textContent = def.badge; ab.className = def.tier > 0 ? 'on' : '' }
+    if (gb) { gb.textContent = def.glassLabel; gb.className = def.glassLabel === 'BP' ? 'on' : '' }
+    if (tb) { tb.textContent = def.casingLabel; tb.className = def.flatLeft > 0 ? 'flat' : def.spikeProof ? 'proof' : '' }
+    const btn = $('gadget')
+    if (btn) {
+      const st = tactical.status()
+      if (st.state === 'off') {
+        btn.textContent = 'TECH [F3]'
+        btn.className = 'off'
+      } else if (st.state === 'active') {
+        btn.textContent = `${st.badge} ${Math.ceil(st.activeLeft)}s`
+        btn.className = 'active'
+      } else if (st.state === 'cooldown') {
+        btn.textContent = `${st.badge} ${Math.ceil(st.cooldownLeft)}s`
+        btn.className = 'cool'
+      } else {
+        btn.textContent = `${st.badge} [1]`
+        btn.className = 'ready'
+      }
+    }
+  }
+  $('gadget').onclick = (e) => { e.stopPropagation(); triggerGadget() }
+  const LIVE_PART_LABELS = {
+    paint: 'Body paint', coat: 'Paint finish', glow: 'Underglow', glowZone: 'Glow zone',
+    headlight: 'Headlights', tint: 'Glass tint', rims: 'Wheels', finish: 'Wheel finish',
+    calipers: 'Calipers', graphics: 'Livery', wing: 'Spoiler', stance: 'Stance',
+    front: 'Front end', roof: 'Roof', kit: 'Body kit', exhaust: 'Exhaust',
+    engine: 'Engine', tyres: 'Tyres', boost: 'Boost kit',
+    armour: 'Armour', glass: 'Glass', casing: 'Tyre casing',
+  }
+  const LIVE_COLOUR_NAMES = {
+    paint: ['Solar flare', 'Marigold', 'Citron', 'Lagoon', 'Cobalt', 'Orchid', 'Punch', 'Frost'],
+    glow: ['Off', 'Inferno', 'Gold', 'Lime', 'Mint', 'Ice blue', 'Ultraviolet', 'Hot pink', 'Mzansi green', 'Jozi sunset', 'Xenon white', 'Highveld gold'],
+  }
+  function closeCustomizer() {
+    $('customizer').hidden = true
+  }
+  function setLivePart(part, nextIdx) {
+    const opts = CAR_PARTS[part]
+    if (!opts) return
+    const i = ((nextIdx % opts.length) + opts.length) % opts.length
+    if (!crime.unlocked(part, i)) {
+      const l = crime.lock(part, i)
+      say(l ? `Locked: ${l.crew} · ${l.title}` : 'Locked', 2.5)
+      return
+    }
+    const cost = shop.price(build.vehicle, part, i)
+    if (cost > 0) {
+      const res = shop.buy(build.vehicle, part, i, wallet)
+      if (!res.ok) return say(`Need ${money(cost)} for ${LIVE_PART_LABELS[part] ?? part}`, 2.5)
+      say(`Fitted ${LIVE_PART_LABELS[part] ?? part} (-${money(res.paid)})`, 2.5)
+    }
+    build[part] = i
+    if (part === 'casing' && i === 2) car.flat = 0
+    rebuildPlayerCar()
+    renderDefenseHud()
+    renderCustomizer()
+  }
+  function stepLivePart(part, dir) {
+    const opts = CAR_PARTS[part]
+    if (!opts) return
+    let cur = build[part] ?? 0
+    for (let d = 1; d <= opts.length; d++) {
+      const candidate = (cur + dir * d + opts.length) % opts.length
+      if (crime.unlocked(part, candidate)) { setLivePart(part, candidate); return }
+    }
+  }
+  function renderCustomizer() {
+    const box = $('customizer')
+    if (box.hidden) return
+    const head = el('div', 'rw-cust-head')
+    head.append(el('strong', '', 'Live Car Editor · F3'))
+    const xBtn = el('button', 'rw-cust-close', '×')
+    xBtn.setAttribute('aria-label', 'Close live editor')
+    xBtn.onclick = closeCustomizer
+    head.append(xBtn)
+    const tabs = el('div', 'rw-cust-tabs')
+    for (const [id, lbl] of [['lights', 'Lights'], ['look', 'Look'], ['tech', 'Tech']]) {
+      const t = el('button', customTab === id ? 'active' : '', lbl)
+      t.onclick = () => { customTab = id; renderCustomizer() }
+      tabs.append(t)
+    }
+    const bodyEl = el('div', 'rw-cust-body')
+    const swatchStrip = (part) => {
+      const wrapEl = el('div', 'rw-cust-sec')
+      const curName = LIVE_COLOUR_NAMES[part][build[part] ?? 0] ?? ''
+      const price = shop.price(build.vehicle, part, build[part] ?? 0)
+      wrapEl.append(el('div', 'rw-cust-lbl', `${LIVE_PART_LABELS[part]} · ${curName}${price > 0 ? ' · ' + money(price) : ''}`))
+      const grid = el('div', 'rw-swatches')
+      CAR_PARTS[part].forEach((hex, i) => {
+        const sw = el('button', (build[part] ?? 0) === i ? 'chosen' : '', hex === 'off' ? '∅' : '')
+        sw.style.background = hex === 'off' ? '#18212b' : hex
+        sw.title = LIVE_COLOUR_NAMES[part][i] ?? String(i)
+        sw.onclick = () => setLivePart(part, i)
+        grid.append(sw)
+      })
+      wrapEl.append(grid)
+      return wrapEl
+    }
+    const cycleRow = (part, extra = '') => {
+      const rowEl = el('div', 'rw-cust-row')
+      const idx = build[part] ?? 0
+      const name = (CAR_PARTS[part]?.[idx] ?? String(idx))
+      const price = shop.price(build.vehicle, part, idx)
+      const labelSpan = el('span', '', LIVE_PART_LABELS[part] ?? part)
+      if (extra) labelSpan.append(el('small', 'badge', ' ' + extra))
+      const ctrl = el('div', 'rw-cust-ctrl')
+      const prev = el('button', '', '‹'), next = el('button', '', '›')
+      prev.onclick = () => stepLivePart(part, -1)
+      next.onclick = () => stepLivePart(part, 1)
+      ctrl.append(prev, el('b', '', `${name}${price > 0 ? ' · ' + money(price) : ''}`), next)
+      rowEl.append(labelSpan, ctrl)
+      return rowEl
+    }
+    if (customTab === 'lights') {
+      bodyEl.append(swatchStrip('glow'))
+      const modeRow = el('div', 'rw-cust-row')
+      const modeCtrl = el('div', 'rw-cust-ctrl')
+      const mp = el('button', '', '‹'), mn = el('button', '', '›')
+      const shiftMode = (dir) => {
+        controls.glowMode = GLOW_MODES[(GLOW_MODES.indexOf(controls.glowMode) + dir + GLOW_MODES.length) % GLOW_MODES.length]
+        persistControls(); onBuildChange?.({ ...build }); renderCustomizer()
+      }
+      mp.onclick = () => shiftMode(-1)
+      mn.onclick = () => shiftMode(1)
+      modeCtrl.append(mp, el('b', '', GLOW_MODE_LABELS[controls.glowMode] ?? 'Solid'), mn)
+      modeRow.append(el('span', '', 'Glow pattern'), modeCtrl)
+      bodyEl.append(
+        modeRow,
+        cycleRow('glowZone'),
+        cycleRow('headlight'),
+        cycleRow('tint'),
+        cycleRow('coat'),
+        cycleRow('finish'),
+        cycleRow('calipers'),
+      )
+    } else if (customTab === 'look') {
+      bodyEl.append(
+        swatchStrip('paint'),
+        cycleRow('graphics'),
+        cycleRow('rims'),
+        cycleRow('wing'),
+        cycleRow('stance'),
+        cycleRow('front'),
+        cycleRow('roof'),
+        cycleRow('kit'),
+        cycleRow('exhaust'),
+      )
+    } else {
+      const def = armourHud(build, s, car.damage, car.flat)
+      bodyEl.append(
+        cycleRow('armour', def.tier > 0 ? def.short : ''),
+        cycleRow('glass', def.glassLabel),
+        cycleRow('casing', def.spikeProof ? 'SPIKE-PROOF' : ''),
+      )
+      const gHead = el('div', 'rw-cust-lbl', 'Tactical ability · press 1 in-game')
+      gHead.style.marginTop = '0.6rem'
+      bodyEl.append(gHead)
+      for (const g of GADGETS) {
+        const owned = tacticalShop.owns(g.id)
+        const equipped = controls.gadget === g.id
+        const card = el('button', 'rw-gadget-card' + (equipped ? ' chosen' : ''))
+        card.append(
+          el('strong', '', `${g.name}${equipped ? '  ·  EQUIPPED' : owned ? '  ·  Owned' : '  ·  ' + money(g.price)}`),
+          el('small', '', g.desc),
+        )
+        card.onclick = () => {
+          if (!owned) {
+            const res = tacticalShop.buy(g.id, wallet)
+            if (!res.ok) return say(`Need ${money(g.price)} for ${g.name}`, 2.5)
+            say(`Unlocked ${g.name} (-${money(res.paid)})`, 3)
+          }
+          controls.gadget = g.id
+          persistControls()
+          onBuildChange?.({ ...build })
+          renderDefenseHud()
+          renderCustomizer()
+        }
+        bodyEl.append(card)
+      }
+      const fire = el('button', 'rw-cust-fire', `Trigger ${gadgetById(controls.gadget).name} [1]`)
+      fire.onclick = () => triggerGadget()
+      bodyEl.append(fire)
+    }
+    box.replaceChildren(head, tabs, bodyEl)
+  }
+  function openCustomizer(tabName = customTab) {
+    if (!$('panel').hidden) closePanel()
+    customTab = tabName
+    $('customizer').hidden = false
+    renderCustomizer()
+  }
+  function toggleCustomizer() {
+    if ($('customizer').hidden) openCustomizer()
+    else closeCustomizer()
+  }
   const unitMeshes = new Map()
   // Crash dents (impacts.js) to a car mesh (cars3d.js userData.dents), only when they change.
   let dentWas = 0
@@ -2529,7 +2792,11 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
   function pauseMenu() {
     if (farewell) return // the credits are rolling: the world stays paused under them
+    closeCustomizer()
     const st = manifest.stats
+    const gNow = gadgetById(controls.gadget)
+    const gStat = tactical.status()
+    const def = armourHud(build, s, car.damage, car.flat)
     // A setting is one row: what it is on the left, what it is set to on the right; a click moves it on.
     const setting = (label, value, fn) => {
       const b = button('', () => { fn(); pauseMenu() }, 'rw-set')
@@ -2550,18 +2817,23 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     status.append(
       chip('Time', clockOf(hours) + '  ·  ' + (weather?.kind ?? 'clear')),
       chip('Cash', money(cash())),
+      chip('Armour', `${def.short} · ${def.glassLabel} · ${def.casingLabel}`),
       chip('Street name', fame.title + (fame.next ? `  ·  ${fame.next.need} to ${fame.next.title}` : '')),
       chip('Docket', docket.title),
     )
     const actions = el('div', 'rw-actions')
     actions.append(
       button('Resume', closePanel, 'rw-main'),
+      button('Live Car & Lights  ·  F3', () => openCustomizer('lights')),
+      button(gNow.id === 'none' ? 'Tactical Tech  ·  F3' : `${gNow.name}  ·  1 (${gStat.state === 'active' ? Math.ceil(gStat.activeLeft) + 's ON' : gStat.state === 'cooldown' ? Math.ceil(gStat.cooldownLeft) + 's' : 'READY'})`, () => { closePanel(); triggerGadget() }),
       button(jobOffer ? 'Jobs  ·  J — work waiting' : 'Jobs  ·  J', jobBoard),
       button('Crime Empire  ·  F4', empirePanel),
       button('Guild & Crew  ·  F6', guildPanel),
       button('Moderation & I2P  ·  F7', modPanel),
       button('Map and fast travel  ·  Tab', bigMap),
       button('Photo mode  ·  V', photoMode),
+      button('Boot & carry  ·  I', () => { closePanel(); nightOut?.key?.({ code: 'KeyI', preventDefault() {} }) }),
+      button('Recover car  ·  R', () => { recover(car, city); closePanel(); say('Back on the street', 2) }),
       button(mission ? 'Back to story' : 'Leave free roam', () => { if (mission) return leave(); closePanel(); headlines(() => leave()) }, 'rw-leave'),
     )
     const settingsCol = el('div', 'rw-settings')
@@ -2655,6 +2927,11 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         ...(fame.owns('scanner') ? [setting('Police scanner', fame.scanner ? 'listening' : 'off', () => { stage.scanner = fame.listen(!fame.listening) })] : []),
       ]),
       group('Tools & Pitstop', [
+        setting('Live car editor  ·  F3', 'Open', () => openCustomizer('lights')),
+        setting('Radio / Next track  ·  O', 'Skip', () => document.getElementById('next-track')?.click()),
+        setting('Online world  ·  U', online?.active ? 'on' : 'off', () => { closePanel(); online?.toggle?.() }),
+        setting('Give at robot  ·  G', 'Tip', () => { closePanel(); giveAtRobot() }),
+        setting('Fine / Cooldrink', 'Z / X', () => { closePanel(); say('Z pays fine · X offers cooldrink at a KSS stop', 3) }),
         setting('Telemetry HUD  ·  F2', controls.telemetry ? 'on' : 'off', () => {
           controls.telemetry = !controls.telemetry
           persistControls()
@@ -2713,7 +2990,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     status.append(chip('Plate', plateLabel), chip('Grid', gridNow.label))
     const about = el('details', 'rw-about')
     about.append(
-      el('summary', '', 'About this map and the credits'),
+      el('summary', '', 'Controls, keys & map credits'),
+      el('p', '', 'Keys: WASD / Arrows drive · Space handbrake · Shift boost · 1 tactical gadget (Jammer/EMP/Smoke/Flipper/Surge) · F3 live car & lights editor · C camera · B robots · Z fine · X cooldrink · G give · J jobs · Q/E contacts · O radio · L slow-mo · V photo · I boot/carry · 4 walk in · U online · Y callout · F2 telemetry · F4 empire · F6 guild · F7 mod/I2P · F9 record · Tab map · R recover · Esc menu.'),
       el('p', '', 'Street name: escapes, hot jobs, forced roadblocks, crew ranks and story wins raise it; a bust lowers it.'),
       el('p', '', `${manifest.name}: ${st.drivable_km.toLocaleString()} km of streets and ${(st.building_records ?? st.buildings).toLocaleString()} building outlines at 1:1 scale. ${terrain.flat ? 'This map pack has no elevation, so the ground is flat.' : 'Ground heights come from a 30 m satellite elevation model, smoothed to bare earth. Bridge decks are modelled.'} ${st.footprint_buildings ? 'Most outlines were detected by machine from imagery and some are wrong. ' : ''}Facades, garden walls, trees, parked cars and people are generated. ${st.height_estimator?.height_dataset ? 'Most building heights are estimated from satellite imagery, and a tall building without a mapped height is usually drawn too low.' : 'Nearly all building heights are estimates.'}`),
       el('p', '', credits),
@@ -3369,7 +3647,11 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (travelling) { if (e.code === 'Tab') e.preventDefault(); return }
     if (e.repeat) return
     if (e.target.tagName === 'INPUT' && !['Escape','Tab'].includes(e.code)) return
-    if (e.code === 'Escape') return $('panel').hidden ? pauseMenu() : closePanel()
+    if (e.code === 'Escape') {
+      if (!$('customizer').hidden) return closeCustomizer()
+      return $('panel').hidden ? pauseMenu() : closePanel()
+    }
+    if (e.code === 'F3') { e.preventDefault(); return toggleCustomizer() }
     if (e.code === 'Tab') {
       e.preventDefault()
       return mapOpen ? closePanel() : bigMap()
@@ -3388,6 +3670,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // I the pockets and boot, 4 walk in / buy / tip; 5-8 car dances, 9 fair game, 0 a dance-off (online).
     if (!paused && (nightOut?.key(e) || netplay?.key(e))) return
     if (e.code === 'KeyC') { cam = (cam + 1) % 4; camPos.set(0,0,0) }
+    else if (e.code === 'Digit1') triggerGadget()
     else if (e.code === 'KeyN') zoom = (zoom + 1) % 3
     else if (e.code === 'KeyJ') jobBoard()
     else if (e.code === 'F4') empirePanel()
@@ -3404,7 +3687,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     else if (e.code === 'F9') recordClip()
     else if (e.code === 'KeyT') { hours = (hours + 3) % 24; weather?.setTime(hours); syncGrid(true); say('Time ' + clockOf(hours)) }
     else if (e.code === 'KeyR') { recover(car, city); say('Back on the street') }
-    else if (e.code === 'KeyH') $('hint').hidden = !$('hint').hidden
+    else if (e.code === 'KeyH') pauseMenu()
     else if (e.code === 'KeyV') photoMode()
     else if (e.code === 'KeyY' && online?.active && online?.event) {
       const text = CALLOUTS[calloutIdx++ % CALLOUTS.length]
@@ -4964,6 +5247,12 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // The brake lamps follow the pedal (cars3d.js update, and the glow behind), not just slowing down.
     car.brake = input.brake > 0.05 && !bust
     car.reversing = car.speed > 0.3 && car.vx * sin(car.h) - car.vz * cos(car.h) < -0.3
+    tactical.tick(dt)
+    if (car.surge > 0) {
+      car.surge = max(0, car.surge - dt)
+      driven.top *= 1.18
+      driven.acc *= 1.25
+    }
     const before = car.damage
     drive(car, input, driven, env, city, body)
     car.tank = max(0, min(car.tank, worse.cap) - worse.leak * dt)
@@ -5917,11 +6206,34 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // The gear the automatic box is in, beside the unit.
     const gear = car.gear < 0 ? 'R' : car.gear > 0 ? car.gear : 'N'
     if (gear !== shownGear) { shownGear = gear; $('speed').children[1].textContent = 'km/h  ·  ' + gear }
+    if (tacPulseAge > 0) {
+      tacPulseAge += realDt
+      const maxAge = tacPulseKind === 'emp' ? 0.9 : 1.1
+      if (tacPulseAge >= maxAge) {
+        tacPulseAge = 0
+        tacRing.material.opacity = 0
+      } else {
+        const p = tacPulseAge / maxAge
+        const rad = tacPulseKind === 'emp' ? 2 + p * 34 : 3 + p * 8 + sin(clock * 6) * 0.4
+        tacRing.scale.set(rad, rad, 1)
+        tacRing.material.color.setHex(tacPulseKind === 'emp' ? 0x3ba4ff : tacPulseKind === 'smoke' ? 0xcfd6e0 : 0x45ffd0)
+        tacRing.material.opacity = (1 - p) * (tacPulseKind === 'emp' ? 0.85 : 0.45)
+      }
+    } else if ((chase.jammed ?? 0) > 0) {
+      const pulse = 0.5 + 0.5 * sin(clock * 8)
+      const rad = 3.2 + pulse * 1.4
+      tacRing.scale.set(rad, rad, 1)
+      tacRing.material.color.setHex(0x45ffd0)
+      tacRing.material.opacity = 0.14 + pulse * 0.22
+    } else {
+      tacRing.material.opacity = 0
+    }
     $('tank').style.transform = `scaleX(${car.tank})`
     $('body').style.transform = `scaleX(${1 - car.damage})`
     $('body').className = car.damage > 0.65 ? 'bad' : ''
     $('slow').style.transform = `scaleX(${slowmo.state.meter})`
     $('slow').className = slowmo.state.on ? 'on' : slowmo.state.meter >= 0.2 ? 'ready' : ''
+    if ((tick & 3) === 0) renderDefenseHud()
     if (!$('clock').textContent || (tick & 7) === 0) {
       $('clock').textContent = clockOf(hours) + '  ·  ' + (weather?.kind ?? 'clear')
       $('cash').textContent = (earned ? '+' + money(earned) : '') + (fined ? '  −' + money(fined) : '')
@@ -6021,7 +6333,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     shafts.dispose()
     beam.map?.dispose()
     tailGlow.geometry.dispose(); tailGlow.material.map.dispose(); tailGlow.material.dispose()
-    for (const gp of [underGlow, sideGlowL, sideGlowR, frontGlow, rearGlow]) { gp.geometry.dispose(); gp.material.dispose() }
+    for (const gp of [underGlow, sideGlowL, sideGlowR, frontGlow, rearGlow, tacRing]) { gp.geometry.dispose(); gp.material.dispose() }
     glowTex.dispose()
     mesh.userData.dispose?.()
     clearStrip()
@@ -6110,7 +6422,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // Solo from the menu: the chosen course in the open world. The player stays in free roam after it.
     const course = sprints.find((c) => c.id === race.id) ?? sprints[race.track ?? 0]
     if (course) setTimeout(() => freewayRace(course, { city: true, heat: !!race.heat }), 600)
-  } else say('Jozi   /   Simmonds Street    •    J for jobs', 3)
+  } else say('Jozi   /   Simmonds Street    •    Esc for menu', 3)
   // Scripted checks and the desktop self-test drive the world through this handle.
   window.__roam = {
     // What the radio's talk between songs knows about the drive (banter.js segment).
@@ -6119,7 +6431,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     get job() { return job }, get earned() { return earned }, get fined() { return fined }, get views() { return views.size },
     get falling() { return falling.length }, get detailed() { return detailed?.size ?? 0 }, get nearParked() { return parkedShown.size }, freewayRoutes, freewayRace, get jobRacers() { return job?.racers ?? null }, get race() { return job?.racers ? { place: job.place, step: job.step, gates: job.stops.length, time: job.time, ps: job.ps, len: job.line.len, racers: job.racers.map((r) => ({ name: r.rival.name, crew: r.rival.crew, s: r.s, live: !!r.car, v: r.car?.speed ?? r.v, done: r.done, damage: r.car?.damage ?? 0, idle: r.idle })) } : null }, get signalText() { return signalText },
     strike, bringDown, solid, lean, perf, walkers, imagery, scene, neon, cityView, greens,
-    paidAds, get adNet() { return adNet }, empire, guild, mod, adSites, transit, laneArrows, trains, aero, farland, islands, get post() { return look.post }, get sunShadows() { return look.sunShadows }, castShadows: look.castShadows, get air() { return look.air }, look, get clip() { return clip }, recordClip, studioShot, renderer, satnav, get gps() { return gpsDest }, setGps(name, x, z) { gpsDest = { name, x, z }; gpsPlan() }, camera, zones, boards, ads, marks, drops, slowmo, takedowns, photoMode, stripBoard, nets, netBoard, tipBoard, get netSquad() { return netSquad }, get netAt() { return netAt }, get shot() { return shot }, get photo() { return photo },
+    paidAds, get adNet() { return adNet }, empire, guild, mod, tactical, openCustomizer, closeCustomizer, triggerGadget, pauseMenu, adSites, transit, laneArrows, trains, aero, farland, islands, get post() { return look.post }, get sunShadows() { return look.sunShadows }, castShadows: look.castShadows, get air() { return look.air }, look, get clip() { return clip }, recordClip, studioShot, renderer, satnav, get gps() { return gpsDest }, setGps(name, x, z) { gpsDest = { name, x, z }; gpsPlan() }, camera, zones, boards, ads, marks, drops, slowmo, takedowns, photoMode, stripBoard, nets, netBoard, tipBoard, get netSquad() { return netSquad }, get netAt() { return netAt }, get shot() { return shot }, get photo() { return photo },
     docket, bent, traps, hide, robots, vip, answer, giveAtRobot, callContact, get bust() { return bust }, cases, guns, get jobOffer() { return jobOffer }, nightOut, netplay, crewScene, get cutting() { return cutting }, get paused() { return paused },
     hotspots, jack, trade, wear, calls, get zone() { return zone }, get jackView() { return !!jackView },
     endJob: (won = false, why) => end(won, why),

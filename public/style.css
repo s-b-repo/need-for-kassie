@@ -280,6 +280,20 @@ aside {
 }
 .tabs button {
   flex: 1;
+  font-size: 0.92rem;
+  letter-spacing: 0.02em;
+}
+.row small.badge {
+  color: #45ffd0;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.tactical-desc {
+  margin: 0.15rem 0 0.7rem;
+  color: #9cb0c6;
+  font-size: 0.8rem;
+  line-height: 1.38;
 }
 .tabs .active {
   background: #ffce3808;

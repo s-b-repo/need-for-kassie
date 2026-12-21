@@ -1598,6 +1598,9 @@ export class Pursuit {
     // Seconds the units are sent the wrong way by a bent dispatcher (corruption.js): they see the car only
     // from 20 m, and the air unit not at all.
     this.blind = 0
+    // Seconds KSS dispatch radio is jammed (tactical.js Radio jammer): blocks reinforcements, roadblocks,
+    // stingers, air units and star climb, and doubles unseen cool-down speed.
+    this.jammed = 0
     this.stinger = null // { x, z, y, h, half, age, hit }: a spike strip with no cars
     this.stingIn = 15
     this.air = { on: false, military: false, x: 0, z: 0, y: 0, h: 0, fuel: 0, rest: 0, sees: false }
@@ -1784,12 +1787,14 @@ export class Pursuit {
       this.updateWrecks(dt, player)
       return
     }
-    // Reinforcements only arrive while the player is still being followed.
+    // Reinforcements only arrive while the player is still being followed and radio is not jammed.
+    const jammed = this.jammed > 0
+    if (jammed) this.jammed = max(0, this.jammed - dt)
     const chasing = () => this.units.reduce((n, u) => n + (u.role !== 3 && !u.firm), 0)
-    if (this.civil) while (chasing() < level && this.unseen < 4 && this.spawn(player));
+    if (this.civil) while (!jammed && chasing() < level && this.unseen < 4 && this.spawn(player));
     else {
       const plan = PLAN[level]
-      for (let k; this.unseen < 4 && chasing() < plan.length + 2 && (k = this.next()) && this.spawn(player, null, k););
+      for (let k; !jammed && this.unseen < 4 && chasing() < plan.length + 2 && (k = this.next()) && this.spawn(player, null, k););
       // A car the plan no longer needs peels away once it is well out of the way.
       if (chasing() > plan.length) {
         const spare = {}
@@ -1799,7 +1804,7 @@ export class Pursuit {
         if (u) u.gone = true
       }
     }
-    if ((this.firmIn -= dt) <= 0) {
+    if (!jammed && (this.firmIn -= dt) <= 0) {
       const firm = this.unseen < 4 ? this.firm(player) : null
       this.firmIn = firm && this.spawn(player, firm) ? 25 : 3
     }
@@ -1901,6 +1906,10 @@ export class Pursuit {
         k.gas = 0; k.brake = 1; k.dir = u.lock; k.hand = false
         if ((u.backing -= dt) <= 0) { u.dodge = 1.2; u.think = 0 }
       }
+      if (u.emp > 0) {
+        u.emp = max(0, u.emp - dt)
+        k.gas = 0; k.brake = 0.7; k.hand = false
+      }
       // Faster with every star, the firms keener from seven, and a car left far behind makes up ground.
       const pace = 0.94 + 0.035 * min(level, 5) + 0.02 * max(0, level - 5) + (KEEN[u.kind] ?? 0) + (u.firm && level >= 7 ? 0.05 : 0) + (!sight && d > 140 ? 0.05 : 0)
       // A unit never outruns the player's car's own top speed on the straight, however many
@@ -1926,7 +1935,7 @@ export class Pursuit {
         for (const u of this.units) if (u.role === 3) u.gone = true
         this.blockIn = (level >= 7 ? 12 + this.random() * 8 : level >= 6 ? 16 + this.random() * 10 : 22 + this.random() * 14) * this.blockScale
       }
-    } else if (!this.civil && level >= 4 && seen && player.speed > 9 && (this.blockIn -= dt) <= 0) {
+    } else if (!jammed && !this.civil && level >= 4 && seen && player.speed > 9 && (this.blockIn -= dt) <= 0) {
       if (!this.roadblock(player)) this.blockIn = 5
     }
     // The stinger lies until the player is past it.
@@ -1942,7 +1951,7 @@ export class Pursuit {
         this.stinger = null
         this.stingIn = 26 + this.random() * 16
       }
-    } else if (!this.civil && level >= 6 && seen && player.speed > 12 && (this.stingIn -= dt) <= 0) {
+    } else if (!jammed && !this.civil && level >= 6 && seen && player.speed > 12 && (this.stingIn -= dt) <= 0) {
       const kestrel = this.units.some((u) => u.kind === 'kestrel' && hypot(u.car.x - player.x, u.car.z - player.z) < 200)
       if (!kestrel || !this.lay(player)) this.stingIn = 4
     }
@@ -1961,10 +1970,10 @@ export class Pursuit {
     if (!this.civil) {
       air.rest = max(0, air.rest - dt)
       const army = level >= TOP
-      if (!air.on && level >= 5 && air.rest <= 0) {
+      if (!jammed && !air.on && level >= 5 && air.rest <= 0) {
         Object.assign(air, { on: true, military: army, fuel: army ? 140 : 80, x: player.x - 240, z: player.z + 180, y: (player.y || 0) + 95, h: 0 })
         this.news.push(army ? 'military-air' : 'air')
-      } else if (air.on && army && !air.military) {
+      } else if (!jammed && air.on && army && !air.military) {
         air.military = true
         air.fuel = 140
         this.news.push('military-air')
@@ -1994,18 +2003,18 @@ export class Pursuit {
     }
     this.seen = seen
     this.unseen = seen ? 0 : this.unseen + dt
-    // Time in sight while fleeing earns the next star; out of sight the meter runs back down.
+    // Time in sight while fleeing earns the next star; out of sight (or while radio is jammed) the meter runs back down.
     if (!this.civil && level < TOP) {
-      if (seen && player.speed > 5) this.meter += dt / CLIMB[level]
-      else if (!seen) this.meter = max(0, this.meter - dt / 30)
+      if (!jammed && seen && player.speed > 5) this.meter += dt / CLIMB[level]
+      else if (!seen || jammed) this.meter = max(0, this.meter - dt / (jammed ? 15 : 30))
       if (this.meter >= 1) {
         this.meter = 0
         this.heat = min(TOP, floor(this.heat) + 1)
         this.climbed(level, 'escalate')
       }
     } else this.meter = 0
-    // Lost for long enough, the stars go one at a time, slower from a big chase.
-    if (this.unseen > 8 + min(level, 5)) this.heat = max(0.5, this.heat - dt / (4 + 1.5 * level))
+    // Lost for long enough, the stars go one at a time, slower from a big chase. Jamming doubles cool-down.
+    if (this.unseen > 8 + min(level, 5)) this.heat = max(0.5, this.heat - (dt * (jammed ? 2 : 1)) / (4 + 1.5 * level))
     this.crashGrace = max(0, this.crashGrace - dt)
     this.held = close && player.speed < 2.5 ? this.held + dt : max(0, this.held - dt * 2)
     if (this.held > 2.6) this.busted = true
