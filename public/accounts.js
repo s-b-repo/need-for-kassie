@@ -70,6 +70,9 @@ const KNOWN_KEYS = [
   'need-for-kassie:played:1',
   'need-for-kassie:online-consent:1',
   'need-for-kassie:adviews:1',
+  'need-for-kassie:empire:1',
+  'need-for-kassie:guild:1',
+  'need-for-kassie:moderation:1',
 ]
 // Simmonds Dash records are per vehicle: need-for-kassie:simmonds:1:<vehicle>.
 for (let v = 0; v < 24; v++) KNOWN_KEYS.push(`need-for-kassie:simmonds:1:${v}`)

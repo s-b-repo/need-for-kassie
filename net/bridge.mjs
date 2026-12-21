@@ -33,6 +33,7 @@ import { join, dirname } from 'node:path'
 import { mkdirSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { createMesh, PROTOCOL } from './mesh.mjs'
 import { createIdentity, saveIdentity, loadIdentity } from './identity.mjs'
+import { createI2pDiscovery, cleanI2pPort } from './i2p.mjs'
 import { spec, valid, drivable, factory, stock } from '../public/model.js'
 // A build carries only the model's own parts: anything else would only make other pages rebuild the car.
 const PARTS = Object.keys(stock)
@@ -142,6 +143,7 @@ export class MeshPeer {
     this.emit = emit
     this.options = options
     this.mesh = null
+    this.i2p = null
     this.seq = 0
     this.last = 0
   }
@@ -180,12 +182,27 @@ export class MeshPeer {
     }
     const room = msg.room ? cleanRoom(msg.room) : null
     if (msg.room && !room) return this.emit({ type: 'mesh-error', message: 'Room code must be 4 to 12 letters or digits.' })
+    // Optional loopback-only I2P SAM v3 adapter — strictly peer discovery records only, zero game traffic over I2P.
+    const i2pPort = msg.i2pPort !== undefined && msg.i2pPort !== null && msg.i2pPort !== '' && msg.i2pPort !== 0 ? cleanI2pPort(msg.i2pPort) : null
+    if (msg.i2pPort !== undefined && msg.i2pPort !== null && msg.i2pPort !== '' && msg.i2pPort !== 0 && i2pPort === null) {
+      return this.emit({ type: 'mesh-error', message: 'I2P SAM port must be 1024 to 65535 (or empty to disable).' })
+    }
+    this.i2p?.stop()
+    this.i2p = null
+    if (i2pPort) {
+      try {
+        this.i2p = createI2pDiscovery({ host: '127.0.0.1', port: i2pPort, compat: this.options?.compat, topic: room ?? 'open' })
+        await this.i2p.start()
+      } catch {
+        this.i2p = null
+      }
+    }
     const w = await this.mesh.joinRandom({ room })
     // The world knows its shared start pose; the page also learns this machine's map stamp.
     const start = this.mesh.world?.start
     if (w.created) this.emit({ type: 'mesh-start', start }) // a created world's creator is told the start
     this.emit({ type: 'mesh-world', world: w.world, members: w.members, created: !!w.created, me: this.mesh.me.id,
-      map: this.mapStamp(), start, room: room ?? null })
+      map: this.mapStamp(), start, room: room ?? null, i2p: this.i2p?.stats() ?? { status: 'off', host: '127.0.0.1', port: null } })
   }
 
   // The map stamp: the third ':'-separated part of the compat string (protocol:version:stamp).
@@ -222,9 +239,12 @@ export class MeshPeer {
   status() {
     const m = this.mesh
     this.emit({ type: 'mesh-status', online: !!m, world: m?.world?.id ?? null, room: m?.room ?? null, members: m?.world ? [...m.world.members] : [],
-      peers: m ? m.peers().map((p) => ({ id: p.id, rtt: p.rtt == null ? null : Math.round(p.rtt), relayed: p.path.startsWith('relay:') })) : [] })
+      peers: m ? m.peers().map((p) => ({ id: p.id, rtt: p.rtt == null ? null : Math.round(p.rtt), relayed: p.path.startsWith('relay:') })) : [],
+      i2p: this.i2p?.stats() ?? { status: 'off', host: '127.0.0.1', port: null } })
   }
   async stop() {
+    this.i2p?.stop()
+    this.i2p = null
     const m = this.mesh
     this.mesh = null
     if (!m) return

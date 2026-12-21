@@ -87,6 +87,9 @@ import { wallet, purse as soloPurse } from './career.js'
 import { sprints, ROADS as SPRINT_ROADS, REACH as SPRINT_REACH, RIVALS as SPRINT_RIVALS } from './sprints.js'
 import { setCoat } from './carPaint.js'
 import { createHeaps } from './rubbleHeap.js'
+import { createEmpire, BUSINESSES as EMPIRE_BIZ, STAFF_ROLES as EMPIRE_ROLES, upgradeCost as empireUpCost, staffCost as empireStaffCost } from './empire.js'
+import { createGuild, GUILD_COLOURS } from './guild.js'
+import { createModeration } from './moderation.js'
 import { spec, valid, stock, factory, vehicles as FLEET, lights as GLOW_COLOURS } from './model.js'
 import { ITEMS as GOODS } from './inventory.js'
 import { cookie as lowBeamCookie, createBeams, SPREAD as BEAM_SPREAD } from './beams.js'
@@ -593,6 +596,284 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const cityView = createCity(scene, { anisotropy: min(8, renderer.capabilities.getMaxAnisotropy()), terrain, low, clear: pierClear, joined: deckJoined, imagery, neon })
   const controls = loadControls(storage)
   const persistControls = () => saveControls(storage, controls)
+  const empire = createEmpire(storage ?? undefined)
+  const guild = createGuild(storage ?? undefined)
+  const mod = createModeration(storage ?? undefined)
+  const knownPeers = new Set()
+  const filteredListeners = new Set()
+  const emitLeaveLocal = (id) => {
+    for (const fn of filteredListeners) try { fn({ type: 'mesh-leave', id }) } catch {}
+  }
+  const filteredOnline = online ? {
+    ...online,
+    send: (...a) => online.send?.(...a),
+    event: (...a) => online.event?.(...a),
+    on(fn) {
+      const wrap = (m) => {
+        if (m?.type === 'mesh-world') {
+          if (Array.isArray(m.members)) for (const id of m.members) knownPeers.add(id)
+        } else if (m?.type === 'mesh-join' && typeof m.id === 'string') {
+          knownPeers.add(m.id)
+          if (!mod.allowInvite(m.id)) return
+        } else if (m?.type === 'mesh-leave' && typeof m.id === 'string') {
+          knownPeers.delete(m.id)
+        } else if (m?.type === 'mesh-car' && typeof m.id === 'string') {
+          knownPeers.add(m.id)
+          if (!mod.allowCar(m.id)) return
+        } else if (m?.type === 'mesh-world-event' && typeof m.from === 'string') {
+          if (!mod.allowMessage(m.from)) return
+        }
+        fn(m)
+      }
+      fn.__kassieWrap = wrap
+      filteredListeners.add(fn)
+      return online.on?.(wrap)
+    },
+    off(fn) {
+      filteredListeners.delete(fn)
+      const w = fn?.__kassieWrap ?? fn
+      return online.off?.(w)
+    },
+    get active() { return online.active },
+    get room() { return online.room },
+    get i2pPort() { return online.i2pPort },
+    setRoom: (...a) => online.setRoom?.(...a),
+    setI2pPort: (...a) => online.setI2pPort?.(...a),
+    toggle: (...a) => online.toggle?.(...a),
+  } : online
+  let empireTab = 'fronts'
+  function empirePanel() {
+    const snap = empire.snapshot()
+    const perks = empire.perks()
+    const status = el('div', 'rw-status')
+    status.append(
+      chip('Rank', snap.rank),
+      chip('Dirty', money(snap.dirty)),
+      chip('Vault', money(snap.vault)),
+      chip('Rate', money(snap.incomePerMin) + '/m'),
+      chip('Risk', Math.round(snap.risk) + '%'),
+    )
+    const tabs = el('div', 'rw-actions')
+    tabs.append(
+      button('Fronts', () => { empireTab = 'fronts'; empirePanel() }, empireTab === 'fronts' ? 'rw-main' : ''),
+      button('Ops & Ledger', () => { empireTab = 'ops'; empirePanel() }, empireTab === 'ops' ? 'rw-main' : ''),
+      button('Milestones', () => { empireTab = 'ach'; empirePanel() }, empireTab === 'ach' ? 'rw-main' : ''),
+      button('Back', closePanel),
+    )
+    const body = el('div', 'rw-settings')
+    if (empireTab === 'fronts') {
+      const rows = []
+      for (const b of snap.fronts) {
+        const card = el('div', 'rw-group')
+        if (!b.owned) {
+          card.append(
+            el('h3', '', `${b.name} · ${b.suburb}`),
+            el('p', '', `${b.perkLabel} · Base ${money(b.baseIncome)}/min`),
+            button(`Buy · ${money(b.cost)}`, () => {
+              const r = empire.buy(b.id, (c, lbl) => wallet.spend(c, lbl))
+              say(r.ok ? `Opened ${b.name}` : r.reason || 'Need more cash', 3)
+              empirePanel()
+            }, 'rw-main'),
+          )
+        } else {
+          card.append(
+            el('h3', '', `${b.name} · T${b.tier} · ${money(b.incomePerMin)}/m`),
+            el('p', '', `Guards ${b.staff.guard} · Drivers ${b.staff.driver} · Accts ${b.staff.accountant}${b.boostLeft > 0 ? ` · 2× boost ${Math.ceil(b.boostLeft)}s` : ''}`),
+          )
+          if (b.raid) {
+            card.append(
+              button(`Defend raid (${Math.ceil(b.raid.left)}s)`, () => {
+                const r = empire.defendRaid(b.id, { won: true })
+                say(r.ok ? `Raid defended! +${money(r.bounty ?? 0)}` : r.reason || 'Raid failed', 4)
+                empirePanel()
+              }, 'rw-main'),
+              button(`Bribe ${money(b.raid.demand)}`, () => {
+                const r = empire.payRaidBribe(b.id, (c, lbl) => wallet.spend(c, lbl))
+                say(r.ok ? 'Raid bought off' : r.reason || 'Need cash', 3)
+                empirePanel()
+              }),
+            )
+          }
+          if (b.nextUpgradeCost !== null) card.append(button(`Upgrade T${b.tier + 1} · ${money(b.nextUpgradeCost)}`, () => {
+            const r = empire.upgrade(b.id, (c, lbl) => wallet.spend(c, lbl))
+            say(r.ok ? `${b.name} upgraded to Tier ${b.tier + 1}` : r.reason || 'Need more cash', 3)
+            empirePanel()
+          }))
+          if (!b.supplyActive) card.append(button('Supply run (2× yield 10m)', () => {
+            const r = empire.startSupply(b.id)
+            if (r.ok) {
+              empire.completeSupply(b.id)
+              say(`${b.name} restocked · 2× income for 10 min`, 3)
+            } else say(r.reason || 'Cannot run supply', 3)
+            empirePanel()
+          }))
+          for (const roleSpec of EMPIRE_ROLES) {
+            const sc = b.staffCosts[roleSpec.id]
+            if (sc !== null) card.append(button(`Hire ${roleSpec.id} · ${money(sc)}`, () => {
+              const r = empire.hire(b.id, roleSpec.id, (c, lbl) => wallet.spend(c, lbl))
+              say(r.ok ? `Hired ${roleSpec.id} at ${b.name}` : r.reason || 'Need cash', 3)
+              empirePanel()
+            }))
+          }
+        }
+        rows.push(card)
+      }
+      body.append(...rows)
+    } else if (empireTab === 'ops') {
+      const ops = el('div', 'rw-group')
+      ops.append(
+        el('h3', '', 'Cash & Laundering'),
+        el('p', '', `Fee ${(perks.launderFeeRate * 100).toFixed(0)}% · Rate ${money(perks.launderRatePerMin)}/m · Income ×${perks.incomeMult.toFixed(2)}`),
+        button('Collect all dirty (10% fee)', () => {
+          const r = empire.collect('all')
+          say(r.ok ? `Collected ${money(r.net ?? 0)} into vault` : r.reason || 'Nothing to collect', 3)
+          empirePanel()
+        }, 'rw-main'),
+        button('Launder 100% dirty', () => {
+          const r = empire.launder(1)
+          say(r.ok ? `Laundered ${money(r.clean ?? 0)} clean` : r.reason || 'Nothing to launder', 3)
+          empirePanel()
+        }),
+        button('Withdraw vault to wallet', () => {
+          const r = empire.withdraw('all', (amt, lbl) => wallet.earn(amt, lbl))
+          say(r.ok ? `Withdrew ${money(r.amount ?? 0)} to wallet` : r.reason || 'Vault empty', 3)
+          empirePanel()
+        }),
+      )
+      const led = el('div', 'rw-group')
+      led.append(
+        el('h3', '', 'Daily Ledger'),
+        el('p', '', `Earned ${money(snap.ledger.earnings)} · Laundered ${money(snap.ledger.laundered)}`),
+        el('p', '', `Raids W/L ${snap.ledger.raidsWon}/${snap.ledger.raidsLost} · Supplies ${snap.ledger.suppliesRun} · Events ${snap.ledger.eventsTriggered}`),
+        el('p', '', `Perks: repair -${Math.round(perks.repairDiscount * 100)}% · fines -${Math.round(perks.fineDiscount * 100)}% · heat decay +${Math.round(perks.heatDecayBonus * 100)}%`),
+      )
+      body.append(ops, led)
+    } else {
+      const box = el('div', 'rw-group')
+      const done = snap.achievements.filter((a) => a.unlocked)
+      box.append(el('h3', '', `Milestones (${done.length}/${snap.achievements.length})`))
+      for (const a of snap.achievements) box.append(el('p', '', `${a.unlocked ? '✓' : '·'} ${a.name} (+${money(a.bonus)}) — ${a.text}`))
+      body.append(box)
+    }
+    panel('Crime Empire', [status, tabs, body])
+    if (!hushed) { hushed = true; stage.hush?.(true) }
+    $('panel').dataset.menu = 'empire'
+  }
+  function guildPanel() {
+    const g = guild.snapshot()
+    const actions = el('div', 'rw-actions')
+    actions.append(button('Back', closePanel, 'rw-main'))
+    const col = el('div', 'rw-settings')
+    if (!g) {
+      const box = el('div', 'rw-group')
+      const nameIn = el('input', ''); nameIn.placeholder = 'Guild name (e.g. Jozi Runners)'
+      const tagIn = el('input', ''); tagIn.placeholder = 'TAG (2–5 chars)'; tagIn.maxLength = 5
+      box.append(el('h3', '', 'Start a Multiplayer Guild'), nameIn, tagIn, button('Create Guild', () => {
+        const r = guild.create({ name: nameIn.value, tag: tagIn.value, colour: GUILD_COLOURS[0] })
+        say(r.ok ? `Guild [${r.guild.tag}] created` : r.error || 'Invalid guild details', 3)
+        guildPanel()
+      }, 'rw-main'))
+      col.append(box)
+    } else {
+      const memList = Object.values(g.members ?? {})
+      const info = el('div', 'rw-group')
+      info.append(
+        el('h3', '', `[${g.tag}] ${g.name}`),
+        el('p', '', `Bank: ${money(g.bank)} · Members: ${memList.length}`),
+        button('Deposit R5 000', () => {
+          if (!wallet.spend(5000, 'Guild bank deposit')) return say('Need R5 000', 2)
+          const r = guild.deposit(5000)
+          say(r.ok ? 'Deposited R5 000 to guild bank' : r.error || 'Deposit failed', 2)
+          guildPanel()
+        }),
+        button('Drop Guild Rally Beacon', () => {
+          const ev = guild.rally('Guild meet', round(car.x), round(car.z))
+          if (ev && online?.active && online?.event && online.mapStamp) {
+            online.event({ ...ev, map: online.mapStamp })
+            say('Guild rally beacon broadcast', 3)
+          } else {
+            rallyPin = { x: car.x, z: car.z, until: clock + 60 }
+            say('Guild rally pinned locally', 3)
+          }
+        }, 'rw-main'),
+        button('Send Guild Callout', () => {
+          const ev = guild.callout('Rolling out now!')
+          if (ev && online?.active && online?.event && online.mapStamp) {
+            online.event({ ...ev, map: online.mapStamp })
+            say('Guild callout sent', 2)
+          } else say('Guild callout ready when online', 2)
+        }),
+        button('Leave Guild', () => { guild.leave(); say('Left guild', 2); guildPanel() }),
+      )
+      const goalsBox = el('div', 'rw-group')
+      goalsBox.append(el('h3', '', 'Shared Guild Goals'))
+      for (const gl of guild.goals) goalsBox.append(el('p', '', `${gl.done ? '✓' : '·'} ${gl.label}: ${gl.progress}/${gl.target} (+${money(gl.bonus)})`))
+      const memBox = el('div', 'rw-group')
+      memBox.append(el('h3', '', 'Members'))
+      for (const m of memList) {
+        memBox.append(el('p', '', `${m.name} (${m.rank})`))
+        if (m.id !== g.me && m.rank !== 'boss') {
+          memBox.append(
+            button(`Promote ${m.name}`, () => { guild.promote(m.id); guildPanel() }),
+            button(`Kick ${m.name}`, () => { guild.kick(m.id); guildPanel() }),
+          )
+        }
+      }
+      col.append(info, goalsBox, memBox)
+    }
+    panel('Guild & Crew', [actions, col])
+    if (!hushed) { hushed = true; stage.hush?.(true) }
+    $('panel').dataset.menu = 'guild'
+  }
+  function modPanel() {
+    const lists = mod.list()
+    const actions = el('div', 'rw-actions')
+    actions.append(button('Back', closePanel, 'rw-main'))
+    const col = el('div', 'rw-settings')
+    const i2pBox = el('div', 'rw-group')
+    const i2pIn = el('input', '')
+    i2pIn.placeholder = 'Off (e.g. 7656)'
+    i2pIn.value = online?.i2pPort ?? ''
+    i2pBox.append(
+      el('h3', '', 'I2P Router Discovery Port'),
+      el('p', '', 'Loopback SAM v3 only (127.0.0.1). Used strictly to find players — zero game traffic goes over I2P.'),
+      i2pIn,
+      button('Save I2P port', () => {
+        online?.setI2pPort?.(i2pIn.value)
+        say(online?.i2pPort ? `I2P SAM port set to ${online.i2pPort} (next join)` : 'I2P discovery disabled', 3)
+        modPanel()
+      }),
+    )
+    const peersBox = el('div', 'rw-group')
+    peersBox.append(el('h3', '', `Nearby Players (${knownPeers.size})`))
+    if (!knownPeers.size) peersBox.append(el('p', '', 'No other players in this session yet.'))
+    for (const id of knownPeers) {
+      const short = id.slice(0, 8)
+      peersBox.append(
+        el('p', '', `Driver ${short} · car:${mod.allowCar(id) ? 'shown' : 'hidden'} · msg:${mod.allowMessage(id) ? 'on' : 'muted'}`),
+        button(`Mute ${short}`, () => { mod.mute(id, 'player'); say(`Muted ${short}`, 2); modPanel() }),
+        button(`Hide car ${short}`, () => { mod.hide(id, 'player'); emitLeaveLocal(id); say(`Removed ${short} from your view`, 2); modPanel() }),
+        button(`Block ${short}`, () => { mod.block(id, 'player'); emitLeaveLocal(id); say(`Blocked ${short}`, 2); modPanel() }),
+        button(`Report ${short}`, () => {
+          const r = mod.report(id, 'disruptive', 'Reported from in-game moderation menu')
+          say(r.ok ? `Saved local report for ${short}` : r.error || 'Report cooldown active', 3)
+        }),
+      )
+    }
+    const blkBox = el('div', 'rw-group')
+    blkBox.append(el('h3', '', `Removed / Muted (${lists.blocked.length} blocked · ${lists.hidden.length} hidden · ${lists.muted.length} muted)`))
+    for (const entry of lists.blocked) blkBox.append(button(`Unblock ${entry.id.slice(0, 8)}`, () => { mod.unblock(entry.id); modPanel() }))
+    for (const entry of lists.hidden) blkBox.append(button(`Unhide ${entry.id.slice(0, 8)}`, () => { mod.unhide(entry.id); modPanel() }))
+    for (const entry of lists.muted) blkBox.append(button(`Unmute ${entry.id.slice(0, 8)}`, () => { mod.unmute(entry.id); modPanel() }))
+    blkBox.append(button(`Export reports (${lists.reports.length})`, () => {
+      try { navigator.clipboard?.writeText(mod.exportReports()); say('Copied local moderation reports JSON', 3) }
+      catch { say(`${lists.reports.length} local reports stored`, 3) }
+    }))
+    col.append(i2pBox, peersBox, blkBox)
+    panel('Player Moderation & I2P', [actions, col])
+    if (!hushed) { hushed = true; stage.hush?.(true) }
+    $('panel').dataset.menu = 'mod'
+  }
   const tolls = createTolls((lat, lon) => proj.world(lat, lon))
   const settings = { traffic: low ? 650 : 3500, radius: low ? 1 : 2, unrest: true, effects: low ? 0 : 2 }
   const perf = { tiles: 0, sim: 0, scene: 0, draw: 0, worst: 0 }
@@ -2254,6 +2535,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     actions.append(
       button('Resume', closePanel, 'rw-main'),
       button(jobOffer ? 'Jobs  ·  J — work waiting' : 'Jobs  ·  J', jobBoard),
+      button('Crime Empire  ·  F4', empirePanel),
+      button('Guild & Crew  ·  F6', guildPanel),
+      button('Moderation & I2P  ·  F7', modPanel),
       button('Map and fast travel  ·  Tab', bigMap),
       button('Photo mode  ·  V', photoMode),
       button(mission ? 'Back to story' : 'Leave free roam', () => { if (mission) return leave(); closePanel(); headlines(() => leave()) }, 'rw-leave'),
@@ -2349,9 +2633,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           if (wallet.spend(60, 'Shisanyama & kota')) { car.tank = 1; cue('pitstop-kota'); say('Boost tank topped up · lekker', 3) }
           else say('Need R60 for a kota', 3)
         }),
-        setting('Back-street fix', 'R120', () => {
-          if (wallet.spend(120, 'Back-street fix')) { car.damage = max(0, car.damage - 0.35); wear.repair(0.35); cue('pitstop-patch'); say('35% body and wear patched', 3) }
-          else say('Need R120 for a quick fix', 3)
+        setting('Back-street fix', money(round(120 * (1 - empire.perks().repairDiscount))), () => {
+          const cost = round(120 * (1 - empire.perks().repairDiscount))
+          if (wallet.spend(cost, 'Back-street fix')) { car.damage = max(0, car.damage - 0.35); wear.repair(0.35); cue('pitstop-patch'); say('35% body and wear patched', 3) }
+          else say(`Need ${money(cost)} for a quick fix`, 3)
         }),
         setting('Recover car  ·  R', 'Reset', () => { recover(car, city); closePanel(); say('Back on the street', 2) }),
         setting('Clip recorder  ·  F9', clip?.recording ? 'Stop' : 'Start', () => { closePanel(); recordClip() }),
@@ -3056,6 +3341,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (e.code === 'KeyC') { cam = (cam + 1) % 4; camPos.set(0,0,0) }
     else if (e.code === 'KeyN') zoom = (zoom + 1) % 3
     else if (e.code === 'KeyJ') jobBoard()
+    else if (e.code === 'F4') empirePanel()
+    else if (e.code === 'F6') guildPanel()
+    else if (e.code === 'F7') modPanel()
     else if (e.code === 'KeyB') cycleSignals()
     else if (e.code === 'KeyZ') answer('fine')
     else if (e.code === 'KeyX') answer('bribe')
@@ -3597,7 +3885,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     later: (minutes) => { if (minutes > 0) { hours = (hours + minutes / 60) % 24; weather?.setTime(hours) } },
     lose: (id) => fame.lose?.(id), seize: () => guns.gun?.seize?.(), use: useItem,
     adult: () => contentNow(localStorage).venues })
-  netplay = createNetplay({ scene, root, online, build: () => build, say, cue, hurt: hurtBy,
+  netplay = createNetplay({ scene, root, online: filteredOnline, build: () => build, say, cue, hurt: hurtBy,
     glass: () => glassOf(), armour: () => s.armour ?? 0, detail: low ? 1 : 2 })
   // World events (worldevents.js): the other drivers' 3D events for this map, and the shared start
   // of the world we joined. Supports quick SA callouts, headlight/glow flashes, and rally beacons.
@@ -3618,6 +3906,18 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         say('Rally beacon dropped on the map', 4)
       }
     },
+    'guild-rally': (event, ctx) => {
+      const r = guild.applyEvent(event, ctx?.from)
+      if (r.ok && Number.isFinite(event?.x) && Number.isFinite(event?.z)) {
+        rallyPin = { x: event.x, z: event.z, until: clock + 90 }
+        say(`Guild rally: ${String(event.name ?? 'Meetup').slice(0, 32)}`, 4)
+      }
+    },
+    'guild-callout': (event, ctx) => {
+      const r = guild.applyEvent(event, ctx?.from)
+      if (r.ok && event?.text) say(`[Guild] ${String(ctx?.from ?? '').slice(0, 6)}: ${String(event.text).slice(0, 64)}`, 4)
+    },
+    'guild-sync': (event, ctx) => { guild.applyEvent(event, ctx?.from) },
   }
   // Ambient real-time Gauteng roaming vehicles (street racers & roving patrols moving continuously across overview roads).
   const roamers = (() => {
@@ -3657,7 +3957,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
   if (online?.on) online.on((m) => { if (m?.type === 'mesh-world' && typeof m.map === 'string') { meshMapStamp = m.map; if (online) online.mapStamp = m.map } })
   worldEvents = createWorldEvents({
-    online,
+    online: filteredOnline,
     events: worldEventHandlers,
     onStart: (start) => {
       if (!start || !car || !Number.isFinite(start.x) || !Number.isFinite(start.z)) return
@@ -3690,7 +3990,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // The throttled savers (docket points, bent-contact clocks, hustle lifetime) only write every
   // few seconds while driving. Flush them when a panel opens (above), when free roam is left
   // (leave()) and when the page goes away, so the last seconds are not lost on reload.
-  function flushSaves() { try { docket.save(); bent.save(); hustle.save(); licence.tick(played); savePlayed() } catch {} }
+  function flushSaves() { try { docket.save(); bent.save(); hustle.save(); licence.tick(played); savePlayed(); empire.save(); guild.save(); mod.save() } catch {} }
   const flushOnHide = (e) => { if (e?.type !== 'visibilitychange' || document.hidden) flushSaves() }
   window.addEventListener('pagehide', flushOnHide)
   document.addEventListener('visibilitychange', flushOnHide)
@@ -4033,6 +4333,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // Live load-shedding schedule & grid status chip.
     if ((gridWait -= dt) <= 0) { gridWait = 4; syncGrid(true) }
     tickRoamers(dt)
+    for (const ev of empire.tick(dt, { heat: chase.heat })) {
+      if (ev.type === 'raid') say(`RAID on ${ev.id}! Press F4 to defend or bribe`, 6)
+      else if (ev.type === 'event') say(`${ev.title ?? ev.id}: ${ev.text ?? ''}`.slice(0, 90), 5)
+      else if (ev.type === 'achievement') say(`Milestone: ${ev.title ?? ev.id} (+${money(ev.bonus ?? 0)} vault)`, 5)
+      else if (ev.type === 'rank-up') say(`Syndicate rank up: ${ev.title ?? ev.rank}`, 5)
+      else if (ev.type === 'raid-expired') say(`Raid lost at ${ev.id} · ${ev.defended ? 'guards held!' : money(ev.loss ?? 0) + ' taken'}`, 5)
+    }
     // E-toll gantries along Gauteng freeways.
     if (!racing() && !bust)
       for (const n of tolls.frame(clock, car, { drafting: vip.draft, platesSwapped: !!car.hidden, chasing: chase.heat > 0 })) {
@@ -5737,7 +6044,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     get job() { return job }, get earned() { return earned }, get fined() { return fined }, get views() { return views.size },
     get falling() { return falling.length }, get detailed() { return detailed?.size ?? 0 }, get nearParked() { return parkedShown.size }, freewayRoutes, freewayRace, get jobRacers() { return job?.racers ?? null }, get race() { return job?.racers ? { place: job.place, step: job.step, gates: job.stops.length, time: job.time, ps: job.ps, len: job.line.len, racers: job.racers.map((r) => ({ name: r.rival.name, crew: r.rival.crew, s: r.s, live: !!r.car, v: r.car?.speed ?? r.v, done: r.done, damage: r.car?.damage ?? 0, idle: r.idle })) } : null }, get signalText() { return signalText },
     strike, bringDown, solid, lean, perf, walkers, imagery, scene, neon, cityView, greens,
-    paidAds, get adNet() { return adNet }, adSites, transit, laneArrows, trains, aero, farland, islands, get post() { return look.post }, get sunShadows() { return look.sunShadows }, castShadows: look.castShadows, get air() { return look.air }, look, get clip() { return clip }, recordClip, studioShot, renderer, satnav, get gps() { return gpsDest }, setGps(name, x, z) { gpsDest = { name, x, z }; gpsPlan() }, camera, zones, boards, ads, marks, drops, slowmo, takedowns, photoMode, stripBoard, nets, netBoard, tipBoard, get netSquad() { return netSquad }, get netAt() { return netAt }, get shot() { return shot }, get photo() { return photo },
+    paidAds, get adNet() { return adNet }, empire, guild, mod, adSites, transit, laneArrows, trains, aero, farland, islands, get post() { return look.post }, get sunShadows() { return look.sunShadows }, castShadows: look.castShadows, get air() { return look.air }, look, get clip() { return clip }, recordClip, studioShot, renderer, satnav, get gps() { return gpsDest }, setGps(name, x, z) { gpsDest = { name, x, z }; gpsPlan() }, camera, zones, boards, ads, marks, drops, slowmo, takedowns, photoMode, stripBoard, nets, netBoard, tipBoard, get netSquad() { return netSquad }, get netAt() { return netAt }, get shot() { return shot }, get photo() { return photo },
     docket, bent, traps, hide, robots, vip, answer, giveAtRobot, callContact, get bust() { return bust }, cases, guns, get jobOffer() { return jobOffer }, nightOut, netplay, crewScene, get cutting() { return cutting }, get paused() { return paused },
     hotspots, jack, trade, wear, calls, get zone() { return zone }, get jackView() { return !!jackView },
     endJob: (won = false, why) => end(won, why),

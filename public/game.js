@@ -1015,27 +1015,37 @@ function meshPill(text) {
 }
 let meshRoom = ''
 try { meshRoom = acctStorage.getItem('need-for-kassie:room:1') || '' } catch {}
+let meshI2pPort = ''
+try { meshI2pPort = acctStorage.getItem('need-for-kassie:i2p-port:1') || '' } catch {}
+const cleanI2pUi = (v) => {
+  const n = Number(String(v ?? '').trim())
+  return Number.isInteger(n) && n >= 1024 && n <= 65535 ? String(n) : ''
+}
 function meshMessage(m) {
   for (const fn of meshListeners) try { fn(m) } catch {}
   if (!meshOn) return
   if (m.type === 'mesh-world') {
     const tag = m.room ? ` [${m.room}]` : ''
-    meshPill(m.created ? `Online${tag} · your world · waiting for drivers` : `Online${tag} · joined · ${m.members.length + 1} drivers`)
+    const i2pTag = m.i2p?.status === 'ready' ? ' · I2P' : ''
+    meshPill(m.created ? `Online${tag}${i2pTag} · your world · waiting for drivers` : `Online${tag}${i2pTag} · joined · ${m.members.length + 1} drivers`)
   } else if (m.type === 'mesh-status') {
     const pings = m.peers.filter((p) => m.members.includes(p.id) && p.rtt != null).map((p) => p.rtt)
     const relayed = m.peers.filter((p) => m.members.includes(p.id) && p.relayed).length
     const tag = m.room ? ` [${m.room}]` : ''
-    meshPill(m.online ? `Online${tag} · ${m.members.length + 1} driver${m.members.length ? 's' : ''}${pings.length ? ' · ' + Math.min(...pings) + ' ms' : ''}${relayed ? ` · ${relayed} relay` : ''}` : null)
+    const i2pTag = m.i2p?.status === 'ready' ? ' · I2P' : m.i2p?.status === 'unreachable' ? ' · I2P off' : ''
+    meshPill(m.online ? `Online${tag}${i2pTag} · ${m.members.length + 1} driver${m.members.length ? 's' : ''}${pings.length ? ' · ' + Math.min(...pings) + ' ms' : ''}${relayed ? ` · ${relayed} relay` : ''}` : null)
   } else if (m.type === 'mesh-kicked') meshPill('Online · a cheating driver was removed')
   else if (m.type === 'mesh-error') meshPill('Online · ' + m.message)
 }
 // stay: already in free roam (the U key there, netplay.js): go online without starting it again.
-function joinOnline(stay = false, room = meshRoom) {
+function joinOnline(stay = false, room = meshRoom, i2pPort = meshI2pPort) {
   meshRoom = String(room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12)
+  meshI2pPort = cleanI2pUi(i2pPort)
   try { acctStorage.setItem('need-for-kassie:room:1', meshRoom) } catch {}
+  try { acctStorage.setItem('need-for-kassie:i2p-port:1', meshI2pPort) } catch {}
   meshOn = true
   meshPill(meshRoom ? `Online [${meshRoom}] · connecting…` : 'Online · finding drivers near you…')
-  send({ type: 'mesh-join', consent: true, ...(meshRoom.length >= 4 ? { room: meshRoom } : {}) })
+  send({ type: 'mesh-join', consent: true, ...(meshRoom.length >= 4 ? { room: meshRoom } : {}), ...(meshI2pPort ? { i2pPort: Number(meshI2pPort) } : {}) })
   clearInterval(meshPoll)
   meshPoll = setInterval(() => meshOn && send({ type: 'mesh-status' }), 3000)
   if (!stay) explore()
@@ -1058,6 +1068,7 @@ function goOnline(stay = false) {
     '<p>Online worlds put you in Gauteng with other players, with no game server. Players find each other on the public BitTorrent network and join a random world among those with a good ping, up to 70 drivers in each. Press U in free roam to go online or offline. Everything is encrypted, and every car is checked for cheating.</p>' +
       '<p><b>Your IP address will be visible</b> to the BitTorrent network and to the players you meet, as with any BitTorrent app. Nothing else about you is sent, and your player id is new each time you go online.</p>' +
       '<div class="row"><span>Private room code (optional, 4–12 chars)</span><input id="mesh-room-in" maxlength="12" placeholder="Public lobby" value="' + esc(meshRoom) + '" style="background:#10151d;color:#e9eef5;border:1px solid #33404f;border-radius:6px;padding:6px 8px;font:inherit;text-transform:uppercase" /></div>' +
+      '<div class="row"><span>I2P SAM port (discovery only, optional)</span><input id="mesh-i2p-in" maxlength="5" placeholder="Off (e.g. 7656)" value="' + esc(meshI2pPort) + '" style="background:#10151d;color:#e9eef5;border:1px solid #33404f;border-radius:6px;padding:6px 8px;font:inherit" /></div>' +
       '<button id="mesh-agree" class="action">I agree, go online</button>' +
       (stay ? ' <button id="mesh-later" class="action">Not now</button>' : ''),
   )
@@ -1070,9 +1081,10 @@ function goOnline(stay = false) {
   if (stay) { $('close').onclick = done; $('mesh-later').onclick = done }
   $('mesh-agree').onclick = () => {
     const code = $('mesh-room-in')?.value ?? meshRoom
+    const i2pVal = $('mesh-i2p-in')?.value ?? meshI2pPort
     try { acctStorage.setItem(consentKey, 'yes') } catch {}
     done()
-    joinOnline(stay, code)
+    joinOnline(stay, code, i2pVal)
   }
 }
 // Free roam lives in world.js, which loads on first use together with three.js and the map.
@@ -1119,6 +1131,8 @@ async function explore(mission = null, after = null, drive = ride(), race = null
         get active() { return meshOn },
         get room() { return meshRoom },
         setRoom(code) { meshRoom = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12); try { acctStorage.setItem('need-for-kassie:room:1', meshRoom) } catch {} },
+        get i2pPort() { return meshI2pPort },
+        setI2pPort(port) { meshI2pPort = cleanI2pUi(port); try { acctStorage.setItem('need-for-kassie:i2p-port:1', meshI2pPort) } catch {} },
         toggle: () => (meshOn ? leaveOnline() : goOnline(true)),
       },
       exit: (result) => {
