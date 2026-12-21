@@ -95,7 +95,7 @@ async function boot() {
   try {
     if (bridge?.initialize) {
       await bridge.initialize()
-      document.documentElement.lang = bridge.platform.language || 'en'
+      document.documentElement.lang = bridge.platform?.language || 'en'
       bridge.setGameLoadingProgress?.(15)
 
       // Hydrate localStorage from Playgama cloud storage before game.js reads any key.
@@ -105,8 +105,10 @@ async function boot() {
           const raw = Array.isArray(data) ? data[0] : data
           if (typeof raw === 'string' && raw.startsWith('{')) {
             const parsed = JSON.parse(raw)
-            for (const [k, v] of Object.entries(parsed)) {
-              if (isGameKey(k) && typeof v === 'string') rawSet.call(localStorage, k, v)
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              for (const [k, v] of Object.entries(parsed)) {
+                if (isGameKey(k) && typeof v === 'string') rawSet.call(localStorage, k, v)
+              }
             }
           }
         } catch (e) {

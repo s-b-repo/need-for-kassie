@@ -1257,6 +1257,7 @@ function ageGate() {
 // Brand adverts from ad networks (adnetwork.js: Anzu, Gadsme, Adverty, Frameplay): asked once, after the age
 // question, whenever at least one SDK is installed under public/vendor/<id>/. Without a yes nothing loads.
 async function adsQuestion() {
+  if (globalThis.bridge) return
   try { if (localStorage.getItem(ADS_KEY)) return } catch { return }
   const hits = await Promise.all(NETWORK_ORDER.map((id) => fetch(`vendor/${id}/${id === 'anzu' ? 'anzu' : 'config'}.json`, { cache: 'no-store' }).then((r) => r.status === 200, () => false)))
   if (!hits.some(Boolean) || gated || !$('overlay').hidden || mode !== 'garage') return

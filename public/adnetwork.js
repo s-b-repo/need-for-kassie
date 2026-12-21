@@ -193,7 +193,7 @@ export function createMultiAdNetwork(providers = []) {
       let items = []
       try { items = p.creatives ?? [] } catch { continue }
       for (const c of items) {
-        if (!c?.id || owner.has(c.id)) continue
+        if (!c || typeof c.id !== 'string' || !c.id || owner.has(c.id)) continue
         owner.set(c.id, p)
         merged.push(c)
       }
@@ -286,11 +286,8 @@ export async function loadVendorNetwork(id, { base = '/vendor/', storage = globa
 export async function loadAdNetworks(opts = {}) {
   const { storage = globalThis.localStorage } = opts
   if (!consented(storage)) return null
-  const loaded = []
-  for (const id of NETWORK_ORDER) {
-    const net = await loadVendorNetwork(id, opts).catch(() => null)
-    if (net) loaded.push(net)
-  }
+  const results = await Promise.all(NETWORK_ORDER.map((id) => loadVendorNetwork(id, opts).catch(() => null)))
+  const loaded = results.filter(Boolean)
   if (!loaded.length) return null
   return loaded.length === 1 ? loaded[0] : createMultiAdNetwork(loaded)
 }

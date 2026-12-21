@@ -555,17 +555,23 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Ad networks (adnetwork.js: Anzu, Gadsme, Adverty, Frameplay) fill cells no direct sponsor has.
   // Nothing loads unless an SDK is installed under public/vendor/<id>/ and the player consented (game.js).
   // The pause menu shows the switch only where at least one SDK is installed (adsInstalled).
-  let adNet = null, adOff = null, adGone = false, adsInstalled = false
-  const startAds = () => loadAdNetworks().then((net) => {
-    if (adNet || !net) return
-    if (adGone) return net.dispose?.()
-    adNet = net
-    adOff = paidAds.attach(net)
-  }).catch((e) => console.warn('adnetwork:', e?.message ?? e))
-  const stopAds = () => { adOff?.(); adOff = null; adNet?.dispose?.(); adNet = null }
-  Promise.all(NETWORK_ORDER.map((id) => fetch(`vendor/${id}/${id === 'anzu' ? 'anzu' : 'config'}.json`, { cache: 'no-store' }).then((r) => r.status === 200, () => false)))
-    .then((hits) => { adsInstalled = hits.some(Boolean) })
-  startAds()
+  let adNet = null, adOff = null, adGone = false, adsInstalled = false, adEpoch = 0
+  const startAds = () => {
+    const epoch = ++adEpoch
+    if (!consented()) return Promise.resolve()
+    return loadAdNetworks().then((net) => {
+      if (!net) return
+      if (epoch !== adEpoch || adGone || !consented() || adNet) return net.dispose?.()
+      adNet = net
+      adOff = paidAds.attach(net)
+    }).catch((e) => console.warn('adnetwork:', e?.message ?? e))
+  }
+  const stopAds = () => { adEpoch++; adOff?.(); adOff = null; adNet?.dispose?.(); adNet = null }
+  if (!globalThis.bridge) {
+    Promise.all(NETWORK_ORDER.map((id) => fetch(`vendor/${id}/${id === 'anzu' ? 'anzu' : 'config'}.json`, { cache: 'no-store' }).then((r) => r.status === 200, () => false)))
+      .then((hits) => { adsInstalled = hits.some(Boolean) })
+    startAds()
+  }
   // Crime networks (networks.js): five invented networks with turf, fronts and feuds. A network that has
   // marked the car sends its people on its own ground; the job board (U) gives their runs and hits.
   const nets = createNetworks({ places: manifest.places.map((p) => ({ name: p[0], x: p[2], z: -p[3] })), world: (lat, lon) => proj.world(lat, lon), storage: storage ?? undefined })
@@ -594,7 +600,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Camera effects: 0 off, 1 lens, bloom and grain, 2 adds contact shading. The look (look.js) holds the
   // sun shadows, the sky, the sky light and post-processing, and sheds stages when frames run long.
   const look = createLook({ renderer, scene, camera, weather, low, settings })
-  const traffic = new Traffic(city, 4000)
+  const traffic = new Traffic(city, 5000)
   // Traffic moves over for the strips that roadworks close.
   traffic.closed = extras.works
   traffic.target = 0
@@ -1005,18 +1011,35 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Static-host fallback (e.g. Playgama CDN without play.mjs): slice gzipped members directly from
   // tiles.pack / looks.pack using HTTP Range requests and native DecompressionStream('gzip').
   let staticPacks = false
-  const packIdx = {}
+  const packIdx = {}, packFull = {}
   async function readPackMember(name, key, asJson) {
     if (!packIdx[name]) {
-      packIdx[name] = fetch(new URL(`${name}.idx.json`, base)).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      packIdx[name] = fetch(new URL(`${name}.idx.json`, base)).then((r) => (r.ok ? r.json() : null)).catch(() => { delete packIdx[name]; return null })
     }
     const idx = await packIdx[name]
     const span = idx?.[key]
-    if (!span) return null
+    if (!Array.isArray(span) || span.length !== 2) return null
     const [off, len] = span
-    const r = await fetch(new URL(`${name}.pack`, base), { headers: { Range: `bytes=${off}-${off + len - 1}` } })
-    if (r.status !== 206 && r.status !== 200) return null
-    const raw = r.status === 206 ? await r.arrayBuffer() : (await r.arrayBuffer()).slice(off, off + len)
+    if (!(Number.isFinite(off) && off >= 0 && Number.isFinite(len) && len > 0)) return null
+    let raw
+    if (packFull[name]) {
+      const full = await packFull[name]
+      if (!full) return null
+      raw = full.slice(off, off + len)
+    } else {
+      const r = await fetch(new URL(`${name}.pack`, base), { headers: { Range: `bytes=${off}-${off + len - 1}` } })
+      if (r.status === 206) {
+        raw = await r.arrayBuffer()
+      } else if (r.status === 200) {
+        // Cache the full pack once so concurrent reads never re-download 148 MB when Range is ignored.
+        packFull[name] = r.arrayBuffer().catch(() => { delete packFull[name]; return null })
+        const full = await packFull[name]
+        if (!full) return null
+        raw = full.slice(off, off + len)
+      } else {
+        return null
+      }
+    }
     const ds = new DecompressionStream('gzip')
     const out = new Response(new Blob([raw]).stream().pipeThrough(ds))
     return asJson ? out.json() : new Uint8Array(await out.arrayBuffer())
@@ -1042,7 +1065,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       imagery.move(car.x, car.z),
       looksOn ? fetch(new URL(`l_${x}_${y}.bin?v=${looksOn}`, base)).catch(() => null) : null,
     ])
-    if (r.status === 404 && typeof DecompressionStream !== 'undefined') {
+    if ((r.status === 404 || r.status === 403) && typeof DecompressionStream !== 'undefined') {
       staticPacks = true
       return readTile(x, y)
     }
@@ -1068,7 +1091,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       data = await readPackMember('tiles', id, true)
     } else {
       const r = await fetch(new URL(`t_${x}_${y}.json?v=${manifest.stamp}`, base))
-      if (r.status === 404 && typeof DecompressionStream !== 'undefined') {
+      if ((r.status === 404 || r.status === 403) && typeof DecompressionStream !== 'undefined') {
         staticPacks = true
         data = await readPackMember('tiles', id, true)
       } else if (r.status === 200) {
@@ -3615,8 +3638,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       const ax = pts[2 * i0], az = -pts[2 * i0 + 1], bx = pts[2 * i1], bz = -pts[2 * i1 + 1]
       const segLen = max(1, hypot(bx - ax, bz - az))
       rv.t += (rv.dir * rv.speed * dt) / segLen
-      if (rv.t >= 1) { rv.t = 0; if (rv.seg + 1 < n - 1) rv.seg++; else rv.dir = -1 }
-      else if (rv.t <= 0) { rv.t = 1; if (rv.seg > 0) rv.seg--; else rv.dir = 1 }
+      if (rv.t >= 1) {
+        if (rv.seg + 1 < n - 1) { rv.t = 0; rv.seg++ }
+        else { rv.t = 1; rv.dir = -1 }
+      } else if (rv.t <= 0) {
+        if (rv.seg > 0) { rv.t = 1; rv.seg-- }
+        else { rv.t = 0; rv.dir = 1 }
+      }
       rv.x = ax + (bx - ax) * rv.t
       rv.z = az + (bz - az) * rv.t
       if (rv.kind === 'racer' && !job && !bust && clock - rv.duelAt > 45 && hypot(rv.x - car.x, rv.z - car.z) < 28 && car.speed > 18) {
@@ -3632,7 +3660,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     online,
     events: worldEventHandlers,
     onStart: (start) => {
-      if (!start || !car) return
+      if (!start || !car || !Number.isFinite(start.x) || !Number.isFinite(start.z)) return
       car.x = start.x; car.z = start.z; car.vx = 0; car.vz = 0; car.air = 0
     }
   })
