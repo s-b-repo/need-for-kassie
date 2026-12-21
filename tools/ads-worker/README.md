@@ -49,7 +49,7 @@ Check it:
 # a well-formed report for an advert that is not booked: 204, counted as refused (unknown)
 curl -i -X POST https://cybersec.org.za/need-for-kassie/ads/impressions \
   -H 'Content-Type: application/json' \
-  --data "{\"v\":1,\"game\":\"need-for-kassie\",\"version\":\"0.4.0\",\"session\":\"test-$(date +%s)\",\"day\":\"$(date -u +%F)\",\"counts\":{\"nobody\":{\"views\":1,\"seconds\":1}}}"
+  --data "{\"v\":1,\"game\":\"need-for-kassie\",\"version\":\"0.7.0\",\"session\":\"test$(date +%s)\",\"day\":\"$(date -u +%F)\",\"counts\":{\"nobody\":{\"views\":1,\"seconds\":1}}}"
 # the report: 401 without the key, 200 with it
 curl -i https://cybersec.org.za/need-for-kassie/ads/report.csv
 KASSIE_ADS_KEY=... node ../sponsor.mjs report

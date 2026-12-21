@@ -17,7 +17,7 @@ SPONSORS = "https://cybersec.org.za/need-for-kassie/ads/sponsors.json"
 [[d1_databases]]
 binding = "DB"
 database_name = "kassie-ads"
-database_id = "PUT-THE-ID-FROM-wrangler-d1-create-HERE"
+database_id = "0518eb95-d9db-4390-a681-c54cf57b5425"
 
 # Secrets, never in this file:
 #   npx wrangler secret put ADS_KEY   the key for the invoice report (X-Ads-Key header)
