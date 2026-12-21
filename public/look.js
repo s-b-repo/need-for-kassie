@@ -15,7 +15,7 @@
 //   post           post.js; at effects 0 it still draws, plainly, so no material is ever compiled twice
 //   keeper         holds the frame rate by shedding stages (createKeeper, below)
 //
-// settings.effects is the live level (0 off, 1 lens and bloom, 2 full); the keeper moves it, and
+// settings.effects is the live level (0 off, 1 lens and bloom, 2 full, 3 ultra); the keeper moves it, and
 // choose() sets what the player wants it to come back to. Nothing here is drawn on low except the scene.
 import * as THREE from './three.module.min.js'
 import { createPost } from './post.js'
@@ -39,6 +39,7 @@ export function createRenderer({ canvas, low = false }) {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.08
   return renderer
 }
 
@@ -73,7 +74,7 @@ export function createKeeper(level) {
       }
       if (k.calm > k.patience && (level < k.wanted || thin)) {
         k.lag = k.calm = 0
-        return level < min(1, k.wanted) || !thin ? { level: level + 1, thin } : { level, thin: false }
+        return level < min(1, k.wanted) || (!thin && level < k.wanted) ? { level: level + 1, thin } : { level, thin: false }
       }
       return null
     },
@@ -129,7 +130,7 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
         return
       }
       try {
-        post.render(scene, camera, { ...options, plain: !settings.effects })
+        post.render(scene, camera, { ...options, plain: !settings.effects, ultra: settings.effects >= 3 })
       } catch (e) {
         console.error('post', e)
         post.dispose()

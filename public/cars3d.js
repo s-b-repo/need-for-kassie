@@ -611,11 +611,68 @@ const STYLES = {
     bumper: [0.48, 0.66], plateF: 0.57, plateR: 0.64, exhaust: [[0.64, 0.44]], mirror: [0.97, 1.14],
     bar: [-0.25, 1.815], door: [0.25, 0.76, 1.2, 0.3], wing: [-2.65, 1.18], shut: [0.94, -0.02, -1.08],
   },
+  // Classic '80s boxy RWD township spinner: upright nose, crisp shoulder line, wide rear track, boot lip ready.
+  boxer: {
+    family: 'saloon', bow: 0.06,
+    L: 4.38, hw: 0.87, sill: 0.17, fa: 1.32, ra: -1.26, r: 0.305, arch: 0.375, tyre: 0.215, track: 1.5,
+    top: [[2.19, 0.28, 'nose'], [2.19, 0.62, 'nose'], [2.13, 0.71, 'hood'], [1.3, 0.79, 'hood'], [0.88, 0.82, 'hid'],
+      [-1.32, 0.85, 'deck'], [-2.08, 0.86, 'tail'], [-2.19, 0.81, 'tail'], [-2.19, 0.29, 'under']],
+    green: [[-1.36, 0.85, 'hid'], [0.96, 0.82, 'screen'], [0.28, 1.36, 'roof'], [-0.66, 1.38, 'roof'], [-0.94, 1.36, 'rear']],
+    knots: [[-2.19, 0.94], [-1.8, 1], [1.7, 1], [2.19, 0.94]],
+    ghw: 0.8, tumble: 0.14, belt: 0.85, roof: 1.38, frame: 0.048,
+    pillars: [[-0.5, -0.42]],
+    head: [0.54, 0.66, 0.44, 0.8], tail: [0.58, 0.76, 0.46, 0.82], grille: [0.54, 0.67, 0.34],
+    bumper: [0.26, 0.42], plateF: 0.35, plateR: 0.37, exhaust: [[-0.48, 0.22], [-0.36, 0.22]], mirror: [0.78, 0.88],
+    bar: [-0.28, 1.38], door: [-0.15, 0.58, 1.0, 0.3], wing: [-2.0, 0.9], shut: [0.84, -0.48],
+  },
+  // Executive armoured SUV (the Minister's flagship Indlovu V8): tall cabin, upright chrome grille, heavy bumpers.
+  suv: {
+    family: 'hatch', bow: 0.08, chromeGrille: true,
+    L: 5.18, hw: 0.96, sill: 0.34, fa: 1.62, ra: -1.38, r: 0.39, arch: 0.46, tyre: 0.275, track: 1.66,
+    top: [[2.59, 0.44, 'nose'], [2.59, 0.92, 'nose'], [2.5, 1.08, 'hood'], [1.55, 1.15, 'hood'], [0.86, 1.18, 'hid'],
+      [-2.42, 1.2, 'tail'], [-2.56, 1.15, 'tail'], [-2.59, 0.72, 'tail'], [-2.59, 0.42, 'under']],
+    green: [[-2.46, 1.16, 'hid'], [0.98, 1.15, 'screen'], [0.34, 1.88, 'roof'], [-1.9, 1.92, 'roof'], [-2.26, 1.86, 'rear']],
+    knots: [[-2.59, 0.94], [-2.15, 1], [1.75, 1], [2.25, 0.96], [2.59, 0.9]],
+    ghw: 0.91, tumble: 0.1, belt: 1.18, roof: 1.92, frame: 0.06, glassTop: 1.72,
+    pillars: [[-0.08, 0.02], [-1.18, -1.08]],
+    head: [0.82, 0.96, 0.56, 0.9], tail: [0.84, 1.1, 0.66, 0.9], grille: [0.64, 0.96, 0.48],
+    bumper: [0.42, 0.6], plateF: 0.52, plateR: 0.64, exhaust: [[-0.58, 0.38], [0.58, 0.38]], mirror: [0.88, 1.18],
+    bar: [-0.4, 1.915], door: [0.1, 0.78, 1.2, 0.34], wing: [-2.42, 1.88], shut: [0.88, -0.04, -1.16],
+  },
+  // Slammed SA stance double-cab cruiser: dropped sill, wide arches, crisp bed, turbo diesel vibe.
+  slam: {
+    family: 'bakkie', bow: 0.1, bed: -1.14, bedY: [0.86, 1.04],
+    L: 5.28, hw: 0.96, sill: 0.22, fa: 1.72, ra: -1.4, r: 0.34, arch: 0.4, tyre: 0.265, track: 1.66,
+    top: [[2.64, 0.34, 'nose'], [2.64, 0.74, 'nose'], [2.54, 0.88, 'hood'], [1.8, 0.96, 'hood'], [1.0, 1.02, 'hid'],
+      [-1.14, 1.02, 'bed'], [-1.14, 0.86, 'bed'], [-2.56, 0.86, 'bed'], [-2.56, 1.04, 'tail'], [-2.64, 1.04, 'tail'],
+      [-2.64, 0.34, 'under']],
+    green: [[-1.18, 0.99, 'hid'], [1.1, 0.98, 'screen'], [0.48, 1.6, 'roof'], [-0.6, 1.62, 'roof'], [-1.06, 1.59, 'rear']],
+    knots: [[-2.64, 0.96], [-2.18, 1], [1.62, 1], [2.2, 0.97], [2.64, 0.9]],
+    ghw: 0.88, tumble: 0.15, belt: 1.02, roof: 1.62, frame: 0.05,
+    pillars: [[-0.08, 0.02]],
+    head: [0.6, 0.72, 0.54, 0.9], tail: [0.62, 0.98, 0.72, 0.88], grille: [0.48, 0.7, 0.5],
+    intake: [0.32, 0.44, 0.62], plateF: 0.4, plateR: 0.5, exhaust: [[-0.58, 0.28], [0.58, 0.28]], mirror: [0.96, 1.02],
+    bar: [-0.25, 1.615], door: [0.22, 0.66, 1.2, 0.3], wing: [-2.58, 1.06], shut: [0.94, -0.02, -1.08],
+  },
+  // Low electric hyper-GT (Igoli Hyper): razor wedge nose, black glass roof, wide diffuser rear, full light bar.
+  hyper: {
+    family: 'coupe', bow: 0.2, blackRoof: true,
+    L: 4.62, hw: 0.99, sill: 0.12, fa: 1.4, ra: -1.28, r: 0.35, arch: 0.385, tyre: 0.285, track: 1.7,
+    top: [[2.31, 0.21, 'nose'], [2.31, 0.37, 'nose'], [2.16, 0.56, 'hood'], [1.68, 0.72, 'hood'], [1.15, 0.78, 'hood'], [0.76, 0.78, 'hid'],
+      [-0.92, 0.8, 'deck'], [-2.08, 0.88, 'tail'], [-2.28, 0.84, 'tail'], [-2.31, 0.56, 'tail'], [-2.31, 0.24, 'under']],
+    green: [[-0.98, 0.78, 'hid'], [0.88, 0.77, 'screen'], [-0.08, 1.12, 'roof'], [-0.6, 1.13, 'roof'], [-0.84, 1.08, 'rear']],
+    knots: [[-2.31, 0.86], [-1.82, 0.99], [-1.18, 1], [0.92, 0.96], [1.65, 0.92], [2.31, 0.76]],
+    ghw: 0.75, tumble: 0.27, belt: 0.78, roof: 1.13, frame: 0.038,
+    pillars: [[-0.68, -0.6]],
+    head: [0.42, 0.48, 0.48, 0.9], tail: [0.68, 0.76, 0.38, 0.94], grille: [0.22, 0.33, 0.68],
+    plateF: 0.28, plateR: 0.46, exhaust: [[-0.22, 0.24], [0.22, 0.24]], mirror: [0.72, 0.84],
+    bar: [-0.32, 1.13], door: [-0.05, 0.48, 0.9, 0.28], wing: [-2.12, 1.08], shut: [0.72, -0.62],
+    scoop: [-0.84, -0.26, 0.32, 0.62], louvres: [-1.06, -1.78],
+  },
 }
-// Vehicles 0..16. 9..12 are the later cars: saloon, hot hatch, V8 saloon, supercar. 13..16 are won,
-// never bought: the spinner, the luxury saloon, the time-attack coupe and the armoured bakkie.
+// Vehicles 0..20. 9..12 are the later cars, 13..16 are won, 17..20 are the new SA fleet.
 const kind = ['van', 'hatch', 'coupe', 'bakkie', 'hatch', 'van', 'hatch', 'coupe', 'bakkie', 'saloon', 'hothatch', 'muscle', 'super',
-  'spinner', 'royale', 'attack', 'brute']
+  'spinner', 'royale', 'attack', 'brute', 'boxer', 'suv', 'slam', 'hyper']
 const extra = [
   { height: 2.25 },
   { height: 1.46 },
@@ -634,6 +691,10 @@ const extra = [
   { height: 1.5 },
   { height: 1.25 },
   { height: 1.84 },
+  { height: 1.38 },
+  { height: 1.92 },
+  { height: 1.62 },
+  { height: 1.13 },
 ]
 // front and rear are the axle positions on the Z axis. Widths exclude the door mirrors.
 export const bodies = kind.map((style, i) => {
@@ -1441,6 +1502,34 @@ export function buildCar(build = {}, opts = {}) {
       strip(WHITE, st.ra + st.arch + 0.1, st.fa - st.arch - 0.1, (u) => belt - 0.345 + (u - st.ra) * 0.05, (u) => belt - 0.32 + (u - st.ra) * 0.05)
     } else if (!stealth && !rally && build.graphics === 2 && typeof document === 'undefined') {
       strip(TRIM, st.door[0] - 0.25, st.door[0] + 0.25, st.door[1] - 0.12, st.door[1] + 0.12)
+    } else if (!marked && !stealth && build.graphics === 4) {
+      // Mzansi flag livery: bold tri-band ribbon along both flanks.
+      const cols = ['#007a4d', '#ffb612', '#111418', '#de3831', '#002395']
+      cols.forEach((hex, idx) => strip(C(hex), st.ra + st.arch + 0.04, st.fa - st.arch - 0.04, belt - 0.34 + idx * 0.036, belt - 0.304 + idx * 0.036, 0.014))
+    } else if (!marked && !stealth && build.graphics === 5) {
+      // Jozi gold: diagonal gold sash + metallic flank flash.
+      const GOLD = C('#f5c43a')
+      strip(GOLD, st.ra + st.arch + 0.05, st.fa - st.arch - 0.05, (u) => belt - 0.32 + (u - st.ra) * 0.04, (u) => belt - 0.23 + (u - st.ra) * 0.04, 0.014)
+      strip(DARK, st.ra + st.arch + 0.05, st.fa - st.arch - 0.05, (u) => belt - 0.35 + (u - st.ra) * 0.04, (u) => belt - 0.32 + (u - st.ra) * 0.04, 0.013)
+    } else if (!marked && !stealth && build.graphics === 6) {
+      // Carbon aero: stealth carbon centre hood/roof/tail accent and lower side blade.
+      box(body, CARBON, -hw * 0.56, hw * 0.56, st.sill + 0.02, st.belt + 0.02, st.fa - 0.15, h - 0.12, { warp: null })
+      strip(CARBON, st.ra + st.arch + 0.02, st.fa - st.arch - 0.02, st.sill + 0.06, st.sill + 0.14, 0.015)
+    } else if (!marked && !stealth && build.graphics === 7) {
+      // Kasi checker: motorsport chequered strip down both doors.
+      const from = st.ra + st.arch + 0.06, to = st.fa - st.arch - 0.06
+      const cells = Math.max(4, Math.floor((to - from) / 0.18))
+      for (let i = 0; i < cells; i++)
+        strip(i % 2 ? WHITE : DARK, from + i * 0.18, from + (i + 1) * 0.18, belt - 0.29, belt - 0.21, 0.014)
+    } else if (!marked && !stealth && build.graphics === 8) {
+      // Apex drift: dual sharp angled slash with electric cyan pin.
+      strip(WHITE, st.ra + st.arch + 0.04, st.fa - st.arch - 0.04, (u) => belt - 0.33 + (u - st.ra) * 0.09, (u) => belt - 0.22 + (u - st.ra) * 0.09, 0.014)
+      strip(CYAN, st.ra + st.arch + 0.08, st.fa - st.arch - 0.04, (u) => belt - 0.365 + (u - st.ra) * 0.09, (u) => belt - 0.33 + (u - st.ra) * 0.09, 0.015)
+    } else if (!marked && !stealth && build.graphics === 9) {
+      // Night spec: dark racing band edged in glowing neon accent.
+      const accent = build.glow && lights[build.glow] !== 'off' ? C(lights[build.glow]) : C('#ff249a')
+      strip(DARK, st.ra + st.arch + 0.02, st.fa - st.arch - 0.02, belt - 0.32, belt - 0.16, 0.013)
+      strip(accent, st.ra + st.arch + 0.02, st.fa - st.arch - 0.02, belt - 0.16, belt - 0.135, 0.015)
     }
     // Flares that stand out over the wheels: white on the rally car, body colour as a kit.
     const flared = (flare, out) => {
@@ -1658,10 +1747,13 @@ export function buildCar(build = {}, opts = {}) {
       }
     }
   }
+  const glowMeta = []
+  let glowColor = null
   if (build.glow && lights[build.glow] && lights[build.glow] !== 'off' && full) {
     // City roads reach 0.098 m and car origins sit at 0.07 m. Stay below
     // the lowest chassis, with the bright edge visible in chase view.
     const neon = C(lights[build.glow]), y = 0.05
+    glowColor = neon
     // Follow the perimeter of the chassis with rounded corners. Fade in
     // linear colour space, allowing for the display gamma near the edge.
     const ring = (d) => {
@@ -1676,12 +1768,22 @@ export function buildCar(build = {}, opts = {}) {
       }
       return points
     }
+    const pushGlowVert = (idx, power, uVal) => {
+      glowMeta.push([idx, power, uVal / (h || 1)])
+    }
     let inside = ring(0.23)
-    const core = neon.map((x) => x * 0.53)
-    for (let i = 0; i < inside.length; i++)
+    const core = neon.map((x) => x * 0.58)
+    for (let i = 0; i < inside.length; i++) {
+      const start = fx.pos.length / 3
       fx.tri([0, y, 0], inside[i], inside[(i + 1) % inside.length], core)
-    let innerColor = core
-    for (const [distance, power] of [[0.49, 0.12], [0.75, 0.009], [1.08, 0]]) {
+      if (fx.pos.length / 3 > start) {
+        pushGlowVert(start, 0.58, 0)
+        pushGlowVert(start + 1, 0.58, inside[i][2])
+        pushGlowVert(start + 2, 0.58, inside[(i + 1) % inside.length][2])
+      }
+    }
+    let innerColor = core, innerPower = 0.58
+    for (const [distance, power] of [[0.52, 0.14], [0.78, 0.014], [1.14, 0]]) {
       const outside = ring(distance), outerColor = neon.map((x) => x * power)
       for (let i = 0; i < inside.length; i++) {
         const j = (i + 1) % inside.length
@@ -1689,9 +1791,18 @@ export function buildCar(build = {}, opts = {}) {
         fx.quad(inside[i], outside[i], outside[j], inside[j], innerColor)
         for (const k of [1, 2, 4])
           for (let c = 0; c < 3; c++) fx.col[(start + k) * 3 + c] = outerColor[c]
+        if (fx.triangles * 3 > start) {
+          pushGlowVert(start, innerPower, inside[i][2])
+          pushGlowVert(start + 1, power, outside[i][2])
+          pushGlowVert(start + 2, power, outside[j][2])
+          pushGlowVert(start + 3, innerPower, inside[i][2])
+          pushGlowVert(start + 4, power, outside[j][2])
+          pushGlowVert(start + 5, innerPower, inside[j][2])
+        }
       }
       inside = outside
       innerColor = outerColor
+      innerPower = power
     }
   }
   // Tail pipes as [x, y, radius]: the standard ones, a pair in place of each, or one big bore.
@@ -1991,6 +2102,8 @@ void main() {
       brakes.boundingBox = brakes.boundingSphere = null
     }
   }
+  const hslTmp = new THREE.Color(), compCol = glowColor ? [1 - glowColor[0] * 0.7, 1 - glowColor[1] * 0.7, 1 - glowColor[2] * 0.7] : [1, 1, 1]
+  let glowDirtyKey = ''
   const SIREN_GLOW = C('#2f8dff').map((x) => x * 0.55), FLAME = C('#2aa6ff'), CORE = C('#dff8ff')
   function update(s = {}) {
     const speed = Number(s.speed) || 0, steer = Math.max(-1, Math.min(1, Number(s.steer) || 0)), time = Number(s.time) || 0
@@ -2034,6 +2147,37 @@ void main() {
         a.setXYZ(start + 1, c[0] * k, c[1] * k, c[2] * k)
       }
       a.needsUpdate = true
+    }
+    // Dynamic underglow modes (solid, pulse, breathe, rainbow, split) + boost/drift flare.
+    if (glowMeta.length && glowColor && fxMesh) {
+      const mode = s.glowMode ?? 'solid'
+      const flare = (s.boost ? 0.55 : 0) + (s.drift ? 0.35 : 0) + (s.lights ? 0.18 : 0)
+      const qTime = mode === 'solid' ? 0 : Math.floor(time * 24)
+      const key = `${mode}|${qTime}|${flare.toFixed(2)}`
+      if (key !== glowDirtyKey) {
+        glowDirtyKey = key
+        const a = fxMesh.geometry.attributes.color
+        let mul = 1 + flare, r = glowColor[0], g = glowColor[1], bl = glowColor[2]
+        if (mode === 'pulse') mul *= 0.45 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(time * 8), 2)
+        else if (mode === 'breathe') mul *= 0.35 + 0.8 * (0.5 + 0.5 * Math.sin(time * 2.4))
+        else if (mode === 'rainbow') {
+          hslTmp.setHSL((time * 0.28) % 1, 1, 0.52)
+          r = hslTmp.r; g = hslTmp.g; bl = hslTmp.b
+          mul *= 1.1
+        }
+        for (const [idx, pwr, uFrac] of glowMeta) {
+          if (mode === 'split' && uFrac < 0) {
+            const mix = Math.min(1, -uFrac * 1.4)
+            a.setXYZ(
+              idx,
+              (r * (1 - mix) + compCol[0] * mix) * pwr * mul,
+              (g * (1 - mix) + compCol[1] * mix) * pwr * mul,
+              (bl * (1 - mix) + compCol[2] * mix) * pwr * mul,
+            )
+          } else a.setXYZ(idx, r * pwr * mul, g * pwr * mul, bl * pwr * mul)
+        }
+        a.needsUpdate = true
+      }
     }
   }
   const mid = (a, b) => (a + b) / 2

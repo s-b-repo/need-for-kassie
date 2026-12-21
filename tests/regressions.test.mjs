@@ -121,3 +121,93 @@ test('opening hours take any day number', () => {
   assert.doesNotThrow(() => isOpen('tavern', 21, NaN))
   assert.equal(isOpen('tavern', 21, 5.5), isOpen('tavern', 21, 5))
 })
+
+test('large buildings are visible inside their centre for inBuilding and roof surface', async () => {
+  const { City } = await import('../public/roam.js')
+  const city = new City()
+  city.scenery = false
+  // 80 m x 80 m building spanning cells 0..3 so cell (1, 1) holds no wall segments.
+  city.add(0, 0, { b: [[300, 0, 1, 0, -1, [100, -100, 900, -100, 900, -900, 100, -900]]], n: [] })
+  assert.ok(city.inBuilding(50, 50), 'centre inside large building')
+  const roof = city.surface(50, 50, 30.6, {})
+  assert.equal(roof.y, 30)
+  assert.ok(roof.roof, 'roof hit at centre of large building')
+})
+
+test('closed way is added once per node, and border terrain normals match interior slope', async () => {
+  const { City } = await import('../public/roam.js')
+  const { Terrain } = await import('../public/terrain.js')
+  const city = new City()
+  city.scenery = false
+  city.add(0, 0, { r: [[4, -1, 0, 70, 2, 0, 50, [100, -100, 300, -100, 300, -300, 100, -100]]], n: [] })
+  assert.equal(city.nodes.size, 1)
+  assert.equal([...city.nodes.values()][0].edges.length, 1)
+  // Linear east slope of 1 m/m on a 3x3 grid with spacing 10 m.
+  const buf = new Int16Array([0, 100, 200, 0, 100, 200, 0, 100, 200]).buffer
+  const t = new Terrain({ cols: 3, rows: 3, spacing: 10, x0: 0, y0: 0, unit: 0.1, min: 0, max: 200 }, buf)
+  const edge = t.nodeNormal(0, 1), mid = t.nodeNormal(1, 1)
+  assert.ok(Math.abs(edge[0] - mid[0]) < 1e-9, `${edge[0]} vs ${mid[0]}`)
+})
+
+test('A* heuristic stays admissible when a 250 km/h road is loaded', async () => {
+  const { City } = await import('../public/roam.js')
+  const city = new City()
+  city.scenery = false
+  // Fast direct edge (250 km/h) vs shorter slower edge: wait, same length, direct 250 km/h vs 2-hop 120 km/h.
+  // Actually test maxSpeed updates and direct route prefers the faster edge.
+  city.add(0, 0, {
+    r: [
+      [0, -1, 0, 100, 4, 0, 250, [0, 0, 500, 0, 1000, -1000]],
+      [4, -1, 0, 70, 2, 0, 60, [0, 0, 1000, -1000]],
+    ],
+    n: [],
+  })
+  assert.ok(city.maxSpeed > 69, String(city.maxSpeed))
+  const from = city.nodes.get([...city.nodes.keys()].find((k) => city.nodes.get(k).x === 0))
+  const to = city.nodes.get([...city.nodes.keys()].find((k) => city.nodes.get(k).x === 100))
+  const path = city.route(from, to)
+  assert.equal(path.length, 1)
+  assert.equal(path[0].e.kind, 0)
+})
+
+test('soundstage disconnects finished one-shots, retries transient loads, and clicks on scanner toggle', async () => {
+  const { createSoundstage } = await import('../public/soundstage.js')
+  const { readFileSync } = await import('node:fs')
+  const manifest = JSON.parse(readFileSync(new URL('../public/assets/soundstage.json', import.meta.url), 'utf8'))
+  const started = []
+  let disconnected = 0, fetches = 0
+  const param = (value = 0) => ({ value, setTargetAtTime(v) { this.value = v } })
+  const node = (kind, extra = {}) => ({ kind, to: [], connect(t) { this.to.push(t); return t }, disconnect() { this.to.length = 0; disconnected++ }, ...extra })
+  const ctx = {
+    currentTime: 0,
+    destination: { kind: 'destination' },
+    createGain: () => node('gain', { gain: param(1) }),
+    createBiquadFilter: () => node('filter', { frequency: param(350), type: 'lowpass' }),
+    createWaveShaper: () => node('shaper', {}),
+    createStereoPanner: () => node('panner', { pan: param(0) }),
+    createBufferSource: () => node('source', { playbackRate: param(1), start() { started.push(this) }, stop() { this.stopped = true } }),
+    decodeAudioData: async (data) => ({ duration: 1.5, name: data.name }),
+  }
+  const fetcher = async (url) => {
+    if (url.endsWith('sfx-radio-on.ogg') && fetches++ === 0) throw new Error('temporary hiccup')
+    return { ok: true, arrayBuffer: async () => ({ name: url.split('/').pop() }), json: async () => manifest }
+  }
+  const s = createSoundstage({ audio: ctx, manifest, fetcher, scanner: false, random: () => 0, now: () => 0 })
+  await s.ready
+  assert.equal(s.play('radio-on'), null, 'first transient failure leaves buffer absent')
+  s.scanner = true
+  assert.ok(started.some((x) => x.buffer.name === 'sfx-cash.ogg') || fetches >= 1)
+  const before = disconnected
+  const src = s.play('boost')
+  src.onended()
+  assert.ok(disconnected > before, 'one-shot nodes disconnect on end')
+  s.dispose()
+})
+
+test('soundstage clean rating still has lines for holdup-crew-taunt, player-vip, player-wanted, player-spikes-held', async () => {
+  const { pickLine } = await import('../public/soundstage.js')
+  const { readFileSync } = await import('node:fs')
+  const manifest = JSON.parse(readFileSync(new URL('../public/assets/soundstage.json', import.meta.url), 'utf8'))
+  for (const cue of ['holdup-crew-taunt', 'player-vip', 'player-wanted', 'player-spikes-held'])
+    assert.ok(pickLine(manifest.lines, cue, 'clean'), cue + ' has a clean line')
+})

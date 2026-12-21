@@ -17,6 +17,7 @@
 import { LIMITS, check, dayOk, running, share, who, same, csv, today, DAY } from './core.js'
 
 const BASE = '/need-for-kassie/ads/'
+const encoder = new TextEncoder()
 const text = (status, body = '', headers = {}) => new Response(body, { status, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', ...headers } })
 
 export function makeWorker({ fetchFn = (...a) => fetch(...a), now = () => Date.now() } = {}) {
@@ -35,7 +36,7 @@ export function makeWorker({ fetchFn = (...a) => fetch(...a), now = () => Date.n
     if (req.method !== 'POST') return text(405, 'POST a report', { Allow: 'POST' })
     if (+(req.headers.get('Content-Length') ?? 0) > LIMITS.bytes) return text(413, 'too big')
     const raw = await req.text()
-    if (raw.length > LIMITS.bytes) return text(413, 'too big')
+    if (encoder.encode(raw).length > LIMITS.bytes) return text(413, 'too big')
     let body = null
     try { body = JSON.parse(raw) } catch {}
     const r = check(body)
@@ -86,7 +87,7 @@ export function makeWorker({ fetchFn = (...a) => fetch(...a), now = () => Date.n
     const rows = new Map()
     for (const c of counted) rows.set(c.day + '|' + c.creative, { ...c, advertiser: names.get(c.creative) ?? '', refused_run: 0, refused_address: 0 })
     for (const l of lost) {
-      if (l.why === 'unknown') continue // made-up ids: counted in refused, never billed
+      if (l.why !== 'run' && l.why !== 'address') continue // made-up ids or unknown reasons: never billed
       const k = l.day + '|' + l.creative
       const row = rows.get(k) ?? { day: l.day, creative: l.creative, advertiser: names.get(l.creative) ?? '', views: 0, seconds: 0, runs: 0, addresses: 0, refused_run: 0, refused_address: 0 }
       row['refused_' + l.why] += l.views

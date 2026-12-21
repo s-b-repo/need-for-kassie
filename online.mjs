@@ -175,7 +175,7 @@ export function createAdSource({ fetch: fetchFn = globalThis.fetch, base = ADS, 
       forward = next?.forward ?? null
       at = now()
       // Pictures the new list no longer names are dropped.
-      for (const name of images.keys()) if (!list?.creatives.some((c) => c.image === name)) images.delete(name)
+      for (const name of images.keys()) if (!list?.creatives.some((c) => c.image === name || c.tall === name)) images.delete(name)
       return list
     })().finally(() => { pending = null })
     return pending

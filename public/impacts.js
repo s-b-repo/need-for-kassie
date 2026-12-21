@@ -253,4 +253,5 @@ export const VEHICLE_BUILT = [
   BUILT.taxi, BUILT.traffic, BUILT.traffic, BUILT.bakkie, BUILT.traffic,
   BUILT.traffic, BUILT.lorry, BUILT.lorry, BUILT.traffic, BUILT.lorry,
   BUILT.lorry, BUILT.bakkie,
+  BUILT.traffic, { mass: 2.2, tough: 0.72 }, BUILT.bakkie, BUILT.lorry,
 ]

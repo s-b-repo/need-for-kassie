@@ -28,7 +28,7 @@ export const STORAGE_KEY = 'need-for-kassie:upgrades:1'
 export const PRICES = {
   paint: 350,
   glow: 400,
-  graphics: [0, 600, 600, 600],
+  graphics: [0, 600, 600, 600, 900, 1100, 1400, 850, 1200, 1500],
   rims: 900,
   finish: 500,
   wing: [0, 900, 2400],

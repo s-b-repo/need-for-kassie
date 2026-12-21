@@ -67,7 +67,8 @@ puts them live, and every player's game picks them up within about 15 minutes.
 - Sponsors' adverts take the atlas cells first, and Anzu's fill the rest.
 
 Views are counted by the IAB in-game rule: at least 1 s on screen, at least 1.5 % of the screen, at least half
-in sight, and at most 55° off-axis. The counts go to a small Cloudflare Worker on cybersec.org.za
+in sight, and at most 55° off-axis. Players can pause or resume sponsor view reporting and check their run's
+counted views under **Adverts** in the pause menu (`kassie-ads-report` in localStorage). The counts go to a small Cloudflare Worker on cybersec.org.za
 (`tools/ads-worker/`, not deployed yet; see its README). `tools/sponsor.mjs report --rates rates.json` turns
 them into amounts to invoice at an agreed price per thousand views.
 

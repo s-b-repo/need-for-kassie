@@ -178,7 +178,22 @@ export const EVENTS = {
   'vip-hoot': { sfx: 'airhorn', gain: 0.6, wait: 2 },
   'vip-obstructed': { cue: 'vip-obstructed', via: HAILER, here: true, rank: 2, wait: 10 },
   'vip-rammed': { sfx: 'crash-heavy', cue: 'vip-rammed', via: RADIO, rank: 2, me: 'player-vip-rammed', meSay: 0.9 },
+  'vip-broken': { sfx: 'crash-heavy', cue: 'vip-broken', via: RADIO, rank: 3, wait: 10 },
+  'vip-dossier': { sfx: 'kaching', gain: 0.9, me: 'player-vip-dossier', meSay: 1, wait: 5 },
+  'vip-cabinet': { cue: 'vip-cabinet-radio', via: RADIO, rank: 2, wait: 25 },
+  'vip-deputy': { cue: 'vip-deputy-hailer', via: HAILER, here: true, rank: 2, wait: 25 },
+  'vip-state': { sfx: 'sting-military', cue: 'vip-state-radio', via: RADIO, rank: 3, wait: 30 },
+  'street-duel': { sfx: 'kaching', gain: 0.7, me: 'street-duel', meSay: 0.9, wait: 15 },
   'vip-draft': { me: 'player-draft', meSay: 0.8 },
+  // Load-shedding, e-tolls, SA pitstops, and potholes.
+  'loadshed-dark': { sfx: 'riser', gain: 0.45, me: 'loadshed-dark', meSay: 1, wait: 40 },
+  'loadshed-on': { me: 'loadshed-on', meSay: 1, wait: 40 },
+  'toll-dodged': { sfx: 'whoosh', gain: 0.7, me: 'toll-dodged', meSay: 0.85, wait: 12 },
+  'toll-exempt': { me: 'toll-exempt', meSay: 0.7, wait: 20 },
+  'pitstop-wash': { sfx: 'cash', gain: 0.5, cue: 'pitstop-wash', rank: 1, wait: 4 },
+  'pitstop-kota': { sfx: 'cash', gain: 0.5, cue: 'pitstop-kota', rank: 1, wait: 4 },
+  'pitstop-patch': { sfx: 'cash', gain: 0.5, cue: 'pitstop-patch', rank: 1, wait: 4 },
+  pothole: { sfx: 'crash-light', gain: 0.45, me: 'sbu-pothole', meSay: 0.4, wait: 12 },
   // The convoy ran the player off the road: a bump, the escort's loudhailer, and Sbu's opinion of it.
   'vip-shoved': { sfx: 'crash-light', cue: 'vip-shove', via: HAILER, here: true, rank: 2, wait: 3, me: 'player-vip-shoved', meSay: 0.9 },
   // Speed traps and bribes (corruption.js): the officer is at the window, so no loudhailer once stopped.
@@ -210,7 +225,38 @@ export const EVENTS = {
   'spikes-held': { cue: 'police-radio-spikes-held', via: RADIO, rank: 1, me: 'player-spikes-held', meSay: 0.9 },
 }
 // The voice a job opens with, by job id.
-const JOB_CUES = { taxi: 'taxi-ride' }
+const JOB_CUES = {
+  taxi: 'taxi-ride',
+  parts: 'job-parts',
+  cable: 'job-cable',
+  van: 'job-van',
+  dash: 'job-dash',
+  inkabi: 'job-inkabi',
+  wheel: 'job-wheel',
+  witness: 'job-witness',
+  boost: 'job-boost',
+  plates: 'job-plates',
+  rival: 'job-rival',
+  border: 'job-border',
+  tracker: 'job-tracker',
+  drop: 'job-drop',
+  mark: 'job-mark',
+  guard: 'job-guard',
+  silence: 'job-silence',
+  boss: 'job-boss',
+  sprint: 'job-sprint',
+  'convoy-hit': 'job-convoy-hit',
+  'cabinet-raid': 'job-cabinet-raid',
+  'blue-decoy': 'job-blue-decoy',
+  'hush-money': 'job-hush-money',
+  'toll-dash': 'job-toll-dash',
+  'blackout-run': 'job-blackout-run',
+  'copper-convoy': 'job-copper-convoy',
+  'spaza-drop': 'job-spaza-drop',
+  'deputy-hit': 'job-deputy-hit',
+  'senate-hit': 'job-senate-hit',
+  'president-hit': 'job-president-hit',
+}
 // The marshal's call for a freeway race finished off the top step, by place; fourth and below are 'race-back'.
 const PLACES = { 2: 'race-second', 3: 'race-third' }
 // Events whose line depends on their detail: a campaign chapter's id, or the rival in a showdown.
@@ -256,8 +302,9 @@ export function createSoundstage({
   now = () => performance.now() / 1000,
   fetcher = (url) => fetch(url),
 } = {}) {
-  let lines = [], sounds = new Map(), chaseTracks = [], gone = false
-  const buffers = new Map(), loading = new Map(), loops = new Map(), lastEvent = new Map(), recent = []
+  let lines = [], sounds = new Map(), chaseTracks = [], gone = false, loaded = false
+  const buffers = new Map(), loading = new Map(), loops = new Map(), lastEvent = new Map(), recent = [], recentByCue = new Map(), earlyQueue = []
+  let chaseCallPending = false
   // The rating: the one passed in or set on the stage, else the player's setting as it is now, so a change
   // made anywhere (the pause menu, the garage) reaches every stage.
   let level = rating ?? readSetting() ?? 'mild', pinned = !!rating
@@ -301,10 +348,19 @@ export function createSoundstage({
     if (!loading.has(key))
       loading.set(key, Promise.resolve()
         .then(() => fetcher(base + file))
-        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(file + ' ' + r.status))))
+        .then((r) => {
+          if (r.ok) return r.arrayBuffer()
+          const err = new Error(file + ' ' + r.status)
+          err.permanent = r.status === 404 || r.status === 410
+          return Promise.reject(err)
+        })
         .then((data) => audio.decodeAudioData(data))
         .then((buffer) => { buffers.set(key, buffer); return buffer })
-        .catch(() => null)) // a missing or undecodable file is silence, never an error in the game
+        .catch((err) => {
+          // Only cache permanent misses (404/410); transient network or suspended-context errors can retry.
+          if (!err?.permanent) loading.delete(key)
+          return null
+        }))
     return loading.get(key)
   }
 
@@ -317,6 +373,7 @@ export function createSoundstage({
     g.gain.value = level
     src.connect(g)
     g.connect(bus.sfx)
+    src.onended = () => { src.disconnect?.(); g.disconnect?.() }
     src.start()
     return src
   }
@@ -381,7 +438,7 @@ export function createSoundstage({
       const g = audio.createGain()
       g.gain.value = level
       g.connect(bus.voice)
-      return g
+      return { input: g, nodes: [g] }
     }
     const hp = audio.createBiquadFilter(), lp = audio.createBiquadFilter(), bite = audio.createWaveShaper(), out = audio.createGain()
     hp.type = 'highpass'
@@ -396,7 +453,7 @@ export function createSoundstage({
     lp.connect(bite)
     bite.connect(out)
     out.connect(bus.voice)
-    return hp
+    return { input: hp, nodes: [hp, lp, bite, out] }
   }
 
   // Say a line of this cue. `id` asks for one particular line, whatever the rating (the sound test uses it).
@@ -407,10 +464,16 @@ export function createSoundstage({
     if (!id && ((via === RADIO && !tuned) || (close && !near))) return null
     const t = now()
     if (t < talkingUntil && rank <= talkingRank) return null // nobody talks over an equal
-    const line = id ? lines.find((l) => l.id === id) : pickLine(lines, cue, rated(), recent, random)
+    const cueRecent = recentByCue.get(cue) ?? []
+    const avoid = cueRecent.length ? cueRecent : recent
+    const line = id ? lines.find((l) => l.id === id) : pickLine(lines, cue, rated(), avoid, random)
     if (!line) return null
     recent.push(line.id)
     if (recent.length > 6) recent.shift()
+    const cr = recentByCue.get(cue) ?? []
+    cr.push(line.id)
+    if (cr.length > 2) cr.shift()
+    recentByCue.set(cue, cr)
     // Cut the line that was being said. Its own radio-off squelch must not fire over this one,
     // so the source being stopped and the queued squelch are both cleared first.
     silence()
@@ -440,22 +503,32 @@ export function createSoundstage({
   }
 
   // Start a line's clip on the voice bus, `offset` seconds in (a line held by hush() goes on where it stopped).
+  let talkNodes = []
   function utter(what, offset = 0, delay = 0) {
     const src = audio.createBufferSource()
     src.buffer = what.buffer
-    src.connect(voiceChain(what.via, what.level))
+    const chain = voiceChain(what.via, what.level)
+    src.connect(chain.input)
     src.start(audio.currentTime + delay, offset)
     talkSource = src
+    talkNodes = chain.nodes
     talk = { ...what, at: audio.currentTime + delay - offset }
-    if (what.via === RADIO) src.onended = () => { if (!gone) play('radio-off', 0.5) }
+    src.onended = () => {
+      src.disconnect?.()
+      for (const n of chain.nodes) n.disconnect?.()
+      if (talkSource === src) { talkSource = null; talkNodes = [] }
+      if (what.via === RADIO && !gone) play('radio-off', 0.5)
+    }
   }
   // Stop the line being said without its radio-off squelch.
   function silence() {
-    const cut = talkSource
+    const cut = talkSource, nodes = talkNodes
     talkSource = null
+    talkNodes = []
     talk = null
     try { cut?.stop?.() } catch {}
-    if (cut) cut.onended = null
+    if (cut) { cut.onended = null; cut.disconnect?.() }
+    for (const n of nodes) n.disconnect?.()
   }
 
   // The host's pause menu. See the header.
@@ -520,6 +593,10 @@ export function createSoundstage({
   // ---- events -------------------------------------------------------------------------------------
   function event(name, detail = {}) {
     if (gone || hushed) return
+    if (!loaded && audio && sound() && (name === 'job-start' || name === 'story-intro' || name === 'foe-taunt' || name === 'race-ready' || name === 'race-go' || name === 'race-start')) {
+      if (earlyQueue.length < 4) earlyQueue.push([name, detail])
+      return
+    }
     const t = now()
     if (name === 'crash' || name === 'pothole') {
       const s = name === 'crash' ? +detail.strength || 0 : 2.5 + 8 * (+detail.depth || 0)
@@ -611,7 +688,11 @@ export function createSoundstage({
     if (e.cue && (e.say === undefined || random() < e.say)) {
       // A known car gets its own greeting, from the street and from the units, about half the time.
       const cue = e.known && rep >= KNOWN && random() < 0.55 ? e.known : e.cue
-      speak(cue, { via: e.via, rank: e.rank ?? 0, close: !e.here && (e.via === HAILER || name === 'busted') })
+      const close = !e.here && (e.via === HAILER || name === 'busted')
+      const spoken = speak(cue, { via: e.via, rank: e.rank ?? 0, close })
+      // If a chase opens before any unit is close enough to hail, retry once one closes in.
+      if (name === 'chase-start' && close && !near && !spoken) chaseCallPending = true
+      else if (name === 'chase-start' && spoken) chaseCallPending = false
     }
     if (e.me && random() < (e.meSay ?? 1)) say(e.me)
   }
@@ -715,6 +796,13 @@ export function createSoundstage({
     prevHeat = heat
 
     if (heat > 0) {
+      if (chaseCallPending && near) {
+        if (heat >= 8 || nearestKind === 'military') chaseCallPending = false
+        else {
+          const hail = rep >= KNOWN && random() < 0.55 ? 'police-known' : 'police-stop'
+          if (speak(hail, { via: HAILER, rank: EVENTS['chase-start'].rank, close: true })) chaseCallPending = false
+        }
+      }
       // A unit that is close keeps shouting through its loudhailer. Everything said over the air reaches
       // only a scanner: where they are looking while they cannot see the car, what they call once they can.
       chatter -= dt
@@ -729,6 +817,7 @@ export function createSoundstage({
         }
       }
     } else {
+      chaseCallPending = false
       chatter = 9
       // With the scanner on and nobody after you, the channel carries the shift's ordinary traffic.
       if (tuned && live) {
@@ -781,7 +870,7 @@ export function createSoundstage({
         chaseVolume = clamp(chaseVolume + (want ? dt / 0.8 : -dt / 1.5), 0, 1)
         chaseEl.volume = 0.5 * chaseVolume
         if (want && chaseEl.paused) chaseEl.play().catch(() => {})
-        if (!want && chaseVolume === 0 && !chaseEl.paused) { chaseEl.pause(); chaseEl = null }
+        if (!want && chaseVolume === 0) { chaseEl.pause(); chaseEl = null }
         chasing = chaseVolume > 0
       }
     }
@@ -795,7 +884,14 @@ export function createSoundstage({
       sounds = new Map((m.sfx ?? []).filter((x) => /^[\w-]+\.ogg$/.test(x.file)).map((x) => [x.name, x]))
       chaseTracks = (m.chase ?? []).filter((f) => /^[\w-]+\.ogg$/.test(f))
       if (!rating && !readSetting() && RATINGS.includes(m.rating)) level = m.rating
-      return Promise.all([...sounds.values()].map((x) => load(x.name, x.file))).then(() => true)
+      return Promise.all([...sounds.values()].map((x) => load(x.name, x.file))).then(() => {
+        loaded = true
+        while (earlyQueue.length && !gone && !hushed) {
+          const [n, d] = earlyQueue.shift()
+          event(n, d)
+        }
+        return true
+      })
     })
 
   return {
@@ -810,7 +906,13 @@ export function createSoundstage({
     get sounds() { return [...sounds.keys()] },
     get chasing() { return chasing },
     get scanner() { return tuned },
-    set scanner(value) { tuned = !!value },
+    set scanner(value) {
+      const next = !!value
+      if (next !== tuned) {
+        tuned = next
+        if (loaded && !gone && !hushed) event(next ? 'scanner-on' : 'scanner-off')
+      }
+    },
     get rep() { return rep },
     get busy() { return hushed ? (held ? held.buffer.duration - held.offset : 0) : max(0, talkingUntil - now()) },
     get hushed() { return hushed },

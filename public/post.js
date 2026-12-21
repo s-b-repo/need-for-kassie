@@ -24,14 +24,14 @@ const { min, max } = Math
 const smooth = (x) => x * x * (3 - 2 * x)
 const unit = (x) => min(1, max(0, x))
 
-// The film look, sRGB in and sRGB out. AgX leaves the picture soft and flat, so: a gentle S-curve,
-// a little more colour, and a split tone, cooler in the shadows and warm Highveld sun in the highlights.
+// The film look, sRGB in and sRGB out. Richer Highveld golden-hour/blue-hour contrast curve,
+// deeper shadow anchor and natural colour separation (AgX filmic look without washing out highlights).
 export function filmLook(r, g, b) {
-  const c = [r, g, b].map((v) => v + 0.3 * (smooth(unit(v)) - v))
+  const c = [r, g, b].map((v) => v + 0.36 * (smooth(unit(v)) - v))
   const luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
-  const t = smooth(unit((luma - 0.15) / 0.6))
-  const shadow = [0.975, 1.0, 1.035], light = [1.03, 1.0, 0.96]
-  return c.map((v, i) => unit((luma + (v - luma) * 1.14) * (shadow[i] + (light[i] - shadow[i]) * t)))
+  const t = smooth(unit((luma - 0.14) / 0.62))
+  const shadow = [0.955, 0.99, 1.045], light = [1.045, 1.005, 0.95]
+  return c.map((v, i) => unit((luma + (v - luma) * 1.18) * (shadow[i] + (light[i] - shadow[i]) * t)))
 }
 // The look as a 3D lookup table (32 steps a side).
 export function lookTable(size = 32) {
@@ -130,12 +130,15 @@ export function createPost(renderer) {
       grade.enabled = !o.plain
       plainGrade.enabled = !!o.plain
       ao.enabled = (o.shade ?? 1) > 0
-      // SMAA alone smooths the edges. 2× MSAA under it cost about a sixth of the frame at the full
-      // setting on the Iris Xe (27.8 against 23 fps, 2026-12-19) for little to see, so it is off unless asked for.
-      const samples = out.msaa ?? 0
+      // SMAA alone smooths the edges at low/full; Ultra (o.ultra) adds 2x MSAA, richer AO & wider bloom.
+      const ultra = !!o.ultra && !o.plain
+      const samples = out.msaa ?? (ultra ? 2 : 0)
       if (composer.multisampling !== samples) composer.multisampling = samples
-      ao.configuration.intensity = 2.8 * (o.shade ?? 1)
-      bloom.intensity = 1.6 * (o.bloom ?? 0.5)
+      ao.configuration.aoSamples = ultra ? 12 : 8
+      ao.configuration.denoiseSamples = ultra ? 6 : 4
+      ao.configuration.aoRadius = ultra ? 2.2 : 1.8
+      ao.configuration.intensity = (ultra ? 3.2 : 2.8) * (o.shade ?? 1)
+      bloom.intensity = (ultra ? 1.95 : 1.6) * (o.bloom ?? 0.5)
       u.uLens.value = o.lens ?? 0
       u.uRush.value = o.rush ?? 0
       u.uNight.value = o.night ?? 0

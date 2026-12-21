@@ -51,7 +51,7 @@ const AID = {
 }
 
 // ---- the driven car ---------------------------------------------------------------------------
-const SUP = {}
+const SUP = {}, SLOPE_SUP = {}
 // What drive() adds to a car. gear: −1 reverse, 0 engine dead, 1…6. rpm: 0…1 of the rev range.
 // pitch and roll in radians, pitch > 0 nose up, roll > 0 right side up. slip: 0 gripping … 1 sliding.
 // ax, ay: acceleration along the car and to its right, m/s². shift, lt, pv, rv are internal.
@@ -76,7 +76,10 @@ export function drive(c, k, s, env, city, body = BODY) {
   if (c.gear === undefined) Object.assign(c, MOTION)
   let fx = sin(c.h), fz = -cos(c.h)
   const vf = c.vx * fx + c.vz * fz
-  if (city && Number.isNaN(c.y)) c.y = city.surface(c.x, c.z, Infinity, SUP).y
+  if (city && Number.isNaN(c.y)) {
+    const g = city.terrain?.height(c.x, c.z) ?? 0
+    c.y = city.surface(c.x, c.z, g, SUP).y
+  }
   const y = city ? c.y : undefined
   c.off = city ? city.offRoad(c.x, c.z, y) : 0
   c.wet = city ? c.deck < 0.5 && !c.air && city.inWater(c.x, c.z) : false
@@ -88,7 +91,9 @@ export function drive(c, k, s, env, city, body = BODY) {
   const flat = c.flat > 0
   if (flat) c.flat = max(0, c.flat - dt)
   const mu = max(0.2, s.grip * (env.grip ?? 1) * surface * (flat ? 0.5 : 1))
-  const aid = clamp(env.assist ?? 1, 0, 1)
+  const driftMode = !!env.drift
+  const steerRate = clamp(env.steerRate ?? 1, 0.5, 2)
+  const aid = clamp(env.assist ?? 1, 0, 1) * (driftMode ? 0.55 : 1)
   const dead = c.damage >= 1
   const gas = dead ? 0 : clamp(+k.gas || 0, 0, 1), pedal = clamp(+k.brake || 0, 0, 1)
   const want = clamp(+k.dir || 0, -1, 1), hand = !!k.hand
@@ -165,9 +170,9 @@ export function drive(c, k, s, env, city, body = BODY) {
     const boost = c.fire && !flying ? 9 * clamp((top - u) / 2, 0, 1) : 0
 
     // ---- steering ----
-    const quick = abs(want) > abs(c.steer) ? 7 / (1 + abs(u) / 60) : 11
-    c.steer += (want - c.steer) * (1 - exp(-h * (20 + (quick - 20) * aid)))
-    const lock = 0.6 / (1 + (abs(u) / 26) ** 1.6)
+    const quick = (abs(want) > abs(c.steer) ? 7 / (1 + abs(u) / 60) : 11) * steerRate
+    c.steer += (want - c.steer) * (1 - exp(-h * (20 * steerRate + (quick - 20 * steerRate) * aid)))
+    const lock = (driftMode ? 0.68 : 0.6) / (1 + (abs(u) / 26) ** 1.6)
     let turn = c.steer * lock
     const rearSlip = atan2(v - b * c.w, abs(u))
     if (help > 0 && u > 0) {
@@ -314,7 +319,14 @@ export function drive(c, k, s, env, city, body = BODY) {
     if (on.e && on.lift > 1.2 && on.margin < 1 && !c.through && !c.air) {
       // The parapet of a raised deck. A hard square hit goes through it.
       const d = hypot(c.x - on.px, c.z - on.pz) || 1, nx = (c.x - on.px) / d, nz = (c.z - on.pz) / d, vn = c.vx * nx + c.vz * nz
-      if (vn > 12) c.through = 1.5
+      if (vn > 12) {
+        c.through = 1.5
+        c.vx -= 0.45 * vn * nx
+        c.vz -= 0.45 * vn * nz
+        c.w += clamp((fx * nz - fz * nx) * vn * 0.04, -1.2, 1.2)
+        c.nx = -nx; c.nz = -nz
+        c.impact = max(c.impact, vn * 0.7)
+      }
       else {
         const push = 1 - on.margin
         c.x -= nx * push
@@ -336,7 +348,20 @@ export function drive(c, k, s, env, city, body = BODY) {
     on.y += hump
     const free = c.y + c.vy * dt - 4.905 * dt * dt
     if (on.y >= free - (hump > 0 ? 0.0003 : 0.004)) {
-      const vy = (on.y - c.y) / dt, drop = vy - c.vy
+      const run = hypot(c.vx, c.vz), most = 0.4 * run + 0.3
+      // Local climb rate of the surface under the wheels, along travel: avoids launching on flat
+      // crests, avoids stale ballistic vy injecting slope gravity, and avoids frame-phase landing bugs.
+      let slopeVy = 0
+      if (run > 0.05) {
+        // Use a 1 m span on terrain/bridge decks so 1 cm segment seams never turn into ski jumps;
+        // use 5 cm on speed humps/roundabouts so their crest slope stays crisp.
+        const probe = hump > 0 ? 0.05 : 1.0, ax = c.x + (c.vx / run) * probe, az = c.z + (c.vz / run) * probe
+        const ahead = city.surface(ax, az, on.y, SLOPE_SUP)
+        const ah = hump > 0 && !ahead.e && !ahead.roof && city.mapped?.rise ? city.mapped.rise(ax, az, c.h) : 0
+        const dy = ahead.y + ah - on.y
+        if (abs(dy) <= 0.2 && (!!ahead.e === !!on.e || abs(dy) <= 0.05)) slopeVy = clamp(dy / probe, -0.4, 0.4) * run
+      }
+      const drop = slopeVy - c.vy
       if (c.air > 0.2 && drop > 4) {
         c.landed = drop
         c.impact = max(c.impact, drop * 0.7)
@@ -345,12 +370,13 @@ export function drive(c, k, s, env, city, body = BODY) {
         const keep = max(0.45, 1 - drop * 0.03)
         c.vx *= keep; c.vz *= keep
       }
-      // The rise must be measured against the old height: after the assignment below it is zero.
       const rise = on.y - c.y
+      // A raised kerb or speed hump (hump > 0) imparts its vertical kick when struck at speed; plain
+      // terrain and bridge ramps use the local forward slope so flat lips never launch the car.
+      const kerbVy = hump > 0 && rise > 0 ? rise / dt : -Infinity
       c.y = on.y
-      // Only a real slope carries upward speed. A kerb or the lip of a ramp does not launch the car.
-      const run = hypot(c.vx, c.vz), most = 0.4 * run + 0.3
-      c.vy = rise > max(0.03, 0.5 * run * dt) ? min(c.vy, most) : clamp(vy, -most, most)
+      // Carry the local slope's climb rate (not the frame-averaged jump over a kerb or lip).
+      c.vy = clamp(max(slopeVy, kerbVy), -most, most)
       c.air = 0
       c.deck = on.roof ? on.y - on.ground : on.lift
     } else {
@@ -370,7 +396,8 @@ export function drive(c, k, s, env, city, body = BODY) {
 }
 // Move a stuck or drowned car to the nearest street, facing along it.
 export function recover(c, city) {
-  const r = city.nearestRoad(c.x, c.z, 400, (e) => e.kind < 10)
+  const y = Number.isFinite(c.y) ? c.y : undefined
+  const r = (y !== undefined && city.nearestRoad(c.x, c.z, 400, (e) => e.kind < 10, y)) || city.nearestRoad(c.x, c.z, 400, (e) => e.kind < 10)
   if (!r) return false
   Object.assign(c, { x: r.x, z: r.z, y: r.y, h: r.h, vx: 0, vz: 0, vy: 0, w: 0, steer: 0, speed: 0, air: 0, deck: r.lift, through: 0 }, MOTION)
   return true

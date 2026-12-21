@@ -43,16 +43,22 @@ test('bridge: a good mesh-world-event is broadcast to every member of the world'
   }
 })
 
-test('mesh: a world-event message is told to the mesh, which tells its bridge', () => {
+test('mesh: a world-event message pins from to authenticated peer and rejects spoofed or malformed payloads', () => {
   const mesh = new Mesh({ identity: createIdentity({ difficulty: D }), compat: 'nfk-mesh-1:0.5.0:abcd1234', lan: true })
   const seen = []
   mesh.on('world-event', (m) => seen.push(m))
-  const id = 'ab'.repeat(32), from = 'cd'.repeat(32)
+  const id = 'ab'.repeat(32), spoof = 'cd'.repeat(32)
   mesh.world = { id: 'w', members: new Set([id]) } // only a member may publish a world event
-  mesh.handle({ peer: id }, { k: 'world-event', map: 'abcd1234', event: { type: 'wreck' }, from })
-  assert.deepEqual(seen, [{ map: 'abcd1234', event: { type: 'wreck' }, from }])
+  // Sender spoofing `from` is overridden with authenticated `peer` (`id`).
+  mesh.handle({ peer: id }, { k: 'world-event', map: 'abcd1234', event: { map: 'abcd1234', type: 'wreck' }, from: spoof })
+  assert.deepEqual(seen, [{ map: 'abcd1234', event: { map: 'abcd1234', type: 'wreck' }, from: id }])
+  // Malformed or mismatched map events are dropped.
+  mesh.handle({ peer: id }, { k: 'world-event', map: 'abcd1234', event: { map: 'other', type: 'wreck' }, from: id })
+  mesh.handle({ peer: id }, { k: 'world-event', map: 'abcd1234', event: { type: 'wreck' }, from: id })
+  mesh.handle({ peer: id }, { k: 'world-event', map: 'abcd1234', event: { map: 'abcd1234', type: '' }, from: id })
+  mesh.handle({ peer: id }, { k: 'world-event', map: 'abcd1234', event: { map: 'abcd1234', type: 'x', pad: 'y'.repeat(1100) }, from: id })
   // A stranger's world-event is not told.
-  mesh.handle({ peer: from }, { k: 'world-event', map: 'abcd1234', event: { type: 'wreck' }, from })
+  mesh.handle({ peer: spoof }, { k: 'world-event', map: 'abcd1234', event: { map: 'abcd1234', type: 'wreck' }, from: spoof })
   assert.equal(seen.length, 1)
 })
 

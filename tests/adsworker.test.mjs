@@ -55,6 +55,7 @@ test('a report is credited, a made-up advert and junk are not', async () => {
   assert.equal((await post(report('run2', { 'acme-jan': { views: 999, seconds: 1 } }))).status, 400, 'more views than 30 s of play can give')
   assert.equal((await post(report('run2', { 'acme-jan': { views: 1, seconds: 1 } }, '2026-01-01'))).status, 400, 'a day long past')
   assert.equal((await post('x'.repeat(LIMITS.bytes + 1))).status, 413)
+  assert.equal((await post('é'.repeat(LIMITS.bytes / 2 + 1))).status, 413, 'UTF-8 byte length is enforced, not UTF-16 length')
   // An address is kept only as a salted hash.
   const who = env.DB.raw.prepare('SELECT who FROM runs').get().who
   assert.match(who, /^[0-9a-f]{24}$/)
@@ -79,10 +80,11 @@ test('daily caps per run and per address; the rest is refused with its reason', 
 })
 
 test('the invoice report needs the key, and is safe to open in a spreadsheet', async () => {
-  const { post, get, tick } = setup()
+  const { post, get, tick, env } = setup()
   await post(report('run1', { 'acme-jan': { views: 10, seconds: 20 }, 'kota-king': { views: 4, seconds: 9 } }))
   tick(LIMITS.gap)
   await post(report('run2', { 'acme-jan': { views: 5, seconds: 5 } }), '192.0.2.44')
+  env.DB.raw.prepare("INSERT INTO refused (day, creative, why, views) VALUES (?, ?, ?, ?)").run(DAY, 'acme-jan', 'bogus', 9)
   assert.equal((await get('', null)).status, 401)
   assert.equal((await get('', 'wrong')).status, 401)
   const r = await get('?from=2027-01-01&to=2027-01-31')
@@ -93,6 +95,7 @@ test('the invoice report needs the key, and is safe to open in a spreadsheet', a
   assert.ok(lines[2].startsWith(`2027-01-10,kota-king,"'=HYPERLINK(""x"")",4,`), lines[2])
   const j = await (await get('?from=2027-01-01&to=2027-01-31', undefined, 'report.json')).json()
   assert.equal(j.rows.length, 2)
+  assert.ok(!('refused_bogus' in j.rows[0]), 'unknown refusal reasons never pollute the report')
   assert.equal((await get('?from=2027-02-01&to=2027-01-01')).status, 400)
 })
 

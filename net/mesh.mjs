@@ -70,7 +70,15 @@ const REFRESH = 4 * 60e3, MEMBER_IDLE = 90e3, REPORT_MS = 10 * 60e3
 // HELLOs share one budget, so a few hosts cannot hold every slot. A peer holds at most PER_PEER links.
 const HALF_OPEN = 32, PER_PEER = 4
 export const NEAR = 600, MID = 2500, FAR_MS = 200, DISTANT_MS = 1000, GOOD_RTT = 120
-const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/
+const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/, ROOM_RE = /^[A-Z0-9]{4,12}$/
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+function safeEventObject(v, depth = 0) {
+  if (!v || typeof v !== 'object' || depth > 5) return true
+  for (const k of Object.keys(v)) {
+    if (BAD_KEYS.has(k) || !safeEventObject(v[k], depth + 1)) return false
+  }
+  return true
+}
 const RELAY = 1, RELAYED = 2, FRAG = 3 // binary frame kinds (JSON messages start with '{')
 // One sealed datagram carries at most ONE bytes of message, even when a relay wraps it again
 // (+64 bytes); bigger messages go as sealed fragments of PIECE bytes, at most MAX_FRAGS of them.
@@ -333,8 +341,12 @@ export class Mesh extends EventEmitter {
     return done
   }
   // Only what still points at this link is removed: a newer link on the same path keeps its entries.
+  // Reject pending waiters and drop fragments/pings so evicted links never leak memory or hang.
   drop(link) {
     if (!link) return
+    if (link.waiters?.length) for (const w of link.waiters.splice(0)) w.reject(new Error('link dropped'))
+    link.frags?.clear?.()
+    link.pings?.clear?.()
     if (this.links.get(link.path) === link) this.links.delete(link.path)
     for (const [i, l] of this.byIndex) if (l === link) this.byIndex.delete(i)
     if (link.peer && this.byPeer.get(link.peer) === link) {
@@ -372,9 +384,17 @@ export class Mesh extends EventEmitter {
     // What a peer may send us: states at 30 a second (the bridge sends at most 20), anything else at 10.
     const allow = k === 'state' ? (link.statesIn ??= bucket(30, 30)) : (link.msgsIn ??= bucket(10, 40))
     if (!allow()) return
-    if (k === 'world-event') { // a 3D event to the world: tell our own bridge (which tells our page)
+    if (k === 'world-event') { // a 3D event to the world: authenticate sender, validate shape/size, rate-limit
       if (!this.world || !this.world.members.has(peer)) return
-      this.emit('world-event', { map: m.map, event: m.event, from: m.from })
+      if (!(link.eventsIn ??= bucket(4, 10))()) return
+      if (typeof m.map !== 'string' || !m.event || typeof m.event !== 'object' || Array.isArray(m.event)) return
+      if (typeof m.event.type !== 'string' || !m.event.type || m.event.type.length > 64) return
+      if (m.event.map !== m.map || !safeEventObject(m.event)) return
+      let json
+      try { json = JSON.stringify(m.event) } catch { return }
+      if (Buffer.byteLength(json) > 1024) return
+      // Pin `from` to the authenticated session peer id — never trust the sender-supplied field.
+      this.emit('world-event', { map: m.map, event: JSON.parse(json), from: peer })
       return
     }
     if (k === 'rec') {
@@ -452,7 +472,8 @@ export class Mesh extends EventEmitter {
     return this.started
   }
   async announce() {
-    const jobs = [this.dht.announce(infohash(this.compat, 'lobby'), this.port)]
+    const lobbyKey = this.room ? infohash(this.compat, 'room', this.room) : infohash(this.compat, 'lobby')
+    const jobs = [this.dht.announce(lobbyKey, this.port)]
     if (this.world) jobs.push(this.dht.announce(infohash(this.compat, 'world', this.world.id), this.port))
     await Promise.allSettled(jobs)
     this.announced = this.now()
@@ -468,9 +489,11 @@ export class Mesh extends EventEmitter {
     for (const id of link.pings.keys()) link.pings.delete(id)
     return link.rtt
   }
-  async joinRandom({ candidates = 12 } = {}) {
+  async joinRandom({ candidates = 12, room = null } = {}) {
+    this.room = typeof room === 'string' && ROOM_RE.test(room.toUpperCase()) ? room.toUpperCase() : null
     await this.start()
-    const { peers } = await this.dht.lookup(infohash(this.compat, 'lobby'))
+    const keyHash = this.room ? infohash(this.compat, 'room', this.room) : infohash(this.compat, 'lobby')
+    const { peers } = await this.dht.lookup(keyHash)
     const me = new Set(this.myAddrs().concat(`127.0.0.1:${this.port}`))
     const targets = peers.map((p) => key(p.host, p.port)).filter((a) => !me.has(a)).slice(0, candidates)
     const links = (await Promise.allSettled(targets.map((a) => this.connect('udp:' + a)))).filter((r) => r.status === 'fulfilled').map((r) => r.value)
@@ -533,8 +556,10 @@ export class Mesh extends EventEmitter {
   }
   onJoin(link, worldId) {
     if (!this.world || this.world.id !== worldId || this.world.members.size + 1 >= this.maxPlayers) return this.message(link, { k: 'full', world: worldId })
+    const newcomer = this.book.signed(link.peer)
+    if (!newcomer) return // require a verified signed record before vouching for the newcomer
     const members = [...this.world.members].map((id) => this.book.signed(id)).filter(Boolean).concat(this.record())
-    for (const id of this.world.members) this.to(id, { k: 'member', world: worldId, rec: this.book.signed(link.peer) })
+    for (const id of this.world.members) this.to(id, { k: 'member', world: worldId, rec: newcomer })
     this.world.members.add(link.peer)
     this.message(link, { k: 'welcome', world: worldId, members })
     this.emit('join', link.peer)

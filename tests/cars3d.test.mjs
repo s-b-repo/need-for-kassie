@@ -27,8 +27,8 @@ const part = (car, name) => car.getObjectByName(name)
 const colours = (car, name) => Array.from(part(car, name).geometry.attributes.color.array)
 const near = (a, b, tolerance) => Math.abs(a - b) <= b * tolerance
 
-test('the fleet table describes seventeen plausible vehicles', () => {
-  assert.equal(bodies.length, 17)
+test('the fleet table describes twenty-one plausible vehicles', () => {
+  assert.equal(bodies.length, 21)
   for (const b of bodies) {
     assert.ok(b.length > 3.8 && b.length < 5.5 && b.width >= 1.69 && b.width < 2 && b.height > 1.1 && b.height < 2.4)
     assert.ok(b.wheelbase > 2.4 && b.wheelbase < 3.2 && b.track < b.width && b.wheel > 0.28 && b.wheel < 0.4)
@@ -49,6 +49,10 @@ test('the fleet table describes seventeen plausible vehicles', () => {
   assert.deepEqual([spinner, royale, attack, brute].map((b) => b.style), ['spinner', 'royale', 'attack', 'brute'])
   assert.ok(royale.length > v8.length && royale.wheelbase > v8.wheelbase && spinner.length < saloon.length)
   assert.ok(attack.height < coupe.height && attack.width > coupe.width && brute.height > bakkie.height && brute.wheel > bakkie.wheel)
+  // The four new South African icons appended at 17..20.
+  const [boxer, suv, slam, hyper] = bodies.slice(17)
+  assert.deepEqual([boxer, suv, slam, hyper].map((b) => b.style), ['boxer', 'suv', 'slam', 'hyper'])
+  assert.ok(suv.height > bakkie.height && hyper.height < coupe.height && slam.wheelbase > boxer.wheelbase)
 })
 
 for (let vehicle = 0; vehicle < bodies.length; vehicle++)

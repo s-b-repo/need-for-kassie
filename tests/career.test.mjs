@@ -20,9 +20,9 @@ test('Sbu starts with R40 and his aunt’s taxi', () => {
   assert.equal(w.cash, 40)
   assert.deepEqual(w.owned, [0])
   assert.ok(w.owns(0) && !w.owns(1) && !w.owns(4))
-  // Every drivable car has a price but the four that are won (13 to 16, rewards.js); the KSS units (5 to 8)
+  // Every drivable car has a price except the four reward cars (13 to 16, rewards.js); KSS units (5 to 8)
   // are not for sale either.
-  assert.ok(drivable.every((i) => (i in prices) !== (i >= 13)) && [5, 6, 7, 8].every((i) => !(i in prices)))
+  assert.ok(drivable.every((i) => (i in prices) !== (i >= 13 && i <= 16)) && [5, 6, 7, 8].every((i) => !(i in prices)))
   assert.equal(prices[0], 0)
   assert.ok(prices.slice(1).every((p) => p > startCash))
 })

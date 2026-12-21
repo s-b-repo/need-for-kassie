@@ -44,7 +44,7 @@ export function radio(context, initial, announce, saveStation) {
       if (token === generation) select(0)
     })
   }
-  player.onended = () => { if (station && enabled && playlist.length) select((station % playlist.length) + 1) }
+  player.onended = () => { if (station && enabled && playlist.length) select((station + 1) % stationCount) }
   play.next = () => {
     live(false)
     select((station + 1) % stationCount)

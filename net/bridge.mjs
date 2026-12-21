@@ -6,7 +6,7 @@
 //   w.on('close', () => m.stop())
 //
 // Page -> Node:
-//   { type: 'mesh-join', consent: true }   go online and join the nearest open world (or start one).
+//   { type: 'mesh-join', consent: true, room? }  go online and join the nearest open world (or private room code).
 //                                          Without consent: true nothing is sent anywhere, because joining
 //                                          publishes this machine's IP address on the BitTorrent DHT.
 //   { type: 'mesh-state', u: { x, y, z, h, vx, vz, build, recover, air } }   our car, 10-20 times a second
@@ -84,6 +84,32 @@ export function saveNodes(nodes, file = NODES) {
   } catch {}
 }
 
+const ROOM_RE = /^[A-Z0-9]{4,12}$/
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+export function cleanRoom(room) {
+  if (typeof room !== 'string') return null
+  const r = room.toUpperCase().replace(/[^A-Z0-9]/g, '')
+  return ROOM_RE.test(r) ? r : null
+}
+function hasUnsafeKey(v, depth = 0) {
+  if (!v || typeof v !== 'object' || depth > 5) return false
+  for (const k of Object.keys(v)) {
+    if (BAD_KEYS.has(k)) return true
+    if (hasUnsafeKey(v[k], depth + 1)) return true
+  }
+  return false
+}
+export function cleanEvent(event, stamp) {
+  if (!event || typeof event !== 'object' || Array.isArray(event)) return { ok: false, error: 'mesh-world-event: event must be an object' }
+  if (hasUnsafeKey(event)) return { ok: false, error: 'mesh-world-event: unsafe key rejected' }
+  if (typeof event.map !== 'string' || event.map !== stamp) return { ok: false, error: "mesh-world-event: event.map must be this machine's map stamp" }
+  if (typeof event.type !== 'string' || !event.type || event.type.length > 64) return { ok: false, error: 'mesh-world-event: event.type must be a non-empty string' }
+  let json
+  try { json = JSON.stringify(event) } catch { return { ok: false, error: 'mesh-world-event: event is not serializable' } }
+  if (Buffer.byteLength(json) > 1024) return { ok: false, error: 'mesh-world-event: event must encode to at most 1024 bytes' }
+  return { ok: true, event: JSON.parse(json) }
+}
+
 const num = (v, lim) => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= lim ? Math.round(v * 100) / 100 : null)
 export function clean(u, seq, t) {
   if (!u || typeof u !== 'object') return null
@@ -143,36 +169,36 @@ export class MeshPeer {
       this.mesh.on('leave', (id) => this.emit({ type: 'mesh-leave', id }))
       this.mesh.on('kicked', (id, flags) => this.emit({ type: 'mesh-kicked', id, flags }))
       this.mesh.on('error', (e) => this.emit({ type: 'mesh-error', message: String(e?.message ?? e).slice(0, 200) }))
-      // A mesh tells us about a world event a member published: pass it on as a page message, but
-      // only for our own map (the publisher checked it).
-      this.mesh.on('world-event', (m) => { if (m?.map === this.mapStamp()) this.emit({ type: 'mesh-world-event', map: m.map, event: m.event, from: m.from }) })
+      // A mesh tells us about a world event a member published: validate strictly before passing on.
+      this.mesh.on('world-event', (m) => {
+        const stamp = this.mapStamp()
+        if (m?.map !== stamp || typeof m?.from !== 'string') return
+        const check = cleanEvent(m.event, stamp)
+        if (!check.ok) return
+        this.emit({ type: 'mesh-world-event', map: stamp, event: check.event, from: m.from })
+      })
     }
-    const w = await this.mesh.joinRandom()
+    const room = msg.room ? cleanRoom(msg.room) : null
+    if (msg.room && !room) return this.emit({ type: 'mesh-error', message: 'Room code must be 4 to 12 letters or digits.' })
+    const w = await this.mesh.joinRandom({ room })
     // The world knows its shared start pose; the page also learns this machine's map stamp.
     const start = this.mesh.world?.start
     if (w.created) this.emit({ type: 'mesh-start', start }) // a created world's creator is told the start
     this.emit({ type: 'mesh-world', world: w.world, members: w.members, created: !!w.created, me: this.mesh.me.id,
-      map: this.mapStamp(), start })
+      map: this.mapStamp(), start, room: room ?? null })
   }
 
   // The map stamp: the third ':'-separated part of the compat string (protocol:version:stamp).
   mapStamp() { return this.options?.compat?.split(':')[2] }
 
-  // A page publishes a 3D event to the current world. Checked here, before the mesh is touched: the
-  // event must be an object, its map must be this machine's map stamp, its type a non-empty string,
-  // and its JSON at most 1024 bytes. On any failure: a mesh-error and nothing changes.
+  // A page publishes a 3D event to the current world. Checked here, before the mesh is touched.
   worldEvent(msg) {
     const stamp = this.mapStamp()
-    const event = msg?.event
-    if (!event || typeof event !== 'object' || Array.isArray(event)) return this.emit({ type: 'mesh-error', message: 'mesh-world-event: event must be an object' })
-    if (typeof event.map !== 'string' || event.map !== stamp) return this.emit({ type: 'mesh-error', message: "mesh-world-event: event.map must be this machine's map stamp" })
-    if (typeof event.type !== 'string' || !event.type) return this.emit({ type: 'mesh-error', message: 'mesh-world-event: event.type must be a non-empty string' })
-    if (Buffer.byteLength(JSON.stringify(event)) > 1024) return this.emit({ type: 'mesh-error', message: 'mesh-world-event: event must encode to at most 1024 bytes' })
+    const check = cleanEvent(msg?.event, stamp)
+    if (!check.ok) return this.emit({ type: 'mesh-error', message: check.error })
+    const event = check.event
     const mesh = this.mesh
     if (!mesh?.world) return this.emit({ type: 'mesh-error', message: 'mesh-world-event: no world to publish to' })
-    // Broadcast to every member of the current world: our map stamp, the event, and our peer id as
-    // from. Our own page is told directly (we are a member of the world too); the other members are
-    // told over the mesh as an internal message, which each of them turns into its own page message.
     const broadcast = { type: 'mesh-world-event', map: stamp, event, from: mesh.me.id }
     this.emit(broadcast)
     for (const id of mesh.world.members) if (id !== mesh.me.id) mesh.to(id, { k: 'world-event', map: stamp, event, from: mesh.me.id })
@@ -195,7 +221,7 @@ export class MeshPeer {
   }
   status() {
     const m = this.mesh
-    this.emit({ type: 'mesh-status', online: !!m, world: m?.world?.id ?? null, members: m?.world ? [...m.world.members] : [],
+    this.emit({ type: 'mesh-status', online: !!m, world: m?.world?.id ?? null, room: m?.room ?? null, members: m?.world ? [...m.world.members] : [],
       peers: m ? m.peers().map((p) => ({ id: p.id, rtt: p.rtt == null ? null : Math.round(p.rtt), relayed: p.path.startsWith('relay:') })) : [] })
   }
   async stop() {

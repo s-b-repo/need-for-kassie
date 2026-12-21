@@ -17,6 +17,11 @@ export const lights = [
   '#20dcff',
   '#a56aff',
   '#ff249a',
+  // Added glow colours (indices 8..11) — kept after 0..7 so existing saves stay identical.
+  '#00ff5e',
+  '#ff8c1a',
+  '#e8f4ff',
+  '#ffd700',
 ]
 // 0–4 are drivable. 5–8 belong to the fictional Kassie Street Squad (KSS) and are driven by the game only.
 export const vehicles = [
@@ -42,17 +47,23 @@ export const vehicles = [
   { name: 'Inkosi Royale', body: 'Luxury saloon', top: 5, acc: 1, grip: 0.02, response: 8, voice: 0.6 },
   { name: 'Phezulu TA', body: 'Time-attack coupé', top: 6, acc: 3, grip: 0.24, response: 14, voice: 1.4 },
   { name: 'Inyathi Armour', body: 'Armoured bakkie', top: -4, acc: 1, grip: 0.04, response: 7.5, voice: 0.7, tough: 0.35 },
+  // 17 to 20: new fictional South African icons appended after 0..16 so saves keep their vehicle IDs.
+  // indlovu is isiZulu for elephant; iGoli is Johannesburg's City of Gold.
+  { name: 'Kasi Box 325', body: 'Box-shape spinner', top: 2, acc: 2, grip: -0.06, response: 11.5, voice: 1.08 },
+  { name: 'Indlovu V8', body: 'Armoured VIP SUV', top: 1, acc: 2, grip: 0.05, response: 8, voice: 0.65, tough: 0.38 },
+  { name: 'Tlokwe Slam', body: 'Slammed double-cab', top: 0, acc: 3, grip: 0.06, response: 9.2, voice: 0.86, tough: 0.52 },
+  { name: 'Igoli Hyper', body: 'Electric hyper-GT', top: 8, acc: 6, grip: 0.22, response: 14.5, voice: 1.85 },
 ]
 // The cars a player can own and drive, by vehicle number; 5 to 8 are the KSS units. playable is the
 // count of the first five, kept for code that predates the later cars. 13 to 16 are reward cars:
 // drivable once won (rewards.js owned()).
-export const drivable = [0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16]
+export const drivable = [0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
 export const playable = 5
 export const parts = {
   vehicle: vehicles.map((v) => v.name),
   paint: paints,
   glow: lights,
-  graphics: ['Clean', 'Vector', 'Club 07', 'Twin stripe'],
+  graphics: ['Clean', 'Vector', 'Club 07', 'Twin stripe', 'Mzansi flag', 'Jozi gold', 'Carbon aero', 'Kasi checker', 'Apex drift', 'Night spec'],
   rims: ['Forged', 'Turbine', 'Crosslace'],
   finish: ['Alloy', 'Graphite', 'Bronze'],
   wing: ['Stock', 'Lip', 'GT wing'],
@@ -105,8 +116,14 @@ export const garageNames = {
     exhaust: ['Standard', 'Turbo tips', 'Big bore'],
   },
 }
-// The Inyathi is a bakkie too.
+// The Inyathi and Tlokwe Slam are bakkies too; Indlovu V8 takes SUV-fit names.
 garageNames[16] = garageNames[3]
+garageNames[19] = garageNames[3]
+garageNames[18] = {
+  front: ['Standard', 'Bull bar', 'Nudge bar'],
+  roof: ['Bare', 'Roof rack', 'Light bar'],
+  kit: ['Standard', 'Rock sliders', 'Wide arches'],
+}
 export const stock = {
   vehicle: 0,
   paint: 7,
@@ -150,6 +167,11 @@ export const factory = [
   { ...stock, vehicle: 14, paint: 7, glow: 0, graphics: 0, rims: 0, finish: 2, wing: 0 },
   { ...stock, vehicle: 15, paint: 6, glow: 3, graphics: 1, rims: 2, finish: 1, wing: 0, tyres: 1 },
   { ...stock, vehicle: 16, paint: 3, glow: 2, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1 },
+  // New SA fleet (17..20): box-shape spinner, VIP armoured SUV, slammed double-cab, electric hyper-GT.
+  { ...stock, vehicle: 17, paint: 0, glow: 9, graphics: 1, rims: 2, finish: 2, wing: 1, tyres: 2 },
+  { ...stock, vehicle: 18, paint: 7, glow: 0, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1, tint: 2 },
+  { ...stock, vehicle: 19, paint: 4, glow: 8, graphics: 3, rims: 2, finish: 0, wing: 1, stance: 1 },
+  { ...stock, vehicle: 20, paint: 3, glow: 10, graphics: 0, rims: 1, finish: 1, wing: 2, engine: 2, boost: 1 },
 ]
 // Any build the game can draw, including KSS units.
 export const known = (b) =>

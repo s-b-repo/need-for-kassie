@@ -572,10 +572,11 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       if (style < 0) style = b.h > 45 ? 5 : b.h > 13 ? (seed < 0.5 ? 2 : 1) : area < 45 ? 4 : area < 420 && b.h < 7.5 ? 0 : area > 2500 && b.h < 12 ? 3 : seed < 0.55 ? 1 : 2
       if (style === 2 && b.h > 60 && seed > 0.35) style = 5
       const wall = b.made ? (b.made === 'tunnel' ? TUNNEL : b.look === 1 ? pick(BRICK) : b.look === 2 ? pick(PRECAST) : pick(PLASTER)) : style === 0 ? (seed < 0.42 ? pick(BRICK) : seed > 0.7 ? pick(PAINT) : pick(PLASTER)) : style === 1 ? (seed < 0.3 ? pick(BRICK) : pick(PLASTER)) : style === 2 ? pick(CONCRETE) : style === 3 ? pick(SHEET) : style === 4 ? pick(ZINC) : style === 5 ? pick(GLASS) : pick(CONCRETE)
-      const shader = b.made === 'wall' || b.made === 'mapped' ? 6 + b.look : style === 5 ? 4 : style === 4 ? 5 : style === 6 ? 6 : style
-      // A gable roof with a ridge belongs to a suburban house; a matchbox house (and the other
-      // small style-0 outlines) get a flat, corrugated roof instead.
-      const hipped = style === 0 && n <= 10 && !b.holes.length && b.base === 0 && b.type !== LOOKS.indexOf('township')
+      const township = b.type === LOOKS.indexOf('township')
+      const shader = b.made === 'wall' || b.made === 'mapped' ? 6 + b.look : style === 5 ? 4 : style === 4 ? 5 : style === 6 ? 6 : township ? 9 : style
+      // A gable roof with a ridge belongs to a suburban house; a matchbox house or outbuilding
+      // gets a flat, corrugated roof instead.
+      const hipped = style === 0 && n <= 10 && !b.holes.length && b.base === 0 && !township && b.type !== LOOKS.indexOf('outbuilding')
       // A small home dwellings.js draws as a model: no walls or roof here, only its sign if it has one.
       const own = b.type !== undefined && drawn(b.type, b)
       const top = b.g + b.h, y0 = b.g + b.base, foot = b.low - 0.4

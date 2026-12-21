@@ -1,8 +1,8 @@
 import { activeStorage } from './accounts.js'
 
 // Sbu's money. One wallet pays for cars and collects every purse, so the story and the garage agree.
-// Indexed like model.js vehicles. Only the drivable cars are for sale: 5 to 8, the KSS units, are holes.
-export const prices = [0, 4500, 120000, 38000, 650000, , , , , 3000, 85000, 220000, 1200000]
+// Indexed like model.js vehicles. Only the drivable buyable cars are for sale: 5..8 are KSS units, 13..16 are reward prizes.
+export const prices = [0, 4500, 120000, 38000, 650000, , , , , 3000, 85000, 220000, 1200000, , , , , 95000, 480000, 165000, 1650000]
 // Solo sprint purses per course. A loss still pays a small appearance fee.
 export const purses = [1500, 2500, 4000]
 export const fees = [150, 250, 400]

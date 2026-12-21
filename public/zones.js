@@ -129,7 +129,7 @@ export function createZones(data, storage = memory()) {
       const score = z.kind === 'drift' ? Math.round(run.points) : run.time > 0.5 ? Math.round((run.s / run.time) * 3.6) : 0
       return { active: { id: z.id, name: z.name, kind: z.kind, progress: min(1, run.s / z.len), score, stars: starsFor(score, z.par), par: z.par, time: run.time }, near: [] }
     },
-    get bests() { return JSON.parse(JSON.stringify(bests)) },
+    get bests() { return structuredClone(bests) },
     get list() { return zones.map((z) => ({ id: z.id, name: z.name, kind: z.kind, area: z.area, metres: z.metres, par: z.par, x: z.start[0], z: z.start[1], heading: z.h, best: bests[z.id]?.score ?? null, stars: bests[z.id]?.stars ?? 0 })) },
   }
 }

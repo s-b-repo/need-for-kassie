@@ -201,6 +201,16 @@ test('an advert may book the new places and carry a tall 2:3 picture, which is s
   assert.equal(await ads.image('s-tall.webp'), null, 'not 2:3')
   assert.equal(await ads.image('x-tall.webp'), null, 'too big for a tall picture')
   assert.ok(await ads.image('g.webp'), 'a portrait picture is still a valid wide one: it fits 4096 × 2048')
+  // A tall image stays cached across a sponsor-list refresh (not evicted just because it is tall).
+  const before = f.calls.filter((c) => c.url.endsWith('g-tall.webp')).length
+  const refresh = fake({ [ADS + 'sponsors.json']: { creatives: [{ id: 'g', image: 'g.webp', tall: 'g-tall.webp', places: ['shelter'] }] }, [ADS + 'g-tall.webp']: good })
+  let clock = 0
+  const cached = createAdSource({ fetch: refresh, now: () => clock })
+  assert.ok(await cached.image('g-tall.webp'))
+  clock += LIMITS.ttl + 1
+  await cached.sponsors()
+  assert.ok(await cached.image('g-tall.webp'))
+  assert.equal(refresh.calls.filter((c) => c.url.endsWith('g-tall.webp')).length, before, 'tall picture stays cached')
 })
 
 test('play.mjs --offline: the version says offline, the shipped advert list is served, other sites are refused', { timeout: 15000 }, async (t) => {

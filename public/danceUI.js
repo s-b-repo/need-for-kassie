@@ -45,12 +45,13 @@ export function openDanceOff({ root = document.body, off, title = 'Dance-off', r
   versus = null, settle = 3000 } = {}) {
   const host = document.createElement('div')
   const shadow = host.attachShadow({ mode: 'open' })
-  shadow.innerHTML = `<style>${CSS}</style><div class="wrap" role="dialog" aria-label="${title}"><div class="card">
+  shadow.innerHTML = `<style>${CSS}</style><div class="wrap" role="dialog"><div class="card">
     <h2></h2><div class="who"></div><div class="stage">${LANES.map((l) => `<div class="lane" data-lane="${l}"><div class="target">${ARROW[l]}</div></div>`).join('')}<div class="line"></div></div>
     <div class="bar"><span class="score">0</span><span class="grade" aria-live="polite"></span><span class="combo"></span></div>
     <div class="hint">Arrow keys or W A S D on the beat · Esc to walk off</div></div></div>`
   root.append(host)
   const $ = (s) => shadow.querySelector(s)
+  $('.wrap').setAttribute('aria-label', title)
   $('h2').textContent = title
   $('.who').textContent = 'Against ' + rival
   const lanes = Object.fromEntries(LANES.map((l) => [l, shadow.querySelector(`[data-lane="${l}"]`)]))

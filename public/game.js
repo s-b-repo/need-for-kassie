@@ -35,6 +35,7 @@ import { createTakedowns } from './takedowns.js'
 import { createZones } from './zones.js'
 import { CONSENT as ADS_CONSENT, CONSENT_KEY as ADS_KEY } from './adnetwork.js'
 import { createAccounts } from './accounts.js'
+import { loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS } from './saFeatures.js'
 
 const $ = (id) => document.getElementById(id)
 // Local profiles on this PC (accounts.js): no passwords, no online accounts — each named
@@ -103,7 +104,7 @@ function paidOnly(build) {
 }
 const COLOURS = [
   ['Solar flare', 'Marigold', 'Citron', 'Lagoon', 'Cobalt', 'Orchid', 'Punch', 'Frost'],
-  ['Off', 'Inferno', 'Gold', 'Lime', 'Mint', 'Ice blue', 'Ultraviolet', 'Hot pink'],
+  ['Off', 'Inferno', 'Gold', 'Lime', 'Mint', 'Ice blue', 'Ultraviolet', 'Hot pink', 'Mzansi green', 'Jozi sunset', 'Xenon white', 'Highveld gold'],
 ]
 const PART_NAMES = {
   paint: 'Body paint', glow: 'Underglow', graphics: 'Livery', rims: 'Wheels', finish: 'Wheel finish', wing: 'Spoiler',
@@ -211,14 +212,29 @@ const icons = [
   'M1 22V13H9L21 5H32L41 13L50 17V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM15 13H24V8H22ZM27 8V13H37L31 8Z',
   'M2 22V12H21V5H35L42 12L50 15V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM24 8V12H38L34 8Z',
   'M2 22V13L6 4H31L41 13L49 16V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM9 7L7 13H20V7ZM23 7V13H36L30 7ZM0 0H10V2H0ZM3 2H5V4H3Z',
+  'M2 22V10Q2 5 7 5H35Q39 5 42 10L49 13L50 22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM8 8V13H19V8ZM22 8V13H34V8Z',
 ]
 // KSS units reuse the body outlines with a light bar on the roof.
-// The later cars borrow the outline closest to their body: saloon and muscle car the coupé's, the hot
-// hatch the hatchback's, the supercar the rally hatch's.
-const icon = (i) => (i < playable ? icons[i] : i > 8 ? icons[[2, 1, 2, 4, 2, 2, 4, 3][i - 9]] : icons[i - playable] + 'M19 0H31V2H19Z')
+// Later cars borrow the outline closest to their body; 18 (Indlovu V8) uses the SUV silhouette.
+const icon = (i) => (i < playable ? icons[i] : i > 8 ? icons[[2, 1, 2, 4, 2, 2, 4, 3, 2, 5, 3, 4][i - 9]] : icons[i - playable] + 'M19 0H31V2H19Z')
+const FLEET_CATS = {
+  all: null,
+  street: [0, 1, 9, 10, 17],
+  perf: [2, 4, 11, 12, 20],
+  heavy: [3, 18, 19],
+  prizes: [13, 14, 15, 16],
+}
+let fleetCat = 'all'
+let driveControls = loadControls(acctStorage)
 function strip() {
-  const list = unit ? [5, 6, 7, 8] : drivable
+  const baseList = unit ? [5, 6, 7, 8] : drivable
+  const allow = !unit && FLEET_CATS[fleetCat]
+  const list = allow ? baseList.filter((i) => allow.includes(i)) : baseList
+  const catBar = unit ? '' : `<div class="fleet-cats" style="display:flex;gap:.35rem;flex-wrap:wrap;margin-bottom:.35rem;grid-column:1/-1">${[
+    ['all', 'All'], ['street', 'Street'], ['perf', 'Performance'], ['heavy', 'Bakkie & SUV'], ['prizes', 'Prizes'],
+  ].map(([k, lbl]) => `<button data-cat="${k}" aria-pressed="${fleetCat === k}" style="padding:.25rem .6rem;font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;border-radius:99px;border:1px solid ${fleetCat === k ? '#ffce38' : '#ffffff33'};background:${fleetCat === k ? '#ffce38' : 'transparent'};color:${fleetCat === k ? '#070f1b' : '#dce6f2'}">${lbl}</button>`).join('')}</div>`
   $('fleet').innerHTML =
+    catBar +
     list
       .map((i) => {
         const locked = drivable.includes(i) && !owns(i)
@@ -243,6 +259,11 @@ function selectCar(i) {
 $('fleet').onclick = (e) => {
   const btn = e.target.closest('button')
   if (!btn) return
+  if (btn.dataset.cat) {
+    fleetCat = btn.dataset.cat
+    strip()
+    return
+  }
   if (btn.id === 'kss') {
     unit = unit ? null : factory[playable]
     arrive()
@@ -297,9 +318,9 @@ function update() {
   // opens the rest of them one by one (crime.js).
   const options = {
     ...parts,
-    ...(b.vehicle === 0 ? { graphics: ['Clean', 'Routes', 'Club 07', 'Twin stripe'], wing: ['Stock', 'Lip', 'Roof wing'] } : {}),
+    ...(b.vehicle === 0 ? { graphics: ['Clean', 'Routes', 'Club 07', 'Twin stripe', 'Mzansi flag', 'Jozi gold', 'Carbon aero', 'Kasi checker', 'Apex drift', 'Night spec'], wing: ['Stock', 'Lip', 'Roof wing'] } : {}),
     ...(b.vehicle === 3 ? { wing: ['Stock', 'Tonneau', 'Sports bar'] } : {}),
-    ...(b.vehicle === 4 ? { graphics: ['Clean', 'Vector', 'Number 07', 'Twin stripe'] } : {}),
+    ...(b.vehicle === 4 ? { graphics: ['Clean', 'Vector', 'Number 07', 'Twin stripe', 'Mzansi flag', 'Jozi gold', 'Carbon aero', 'Kasi checker', 'Apex drift', 'Night spec'] } : {}),
     ...(garageNames[b.vehicle] ?? {}),
   }
   const s = spec(v)
@@ -352,7 +373,8 @@ function update() {
       ) => `<div class="color">${j ? 'Underglow' : 'Body paint'}<small>${names[j][b[k]]}${tag(k)}</small></div>
  <div class="swatch">${parts[k].map((v, i) => `<button data-part="${k}" data-i="${i}" class="${b[k] === i ? 'chosen' : ''}" aria-label="${k} ${names[j][i]}" title="${names[j][i]}" style="background:${v === 'off' ? '#18212b' : v}">${v === 'off' ? '∅' : ''}</button>`).join('')}</div>`,
     )
-    .join('')
+    .join('') +
+    `<div class="row">Glow pattern<button data-glowmode="1" aria-label="Glow pattern"><b>‹</b>${GLOW_MODE_LABELS[driveControls.glowMode] ?? 'Solid'}<b>›</b></button></div>`
   const stats = [
     ['Top speed', Math.round(s.top * 3.6) + ' km/h', s.top / 90],
     ['Acceleration', s.acc + ' m/s²', s.acc / 18],
@@ -394,6 +416,14 @@ wallet.onchange = () => ($('cash').textContent = money(wallet.cash))
 $('parts').onclick = (e) => {
   const btn = e.target.closest('button')
   if (!btn || unit) return
+  if (btn.dataset.glowmode) {
+    const idx = GLOW_MODES.indexOf(driveControls.glowMode)
+    const step = e.target.textContent === '‹' ? -1 : 1
+    driveControls.glowMode = GLOW_MODES[(idx + step + GLOW_MODES.length) % GLOW_MODES.length]
+    saveControls(acctStorage, driveControls)
+    update()
+    return
+  }
   const k = btn.dataset.part
   b[k] = btn.dataset.i !== undefined ? +btn.dataset.i : nextFree(k, e.target.textContent === '‹' ? -1 : 1)
   update()
@@ -444,7 +474,11 @@ let audio, osc, gain
 // need: the first race frame, or a cut-scene line voiced before any race (story.js voice).
 let stage = null, wasHit = false
 const soundStage = () => {
-  if (!stage && audio) stage = createSoundstage({ audio, sound: () => sound })
+  if (!stage && audio) {
+    let scanner = false, rep = 0
+    try { const street = createReputation(acctStorage); scanner = street.scanner; rep = street.level } catch {}
+    stage = createSoundstage({ audio, sound: () => sound, host: $('drive'), scanner, rep })
+  }
   return stage
 }
 function audioIcon() {
@@ -483,9 +517,9 @@ function unlock(prepare = false) {
   audio.resume()
 }
 function engine(on, keepStage = false) {
-  // Leaving or finishing a race silences the effects as well as the engine. A finish keeps the
-  // stage live for the moment: the bust sting, the voice line and the cash are still saying.
-  if (!on && !keepStage) stage?.frame({ on: false, heat: 0, speed: 0, dt: 1 / 60 })
+  // Leaving or finishing a race silences and releases the stage. A finish keeps it live for the
+  // moment: the bust sting, the voice line and the cash are still saying.
+  if (!on && !keepStage) { stage?.dispose(); stage = null }
   if (!audio) return
   gain.gain.setTargetAtTime(
     sound && on ? (self.hit ? 0.044 : self.fire ? 0.033 : 0.019) : 0,
@@ -979,21 +1013,29 @@ function meshPill(text) {
   pill.hidden = !text
   pill.textContent = text ?? ''
 }
+let meshRoom = ''
+try { meshRoom = acctStorage.getItem('need-for-kassie:room:1') || '' } catch {}
 function meshMessage(m) {
   for (const fn of meshListeners) try { fn(m) } catch {}
   if (!meshOn) return
-  if (m.type === 'mesh-world') meshPill(m.created ? 'Online · your world · waiting for drivers' : 'Online · joined a world · ' + (m.members.length + 1) + ' drivers')
-  else if (m.type === 'mesh-status') {
+  if (m.type === 'mesh-world') {
+    const tag = m.room ? ` [${m.room}]` : ''
+    meshPill(m.created ? `Online${tag} · your world · waiting for drivers` : `Online${tag} · joined · ${m.members.length + 1} drivers`)
+  } else if (m.type === 'mesh-status') {
     const pings = m.peers.filter((p) => m.members.includes(p.id) && p.rtt != null).map((p) => p.rtt)
-    meshPill(m.online ? 'Online · ' + (m.members.length + 1) + ' driver' + (m.members.length ? 's' : '') + (pings.length ? ' · ' + Math.min(...pings) + ' ms' : '') : null)
+    const relayed = m.peers.filter((p) => m.members.includes(p.id) && p.relayed).length
+    const tag = m.room ? ` [${m.room}]` : ''
+    meshPill(m.online ? `Online${tag} · ${m.members.length + 1} driver${m.members.length ? 's' : ''}${pings.length ? ' · ' + Math.min(...pings) + ' ms' : ''}${relayed ? ` · ${relayed} relay` : ''}` : null)
   } else if (m.type === 'mesh-kicked') meshPill('Online · a cheating driver was removed')
   else if (m.type === 'mesh-error') meshPill('Online · ' + m.message)
 }
 // stay: already in free roam (the U key there, netplay.js): go online without starting it again.
-function joinOnline(stay = false) {
+function joinOnline(stay = false, room = meshRoom) {
+  meshRoom = String(room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12)
+  try { acctStorage.setItem('need-for-kassie:room:1', meshRoom) } catch {}
   meshOn = true
-  meshPill('Online · finding drivers near you…')
-  send({ type: 'mesh-join', consent: true })
+  meshPill(meshRoom ? `Online [${meshRoom}] · connecting…` : 'Online · finding drivers near you…')
+  send({ type: 'mesh-join', consent: true, ...(meshRoom.length >= 4 ? { room: meshRoom } : {}) })
   clearInterval(meshPoll)
   meshPoll = setInterval(() => meshOn && send({ type: 'mesh-status' }), 3000)
   if (!stay) explore()
@@ -1015,6 +1057,7 @@ function goOnline(stay = false) {
     'Drive with other players',
     '<p>Online worlds put you in Gauteng with other players, with no game server. Players find each other on the public BitTorrent network and join a random world among those with a good ping, up to 70 drivers in each. Press U in free roam to go online or offline. Everything is encrypted, and every car is checked for cheating.</p>' +
       '<p><b>Your IP address will be visible</b> to the BitTorrent network and to the players you meet, as with any BitTorrent app. Nothing else about you is sent, and your player id is new each time you go online.</p>' +
+      '<div class="row"><span>Private room code (optional, 4–12 chars)</span><input id="mesh-room-in" maxlength="12" placeholder="Public lobby" value="' + esc(meshRoom) + '" style="background:#10151d;color:#e9eef5;border:1px solid #33404f;border-radius:6px;padding:6px 8px;font:inherit;text-transform:uppercase" /></div>' +
       '<button id="mesh-agree" class="action">I agree, go online</button>' +
       (stay ? ' <button id="mesh-later" class="action">Not now</button>' : ''),
   )
@@ -1026,9 +1069,10 @@ function goOnline(stay = false) {
   const done = () => { $('overlay').hidden = true; $('overlay').style.zIndex = ''; $('close').onclick = shut }
   if (stay) { $('close').onclick = done; $('mesh-later').onclick = done }
   $('mesh-agree').onclick = () => {
+    const code = $('mesh-room-in')?.value ?? meshRoom
     try { acctStorage.setItem(consentKey, 'yes') } catch {}
     done()
-    joinOnline(stay)
+    joinOnline(stay, code)
   }
 }
 // Free roam lives in world.js, which loads on first use together with three.js and the map.
@@ -1067,8 +1111,16 @@ async function explore(mission = null, after = null, drive = ride(), race = null
       cash: () => wallet.cash,
       // Online world only: world.js draws the others (meshcars.js) and sends the player's car.
       // Always there: the U key in free roam goes online or offline (netplay.js), with the consent first.
-      online: { send: (u) => meshOn && send({ type: 'mesh-state', u }), on: (fn) => meshListeners.add(fn), off: (fn) => meshListeners.delete(fn),
-        get active() { return meshOn }, toggle: () => (meshOn ? leaveOnline() : goOnline(true)) },
+      online: {
+        send: (u) => meshOn && send({ type: 'mesh-state', u }),
+        event: (ev) => meshOn && send({ type: 'mesh-world-event', event: ev }),
+        on: (fn) => meshListeners.add(fn),
+        off: (fn) => meshListeners.delete(fn),
+        get active() { return meshOn },
+        get room() { return meshRoom },
+        setRoom(code) { meshRoom = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12); try { acctStorage.setItem('need-for-kassie:room:1', meshRoom) } catch {} },
+        toggle: () => (meshOn ? leaveOnline() : goOnline(true)),
+      },
       exit: (result) => {
         if (closed || token !== world) return
         closed = true
@@ -1081,7 +1133,7 @@ async function explore(mission = null, after = null, drive = ride(), race = null
         after(result ?? {})
       },
     })
-    if (!closed) cover()
+    if (!closed) { cover(); watch.disconnect() }
   } catch (e) {
     watch.disconnect()
     if (closed || token !== world) return
@@ -1333,7 +1385,7 @@ function frame(now) {
     soundStage()
     // The scanner bought in free roam, and the street name, carry into the sprints. Read once a race.
     if (stage && !launched) {
-      try { const street = createReputation(acctStorage); stage.scanner = street.scanner; stage.rep = street.level } catch {}
+      try { const street = createReputation(acctStorage); stage.rep = street.level } catch {}
     }
     if (input.gas && elapsed < 0.35 && launchKey >= -180 && launchKey <= 300) self.launch = true
     if (!launched) {

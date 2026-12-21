@@ -52,7 +52,7 @@ import { createAero } from './aero.js'
 import { createZoneMarks } from './zonemarks.js'
 import { openPhotoMode } from './photomode.js'
 import { createNetworks, NETWORKS, routable } from './networks.js'
-import { adSlots } from './adslots.js'
+import { adSlots, OPT_OUT as ADS_OPT_OUT } from './adslots.js'
 import { loadAnzu, createAdNetwork, consented, CONSENT_KEY as ADS_KEY } from './adnetwork.js'
 import { plan as planRace, join as raceLine, at as lineAt, locate, lanes as laneCentres, Racer } from './freeway.js'
 import { rivals as rivalField } from './rivals.js'
@@ -87,9 +87,10 @@ import { wallet, purse as soloPurse } from './career.js'
 import { sprints, ROADS as SPRINT_ROADS, REACH as SPRINT_REACH, RIVALS as SPRINT_RIVALS } from './sprints.js'
 import { setCoat } from './carPaint.js'
 import { createHeaps } from './rubbleHeap.js'
-import { spec, valid, stock, factory, vehicles as FLEET } from './model.js'
+import { spec, valid, stock, factory, vehicles as FLEET, lights as GLOW_COLOURS } from './model.js'
 import { ITEMS as GOODS } from './inventory.js'
 import { cookie as lowBeamCookie, createBeams, SPREAD as BEAM_SPREAD } from './beams.js'
+import { gridStatus, SHED_MODES, PROVINCES, PROVINCE_CODES, formatPlate, createTolls, pitstopFor, loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS, compassOf, applySpeedLimiter } from './saFeatures.js'
 
 const { sin, cos, hypot, abs, min, max, floor, atan2, PI, sqrt, round } = Math
 const el = (tag, cls, text) => {
@@ -160,6 +161,19 @@ const JOBS = [
   { id: 'boss', name: 'Rank boss', kind: 'stop', text: 'A taxi boss moves in a heavy bakkie with ' + KSS + ' Tactical close behind. The Ledger wants the bakkie stopped.', pay: 20000, vehicle: 2, limit: 190, health: 14, heat: 4 },
   // A timed lap of the streets around the player: four gates, through whatever traffic there is.
   { id: 'sprint', name: 'Street sprint', kind: 'run', race: true, text: 'Four gates through the streets around you and back to where you stand, in traffic. Beat the par time for the whole purse; a slower lap pays less.', pace: 16 },
+  // Minister & blue-light brigade missions (bluelights.js TIERS) and extra SA street crime work (indices 19+).
+  { id: 'convoy-hit', name: 'Motorcade intercept', kind: 'convoy', category: 'minister', tier: 'minister', text: 'The Minister of Infrastructure is moving in an armoured Indlovu V8 with KSS escorts. Break the motorcade and grab the dossier.', pay: 14500, heat: 4, limit: 210 },
+  { id: 'cabinet-raid', name: 'Cabinet summit', kind: 'convoy', category: 'minister', tier: 'cabinet', text: 'Six-car Cabinet motorcade rolling north with tactical armour. Disable a convoy vehicle and pull the sealed dossier.', pay: 26000, heat: 5, limit: 240 },
+  { id: 'blue-decoy', name: 'Blue-light decoy', kind: 'run', category: 'minister', text: 'Pull KSS eyes off the minister’s quiet transfer route. Lead the heat across town to {place}.', per: 650, base: 3800, pace: 14, heat: 3 },
+  { id: 'hush-money', name: 'Hush money run', kind: 'run', category: 'minister', text: 'A sealed ministerial envelope needs to reach {place}. Somebody hired a chase car to intercept it.', per: 550, base: 2800, pace: 13, heat: 2, hunt: 1 },
+  { id: 'toll-dash', name: 'Tollgate dash', kind: 'run', category: 'crime', text: 'High-speed night run past the freeway gantries to {place}. Beat the tight clock before cameras flag the plate.', per: 500, base: 2200, pace: 15, heat: 2 },
+  { id: 'blackout-run', name: 'Load-shedding run', kind: 'run', category: 'crime', dark: true, text: 'Stage 6 cuts the power across Gauteng. Hauling inverters and battery packs through dark robots to {place}.', per: 650, base: 3500, pace: 13, heat: 3 },
+  { id: 'copper-convoy', name: 'Substation haul', kind: 'run', category: 'crime', text: 'Move stripped cable away from a substation yard to {place}. Rival Copper Kings runners are watching the road.', per: 540, base: 2400, pace: 12, heat: 2, hunt: 1 },
+  { id: 'spaza-drop', name: 'Shisanyama night run', kind: 'run', category: 'crime', text: 'Quick after-hours township delivery to {place}. Keep it tidy and beat the last-orders bell.', per: 400, base: 1500, pace: 12, heat: 1 },
+  // High-stakes fictional motorcade intercept contracts (pure driving / vehicle takedown; invented offices & republic).
+  { id: 'deputy-hit', name: 'Deputy minister intercept', kind: 'convoy', category: 'minister', tier: 'deputy', text: 'Break the Deputy Minister’s 3-car escort, disable the flagship SUV, and pull the sealed tender dossier. R2.5 million payout.', pay: 2500000, heat: 3, limit: 210 },
+  { id: 'senate-hit', name: 'Senior cabinet strike', kind: 'convoy', category: 'minister', tier: 'cabinet', text: 'Armoured 6-car senior cabinet convoy running on the arterial corridor. Force the flagship to a halt and escape the full tactical lockdown for R85 million.', pay: 85000000, heat: 6, limit: 260 },
+  { id: 'president-hit', name: 'Statehouse intercept', kind: 'convoy', category: 'minister', tier: 'state', text: 'The fictional President’s 8-car armoured Statehouse motorcade is rolling through Gauteng. Stop the Indlovu V8 flagship, grab the vault dossier, and survive 8-star Task Force Ndlovu for R950 million.', pay: 950000000, heat: 8, limit: 300 },
 ]
 // Taxi loads (the user's "high risk, low effort" runs): a minibus taxi full of drugs and a short drive
 // across town, for the best pay on the board. On the way a KSS patrol may clock the taxi and flag it
@@ -175,6 +189,14 @@ export const LOADS = [
     text: 'Eighteen bricks taped under the floor of a minibus taxi, for a garage in {place}. If ' + KSS + ' flags you down, run.' },
   { id: 'load-shrooms', name: 'Crates of mushrooms', drug: 'Mushrooms', item: 'crate', n: 6, base: 14000, per: 2500, checks: 2, chance: 0.95, heat: 4,
     text: 'Six crates of mushrooms stacked where the passengers sit, for a back door in {place}. The best pay there is, and ' + KSS + ' will be looking. Run if they flag you.' },
+]
+// Additional multi-vehicle contraband cargo runs (bakkies, SUVs, saloons & taxis). Kept separate
+// from LOADS so taxi drug-load invariants stay exact.
+export const CARGO_LOADS = [
+  { id: 'load-smokes', name: 'Untaxed cigarettes', drug: 'Smuggled goods', item: 'smokes', n: 4, vehicles: [0, 3, 9, 14, 16, 18, 19], base: 4500, per: 950, checks: 1, chance: 0.65, heat: 2,
+    text: 'Four master cases with no tax stamps for a depot in {place}. Fits a taxi, saloon, bakkie or SUV. Keep moving past patrols.' },
+  { id: 'load-copper', name: 'Substation copper', drug: 'Copper cable', item: 'cable', n: 3, vehicles: [0, 3, 16, 18, 19], base: 5800, per: 1100, checks: 1, chance: 0.75, heat: 3,
+    text: 'Three heavy coils of stripped copper for a scrap yard in {place}. Needs a bakkie, SUV or taxi boot. Do not stop if ' + KSS + ' sees you.' },
 ]
 // Finishing these two works against The Ledger and costs a job of standing with it.
 const AGAINST = { inkabi: 'inkabi', witness: 'inkabi' }
@@ -293,17 +315,18 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   root.innerHTML = `<canvas id="rw-view"></canvas><div id="rw-cam" hidden><i></i><b>● REC</b><span id="rw-stamp"></span></div>
     <div id="rw-top"><div id="rw-street"><small id="rw-suburb"></small><strong id="rw-name"></strong></div>
       <div id="rw-goal" hidden><div class="rw-goal-head"><small id="rw-goal-title"></small><b id="rw-goal-pay"></b></div><strong id="rw-goal-text"></strong><div class="rw-goal-row"><span id="rw-goal-meta"></span><span id="rw-goal-clock"></span></div><div id="rw-goal-bar"><div></div></div></div>
-      <div id="rw-status"><span id="rw-clock"></span><span id="rw-cash"></span><div id="rw-heat" aria-label="Heat"></div><span id="rw-fame"></span><span id="rw-bounty"></span><span id="rw-turf"></span><div id="rw-hustle" hidden><b id="rw-hustle-score"></b><span id="rw-hustle-line"></span><i id="rw-hustle-bar"></i></div><div id="rw-docket" hidden><small id="rw-docket-title"></small><b id="rw-docket-pips"></b><div><i id="rw-docket-bar"></i></div></div></div></div>
+      <div id="rw-status"><span id="rw-clock"></span><span id="rw-cash"></span><div id="rw-heat" aria-label="Heat"></div><span id="rw-fame"></span><span id="rw-bounty"></span><span id="rw-turf"></span><span id="rw-grid"></span><div id="rw-hustle" hidden><b id="rw-hustle-score"></b><span id="rw-hustle-line"></span><i id="rw-hustle-bar"></i></div><div id="rw-docket" hidden><small id="rw-docket-title"></small><b id="rw-docket-pips"></b><div><i id="rw-docket-bar"></i></div></div></div></div>
     <div id="rw-route" hidden><span>↑</span></div>
     <div id="rw-rec" hidden>REC</div>
     <div id="rw-gps" hidden><b id="rw-gps-sign"></b><span><strong id="rw-gps-dist"></strong><small id="rw-gps-name"></small></span><p id="rw-gps-line"></p></div>
+    <div id="rw-telemetry" hidden></div>
     <canvas id="rw-map" width="232" height="232"></canvas>
     <div id="rw-dash"><div id="rw-bars"><label>Boost</label><div><i id="rw-tank"></i></div><label>Body</label><div><i id="rw-body"></i></div><label>Slow</label><div><i id="rw-slow"></i></div></div>
       <div id="rw-speed"><strong>0</strong><small>km/h</small><em id="rw-limit"></em></div></div>
     <div id="rw-signal" hidden></div>
     <div id="rw-offer" hidden></div>
     <div id="rw-toast" aria-live="polite"></div><div id="rw-flash"></div><div id="rw-result" hidden aria-live="polite"></div>
-    <div id="rw-hint">W A S D drive · Space handbrake · Shift boost · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · I carry · 4 walk in · U online · F9 record · Tab map · R recover · Esc pause</div>
+    <div id="rw-hint">W A S D drive · Space handbrake · Shift boost · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · I carry · 4 walk in · U online · Y callout · F2 telemetry · F9 record · Tab map · R recover · Esc pause</div>
     <a id="rw-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>
     <div id="rw-panel" hidden></div>
     <div id="rw-loading"><label>Gauteng &nbsp; / &nbsp; South Africa</label><strong>Loading streets…</strong><span>Reading the local map</span></div>`
@@ -562,7 +585,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Modelled heaps of brick and bent steel that stand where a building came down (rubbleHeap.js).
   const heaps = createHeaps(scene, { low, stamp: manifest.stamp })
   const cityView = createCity(scene, { anisotropy: min(8, renderer.capabilities.getMaxAnisotropy()), terrain, low, clear: pierClear, joined: deckJoined, imagery, neon })
-  const settings = { traffic: low ? 500 : 2500, radius: low ? 1 : 2, unrest: true, effects: low ? 0 : 2 }
+  const controls = loadControls(storage)
+  const persistControls = () => saveControls(storage, controls)
+  const tolls = createTolls((lat, lon) => proj.world(lat, lon))
+  const settings = { traffic: low ? 650 : 3500, radius: low ? 1 : 2, unrest: true, effects: low ? 0 : 2 }
   const perf = { tiles: 0, sim: 0, scene: 0, draw: 0, worst: 0 }
   renderer.info.autoReset = false
   // Camera effects: 0 off, 1 lens, bloom and grain, 2 adds contact shading. The look (look.js) holds the
@@ -585,8 +611,19 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Full plating comes with bulletproof glass: every system that reads the player's glass
   // (gunfire, smash-and-grabs, the hijackers' door work) sees the glass as built and plated.
   const glassOf = () => Math.max(s.glass ?? 0, (s.armour ?? 0) >= 0.5 ? 2 : 0)
-  const mesh = buildCar(build)
+  let mesh = buildCar(build)
   scene.add(mesh)
+  function rebuildPlayerCar() {
+    const oldDirt = mesh.userData.dirt?.() ?? 0.12
+    const oldDents = mesh.userData.dents?.() ?? null
+    scene.remove(mesh)
+    mesh.userData.dispose?.()
+    mesh = buildCar(build)
+    mesh.add(shadow)
+    mesh.userData.dirt?.(oldDirt)
+    if (oldDents) mesh.userData.dents?.(oldDents)
+    scene.add(mesh)
+  }
   // Soft tyre contact shadow, including on devices without a realtime shadow pass.
   const shadowPaper = el('canvas')
   shadowPaper.width = shadowPaper.height = 64
@@ -634,6 +671,34 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     mount.add(m)
     return m
   })()
+  // Dynamic underglow pool projected onto the tarmac beneath the player car (mirrors model.js glow & glowMode).
+  const underGlow = (() => {
+    const c = document.createElement('canvas')
+    c.width = c.height = 128
+    const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 14, 64, 64, 64)
+    r.addColorStop(0, 'rgba(255,255,255,0.95)')
+    r.addColorStop(0.45, 'rgba(255,255,255,0.48)')
+    r.addColorStop(0.75, 'rgba(255,255,255,0.14)')
+    r.addColorStop(1, 'rgba(255,255,255,0)')
+    g.fillStyle = r; g.fillRect(0, 0, 128, 128)
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(body.width * 2.15, body.length * 1.48).rotateX(-PI / 2),
+      new THREE.MeshBasicMaterial({
+        map: new THREE.CanvasTexture(c),
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    )
+    m.position.set(0, 0.041, 0)
+    m.renderOrder = -1
+    mount.add(m)
+    return m
+  })()
+  const underGlowCol = new THREE.Color()
   const unitMeshes = new Map()
   // Crash dents (impacts.js) to a car mesh (cars3d.js userData.dents), only when they change.
   let dentWas = 0
@@ -1123,10 +1188,37 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const camPos = new THREE.Vector3(), camAim = new THREE.Vector3(), focus = new THREE.Vector3()
   let rhythmIn = 0, busy = 1, roadsLabel = ''
   let hours = MISSIONS[mission]?.hours ?? (mission === 'lose-tail' ? 21 + 50 / 60 : mission === 'rank-run' ? 22.5 : 17.85)
-  // Act III's blackout drives (saga.js dark): the power is off, so the streetlights, the shop neon and the
-  // robots are dark and every signalled junction is a four-way stop. It holds for the whole drive.
-  const blackout = !!MISSIONS[mission]?.dark
+  // Act III's blackout drives (saga.js dark) AND free-roam load-shedding (saFeatures.js gridStatus).
+  const missionDark = !!MISSIONS[mission]?.dark
+  let gridNow = gridStatus(controls.loadShed, hours, { forced: missionDark })
+  let blackout = gridNow.dark, gridWasDark = blackout, preBlackoutSignals = traffic.signalMode, gridWait = 0
   if (blackout) traffic.signalMode = 2
+  function syncGrid(announce = true) {
+    gridNow = gridStatus(controls.loadShed, hours, { day: floor(clock / 86400), forced: missionDark || !!job?.dark })
+    blackout = gridNow.dark
+    if (blackout !== gridWasDark) {
+      if (blackout) {
+        preBlackoutSignals = traffic.signalMode
+        traffic.signalMode = 2
+        if (announce) {
+          cue('loadshed-dark')
+          say(`Load-shedding ${gridNow.label} · robots & streetlights out (+${round((gridNow.bonus - 1) * 100)}% crime pay)`, 6)
+        }
+      } else {
+        if (traffic.signalMode === 2 && !missionDark) traffic.signalMode = preBlackoutSignals === 2 ? 0 : preBlackoutSignals
+        if (announce) {
+          cue('loadshed-on')
+          say('Power restored · grid back online', 4)
+        }
+      }
+      gridWasDark = blackout
+    }
+    const chip = $('grid')
+    if (chip) {
+      chip.textContent = gridNow.stage > 0 ? (blackout ? `⚡ ${gridNow.label}` : gridNow.label) : ''
+      chip.className = blackout ? 'dark' : ''
+    }
+  }
   const say = (text, seconds = 4) => {
     $('toast').textContent = text
     toastUntil = clock + seconds
@@ -1634,7 +1726,12 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const story = job.story
     if (!story) result(won, job, why)
     if (won && story) say('Route complete')
-    else if (won) { pay(job.pay, job.title ?? job.name); standing(job); networked(job); if (job.heat) { noted('hot-job', { heat: job.heat }); filed('hot-job', { heat: job.heat }) } }
+    else if (won) {
+      const bonus = blackout && job.heat ? gridNow.bonus : 1
+      const totalPay = round(job.pay * bonus)
+      pay(totalPay, (job.title ?? job.name) + (bonus > 1 ? ' (Blackout bonus)' : ''))
+      standing(job); networked(job); if (job.heat) { noted('hot-job', { heat: job.heat }); filed('hot-job', { heat: job.heat }) }
+    }
     else say(why ?? 'Job failed', 5)
     if (job.target) job.target.done = true
     // A load leaves the boot when the run ends: delivered, seized in a search, or collected by the supplier.
@@ -1709,6 +1806,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       const won = finish && seconds < dash.rivalTime
       const pb = dash.record(build.vehicle, finish ? seconds : null, storage ?? undefined)
       end(won, 'Dash ended')
+      cue(won ? 'race-won' : 'race-lost')
+      if (pb) cue('new-best')
       say(won ? 'Simmonds Dash   +R900' : 'Simmonds Dash finished')
       panel(won ? 'Victory' : finish ? 'Second place' : 'Missed finish', [
         el('p','','Simmonds Dash   /   680 m   •   '+ (won ? '+R900' : 'No prize')),
@@ -1726,11 +1825,21 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (needs) return say(`${needs.crew} wants a ${needs.title} for that`, 4)
     if (def.kind === 'dash') return grid(def)
     if (def.race) return sprint(def)
+    if (def.kind === 'convoy') {
+      if (vip.on) vip.clear()
+      const ok = vip.spawn(car, def.tier ?? 'minister', { forced: true, ahead: 150, trip: 6000 })
+      if (!ok) { closePanel(); return say('Get onto a main road to intercept the motorcade', 4) }
+      begin(def, { convoy: def.tier ?? 'minister' })
+      closePanel()
+      say(`${vip.title} ahead (${vip.cars.length || (def.tier === 'cabinet' ? 6 : 4)} vehicles). Disable a convoy car and hold beside it to grab the dossier.`, 7)
+      return
+    }
     if (def.kind === 'run') {
       const to = place(1600 + random() * 1600)
       if (!to) { closePanel(); return say('No destination in range. Try a busier area.') }
       const km = to.d / 1000
       begin(def, { stops: [[to.name, to.x, to.z]], limit: 30 + (to.d * 1.5) / def.pace, pay: round((def.base + def.per * km) / 10) * 10, text: def.text.replace('{place}', to.name) })
+      if (def.dark) syncGrid(true)
     } else {
       const r = city.nearestRoad(car.x + sin(car.h) * 90, car.z - cos(car.h) * 90, 140, (e) => e.kind < 8 && e.len > 30)
       if (!r) { closePanel(); return say('No street nearby for that job') }
@@ -1941,6 +2050,25 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       job.progress = 1 - max(0, t.health) / (JOBS.find((j) => j.id === job.id)?.health ?? 5)
       if (t.health <= 0 && c.speed < 1.5) return end(true)
       if (d > 700) return end(false, 'They got away')
+    } else if (job.convoy) {
+      if (!vip.on) return end(false, 'The motorcade got away')
+      const targetCar = vip.principal ?? vip.cars[0]
+      if (!targetCar) return end(false, 'Lost the motorcade')
+      const d = hypot(targetCar.x - car.x, targetCar.z - car.z)
+      $('route').hidden = false
+      $('route').firstChild.style.transform = 'rotate(' + (atan2(targetCar.x - car.x, car.z - targetCar.z) - car.h) + 'rad)'
+      beacon.visible = true
+      beacon.position.set(targetCar.x, (targetCar.y ?? ground(targetCar.x, targetCar.z)) + 60, targetCar.z)
+      if (vip.brokenRole) {
+        text = 'Hold beside the stopped motorcade'
+        meta = round(d) + ' m away  ·  grabbing sealed dossier'
+        job.progress = 0.85
+      } else {
+        text = 'Intercept ' + vip.minister
+        meta = round(d) + ' m away  ·  ram to disable'
+        job.progress = clamp(max(...vip.hurt) * 0.8, 0, 0.8)
+      }
+      if (vip.grabbed) return end(true)
     } else if (job.heat) {
       text = chase.seen ? 'In sight. Break away' : inCover ? 'Out of sight. Stay still in cover' : 'Out of sight. Keep moving'
       meta = chase.heat > 0 ? floor(chase.heat) + (floor(chase.heat) === 1 ? ' star' : ' stars') + ' on you' : 'Clear'
@@ -2061,37 +2189,125 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       button(mission ? 'Back to story' : 'Leave free roam', () => { if (mission) return leave(); closePanel(); headlines(() => leave()) }, 'rw-leave'),
     )
     const settingsCol = el('div', 'rw-settings')
+    const plateLabel = formatPlate(controls.plateProv, controls.plateText, build.vehicle)
     settingsCol.append(
-      group('World', [
-        setting('Time of day', clockOf(hours), () => { hours = (hours + 3) % 24; weather?.setTime(hours) }),
+      group('Controls', [
+        setting('Driving assist', controls.assist === 0 ? 'Raw (Drift)' : controls.assist === 0.5 ? 'Sport' : 'Street', () => {
+          controls.assist = controls.assist === 1 ? 0.5 : controls.assist === 0.5 ? 0 : 1
+          persistControls()
+        }),
+        setting('Steering sensitivity', controls.steerSens === 0.7 ? 'Calm' : controls.steerSens === 1 ? 'Standard' : 'Sharp', () => {
+          controls.steerSens = controls.steerSens === 0.7 ? 1 : controls.steerSens === 1 ? 1.3 : 0.7
+          persistControls()
+        }),
+        setting('Drift / Spin mode', controls.driftMode ? 'on' : 'off', () => {
+          controls.driftMode = !controls.driftMode
+          persistControls()
+        }),
+        setting('Pad deadzone', Math.round(controls.deadzone * 100) + '%', () => {
+          controls.deadzone = controls.deadzone === 0.05 ? 0.1 : controls.deadzone === 0.1 ? 0.16 : 0.05
+          persistControls()
+        }),
+        setting('Speed limiter', controls.speedLimiter ? controls.speedLimiter + ' km/h' : 'off', () => {
+          controls.speedLimiter = controls.speedLimiter === 0 ? 60 : controls.speedLimiter === 60 ? 120 : 0
+          persistControls()
+        }),
+      ]),
+      group('Lights & Glow', [
+        setting('Underglow colour', build.glow ? 'Colour ' + build.glow : 'off', () => {
+          build.glow = ((build.glow ?? 0) + 1) % GLOW_COLOURS.length
+          rebuildPlayerCar()
+        }),
+        setting('Glow pattern', GLOW_MODE_LABELS[controls.glowMode] ?? 'Solid', () => {
+          controls.glowMode = GLOW_MODES[(GLOW_MODES.indexOf(controls.glowMode) + 1) % GLOW_MODES.length]
+          persistControls()
+        }),
+        setting('Camera FOV', controls.camFov === 0 ? 'Normal' : controls.camFov === 8 ? 'Wide' : 'Cinema', () => {
+          controls.camFov = controls.camFov === 0 ? 8 : controls.camFov === 8 ? 14 : 0
+          persistControls()
+        }),
+        setting('Camera  ·  C', CAMERAS[cam], () => { cam = (cam + 1) % 4 }),
+      ]),
+      group('World & SA', [
+        setting('Time of day', clockOf(hours), () => { hours = (hours + 3) % 24; weather?.setTime(hours); syncGrid(true) }),
         setting('Weather', weather?.kind ?? 'clear', () => nextWeather()),
-        setting('Traffic', settings.traffic + ' vehicles', () => { settings.traffic = settings.traffic >= 4000 ? 500 : settings.traffic + 500 }),
+        setting('Load-shedding', controls.loadShed === 'auto' ? `Auto (${gridNow.label})` : controls.loadShed === 'off' ? 'Off' : `Stage ${controls.loadShed}`, () => {
+          controls.loadShed = SHED_MODES[(SHED_MODES.indexOf(controls.loadShed) + 1) % SHED_MODES.length]
+          persistControls()
+          syncGrid(true)
+        }),
+        setting('Plate province', `${controls.plateProv} · ${PROVINCES[controls.plateProv]}`, () => {
+          controls.plateProv = PROVINCE_CODES[(PROVINCE_CODES.indexOf(controls.plateProv) + 1) % PROVINCE_CODES.length]
+          persistControls()
+        }),
+        setting('Traffic', settings.traffic + ' vehicles', () => { settings.traffic = settings.traffic >= 5000 ? 500 : settings.traffic + 500 }),
         setting('Robots  ·  B', SIGNAL_MODES[traffic.signalMode], () => cycleSignals()),
         setting('Street unrest', settings.unrest ? 'on' : 'off', () => { settings.unrest = !settings.unrest; if (!settings.unrest) { unrest?.clear(); traffic.stops.length = 0 } }),
       ]),
-      group('Picture', [
-        setting('Camera  ·  C', CAMERAS[cam], () => { cam = (cam + 1) % 4 }),
-        ...(look.post ? [setting('Camera effects', ['off', 'lens and bloom', 'full'][settings.effects], () => look.choose((settings.effects + 2) % 3))] : []),
+      group('Picture & Sound', [
+        ...(look.post ? [setting('Camera effects', ['off', 'lens and bloom', 'full', 'ultra (UE5)'][settings.effects] ?? 'full', () => look.choose((settings.effects + 3) % 4))] : []),
         ...(weather && !low ? [setting('Sun shadows', look.sunShadows ? 'far' : 'near the car', () => look.castShadows(!look.sunShadows))] : []),
-      ]),
-      group('Sound', [
-        setting('Street and police talk', { clean: 'clean', mild: 'mild', strong: 'strong' }[stage.rating] ?? 'mild', () => {
+        setting('Street & police talk', { clean: 'clean', mild: 'mild', strong: 'strong' }[stage.rating] ?? 'mild', () => {
           const next = { clean: 'mild', mild: 'strong', strong: 'clean' }[stage.rating] ?? 'mild'
           stage.rating = next
           try { localStorage.setItem('kassie-voice-rating', next) } catch {}
         }),
-        // The scanner bought on the black market puts KSS and the private firms on the air.
         ...(fame.owns('scanner') ? [setting('Police scanner', fame.scanner ? 'listening' : 'off', () => { stage.scanner = fame.listen(!fame.listening) })] : []),
       ]),
-      // Brand adverts from the ad network (asked first in the garage): only where its SDK is installed.
-      ...(adsInstalled ? [group('Adverts', [
-        setting('Anzu brand adverts', adNet || consented() ? 'allowed' : 'off', () => {
+      group('Tools & Pitstop', [
+        setting('Telemetry HUD  ·  F2', controls.telemetry ? 'on' : 'off', () => {
+          controls.telemetry = !controls.telemetry
+          persistControls()
+          $('telemetry').hidden = !controls.telemetry
+        }),
+        ...(() => {
+          const nearShop = trade.near?.(car.x, car.z, 45)
+          if (!nearShop) return []
+          const ps = pitstopFor(nearShop.kind)
+          return [setting(`Nearby ${nearShop.kind}: ${ps.name}`, money(ps.cost), () => {
+            if (!wallet.spend(ps.cost, ps.name)) return say(`Need ${money(ps.cost)} for ${ps.name}`, 3)
+            if (ps.id === 'wash') { mesh.userData.dirt?.(0); say('Car washed · gleaming', 3) }
+            else if (ps.id === 'kota') { car.tank = 1; say('Boost tank topped up · lekker', 3) }
+            else { car.damage = max(0, car.damage - 0.35); wear.repair(0.35); say('35% body and wear patched', 3) }
+          })]
+        })(),
+        setting('Car wash', 'R30', () => {
+          if (wallet.spend(30, 'Car wash')) { mesh.userData.dirt?.(0); cue('pitstop-wash'); say('Car washed · gleaming', 3) }
+          else say('Need R30 for a wash', 3)
+        }),
+        setting('Shisanyama & kota', 'R60', () => {
+          if (wallet.spend(60, 'Shisanyama & kota')) { car.tank = 1; cue('pitstop-kota'); say('Boost tank topped up · lekker', 3) }
+          else say('Need R60 for a kota', 3)
+        }),
+        setting('Back-street fix', 'R120', () => {
+          if (wallet.spend(120, 'Back-street fix')) { car.damage = max(0, car.damage - 0.35); wear.repair(0.35); cue('pitstop-patch'); say('35% body and wear patched', 3) }
+          else say('Need R120 for a quick fix', 3)
+        }),
+        setting('Recover car  ·  R', 'Reset', () => { recover(car, city); closePanel(); say('Back on the street', 2) }),
+        setting('Clip recorder  ·  F9', clip?.recording ? 'Stop' : 'Start', () => { closePanel(); recordClip() }),
+      ]),
+      // Ad settings: direct sponsor view reporting (always available) and Anzu brand adverts (where installed).
+      group('Adverts', [
+        setting('Sponsor view reports', (() => { try { return (storage ?? localStorage).getItem(ADS_OPT_OUT) === 'off' ? 'off' : 'on' } catch { return 'on' } })(), () => {
+          const store = storage ?? localStorage
+          let cur = 'on'
+          try { cur = store.getItem(ADS_OPT_OUT) === 'off' ? 'off' : 'on' } catch {}
+          try { store.setItem(ADS_OPT_OUT, cur === 'off' ? 'on' : 'off') } catch {}
+          say(cur === 'off' ? 'Sponsor view reports enabled' : 'Sponsor view reports paused', 2)
+        }),
+        setting('Ad views this run', `${Object.values(paidAds.totals()).reduce((n, r) => n + r.views, 0)}`, () => {
+          const n = Object.values(paidAds.totals()).reduce((s, r) => s + r.views, 0)
+          const flushed = paidAds.flush()
+          say(flushed ? `Synced ${n} ad views` : `${n} ad views counted this run`, 2)
+        }),
+        ...(adsInstalled ? [setting('Anzu brand adverts', adNet || consented() ? 'allowed' : 'off', () => {
           const on = !consented()
           try { localStorage.setItem(ADS_KEY, on ? 'on' : 'off') } catch {}
           if (on) startAds(); else stopAds()
-        }),
-      ])] : []),
+        })] : []),
+      ]),
     )
+    status.append(chip('Plate', plateLabel), chip('Grid', gridNow.label))
     const about = el('details', 'rw-about')
     about.append(
       el('summary', '', 'About this map and the credits'),
@@ -2103,30 +2319,46 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (!hushed) { hushed = true; stage.hush?.(true) }
     $('panel').dataset.menu = 'pause'
   }
+  let jobFilter = 'all', jobSort = 'default'
+  const jobPayVal = (j) => {
+    const path = crime.pathOf(j.id), rate = path ? crime.rate(path) : 1
+    if (j.kind === 'run' && j.base) return round((j.base + j.per * 2.4) * rate)
+    return round((j.pay ?? 0) * rate)
+  }
+  const sortList = (list) => {
+    const arr = list.slice()
+    if (jobSort === 'pay') arr.sort((a, b) => jobPayVal(b) - jobPayVal(a))
+    else if (jobSort === 'heat') arr.sort((a, b) => (a.heat ?? 0) - (b.heat ?? 0))
+    else if (jobSort === 'open') arr.sort((a, b) => Number(crime.open(b.id)) - Number(crime.open(a.id)))
+    return arr
+  }
   function jobBoard(crew = null) {
     if (mission && !job) return
     if (netSquad && !job) return say(`${NET[netSquad.network].name} are on you. Lose them first`, 3)
     if (job) return panel(job.title ?? job.name, [el('p', '', job.text ?? job.brief ?? ''), button('Abandon job', () => { end(false, 'Job abandoned'); closePanel() }), button('Back', closePanel, 'rw-main')])
     const entry = (j, key) => {
       const i = JOBS.indexOf(j), needs = crime.open(j.id) ? null : crime.needs(j.id), path = crime.pathOf(j.id)
-      const b = button('', () => startJob(i), j.kind === 'dash' ? 'rw-strip' : '')
+      const b = button('', () => startJob(i), j.kind === 'dash' ? 'rw-strip' : j.category === 'minister' ? 'rw-minister' : '')
       b.dataset.job = i
-      b.dataset.key = key
-      b.append(el('strong', '', key + '  ' + j.name + (path && !crew ? '   ·   ' + CREWS[path].crew : '')))
+      if (key !== undefined && key !== '') b.dataset.key = key
+      b.append(el('strong', '', (key !== undefined && key !== '' ? key + '  ' : '') + j.name + (path && !crew ? '   ·   ' + CREWS[path].crew : '')))
       if (needs) {
         b.disabled = true
         b.append(el('small', '', `Locked. ${needs.crew} gives this to a ${needs.title}.`))
         return b
       }
       b.append(el('small', '', j.text.replace('{place}', 'a stop across town')))
-      // What it pays (a delivery by distance: startJob picks a stop 1.6 to 3.2 km away), how hot it is, what kind.
-      const rate = path ? crime.rate(path) : 1, r10 = (n) => round((n * rate) / 10) * 10
+      const rate = path ? crime.rate(path) : 1, blackoutMul = blackout && j.heat ? gridNow.bonus : 1
+      const r10 = (n) => round((n * rate * blackoutMul) / 10) * 10
       const pays = j.race ? 'Purse by lap' : j.kind === 'run' && j.base ? `${money(r10(j.base + j.per * 1.6))}–${money(r10(j.base + j.per * 3.2))}` : j.pay ? money(r10(j.pay)) : ''
       const best = j.kind === 'dash' ? dash.record(build.vehicle, undefined, storage ?? undefined) : 0
       b.append(tags([
         pays && ['pay', pays],
-        ['', j.race ? 'Race' : { run: 'Delivery', stop: 'Takedown', dash: 'Race' }[j.kind] ?? 'Job'],
+        ['', j.race ? 'Race' : j.kind === 'convoy' ? 'Convoy' : { run: 'Delivery', stop: 'Takedown', dash: 'Race' }[j.kind] ?? 'Job'],
+        j.category === 'minister' && ['risk', 'Minister'],
+        j.dark && ['risk', 'Stage 6'],
         j.heat ? ['risk', '★'.repeat(j.heat)] : j.kind === 'stop' ? ['risk', 'Ram it'] : null,
+        blackoutMul > 1 && ['pay', `+${round((blackoutMul - 1) * 100)}% Blackout`],
         rate > 1 && ['', '×' + rate + ' at your rank'],
         best && ['', 'Best ' + best.toFixed(2) + ' s'],
       ]))
@@ -2147,6 +2379,18 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       panel(c.crew, body)
       $('panel').dataset.board = crew
       return
+    }
+    const bar = el('div', 'rw-tabs')
+    for (const [id, lbl] of [['all', 'All'], ['work', 'Work'], ['minister', 'Minister'], ['crime', 'Crime'], ['races', 'Races'], ['street', 'Crews & Market']]) {
+      const t = button(lbl, () => { jobFilter = id; jobBoard() }, jobFilter === id ? 'rw-tab active' : 'rw-tab')
+      t.setAttribute('aria-pressed', String(jobFilter === id))
+      bar.append(t)
+    }
+    const sorts = el('div', 'rw-sorts')
+    for (const [id, lbl] of [['default', 'Order'], ['pay', 'Pay ↓'], ['heat', 'Heat ↑'], ['open', 'Open first']]) {
+      const t = button(lbl, () => { jobSort = id; jobBoard() }, jobSort === id ? 'rw-sort active' : 'rw-sort')
+      t.setAttribute('aria-pressed', String(jobSort === id))
+      sorts.append(t)
     }
     const crews = Object.keys(CREWS).map((p, n) => {
       const c = CREWS[p], me = crime.summary().find((x) => x.path === p), key = n ? 0 : 9
@@ -2177,45 +2421,49 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     nets_.append(el('strong', '', 'U  Crime networks'), el('small', '', 'Five networks, their turf, fronts and feuds. Runs and hits for the ones who trust you.' + (marked.length ? ` Marked by ${marked.join(', ')}.` : '')))
     const loads = button('', () => loadBoard())
     loads.dataset.key = 'T'
-    loads.append(el('strong', '', 'T  Taxi loads'), el('small', '', 'A minibus taxi full of dagga, cocaine or mushrooms, across town. Big money; if ' + KSS + ' flags you down, you run.'))
-    panel('Jobs', [
-      ...(jobOffer ? [el('h3', 'rw-sec', 'On your phone'), jobOfferRow()] : []),
-      el('h3', 'rw-sec', 'Work'),
-      ...JOBS.slice(0, 4).map((j, i) => entry(j, i + 1)),
-      ...JOBS.slice(5, 8).map((j, i) => entry(j, i + 6)),
-      el('h3', 'rw-sec', 'Races'),
-      entry(JOBS[4], 5),
-      lap,
-      town,
-      races,
-      strips,
-      el('h3', 'rw-sec', 'The street'),
-      loads,
-      nets_,
-      ...crews,
-      shop,
+    loads.append(el('strong', '', 'T  Cargo & taxi loads'), el('small', '', 'Dagga, cocaine, mushrooms, untaxed smokes & copper cable across town. Big money; if ' + KSS + ' flags you down, run.'))
+
+    const workEntries = sortList([...JOBS.slice(0, 4), ...JOBS.slice(5, 8)]).map((j) => {
+      const idx = JOBS.indexOf(j)
+      return entry(j, idx < 4 ? idx + 1 : idx + 1)
+    })
+    const ministerJobs = sortList(JOBS.filter((j) => j.category === 'minister')).map((j) => entry(j))
+    const extraCrime = sortList(JOBS.filter((j) => j.category === 'crime')).map((j) => entry(j))
+    const show = (tab) => jobFilter === 'all' || jobFilter === tab
+
+    const body = [
+      bar,
+      sorts,
+      ...(jobOffer && (show('work') || show('street') || show('crime')) ? [el('h3', 'rw-sec', 'On your phone'), jobOfferRow()] : []),
+      ...(show('minister') && ministerJobs.length ? [el('h3', 'rw-sec', `Minister & Blue-Light Brigade (${ministerJobs.length})`), ...ministerJobs] : []),
+      ...(show('crime') && extraCrime.length ? [el('h3', 'rw-sec', `High-Heat SA Crime (${extraCrime.length})`), ...extraCrime] : []),
+      ...(show('work') ? [el('h3', 'rw-sec', `Work (${workEntries.length})`), ...workEntries] : []),
+      ...(show('races') ? [el('h3', 'rw-sec', 'Races & Strips (5)'), entry(JOBS[4], 5), lap, town, races, strips] : []),
+      ...(show('street') ? [el('h3', 'rw-sec', 'Crews, Loads & Black Market (5)'), loads, nets_, ...crews, shop] : []),
       button('Back', closePanel, 'rw-main'),
-      el('p', '', 'All crews, units and firms here are invented. Keys 1 to 8 and R start an event, S lists the city sprints, N the freeway races, D the strips, U the crime networks, T the taxi loads (F is full screen); 9 and 0 open a crew, M the black market.'),
-    ])
+      el('p', '', 'All crews, units, ministers and firms here are invented. Keys 1–8 and R start an event, S city sprints, N freeway races, D strips, U networks, T cargo loads, 9/0 crews, M black market.'),
+    ]
+    panel('Jobs', body)
     $('panel').dataset.board = 'all'
   }
-  // The taxi loads page (LOADS): what each pays across town, and how likely a patrol is.
+  // The taxi & boot loads page (LOADS + CARGO_LOADS): what each pays across town, and which vehicles can carry it.
   function loadBoard() {
-    const taxi = build.vehicle === 0, inv = nightOut?.inv
-    const rows = LOADS.map((L, n) => {
+    const inv = nightOut?.inv
+    const rows = [...LOADS, ...CARGO_LOADS].map((L, n) => {
       const b = button('', () => startLoad(L))
       b.dataset.key = String(n + 1)
       b.append(el('strong', '', `${n + 1}  ${L.name}`))
-      // startLoad picks a drop 1.4 to 3.0 km away.
+      const okVehicles = L.vehicles ?? [0]
+      const fitsCar = okVehicles.includes(build.vehicle)
       const low = round((L.base + L.per * 1.4) / 100) * 100, high = round((L.base + L.per * 3.0) / 100) * 100
       b.append(el('small', '', L.text.replace('{place}', 'a stop across town')))
       b.append(tags([['pay', `${money(low)}–${money(high)}`], ['', L.drug], ['risk', (L.checks > 1 ? 'Expect patrols' : L.chance > 0.7 ? 'Patrol likely' : 'Patrol may come') + '  ·  run: ' + '★'.repeat(L.heat)]]))
-      const why = !taxi ? `It goes in a minibus taxi: drive the ${FLEET[0]?.name ?? 'taxi'} (pick it in the garage).` : !GOODS[L.item] ? 'Nobody has that load ready yet.' : !inv ? 'Nobody is loading taxis right now.' : ''
+      const why = !fitsCar ? `Drive ${okVehicles.map((id) => FLEET[id]?.name).filter(Boolean).slice(0, 3).join(', ')}${okVehicles.length > 3 ? '…' : ''} (pick it in the garage).` : !GOODS[L.item] ? 'Nobody has that load ready yet.' : !inv ? 'Nobody is loading right now.' : ''
       if (why) { b.disabled = true; b.append(el('small', '', why)) }
       return b
     })
-    panel('Taxi loads', [
-      el('p', '', 'High risk, low effort. Drive a loaded taxi across town and get paid at the door. Stop for ' + KSS + ' and they search the taxi: the load is seized, it is dealing on your docket, and it goes to court. So you do not stop. The drop will not open with ' + KSS + ' behind you.'),
+    panel('Cargo & taxi loads', [
+      el('p', '', 'High risk, big reward. Haul contraband across town and get paid at the door. Stop for ' + KSS + ' and they search the boot: seized load and docket charges. So run. The drop only opens once the heat is gone.'),
       ...rows,
       button('Back to all jobs', () => jobBoard()),
       button('Close', closePanel, 'rw-main'),
@@ -2225,9 +2473,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
   function startLoad(L) {
     if (job || mission || travelling) return
-    if (chase.heat > 0) return say('Nobody loads a taxi with ' + KSS + ' on you. Lose them first', 4)
+    if (chase.heat > 0) return say('Nobody loads a car with ' + KSS + ' on you. Lose them first', 4)
     const inv = nightOut?.inv
-    if (build.vehicle !== 0 || !inv || !GOODS[L.item]) return
+    if (L.vehicles ? (!L.vehicles.includes(build.vehicle) || !inv || !GOODS[L.item]) : false) return
+    if (!L.vehicles) { if (build.vehicle !== 0 || !inv || !GOODS[L.item]) return }
     const to = place(1400 + random() * 1600)
     if (!to) { closePanel(); return say('No drop in range. Try a busier area.') }
     // As much as fits in the boot. Less than half, and the supplier keeps it.
@@ -2456,6 +2705,19 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       g.arc(X(x), Y(-z), 9, 0, 7)
       g.fill()
     }
+    // Live roaming vehicles across Gauteng (constantly driving real overview roads).
+    for (const rv of roamers) {
+      g.fillStyle = rv.kind === 'patrol' ? '#4f9dff' : '#ff66aa'
+      g.beginPath()
+      g.arc(X(rv.x), Y(-rv.z), rv.kind === 'patrol' ? 4.5 : 5, 0, 7)
+      g.fill()
+    }
+    if (rallyPin && clock < rallyPin.until) {
+      g.fillStyle = '#45ffd0'
+      g.beginPath()
+      g.arc(X(rallyPin.x), Y(-rallyPin.z), 8, 0, 7)
+      g.fill()
+    }
     g.fillStyle = '#31eac4'
     g.beginPath()
     g.arc(X(car.x), Y(-car.z), 6, 0, 7)
@@ -2498,7 +2760,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Sbu's street name (reputation.js): what escapes, busts and hot jobs have made of him. It pays
   // nothing; it decides what the black market sells, and the scanner bought there is what puts KSS
   // and the private firms' radio traffic on the air.
-  const stage = createSoundstage({ audio, sound, host: root, scanner: fame.scanner, rep: fame.level })
+  const stage = createSoundstage({ audio, sound, host: root, scanner: fame.scanner, rep: fame.level, chaseMusic: true, musicEnabled: () => musicEnabled() })
   // The sat-nav (satnav.js): Mavis reads out the turns of whatever route is up (a job's, a race's, or a
   // place picked on the Tab map) and has views on the driving. Her recorded clips are soundstage lines
   // gps-*; where one is missing the system's speech voice reads it, and the box shows it either way.
@@ -2633,6 +2895,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     shake = min(1, shake + strength * 0.05)
     if (strength > 3) thump(strength)
   }
+  const sirenUnits = []
   function soundFrame() {
     const live = sound() && !paused && !travelling
     let nearest = Infinity, firmNear = Infinity, firm = null
@@ -2643,16 +2906,26 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       if (u.firm && d < firmNear) { firmNear = d; firm = u.firm }
     }
     // Each unit's siren: how far, how fast it closes in (for doppler) and on which side (for pan).
-    const units = chase.units.map((u) => {
+    // Reuse the array and slots to avoid per-frame allocations during chases.
+    const units = sirenUnits
+    let un = 0
+    for (const u of chase.units) {
       const dx = u.car.x - car.x, dz = u.car.z - car.z, d = hypot(dx, dz) || 1
-      return { kind: u.kind, distance: d, closing: -((u.car.vx - car.vx) * dx + (u.car.vz - car.vz) * dz) / d, side: (dx * cos(car.h) + dz * sin(car.h)) / d }
-    })
+      const o = (units[un++] ??= {})
+      o.kind = u.kind; o.distance = d
+      o.closing = -((u.car.vx - car.vx) * dx + (u.car.vz - car.vz) * dz) / d
+      o.side = (dx * cos(car.h) + dz * sin(car.h)) / d
+    }
     // The convoy's lead car has a siren of its own.
     const lead = vip.cars[0]
     if (lead) {
       const dx = lead.x - car.x, dz = lead.z - car.z, d = hypot(dx, dz) || 1, lvx = sin(lead.h) * lead.speed, lvz = -cos(lead.h) * lead.speed
-      units.push({ kind: 'vip', distance: d, closing: -((lvx - car.vx) * dx + (lvz - car.vz) * dz) / d, side: (dx * cos(car.h) + dz * sin(car.h)) / d })
+      const o = (units[un++] ??= {})
+      o.kind = 'vip'; o.distance = d
+      o.closing = -((lvx - car.vx) * dx + (lvz - car.vz) * dz) / d
+      o.side = (dx * cos(car.h) + dz * sin(car.h)) / d
     }
+    units.length = un
     let crowd = Infinity
     for (const z of unrest?.zones ?? []) crowd = min(crowd, hypot(z.x - car.x, z.z - car.z))
     stage.frame({
@@ -2722,10 +2995,22 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     else if (e.code === 'KeyE') callContact('clerk', 'E')
     else if (e.code === 'KeyK') nextWeather()
     else if (e.code === 'F9') recordClip()
-    else if (e.code === 'KeyT') { hours = (hours + 3) % 24; weather?.setTime(hours); say('Time ' + clockOf(hours)) }
+    else if (e.code === 'KeyT') { hours = (hours + 3) % 24; weather?.setTime(hours); syncGrid(true); say('Time ' + clockOf(hours)) }
     else if (e.code === 'KeyR') { recover(car, city); say('Back on the street') }
     else if (e.code === 'KeyH') $('hint').hidden = !$('hint').hidden
     else if (e.code === 'KeyV') photoMode()
+    else if (e.code === 'KeyY' && online?.active && online?.event) {
+      const text = CALLOUTS[calloutIdx++ % CALLOUTS.length]
+      const stamp = online.mapStamp ?? null
+      if (stamp) online.event({ map: stamp, type: 'callout', text, x: round(car.x), z: round(car.z) })
+      else say('Callout ready once online world connects', 2)
+    }
+    else if (e.code === 'F2') {
+      controls.telemetry = !controls.telemetry
+      persistControls()
+      $('telemetry').hidden = !controls.telemetry
+      say(controls.telemetry ? 'Telemetry HUD on' : 'Telemetry HUD off', 2)
+    }
     else if (e.code === 'KeyL') {
       const r = slowmo.press()
       if (!r.on && r.reason) say(r.reason === 'empty' ? 'Slow motion: drift, jump and drive on the edge to fill the meter' : 'No slow motion in a race, a job or a story drive', 3)
@@ -3160,20 +3445,26 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const pool = [], lvl = docket.level
     for (const o of nets.offers(car.x, car.z)) {
       const hit = o.kind === 'hit'
-      if (hit && lvl >= 3) pool.push({ kind: 'net', o, from: NET[o.network].boss, title: o.name, pay: o.pay, text: o.text })
-      pool.push({ kind: 'net', o, from: NET[o.network].boss, title: o.name, pay: o.pay, text: o.text })
+      if (!hit || lvl >= 3) pool.push({ kind: 'net', o, from: NET[o.network].boss, title: o.name, pay: o.pay, text: o.text })
     }
     if (lvl >= 1) {
       JOBS.forEach((j, i) => {
         const path = crime.pathOf(j.id)
-        if (!path || !crime.open(j.id)) return
-        const rate = crime.rate(path)
-        const pay = j.race ? 0 : j.kind === 'run' && j.base ? round(((j.base + j.per * 2.2) * rate) / 10) * 10 : j.pay ? round((j.pay * rate) / 10) * 10 : 0
-        pool.push({ kind: 'crew', i, from: CREWS[path].crew, title: j.name, pay, text: j.text.replace('{place}', 'a stop across town') })
+        if (path && crime.open(j.id)) {
+          const rate = crime.rate(path)
+          const pay = j.race ? 0 : j.kind === 'run' && j.base ? round(((j.base + j.per * 2.2) * rate) / 10) * 10 : j.pay ? round((j.pay * rate) / 10) * 10 : 0
+          pool.push({ kind: 'crew', i, from: CREWS[path].crew, title: j.name, pay, text: j.text.replace('{place}', 'a stop across town') })
+        } else if (j.category === 'minister' && lvl >= (j.tier === 'cabinet' ? 3 : 2)) {
+          const pay = j.kind === 'run' && j.base ? round((j.base + j.per * 2.2) / 10) * 10 : j.pay ?? 0
+          pool.push({ kind: 'crew', i, from: 'Blue-Light Tip', title: j.name, pay, text: j.text.replace('{place}', 'a stop across town') })
+        } else if (j.category === 'crime' && lvl >= 1) {
+          const pay = j.kind === 'run' && j.base ? round((j.base + j.per * 2.2) / 10) * 10 : j.pay ?? 0
+          pool.push({ kind: 'crew', i, from: 'Gauteng Fixer', title: j.name, pay, text: j.text.replace('{place}', 'a stop across town') })
+        }
       })
-      if (build.vehicle === 0)
-        for (const L of LOADS)
-          if (GOODS[L.item]) pool.push({ kind: 'load', L, from: 'The rank', title: L.name, pay: round(((L.base + L.per * 2) * 1) / 100) * 100, text: L.text.replace('{place}', 'a yard across town') })
+      for (const L of [...LOADS, ...CARGO_LOADS])
+        if (GOODS[L.item] && (L.vehicles ?? [0]).includes(build.vehicle))
+          pool.push({ kind: 'load', L, from: 'The rank', title: L.name, pay: round(((L.base + L.per * 2) * 1) / 100) * 100, text: L.text.replace('{place}', 'a yard across town') })
     }
     if (lvl >= 2 && fame.owns('pistol'))
       pool.push({ kind: 'holdup', from: 'Two-Hats', title: 'Kluis van round', pay: 0, text: 'A Kluis van does its round near you in a few minutes. The escort car is the problem.' })
@@ -3239,11 +3530,57 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   netplay = createNetplay({ scene, root, online, build: () => build, say, cue, hurt: hurtBy,
     glass: () => glassOf(), armour: () => s.armour ?? 0, detail: low ? 1 : 2 })
   // World events (worldevents.js): the other drivers' 3D events for this map, and the shared start
-  // of the world we joined. The events table holds at least one handler; onStart parks our car
-  // at the shared start (the same pose every driver was given).
+  // of the world we joined. Supports quick SA callouts, headlight/glow flashes, and rally beacons.
+  const CALLOUTS = ['Sharp!', 'Pull up by Sandton!', 'Race me?', 'Blue lights ahead!', 'Watch the speed trap!', 'Load-shedding!']
+  let calloutIdx = 0, rallyPin = null, meshMapStamp = null
   const worldEventHandlers = {
-    note: (event, ctx) => say('World event: ' + (event?.type ?? 'unknown'), 3)
+    note: (event) => say('World event: ' + String(event?.type ?? 'unknown').slice(0, 40), 3),
+    callout: (event, ctx) => {
+      const tag = String(ctx?.from ?? '').slice(0, 6)
+      const txt = String(event?.text ?? '').slice(0, 80)
+      if (txt) say(`Driver ${tag}: ${txt}`, 4)
+      if (Number.isFinite(event?.x) && Number.isFinite(event?.z)) rallyPin = { x: event.x, z: event.z, until: clock + 25 }
+    },
+    flash: () => { flash = max(flash, 0.25) },
+    rally: (event) => {
+      if (Number.isFinite(event?.x) && Number.isFinite(event?.z)) {
+        rallyPin = { x: event.x, z: event.z, until: clock + 60 }
+        say('Rally beacon dropped on the map', 4)
+      }
+    },
   }
+  // Ambient real-time Gauteng roaming vehicles (street racers & roving patrols moving continuously across overview roads).
+  const roamers = (() => {
+    const pool = (overview.roads ?? []).filter((r) => r[0] <= 2 && r[2]?.length >= 8)
+    const out = []
+    for (let i = 0; i < min(12, pool.length); i++) {
+      const road = pool[floor((i * pool.length) / min(12, pool.length))]
+      const kind = i % 3 === 0 ? 'patrol' : 'racer'
+      out.push({ road: road[2], seg: floor(random() * (road[2].length / 2 - 1)), t: random(), dir: i % 2 ? 1 : -1, speed: kind === 'patrol' ? 24 : 33, x: road[2][0], z: -road[2][1], kind, duelAt: -99 })
+    }
+    return out
+  })()
+  function tickRoamers(dt) {
+    for (const rv of roamers) {
+      const pts = rv.road, n = pts.length / 2
+      if (n < 2) continue
+      const i0 = clamp(rv.seg, 0, n - 2), i1 = i0 + 1
+      const ax = pts[2 * i0], az = -pts[2 * i0 + 1], bx = pts[2 * i1], bz = -pts[2 * i1 + 1]
+      const segLen = max(1, hypot(bx - ax, bz - az))
+      rv.t += (rv.dir * rv.speed * dt) / segLen
+      if (rv.t >= 1) { rv.t = 0; if (rv.seg + 1 < n - 1) rv.seg++; else rv.dir = -1 }
+      else if (rv.t <= 0) { rv.t = 1; if (rv.seg > 0) rv.seg--; else rv.dir = 1 }
+      rv.x = ax + (bx - ax) * rv.t
+      rv.z = az + (bz - az) * rv.t
+      if (rv.kind === 'racer' && !job && !bust && clock - rv.duelAt > 45 && hypot(rv.x - car.x, rv.z - car.z) < 28 && car.speed > 18) {
+        rv.duelAt = clock
+        pay(1500, 'Street duel passed')
+        cue('street-duel')
+        say('Outran a roaming street racer · +R1 500', 4)
+      }
+    }
+  }
+  if (online?.on) online.on((m) => { if (m?.type === 'mesh-world' && typeof m.map === 'string') { meshMapStamp = m.map; if (online) online.mapStamp = m.map } })
   worldEvents = createWorldEvents({
     online,
     events: worldEventHandlers,
@@ -3618,20 +3955,54 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       const dx = car.x - jb.x, dz = car.z - jb.z, d = hypot(dx, dz)
       if (d < 2.7 && d > 1e-3) { car.x = jb.x + (dx / d) * 2.7; car.z = jb.z + (dz / d) * 2.7 }
     }
-    // The blue-light convoy: free roam only.
+    // Live load-shedding schedule & grid status chip.
+    if ((gridWait -= dt) <= 0) { gridWait = 4; syncGrid(true) }
+    tickRoamers(dt)
+    // E-toll gantries along Gauteng freeways.
+    if (!racing() && !bust)
+      for (const n of tolls.frame(clock, car, { drafting: vip.draft, platesSwapped: !!car.hidden, chasing: chase.heat > 0 })) {
+        if (n.name === 'toll-paid') {
+          if (wallet.cash >= n.fee) wallet.spend(n.fee, n.gantry)
+          say(`${n.gantry} · e-tag −${money(n.fee)}`, 2.5)
+        } else if (n.name === 'toll-dodged') {
+          say(`${n.gantry} dodged at ${n.kmh} km/h`, 3)
+          cue('toll-dodged')
+        } else if (n.name === 'toll-exempt') {
+          say(`${n.gantry} cleared · ${n.why === 'convoy' ? 'minister convoy draft' : 'clean plates'}`, 2.5)
+          cue('toll-exempt')
+        }
+      }
+    // The blue-light convoy: free roam only (unless a convoy mission spawned it).
     if (racing() || bust) { if (vip.on) vip.clear() }
-    else
-      for (const n of vip.frame(dt, car, chase.heat)) {
+    else {
+      for (const n of vip.frame(dt, car, job?.convoy ? 0 : chase.heat)) {
         cue(n.name)
-        if (n.name === 'vip-coming') say('Blue lights in the mirror: a minister’s convoy. Keep left and let it by', 5)
-        else if (n.name === 'vip-broken') say(n.role === 'principal' ? 'The minister’s car is broken. The convoy has stopped around it' : 'A convoy car is broken. They have stopped around it', 5)
-        else if (n.name === 'vip-obstructed') {
+        if (n.name === 'vip-coming') {
+          if (n.tier === 'state') cue('vip-state')
+          else if (n.tier === 'cabinet') cue('vip-cabinet')
+          else if (n.tier === 'deputy') cue('vip-deputy')
+          say(`Blue lights in the mirror: ${n.title ?? 'a minister’s convoy'} (${n.count ?? vip.cars.length} cars). Keep left and let it by`, 5)
+        }
+        else if (n.name === 'vip-broken') say(n.role === 'principal' ? `The ${vip.minister}’s car is broken! Stop beside it to grab the dossier (${money(n.dossier ?? vip.dossier)})` : `A convoy car is broken! Hold beside the motorcade to grab the dossier (${money(n.dossier ?? vip.dossier)})`, 6)
+        else if (n.name === 'vip-dossier') {
+          if (!job?.convoy) pay(n.amount, `Minister dossier · ${n.title}`)
+          fame.note('hot-job', { heat: n.tier === 'state' ? 8 : 4 })
+          raiseChase(n.tier === 'state' ? 8 : n.tier === 'cabinet' ? 6 : 4, n.tier === 'state' ? 8 : 6)
+          say(`Sealed dossier grabbed!${job?.convoy ? '' : ' +' + money(n.amount)} · ${n.tier === 'state' ? 'Task Force Ndlovu deployed' : 'every KSS unit in Gauteng wants you'}`, 6)
+        } else if (n.name === 'vip-obstructed') {
           chase.raise(2)
           filed('convoy', { level: 1 })
           say('You are holding up the minister’s convoy. The escort has called it in', 4)
           music?.track?.(2)
-        } else if (n.name === 'vip-draft') say('Tucked in behind the convoy: nobody stops you for speed here', 3)
+        } else if (n.name === 'vip-draft') say('Tucked in behind the convoy: slipstream boost & zero speeding fines', 3)
       }
+      // Drafting behind the blue-light brigade feeds a smooth boost refill and slight slipstream pull.
+      if (vip.draft && car.speed > 20) {
+        car.tank = min(1, car.tank + dt * 0.08)
+        car.vx += sin(car.h) * dt * 1.4
+        car.vz -= cos(car.h) * dt * 1.4
+      }
+    }
     traffic.yieldTo = vip.on ? vip.clearAhead : null
     traffic.plough = vip.on ? vip : null
     if (vip.on) {
@@ -4092,10 +4463,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     for (let i = 0; i < max(cars.length, vipViews.length); i++) {
       const c = cars[i]
       let v = vipViews[i]
-      if (v && (!c || v.role !== c.role)) { scene.remove(v.mesh); v.mesh.userData.dispose?.(); v = vipViews[i] = null }
+      if (v && (!c || v.role !== c.role || v.vehicle !== c.build.vehicle)) { scene.remove(v.mesh); v.mesh.userData.dispose?.(); v = vipViews[i] = null }
       if (!c) continue
       if (!v) {
-        v = vipViews[i] = { role: c.role, mesh: buildCar(c.build, { detail: low ? 0 : 1 }), y: city.surface(c.x, c.z, car.y + 3, SUP).y }
+        v = vipViews[i] = { role: c.role, vehicle: c.build.vehicle, mesh: buildCar(c.build, { detail: low ? 0 : 1 }), y: city.surface(c.x, c.z, car.y + 3, SUP).y }
         scene.add(v.mesh)
       }
       v.y = city.surface(c.x, c.z, v.y + 2.5, SUP).y
@@ -4123,8 +4494,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     for (const [i, code] of padKeys) if (press(i) > 0.5) { bits |= 1 << i; if (!(p.held & (1 << i))) onKey({ type: 'keydown', code, target: document.body, preventDefault() {} }) }
     p.held = bits
     if (!$('panel').hidden) return p
-    // A small dead zone, then a curve that is gentle around the centre.
-    const x = g.axes[0] ?? 0, a = max(0, abs(x) - 0.1) / 0.9
+    // Deadzone from player's controls settings, then a gentle curve around centre.
+    const dz = controls.deadzone ?? 0.1
+    const x = g.axes[0] ?? 0, a = max(0, abs(x) - dz) / (1 - dz)
     p.dir = Math.sign(x) * a * (0.45 + 0.55 * a)
     p.gas = press(7); p.brake = press(6)
     p.hand = press(0) > 0.5
@@ -4134,9 +4506,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   function step(dt) {
     env.grip = weather?.grip ?? 1
     env.dt = dt
+    env.assist = controls.assist
+    env.drift = controls.driftMode
+    env.steerRate = controls.steerSens
     const pad = gamepad()
+    const rawGas = max(down('KeyW', 'ArrowUp') ? 1 : 0, pad.gas)
     const input = wreck > 0 || bust ? { gas: 0, brake: bust ? 1 : 0.4, dir: 0 } : {
-      gas: max(down('KeyW', 'ArrowUp') ? 1 : 0, pad.gas), brake: max(down('KeyS', 'ArrowDown') ? 1 : 0, pad.brake),
+      gas: applySpeedLimiter(rawGas, car.speed, controls.speedLimiter), brake: max(down('KeyS', 'ArrowDown') ? 1 : 0, pad.brake),
       dir: clamp(+down('KeyD', 'ArrowRight') - +down('KeyA', 'ArrowLeft') + pad.dir, -1, 1), hand: down('Space') || pad.hand, boost: down('ShiftLeft', 'ShiftRight') || pad.boost,
     }
     // The parts' effects (carDamage.js): a weaker engine, bent wheels pulling and shaking the wheel,
@@ -4571,6 +4947,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
     // Fronts of the crime networks the player has found, in the network's colour.
     for (const f of nets.fronts) if (nets.known(f.id) && abs(f.x - car.x) < reach && abs(f.z - car.z) < reach) dot(f.x, f.z, 5, NET[f.network].colour)
+    // Real-time ambient traffic & province-wide roaming cars on the minimap.
+    for (let i = 0; i < traffic.n; i++) {
+      if (!traffic.state[i] || abs(traffic.x[i] - car.x) > reach || abs(traffic.z[i] - car.z) > reach) continue
+      dot(traffic.x[i], traffic.z[i], traffic.kind[i] === 5 ? 3.2 : 1.7, traffic.kind[i] === 5 ? '#66aaff' : '#c8d6e666')
+    }
+    for (const rv of roamers) if (abs(rv.x - car.x) < reach && abs(rv.z - car.z) < reach) dot(rv.x, rv.z, 4.2, rv.kind === 'patrol' ? '#4f9dff' : '#ff66aa')
+    if (rallyPin && clock < rallyPin.until) dot(rallyPin.x, rallyPin.z, 6, '#45ffd0')
     for (const c of vip.cars) dot(c.x, c.z, 4, floor(clock * 4) % 2 ? '#3d8bff' : '#e9ecef')
     for (const u of chase.units) dot(u.car.x, u.car.z, 4.5, floor(clock * 4) % 2 ? '#3d8bff' : '#ff4a4a')
     for (const m of guns.marks) dot(m.x, m.z, 4.5, m.colour)
@@ -4718,7 +5101,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const fx = sin(car.h), fz = -cos(car.h), speed = car.speed, cy = car.y
     shake = max(0, shake - dt * 2.2)
     const jx = (random() - 0.5) * shake * 0.5, jy = (random() - 0.5) * shake * 0.4
-    let fov = 60 + min(18, speed * 0.25) + (car.fire ? 6 : 0)
+    let fov = 60 + (controls.camFov ?? 0) + min(18, speed * 0.25) + (car.fire ? 6 : 0)
     if (cam === 1) {
       // Dashcam: a wide lens fixed to the cabin, with body roll and road buzz.
       camPos.set(car.x + fx * 0.35, cy + min(1.9, body.height * 0.78) + jy + sin(clock * 31) * 0.004 * min(1, speed / 20), car.z + fz * 0.35)
@@ -4811,7 +5194,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         traffic.night = weather?.night ?? 0; traffic.wet = weather?.wetness ?? 0
         if (town.label && town.label !== roadsLabel && clock > 5) { roadsLabel = town.label; say(town.label, 4) }
       }
-      traffic.target = job?.kind === 'dash' ? 0 : floor(min(settings.traffic, city.edges.size * 0.9) * min(1, busy))
+      traffic.target = job?.kind === 'dash' ? 0 : floor(min(settings.traffic, city.edges.size * 1.15) * min(1, max(0.45, busy)))
       traffic.update(dt, car, env)
       // A crash in the traffic (drivers.js): heard if it is near.
       if (traffic.crashes !== crashesHeard) {
@@ -4866,7 +5249,28 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     mesh.rotation.set(lean.pitch, -car.h, lean.roll, 'YXZ')
     mount.position.copy(mesh.position)
     mount.rotation.copy(mesh.rotation)
-    mesh.userData.update?.({ speed: car.speed, steer: car.steer, brake: car.brake, boost: car.fire, lights: night > 0.3, hazard: wreck > 0 || !!bust || worse.dead, time: clock, dt })
+    mesh.userData.update?.({ speed: car.speed, steer: car.steer, brake: car.brake, boost: car.fire, drift: abs(car.slide ?? 0) > 0.25, glowMode: controls.glowMode, lights: night > 0.3 || blackout, hazard: wreck > 0 || !!bust || worse.dead, time: clock, dt })
+    // Dynamic road glow beneath the car (brighter at night, during blackouts, boost or drifting).
+    const gHex = GLOW_COLOURS[build.glow]
+    if (gHex && gHex !== 'off') {
+      const mode = controls.glowMode
+      let mul = (night > 0.15 || blackout ? 0.52 : 0.18) + (car.fire ? 0.32 : 0) + (abs(car.slide ?? 0) > 0.25 ? 0.2 : 0)
+      if (mode === 'pulse') mul *= 0.45 + 0.75 * Math.pow(0.5 + 0.5 * sin(clock * 8), 2)
+      else if (mode === 'breathe') mul *= 0.35 + 0.8 * (0.5 + 0.5 * sin(clock * 2.4))
+      if (mode === 'rainbow') underGlowCol.setHSL((clock * 0.28) % 1, 1, 0.55)
+      else underGlowCol.set(gHex)
+      underGlow.material.color.copy(underGlowCol)
+      underGlow.material.opacity = clamp(mul * (1 + 0.35 * (weather?.wetness ?? 0)), 0, 0.92)
+    } else underGlow.material.opacity = 0
+    if (controls.telemetry && (tick & 3) === 0) {
+      const tEl = $('telemetry')
+      tEl.hidden = false
+      const gLoad = (hypot(car.ax ?? 0, car.ay ?? 0) / 9.81).toFixed(2)
+      const slipDeg = round(abs(car.slip ?? 0) * 57.3)
+      const lim = controls.speedLimiter ? ` · LIM ${controls.speedLimiter}` : ''
+      const vipTxt = vip.on ? ` · ${vip.minister} ${round(hypot((vip.principal ?? vip.cars[0]).x - car.x, (vip.principal ?? vip.cars[0]).z - car.z))}m` : ''
+      tEl.textContent = `G${car.gear < 0 ? 'R' : car.gear} · ${round((car.rpm ?? 0) * 100)}% RPM · ${gLoad}G · Slip ${slipDeg}° · ${compassOf(car.h)} · ${terrain.flat ? '1750' : round(terrain.sea(car.y))}m · ${formatPlate(controls.plateProv, controls.plateText, build.vehicle)}${lim}${vipTxt}`
+    } else if (!controls.telemetry) $('telemetry').hidden = true
     // What the parts show (cars3d.js wear): steam from a hurt engine, a bent wheel, a sagging ride, a smashed window.
     mesh.userData.wear?.(worse, wear.parts)
     // Repairs (workshop, hideout, recovery) take the dents out in step with the damage.
@@ -5034,8 +5438,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (covered && !inCover) say(city.coverAt(car.x, car.z) ? 'In the bushes. Stay still and let them pass' : 'Under the trees: the helicopter has lost you', 3)
     inCover = covered
     neon.update(dt, { x: car.x, z: car.z, heading: car.h, speed: car.speed, night: blackout ? 0 : night, wet: (weather?.wetness ?? 0) * (1 - (weather?.snow ?? 0)), snow: weather?.snow ?? 0, time: clock, camera, effects: settings.effects })
-    // Car lacquer shines harder in the wet and picks up lit windows after dark.
-    setCoat(1 + 0.6 * (weather?.wetness ?? 0), night)
+    // Car lacquer shines harder in the wet and picks up lit windows after dark (UE5-style clearcoat).
+    setCoat(1 + 0.95 * (weather?.wetness ?? 0), night)
     cityView.follow(car.x, car.z)
     if (weather?.flash) flash = max(flash, weather.flash * 0.5)
     // Paid adverts on the boards (Blender's adslots.js): views counted from this frame's camera, in real
@@ -5115,7 +5519,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (flash > 0.01) { flash *= 0.9; $('flash').style.opacity = flash } else if (flash) { flash = 0; $('flash').style.opacity = 0 }
     if ((tick === 1 || low || (tick & 3) === 0) && !mapOpen) drawMap()
     soundFrame()
-    music?.(sound() && musicEnabled(), clamp(car.speed / 45 + (chase.heat ? 0.4 : 0), 0, 1))
+    music?.(sound() && musicEnabled() && !stage.chasing, clamp(car.speed / 45 + (chase.heat ? 0.4 : 0), 0, 1))
   }
   function leave(failed = false) {
     if (!running) return
@@ -5161,6 +5565,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     shafts.dispose()
     beam.map?.dispose()
     tailGlow.geometry.dispose(); tailGlow.material.map.dispose(); tailGlow.material.dispose()
+    underGlow.geometry.dispose(); underGlow.material.map.dispose(); underGlow.material.dispose()
     mesh.userData.dispose?.()
     clearStrip()
     targetMesh.mesh?.userData.dispose?.()
@@ -5220,7 +5625,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       const lane = traffic.offset(first.e,1)
       car.x -= cos(car.h)*lane
       car.z -= sin(car.h)*lane
-      car.y = city.surface(car.x,car.z,car.y+1).y
+      car.y = city.surface(car.x, car.z, Number.isFinite(car.y) ? car.y + 1 : ground(car.x, car.z)).y
       function queue(a,metres,kind,lane,speed) {
         if (!a || a.e.len < metres+1) return
         const i=traffic.n++, dir=a.e.b===n.key?1:-1

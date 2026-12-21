@@ -48,7 +48,8 @@ export const POCKET = 6
 // hot hatch, muscle saloon, supercar.
 // 13..16 are the won cars: a two-door's boot, a limousine's, a time-attack car's (the wing's
 // mounts take most of it) and an armoured double cab's covered bed, shorter than the Veld's.
-export const BOOT = [24, 10, 6, 30, 8, 20, 10, 6, 28, 14, 9, 12, 3, 6, 16, 2, 26]
+// 17..20: box-shape spinner, VIP armoured SUV, slammed double-cab, electric hyper-GT.
+export const BOOT = [24, 10, 6, 30, 8, 20, 10, 6, 28, 14, 9, 12, 3, 6, 16, 2, 26, 10, 28, 22, 4]
 export const bootOf = (vehicle) => BOOT[vehicle] ?? 10
 // Most of any one item: four bankies of dagga is the personal amount (PERSONAL).
 export const PERSONAL = 4

@@ -1053,6 +1053,89 @@ body:has(#rw-panel:not([hidden])) #stage-line {
   margin: 0.5rem 0 0;
 }
 
+/* Sorted job board tabs, sort toggles, and minister highlight cards. */
+#rw-panel[data-board='all'] {
+  width: min(64rem, 94vw);
+}
+.rw-tabs,
+.rw-sorts {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+#rw-panel .rw-tab,
+#rw-panel .rw-sort {
+  padding: 0.42rem 0.85rem;
+  font: 700 0.85rem/1.1 Space;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border-radius: 99px;
+  border: 1px solid #91b9dc38;
+  background: #0d1725;
+  color: #b9cadc;
+}
+#rw-panel .rw-tab.active,
+#rw-panel .rw-sort.active {
+  background: var(--accent);
+  color: var(--ink);
+  border-color: var(--accent);
+}
+#rw-panel .rw-sort {
+  font-size: 0.74rem;
+  padding: 0.3rem 0.7rem;
+  background: transparent;
+}
+#rw-panel button.rw-minister {
+  background: linear-gradient(108deg, #10254a, #21102a);
+  border-color: #3d8bff88;
+}
+#rw-panel button.rw-minister strong {
+  color: #8cc4ff;
+}
+#rw-panel[data-menu='pause'] {
+  width: min(72rem, 96vw);
+  grid-template-columns: 15.5rem 1fr;
+}
+#rw-panel[data-menu='pause'] .rw-settings {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#rw-panel[data-menu='pause'] .rw-group:first-child {
+  grid-row: auto;
+}
+#rw-grid {
+  display: block;
+  margin-top: 0.2rem;
+  color: #8ecae6;
+  font: bold 0.74rem/1.3 Space;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  text-align: right;
+}
+#rw-grid.dark {
+  color: #ffd166;
+  text-shadow: 0 0 8px #ffaa0088;
+}
+#rw-grid:empty {
+  display: none;
+}
+#rw-telemetry {
+  position: absolute;
+  left: 18.2rem;
+  bottom: 2.8rem;
+  padding: 0.42rem 0.8rem;
+  border-left: 0.2rem solid var(--mint);
+  background: #07101bd8;
+  color: #dbe8f6;
+  font: 600 0.82rem/1.25 monospace;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#rw-telemetry[hidden] {
+  display: none;
+}
+
 /* The mission card: the job and its pay, where to go, a clock that warns as it runs down, and a bar. */
 #rw-goal {
   min-width: 23rem;

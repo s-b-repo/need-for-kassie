@@ -78,9 +78,11 @@ export class Terrain {
     out[2] = s.north / l
     return out
   }
-  // Smoothed normal at a grid sample, for the ground mesh.
+  // Smoothed normal at a grid sample, for the ground mesh. Uses one-sided span at the outer border.
   nodeNormal(i, j, out = [0, 1, 0]) {
-    const e = (this.at(i + 1, j) - this.at(i - 1, j)) / (2 * this.spacing), n = (this.at(i, j + 1) - this.at(i, j - 1)) / (2 * this.spacing)
+    const i0 = max(0, i - 1), i1 = min(this.cols - 1, i + 1), j0 = max(0, j - 1), j1 = min(this.rows - 1, j + 1)
+    const dx = (i1 - i0) * this.spacing || this.spacing, dz = (j1 - j0) * this.spacing || this.spacing
+    const e = (this.at(i1, j) - this.at(i0, j)) / dx, n = (this.at(i, j1) - this.at(i, j0)) / dz
     const l = hypot(e, 1, n)
     out[0] = -e / l
     out[1] = 1 / l

@@ -318,7 +318,7 @@ const relief = /* glsl */ `
 `
 const facade=/* glsl */ `
   float style=floor(vBay.z+.5), seed=floor(vBay.w*8192.+.5)/8192.;
-  bool home=style<.5, flats=style==1., office=style==2., factory=style==3., tower=style==4.;
+  bool home=style<.5||style==9., matchbox=style==9., flats=style==1., office=style==2., factory=style==3., tower=style==4.;
   vec2 size=home?vec2(3.8,3.):flats?vec2(3.24,3.1):office?vec2(2.8,3.4):factory?vec2(5.6,5.2):vec2(2.05,3.55);
   vec2 uv=vBay.xy/size;
   vec2 f=fract(uv), cell=floor(uv);
@@ -346,7 +346,7 @@ const facade=/* glsl */ `
   }
   base*=max(.25,.89+stain-.35*grit.b*detail);
   base*=.48+.52*smoothstep(.08,style>6.5?.6:1.46,vBay.y+.43*(streak.g-.5));
-  if(style<4.5) {
+  if(style<4.5||matchbox) {
     // Stone lintels, vertical columns, metal floor spandrels.
     float cornice=edgeLine(f.y-.045,.03,px)*close;
     float pillar=edgeLine(f.x-.5,.43,px);
@@ -355,10 +355,10 @@ const facade=/* glsl */ `
   }
   bool entry=cell.y==0.&&mod(cell.x+floor(seed*11.),home?4.:3.)==0.;
   bool shop=cell.y==0.&&(flats||office||factory||tower);
-  // Matchbox houses get few small windows and a door; suburban houses and flats get larger window
-  // grids; offices and flats get three mullion columns.
-  vec2 lo=home?vec2(.3,.4):flats?vec2(.15,.2):office?vec2(.12,.22):factory?vec2(.06,.62):vec2(.012,.035);
-  vec2 hi=home?vec2(.7,.68):flats?vec2(.85,.9):office?vec2(.88,.8):factory?vec2(.94,.87):vec2(.988,.965);
+  // Matchbox township houses get few small windows and a door; suburban houses keep larger windows;
+  // offices and flats get three mullion columns.
+  vec2 lo=matchbox?vec2(.3,.4):home?vec2(.25,.32):flats?vec2(.15,.2):office?vec2(.12,.22):factory?vec2(.06,.62):vec2(.012,.035);
+  vec2 hi=matchbox?vec2(.7,.68):home?vec2(.75,.78):flats?vec2(.85,.9):office?vec2(.88,.8):factory?vec2(.94,.87):vec2(.988,.965);
   if(shop){
     lo=vec2(.065,.02);
     hi=vec2(.935,factory?.73:2.5/size.y);
@@ -367,7 +367,7 @@ const facade=/* glsl */ `
   if(home&&entry){lo=vec2(.36,.02);hi=vec2(.65,.74);}
   vec2 pane=(f-lo)/(hi-lo);
   float edge=border(pane);
-  float has=(style<4.5&&(entry||!home||r>.34))?1.:0.;
+  float has=((style<4.5||matchbox)&&(entry||!home||r>(matchbox?.34:.22)))?1.:0.;
   float win=smoothstep(.0,.012+px,edge)*has;
   float frame=edgeLine(edge,.026,px)*has;
   float verticalBars=edgeLine(fract(pane.x*(shop?4.:(flats||office)?3.:2.))-.5,.022,px);

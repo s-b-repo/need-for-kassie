@@ -37,12 +37,13 @@ export class City {
     this.grid = new Map()
     this.nodes = new Map()
     this.edges = new Set()
+    this.maxSpeed = 34 // highest road speed seen (m/s), so the A* heuristic stays admissible
     this.version = 0
   }
   cell(cx, cz, make) {
     const k = cellKey(cx, cz)
     let c = this.grid.get(k)
-    if (!c && make) this.grid.set(k, (c = { walls: [], roads: [], water: [], decks: [], roofs: [], cover: [] }))
+    if (!c && make) this.grid.set(k, (c = { walls: [], roads: [], water: [], decks: [], roofs: [], cover: [], big: [] }))
     return c
   }
   // Returns a function that files an item under every grid cell its bounding box touches.
@@ -104,9 +105,10 @@ export class City {
         b: nodeKey(tx * 5000 + flat[flat.length - 2], ty * 5000 + flat[flat.length - 1]),
       }
       if (e.len < 0.05) continue
+      if (e.speed > this.maxSpeed) this.maxSpeed = e.speed
       tile.edges.push(e)
       this.edges.add(e)
-      for (const [key, i] of [[e.a, 0], [e.b, n - 1]]) {
+      for (const [key, i] of e.a === e.b ? [[e.a, 0]] : [[e.a, 0], [e.b, n - 1]]) {
         let node = this.nodes.get(key)
         if (!node) this.nodes.set(key, (node = { key, x: pts[2 * i], z: pts[2 * i + 1], edges: [], signal: false }))
         node.edges.push(e)
@@ -184,6 +186,14 @@ export class City {
         }
       }
       if (building.base > 2.5) continue // raised parts do not block a car
+      let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity
+      for (let i = 0; i < pts.length; i += 2) {
+        bx0 = min(bx0, pts[i]); bx1 = max(bx1, pts[i]); bz0 = min(bz0, pts[i + 1]); bz1 = max(bz1, pts[i + 1])
+      }
+      // A building wider than two cells in both axes can hold an interior cell that no wall segment
+      // touches: file it in `big` across its footprint box so inBuilding() and surface() see its centre.
+      if (floor(bx1 / CELL) - floor(bx0 / CELL) >= 2 && floor(bz1 / CELL) - floor(bz0 / CELL) >= 2)
+        touch(bx0, bz0, bx1, bz1, 'big', building)
       for (const r of [pts, ...building.holes]) {
         const n = r.length / 2
         for (let i = 0; i < n; i++) {
@@ -332,8 +342,8 @@ export class City {
     for (const k of tile.cells) {
       const c = this.grid.get(k)
       if (!c) continue
-      for (const list of ['walls', 'roads', 'water', 'decks', 'roofs', 'cover']) c[list] = c[list].filter((i) => i.tile !== tile)
-      if (!c.walls.length && !c.roads.length && !c.water.length && !c.cover.length) this.grid.delete(k)
+      for (const list of ['walls', 'roads', 'water', 'decks', 'roofs', 'cover', 'big']) c[list] = c[list].filter((i) => i.tile !== tile)
+      if (!c.walls.length && !c.roads.length && !c.water.length && !c.cover.length && !c.big.length) this.grid.delete(k)
     }
     for (const e of tile.edges) {
       this.edges.delete(e)
@@ -421,6 +431,10 @@ export class City {
       const b = w.building
       if (b === last || b.down !== fallen) continue
       last = b
+      if (inside(b.pts, x, z) && !b.holes.some((h) => inside(h, x, z))) return b
+    }
+    for (const b of c.big) {
+      if (b.down !== fallen) continue
       if (inside(b.pts, x, z) && !b.holes.some((h) => inside(h, x, z))) return b
     }
     return null
@@ -724,7 +738,8 @@ export class City {
       }
       return top
     }
-    push(hypot(from.x - to.x, from.z - to.z) / 34, from, 0)
+    const hSpeed = max(34, this.maxSpeed)
+    push(hypot(from.x - to.x, from.z - to.z) / hSpeed, from, 0)
     let count = 0
     while (open.length && count++ < limit) {
       const [, node, gv] = pop()
@@ -743,7 +758,7 @@ export class City {
         if (cost < (g.get(next) ?? Infinity)) {
           g.set(next, cost)
           came.set(next, { from: node, e, dir: forward ? 1 : -1 })
-          push(cost + hypot(next.x - to.x, next.z - to.z) / 34, next, cost)
+          push(cost + hypot(next.x - to.x, next.z - to.z) / hSpeed, next, cost)
         }
       }
     }
@@ -1663,11 +1678,13 @@ export class Pursuit {
       const r = city.nearestRoad(player.x + sin(a) * d, player.z - cos(a) * d, 90, (e) => e.kind < 9)
       if (!r || hypot(r.x - player.x, r.z - player.z) < 110) continue
       if (ahead && hypot(r.x - player.x, r.z - player.z) < 450 && !city.blocked(player.x, player.z, r.x, r.z, 1.6, false)) continue
-      const c = makeCar(r.x, r.z, atan2(player.x - r.x, -(player.z - r.z)))
+      const toPlayer = atan2(player.x - r.x, -(player.z - r.z))
+      const spawnH = r.e.flags & F.oneway ? r.h : cos(wrap(toPlayer - r.h)) >= 0 ? r.h : wrap(r.h + PI)
+      const c = makeCar(r.x, r.z, spawnH)
       c.y = r.y
       const marked = this.units.filter((u) => u.kind === 'patrol').length
       const vehicle = this.civil ? [1, 0, 2][this.units.length % 3] : firm ? 3 : role === 2 ? 8 : role === 1 ? 7 : [6, 5, 6, 8][marked % 4]
-      const unit = { car: c, vehicle, role, kind, civil: this.civil, path: null, think: 0, input: { gas: 0, brake: 0, dir: 0 }, stuck: 0, flank, side: this.units.length % 2 ? 1 : -1 }
+      const unit = { car: c, vehicle, role, kind, civil: this.civil, path: null, think: this.units.length * 0.14, input: { gas: 0, brake: 0, dir: 0 }, stuck: 0, flank, side: this.units.length % 2 ? 1 : -1 }
       if (firm) {
         // Amber lights, no blue: a yellow bakkie for the recovery firm, a white one for armed response.
         unit.firm = firm
@@ -1753,6 +1770,7 @@ export class Pursuit {
   update(dt, player, spec, env) {
     const { city, air } = this
     const level = min(TOP, floor(this.heat))
+    const unit = spec?.base ?? spec
     if (!level) {
       if (this.heat > 0 && (this.heat -= dt / 5) <= 0) {
         this.heat = 0
@@ -1762,7 +1780,8 @@ export class Pursuit {
       this.block = this.stinger = null
       if (air.on) { air.on = air.military = false; this.news.push('air-off') }
       if (this.units.length) this.units = this.units.filter((u) => u.role !== 3 && hypot(u.car.x - player.x, u.car.z - player.z) < 260)
-      for (const u of this.units) drive(u.car, { gas: 0, brake: u.car.speed > 1 ? 0.6 : 0, dir: 0, hand: u.car.speed <= 1 }, spec, env, city)
+      for (const u of this.units) drive(u.car, { gas: 0, brake: u.car.speed > 1 ? 0.6 : 0, dir: 0, hand: u.car.speed <= 1 }, unit, env, city)
+      this.updateWrecks(dt, player)
       return
     }
     // Reinforcements only arrive while the player is still being followed.
@@ -1786,11 +1805,10 @@ export class Pursuit {
     }
     // The units drive the player's car without its armour and casing (spec.base when the host gives it):
     // plating slows the player, not the police.
-    const unit = spec?.base ?? spec
     this.armour = spec?.armour ?? 0
     if (this.blind > 0) this.blind = max(0, this.blind - dt)
     const near = player.hidden ? 45 : this.blind > 0 ? 20 : 45
-    let seen = false, close = false
+    let seen = false, close = false, routed = 0
     for (const u of this.units) {
       const c = u.car, dx = player.x - c.x, dz = player.z - c.z, d = hypot(dx, dz)
       // Laid low in a hideout (player.hidden), the car is out of sight of anything further than 45 m.
@@ -1819,7 +1837,8 @@ export class Pursuit {
       // The speed to be down to at the aim point, and the distance left to do it in.
       let slow = player.speed + 6, room = d - 12
       if (!(sight && d < 60)) {
-        if ((u.think -= dt) <= 0) {
+        if ((u.think -= dt) <= 0 && routed < 2) {
+          routed++
           u.think = 0.8
           // Head for where the car will be, not where it is; Kestrels cut further ahead.
           const t = u.role === 1 ? 4 : 1.5
@@ -1863,12 +1882,14 @@ export class Pursuit {
       k.dir = clamp(err * 2.4, -1, 1)
       const turn = abs(err)
       // Brake in time: the car sheds about 7 m/s every second on dry tarmac, less in the wet.
+      // When holding a stopped car at bumper distance, brake to box it in rather than endlessly ramming.
+      const holding = sight && d < 5.0 && player.speed < 2.5
       const late = c.speed * c.speed > slow * slow + 2 * 6.5 * (env.grip ?? 1) * max(0, room)
-      k.brake = late || (turn > 0.7 && c.speed > 14) || (d < 14 && c.speed > player.speed + 6) ? 0.8 : 0
+      k.brake = holding || late || (turn > 0.7 && c.speed > 14) || (d < 14 && c.speed > player.speed + 6) ? 0.8 : 0
       k.gas = k.brake ? 0 : turn > 1.2 ? 0.45 : 1
-      k.hand = turn > 1.3 && c.speed > 9
-      // Reverse out when wedged against something.
-      if (c.speed < 0.8 && k.gas) u.stuck += dt
+      k.hand = !holding && turn > 1.3 && c.speed > 9
+      // Reverse out when wedged against something (not while holding a stopped player).
+      if (!holding && c.speed < 0.8 && k.gas) u.stuck += dt
       else u.stuck = max(0, u.stuck - dt * 0.5)
       if (u.stuck > 1.6 && !(u.backing > 0)) {
         u.backing = 1.1
@@ -1887,7 +1908,8 @@ export class Pursuit {
       drive(c, k, { ...unit, top: min(unit.top * pace, spec?.top ?? Infinity), acc: unit.acc * (pace + 0.08) }, env, city)
       // Units and the player crash as two boxes (impacts.js), each taking its share.
       this.crash(u, player, dt)
-      if (d > 520) u.gone = true
+      // Must exceed the ahead-spawn ring (480-750 m), or newly spawned units vanish on frame 1.
+      if (d > 820) u.gone = true
     }
     // The roadblock stands until the player is past it or far away.
     const b = this.block
@@ -1932,15 +1954,7 @@ export class Pursuit {
         this.wrecks.push({ car: u.car, vehicle: u.vehicle, kind: u.kind, firm: u.firm, paint: u.paint, t: 0, unit: u, byPlayer: !!u.byPlayer })
         if (!u.wreckSaid) this.news.push('unit-wrecked')
       }
-    for (const w of this.wrecks) {
-      const c = w.car, k = exp(-2.5 * dt)
-      w.t += dt
-      c.vx *= k; c.vz *= k; c.w = (c.w ?? 0) * k
-      c.x += c.vx * dt; c.z += c.vz * dt; c.h += (c.w ?? 0) * dt
-      c.speed = hypot(c.vx, c.vz)
-      this.bump(w, player)
-    }
-    if (this.wrecks.length) this.wrecks = this.wrecks.filter((w) => w.t < 40 || hypot(w.car.x - player.x, w.car.z - player.z) < 260)
+    this.updateWrecks(dt, player)
     this.units = this.units.filter((u) => !u.gone)
     // The air unit: called at heat 5, on station for a while, then away to refuel. At eight stars the army's
     // helicopter takes the watch: it stays longer and sees further.
@@ -1996,6 +2010,24 @@ export class Pursuit {
     this.held = close && player.speed < 2.5 ? this.held + dt : max(0, this.held - dt * 2)
     if (this.held > 2.6) this.busted = true
   }
+  // Advance wrecked pursuit cars with wall collision and ground/deck height.
+  updateWrecks(dt, player) {
+    if (!this.wrecks.length) return
+    const { city } = this
+    for (const w of this.wrecks) {
+      const c = w.car, k = exp(-2.5 * dt)
+      w.t += dt
+      c.vx *= k; c.vz *= k; c.w = (c.w ?? 0) * k
+      const probe = { x: c.x + c.vx * dt, z: c.z + c.vz * dt, y: c.y, vx: c.vx, vz: c.vz }
+      city.collide(probe, 1, 0.2)
+      c.x = probe.x; c.z = probe.z; c.vx = probe.vx; c.vz = probe.vz
+      c.y = max(city.surface(c.x, c.z, c.y, SUP).y, (c.y ?? 0) - 14 * dt)
+      c.h += (c.w ?? 0) * dt
+      c.speed = hypot(c.vx, c.vz)
+      this.bump(w, player)
+    }
+    this.wrecks = this.wrecks.filter((w) => w.t < 40 || hypot(w.car.x - player.x, w.car.z - player.z) < 260)
+  }
   // Keep a unit and the player apart and trade the blow. heavy: how much harder this unit hits. A hard unit
   // (army armour in a roadblock) does not move at all: the car bounces off it.
   // A moving unit and the player's car crash as two boxes (impacts.js): a nose into a door hurts the car
@@ -2008,9 +2040,6 @@ export class Pursuit {
     if (abs((player.y ?? c.y) - c.y) > 2.5 || abs(player.x - c.x) > 8 || abs(player.z - c.z) > 8) return null
     const [a, b] = this.boxes(u, player), touch = overlap(a, b)
     if (!touch) return null
-    // A unit that touches the player has crashed it: the arrest is suppressed for a short
-    // grace, so a police ram that stops the car does not also frame you for stopping.
-    this.crashGrace = 3
     // Full plating turns ordinary rams aside entirely; army armour (Tactical, Rhino, the
     // Ndlovu carriers, roadblock armour) still hits with its full weight.
     const armour = this.armour >= 0.5 && !HEAVY[u.kind] ? 1 : this.armour
@@ -2024,6 +2053,9 @@ export class Pursuit {
     }
     const r = collide(a, b)
     if (!r) return null
+    // Only a genuine impact (closing speed > 3 m/s) resets the arrest grace window: pinning or
+    // gently bumping a stopped car at bumper distance must still allow an arrest to complete.
+    if (r.rel > 3 && this.crashGrace <= 0.2) this.crashGrace = 3
     r.harm = hit(player, r.a, { armour }) // what it added to the player's car, after armour
     hit(c, r.b)
     // A unit the player's car has crashed into is the player's takedown if it is wrecked (takedowns.js).
