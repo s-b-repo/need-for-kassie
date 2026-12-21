@@ -42,7 +42,7 @@ export const CONSENT = {
 }
 const WIDE_PLACES = ['billboard', 'board', 'roadside', 'rank']
 const TALL_PLACES = ['shelter', 'wall']
-const NAME = /^[\w-]{1,64}$/, SCRIPT = /^[\w-]+(\/[\w-]+)*\.js$/, KEY = /^[\w-]{8,128}$/
+const NAME = /^[\w-]{1,64}$/, SCRIPT = /^[\w-]+(\/[\w-]+)*\.js$/, KEY = /^[\w-]{8,128}$/, VENDOR_KEY = /^[A-Za-z0-9_=+/-]{8,128}$/
 
 const { max, min, acos, PI } = Math
 const clamp01 = (v) => (Number.isFinite(v) ? max(0, min(1, v)) : 0)
@@ -268,7 +268,7 @@ export async function loadVendorNetwork(id, { base = '/vendor/', storage = globa
     const r = await fetcher(`${base}${id}/config.json`)
     if (!r.ok) return null
     const json = await r.json()
-    if (!json || !KEY.test(json.appKey ?? '')) return null
+    if (!json || !VENDOR_KEY.test(json.appKey ?? '')) return null
     config = json
   } catch { return null }
   if (!SCRIPT.test(config.adapter ?? '')) return null

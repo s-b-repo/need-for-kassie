@@ -1,5 +1,6 @@
 import http from 'node:http'
 import { readFile, open, stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
 import { spawn } from 'node:child_process'
@@ -71,6 +72,8 @@ const online = !process.argv.includes('--offline') && !/^(1|true|yes|on)$/i.test
 const own = JSON.parse(await readFile(new URL('package.json', import.meta.url), 'utf8'))
 let release = { version: own.version, state: online ? 'checking' : 'offline' }
 checkVersion({ version: own.version, online }).then((r) => { release = r })
+const advertyOn = existsSync(new URL('public/vendor/adverty/config.json', import.meta.url))
+const adCsp = advertyOn ? ' https://adverty.com https://*.adverty.com' : ''
 const adSource = createAdSource({ online })
 // Advert views for the paid boards (public/adslots.js, tools/ad-collector.mjs), kept in data/ads. Made on
 // the first report, so nothing is written until an advert is booked. Only the game's own page may send a
@@ -176,8 +179,11 @@ const local = http.createServer(async (req, res) => {
       'Cache-Control': map && version ? 'private, max-age=604800, immutable' : 'no-store',
       'Content-Security-Policy':
         // WebAssembly may be compiled, for Rapier physics; 'wasm-unsafe-eval' allows no JavaScript eval.
-        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' ws://" +
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:" +
+        adCsp +
+        "; connect-src 'self' ws://" +
         address +
+        adCsp +
         "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
       'Referrer-Policy': 'no-referrer',
     })

@@ -33,7 +33,7 @@ import { adult, confirm as confirmAge, LABEL as RATED, CONTAINS } from './rating
 import { createRewards, rewardVehicles } from './rewards.js'
 import { createTakedowns } from './takedowns.js'
 import { createZones } from './zones.js'
-import { CONSENT as ADS_CONSENT, CONSENT_KEY as ADS_KEY } from './adnetwork.js'
+import { CONSENT as ADS_CONSENT, CONSENT_KEY as ADS_KEY, NETWORK_ORDER } from './adnetwork.js'
 import { createAccounts } from './accounts.js'
 import { loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS } from './saFeatures.js'
 
@@ -1254,13 +1254,12 @@ function ageGate() {
   }
   $('age-adult').focus()
 }
-// Brand adverts from an ad network (dev-tools' adnetwork.js, Anzu): asked once, after the age question, and only
-// where the SDK is installed (public/vendor/anzu/anzu.json). Without a yes the SDK is never loaded. The pause
-// menu in free roam can change the answer.
+// Brand adverts from ad networks (adnetwork.js: Anzu, Gadsme, Adverty, Frameplay): asked once, after the age
+// question, whenever at least one SDK is installed under public/vendor/<id>/. Without a yes nothing loads.
 async function adsQuestion() {
   try { if (localStorage.getItem(ADS_KEY)) return } catch { return }
-  const r = await fetch('vendor/anzu/anzu.json', { cache: 'no-store' }).catch(() => null)
-  if (r?.status !== 200 || gated || !$('overlay').hidden || mode !== 'garage') return
+  const hits = await Promise.all(NETWORK_ORDER.map((id) => fetch(`vendor/${id}/${id === 'anzu' ? 'anzu' : 'config'}.json`, { cache: 'no-store' }).then((r) => r.status === 200, () => false)))
+  if (!hits.some(Boolean) || gated || !$('overlay').hidden || mode !== 'garage') return
   modal('Adverts', ADS_CONSENT.title,
     '<p>' + esc(ADS_CONSENT.text) + '</p><button class="action" id="ads-yes">' + esc(ADS_CONSENT.yes) + '</button><button class="choice" id="ads-no">' + esc(ADS_CONSENT.no) + '</button>')
   const answer = (v) => { try { localStorage.setItem(ADS_KEY, v) } catch {} $('overlay').hidden = true }
