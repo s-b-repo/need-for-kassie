@@ -99,6 +99,7 @@ async function boot() {
   try {
     if (bridge?.initialize) {
       await bridge.initialize()
+      document.documentElement.lang = bridge.platform.language || 'en'
       bridge.setGameLoadingProgress?.(15)
 
       // 1. Hydrate localStorage from Playgama cloud storage before game.js reads any key.
@@ -166,6 +167,9 @@ async function boot() {
       if (bridge.platform?.on && EV.AUDIO_STATE_CHANGED) {
         bridge.platform.on(EV.AUDIO_STATE_CHANGED, (enabled) => setAudioMuted(!enabled))
       }
+      if (bridge.platform?.on && EV.PAUSE_STATE_CHANGED) {
+        bridge.platform.on(EV.PAUSE_STATE_CHANGED, (isPaused) => setAudioMuted(Boolean(isPaused)))
+      }
 
       globalThis.__playgama = {
         hasAds: true,
@@ -231,7 +235,9 @@ async function boot() {
   }
 
   bridge?.setGameLoadingProgress?.(100)
-  requestAnimationFrame(() => bridge?.platform?.sendMessage?.('game_ready'))
+  requestAnimationFrame(() => {
+    if (bridge?.platform?.sendMessage) bridge.platform.sendMessage('game_ready')
+  })
 }
 
 boot()
