@@ -5,6 +5,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing GitHub release tag to upload assets to (e.g. v0.8.0)'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -19,6 +24,8 @@ jobs:
           node-version: '24'
           cache: 'npm'
       - run: npm ci
+      - name: Fetch map pack
+        run: sh tools/get-map.sh
       - run: npm test
 
   build:
@@ -54,7 +61,7 @@ jobs:
           path: release-out/*
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -64,8 +71,9 @@ jobs:
       - name: Collect checksums and publish assets
         env:
           GH_TOKEN: ${{ github.token }}
+          TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
           mkdir -p upload
           find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} upload/ \;
-          (cd upload && sha256sum * > SHA256SUMS.txt)
-          gh release upload "${GITHUB_REF_NAME}" upload/* --clobber
+          (cd upload && sha256sum * > SHA256SUMS-ci.txt)
+          gh release upload "${TARGET_TAG}" upload/* --clobber
