@@ -72,8 +72,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
+          TARGET_REPO: ${{ github.repository }}
         run: |
           mkdir -p upload
           find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} upload/ \;
           (cd upload && sha256sum * > SHA256SUMS-ci.txt)
-          gh release upload "${TARGET_TAG}" upload/* --clobber
+          gh release upload "${TARGET_TAG}" upload/* --repo "${TARGET_REPO}" --clobber
