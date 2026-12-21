@@ -135,6 +135,7 @@ async function boot() {
       })
 
       // Global pause and audio state handling (no interstitial/rewarded pop-ups).
+      if (bridge.platform?.isAudioEnabled === false) setAudioMuted(true)
       const EV = bridge.EVENT_NAME ?? {}
       if (bridge.platform?.on && EV.AUDIO_STATE_CHANGED) {
         bridge.platform.on(EV.AUDIO_STATE_CHANGED, (enabled) => setAudioMuted(!enabled))
@@ -150,9 +151,14 @@ async function boot() {
 
   await import('./game.js')
   bridge?.setGameLoadingProgress?.(100)
-  requestAnimationFrame(() => {
-    if (bridge?.platform?.sendMessage) bridge.platform.sendMessage('game_ready')
-  })
+  // Send game_ready directly (do not gate on requestAnimationFrame, which headless/background tabs throttle).
+  if (bridge?.platform?.sendMessage) {
+    try {
+      await bridge.platform.sendMessage('game_ready')
+    } catch (e) {
+      console.warn('playgama game_ready:', e?.message ?? e)
+    }
+  }
 }
 
 boot()
