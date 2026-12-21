@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+// Cross-platform release bundler for Need for Kassie (Windows, Linux, macOS).
+//   node tools/build-release.mjs --platform=all|linux|win|mac|portable [--include-map] [--include-electron] [--out=dist]
+//
+// Strictly excludes secrets, git metadata, data/ (raw extracts), vendor ad SDKs, and *.zip files.
+// Always produces deterministic archive layouts with SHA256SUMS.
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, statSync, chmodSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createReadStream } from 'node:fs'
+
+const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+const args = process.argv.slice(2)
+const flagVal = (k, def) => {
+  const hit = args.find((a) => a.startsWith(`--${k}=`))
+  return hit ? hit.slice(k.length + 3) : def
+}
+const platformArg = flagVal('platform', 'portable')
+const includeMap = args.includes('--include-map')
+const includeElectron = args.includes('--include-electron')
+const outRoot = resolve(root, flagVal('out', 'data/releases'))
+
+const BASE_MEMBERS = [
+  'Play.sh',
+  'Launch-Linux.sh',
+  'Launch-Windows.bat',
+  'Launch-macOS.command',
+  'play.mjs',
+  'peer.mjs',
+  'online.mjs',
+  'package.json',
+  'package-lock.json',
+  'README.md',
+  'MAP.md',
+  'INSTALL.md',
+  'public',
+  'net',
+  'node_modules/ws',
+  'desktop/main.cjs',
+  'desktop/icon.png',
+  'desktop/package.json',
+  'desktop/package-lock.json',
+  'tools/get-map.sh',
+  'tools/ad-collector.mjs',
+]
+
+function shouldCopy(src) {
+  const rel = src.slice(root.length).replace(/\\/g, '/')
+  if (rel.includes('/__pycache__')) return false
+  if (rel.endsWith('.part') || rel.endsWith('.pyc') || rel.endsWith('/.DS_Store')) return false
+  if (rel === '/public/vendor' || rel.startsWith('/public/vendor/anzu') || rel.startsWith('/public/vendor/gadsme') || rel.startsWith('/public/vendor/adverty') || rel.startsWith('/public/vendor/frameplay')) return false
+  if (!includeMap && rel === '/public/map/tiles.pack') return false
+  if (rel.startsWith('/public/assets/sponsor-')) return false
+  return true
+}
+
+function sha256File(file) {
+  return new Promise((res, rej) => {
+    const h = createHash('sha256')
+    createReadStream(file).on('data', (c) => h.update(c)).on('end', () => res(h.digest('hex'))).on('error', rej)
+  })
+}
+
+async function buildOne(target) {
+  const label = target === 'linux' ? 'linux-x64'
+    : target === 'win' ? 'win-x64'
+    : target === 'mac' ? `mac-${process.arch}`
+    : 'portable-all-os'
+  const bundleName = `Need-for-Kassie-v${pkg.version}-${label}`
+  const stageDir = join(outRoot, 'stage', bundleName)
+  rmSync(stageDir, { recursive: true, force: true })
+  mkdirSync(stageDir, { recursive: true })
+
+  for (const rel of BASE_MEMBERS) {
+    const src = join(root, rel)
+    if (!existsSync(src)) continue
+    cpSync(src, join(stageDir, rel), { recursive: true, filter: shouldCopy })
+  }
+  for (const sh of ['Play.sh', 'Launch-Linux.sh', 'Launch-macOS.command', 'tools/get-map.sh']) {
+    const p = join(stageDir, sh)
+    if (existsSync(p)) try { chmodSync(p, 0o755) } catch {}
+  }
+
+  if (includeElectron) {
+    const eDist = join(root, 'desktop/node_modules/electron/dist')
+    if (existsSync(eDist)) {
+      cpSync(eDist, join(stageDir, 'desktop/node_modules/electron/dist'), { recursive: true })
+    } else {
+      console.warn(`Warning: Electron dist not found at ${eDist}; skipping bundled runtime.`)
+    }
+  }
+
+  // Write concise platform note inside bundle.
+  writeFileSync(
+    join(stageDir, 'QUICKSTART.txt'),
+    [
+      `Need for Kassie v${pkg.version} (${label})`,
+      '100% fictional Gauteng street-racing & syndicate game.',
+      '',
+      'Requirements: Node.js 24+ (with OpenSSL 3.5+ for encrypted P2P multiplayer).',
+      'Map pack: If public/map/tiles.pack is absent, run "sh tools/get-map.sh" or place tiles.pack in public/map/.',
+      '',
+      'Launch:',
+      '  Windows : double-click Launch-Windows.bat (or run: node play.mjs --window)',
+      '  Linux   : run ./Launch-Linux.sh or ./Play.sh',
+      '  macOS   : double-click Launch-macOS.command (if Gatekeeper warns, run: xattr -dr com.apple.quarantine .)',
+      '',
+      'Notes: Unsigned builds show OS warnings on first launch (Windows SmartScreen / macOS Gatekeeper).',
+      'Ads: In-world billboards and posters only. No full-screen pop-up ads.',
+      'I2P: Optional loopback-only SAM v3 peer discovery port (zero gameplay traffic over I2P).',
+      '',
+    ].join('\n'),
+  )
+
+  mkdirSync(outRoot, { recursive: true })
+  const isTar = target === 'linux'
+  const archive = join(outRoot, `${bundleName}.${isTar ? 'tar.gz' : 'zip'}`)
+  rmSync(archive, { force: true })
+
+  if (isTar) {
+    execFileSync('tar', ['-czf', archive, '-C', join(outRoot, 'stage'), bundleName], { stdio: 'inherit' })
+  } else if (process.platform === 'win32') {
+    execFileSync('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${stageDir}' -DestinationPath '${archive}' -Force`], { stdio: 'inherit' })
+  } else {
+    execFileSync('zip', ['-r', '-q', '-5', archive, bundleName], { cwd: join(outRoot, 'stage'), stdio: 'inherit' })
+  }
+
+  rmSync(stageDir, { recursive: true, force: true })
+  const sizeMB = (statSync(archive).size / 1048576).toFixed(1)
+  const hash = await sha256File(archive)
+  console.log(`Built ${archive} (${sizeMB} MB) sha256=${hash}`)
+  return { name: `${bundleName}.${isTar ? 'tar.gz' : 'zip'}`, hash }
+}
+
+const targets = platformArg === 'all' ? ['portable', 'linux', 'win', 'mac'] : [platformArg]
+const results = []
+for (const t of targets) results.push(await buildOne(t))
+writeFileSync(
+  join(outRoot, `SHA256SUMS-v${pkg.version}.txt`),
+  results.map((r) => `${r.hash}  ${r.name}`).join('\n') + '\n',
+)

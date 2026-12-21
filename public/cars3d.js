@@ -70,6 +70,7 @@ class Soup {
     this.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz)
     for (let i = 0; i < 3; i++) this.col.push(col[0], col[1], col[2])
     if (this.lampy) this.met.push(this.metal, this.metal, this.metal)
+    if (this.rims) this.rims.push(this.rimVal, this.rimVal, this.rimVal)
   }
   quad(a, b, c, d, col, hint, tag) {
     this.tri(a, b, c, col, hint, tag)
@@ -104,6 +105,7 @@ class Soup {
       this.met.forEach((m, i) => (info[2 * i + 1] = m))
       g.setAttribute('lampInfo', new THREE.BufferAttribute(info, 2))
     }
+    if (this.rims) g.setAttribute('rimMask', new THREE.BufferAttribute(new Float32Array(this.rims), 1))
     return g
   }
 }
@@ -295,6 +297,12 @@ const TINTS = [
   { glass: C('#0a0f16'), screen: C('#0f1620'), opacity: 0.78 },
   { glass: C('#040507'), screen: C('#06080b'), opacity: 1 },
   { glass: C('#6a5220'), screen: C('#806428'), opacity: 1, metal: 0.85 },
+  { glass: C('#1d4b7a'), screen: C('#28639c'), opacity: 0.84, metal: 0.45 },
+  { glass: C('#124d38'), screen: C('#1b684c'), opacity: 0.84, metal: 0.42 },
+  { glass: C('#5c1622'), screen: C('#78202f'), opacity: 0.86, metal: 0.35 },
+  { glass: C('#361b61'), screen: C('#4c2682'), opacity: 0.86, metal: 0.42 },
+  { glass: C('#5a3d24'), screen: C('#745032'), opacity: 0.96, metal: 0.72 },
+  { glass: C('#1f3b5c'), screen: C('#3d2c66'), opacity: 0.92, metal: 0.78 },
 ]
 // Paint: the surface under the lacquer, how strongly the lacquer mirrors, and the pearl's shift.
 const COATS = [
@@ -303,9 +311,30 @@ const COATS = [
   { roughness: 0.9, metalness: 0.02, strength: 0.12 },
   { roughness: 0.38, metalness: 0.25, strength: 1.1, pearl: 0.55 },
   { roughness: 0.07, metalness: 1, strength: 2.6 },
+  { roughness: 0.62, metalness: 0.36, strength: 0.55 },
+  { roughness: 0.16, metalness: 0.48, strength: 1.65, pearl: 0.28 },
+  { roughness: 0.12, metalness: 0.82, strength: 1.9 },
 ]
 const STANCE = [0, -0.035, 0.07]
-const CALIPERS = ['#59606b', '#d21f2b', '#f2c21b', '#1f6fe0']
+const CALIPERS = ['#59606b', '#d21f2b', '#f2c21b', '#1f6fe0', '#ff6b1a', '#35d64a', '#ff3d9a', '#eef2f6']
+const WHEEL_FINISHES = [
+  { col: '#c4ccd4', rough: 0.24, metal: 0.88 },
+  { col: '#4b5564', rough: 0.28, metal: 0.78 },
+  { col: '#d9a866', rough: 0.24, metal: 0.86 },
+  { col: '#161a22', rough: 0.14, metal: 0.82 },
+  { col: '#e4b93a', rough: 0.2, metal: 0.92 },
+  { col: '#e8eef5', rough: 0.08, metal: 0.98 },
+  { col: '#eceef2', rough: 0.26, metal: 0.18 },
+  { col: '#b86842', rough: 0.22, metal: 0.88 },
+]
+export const HEADLIGHT_STYLES = [
+  { name: 'Halogen', off: '#c9d3dc', on: '#fff6d8', beam: 0xfff2d8 },
+  { name: 'Xenon white', off: '#e4eef8', on: '#f6fbff', beam: 0xf4f9ff },
+  { name: 'Ice blue', off: '#8ecfff', on: '#b5e2ff', beam: 0x9cd8ff },
+  { name: 'Amber gold', off: '#f5c24a', on: '#ffcb47', beam: 0xffc84a },
+  { name: 'Emerald', off: '#7be8b0', on: '#8effc8', beam: 0x7effc0 },
+  { name: 'Violet', off: '#c29bff', on: '#d3adff', beam: 0xc99eff },
+]
 const BOW = { van: 0.07, bakkie: 0.09, hatch: 0.13, coupe: 0.15 }
 const TUCK = 0.03
 const PANELS = new Set(['nose', 'hood', 'deck', 'tail']), UNDER = new Set(['under']), GLAZED = new Set(['screen', 'roof', 'rear']), NONE = new Set()
@@ -837,10 +866,13 @@ function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
   const S = new Soup(),
     n = far ? 8 : cast ? 16 : [12, 16, 14][rims] ?? 12,
     w = width / 2
+  S.rims = []
+  S.rimVal = 0
+  const wf = WHEEL_FINISHES[finish] ?? WHEEL_FINISHES[0]
   const tyre = C(solid ? '#1d1b19' : '#15171c'),
     wall = C(solid ? '#1d1b19' : '#1d2026'),
     tread = C('#0b0c0e'),
-    alloy = C(['#c4ccd4', '#4b5564', '#d9a866'][finish] ?? '#c4ccd4'),
+    alloy = C(wf.col),
     gap = C('#23272f'),
     barrel = alloy.map((x, i) => (x + gap[i]) / 2),
     well = gap.map((x) => x * 0.45)
@@ -851,6 +883,7 @@ function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
       ? [[-w, r * 0.82 * q], [-w + 0.04, r], [w - 0.045, r], [w, r * 0.9], ...(runflat ? [[w, r * 0.79]] : []), [w, r * 0.7 * q], [w - 0.012, r * 0.665 * q], [w - WELL, r * 0.63 * q]]
       : [[-w, r * 0.84], [-w + 0.035, r], [w - 0.035, r], [w, r * 0.86], [w, r * 0.66], [w - 0.035, r * 0.6]]
   const colours = runflat ? [tyre, tyre, tyre, wall, C('#2c3139'), alloy, barrel] : [tyre, tyre, tyre, wall, alloy, barrel]
+  const rimFlags = far ? [0] : cast ? (runflat ? [0, 0, 0, 0, 0, 1, 1] : [0, 0, 0, 0, 1, 1]) : [0, 0, 0, 0, 1]
   const at = (ring, k) => {
     const a = (k / n) * Math.PI * 2
     return [ring[0], ring[1] * Math.cos(a), ring[1] * Math.sin(a)]
@@ -862,6 +895,7 @@ function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
     for (let i = 0; i + 1 < rings.length; i++) {
       const dx = rings[i + 1][0] - rings[i][0], dr = rings[i + 1][1] - rings[i][1]
       const hint = dx ? [-dr * Math.sign(dx) * 0.5, out[1], out[2]] : [1, 0, 0]
+      S.rimVal = rimFlags[i] ?? 0
       S.quad(at(rings[i], k), at(rings[i + 1], k), at(rings[i + 1], k + 1), at(rings[i], k + 1), solid && i === 1 && k % 2 ? tread : colours[i], hint)
     }
     // The face inside the rim: flat and dim far off, a dark well behind cast spokes, and
@@ -871,9 +905,12 @@ function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
     if (cast) {
       // The floor of the well is dark out to the brake disc that turns with the wheel.
       edge = [last[0], r * 0.52 * q]
+      S.rimVal = 0.25
       S.quad(at(last, k), at(last, k + 1), at(edge, k + 1), at(edge, k), well, [1, 0, 0])
     }
+    S.rimVal = far ? 0.4 : cast ? 0.72 : k % 2 ? 0.1 : 0.9
     S.tri(at(edge, k), at(edge, k + 1), [last[0] - (far || cast ? 0 : 0.03), 0, 0], disc, [1, 0, 0])
+    S.rimVal = 0
     S.tri(at(rings[0], k), at(rings[0], k + 1), [rings[0][0], 0, 0], tyre, [-1, 0, 0])
   }
   if (cast) {
@@ -881,6 +918,7 @@ function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
     const { count, wide } = SPOKES[rims] ?? SPOKES[0]
     const back = w - 0.058, rim = w - 0.014, hub = w - 0.04
     const ri = r * 0.1, ro = r * 0.645 * q, wi = r * wide * 0.75 * q, wo = r * wide * q
+    S.rimVal = 1
     for (let k = 0; k < count; k++) {
       const a = (k / count) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a)
       const p = (x, rad, tan) => [x, rad * c - tan * sn, rad * sn + tan * c]
@@ -893,6 +931,7 @@ function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
       S.tri([hub, rc * Math.cos(a0), rc * Math.sin(a0)], [hub, rc * Math.cos(a1), rc * Math.sin(a1)], [hub + 0.02, 0, 0], barrel, [1, 0, 0])
     }
   }
+  S.rimVal = 0
   return S
 }
 // A brake caliper over the top of the disc. It steers with the wheel and does not turn with it.
@@ -942,6 +981,8 @@ export function buildCar(build = {}, opts = {}) {
     kit = part('kit', 3),
     pipes = part('exhaust', 3),
     caliper = C(CALIPERS[part('calipers', CALIPERS.length)]),
+    glowZone = part('glowZone', 6),
+    headlightStyle = HEADLIGHT_STYLES[part('headlight', HEADLIGHT_STYLES.length)],
     armour = part('armour', 3),
     glassKit = part('glass', 3),
     casing = part('casing', 3)
@@ -1237,7 +1278,7 @@ export function buildCar(build = {}, opts = {}) {
       }
     }
   }
-  const HEAD_OFF = C('#c9d3dc'), HEAD_ON = C('#fff6d8'), TAIL_OFF = C('#7a0b1a'), TAIL_ON = C('#e8182e'), TAIL_BRAKE = C('#ff5340')
+  const HEAD_OFF = C(headlightStyle.off), HEAD_ON = C(headlightStyle.on), TAIL_OFF = C('#7a0b1a'), TAIL_ON = C('#e8182e'), TAIL_BRAKE = C('#ff5340')
   const IND_OFF = C('#8a5a1c'), IND_ON = C('#ffb02e')
   lens('head', HEAD_OFF, st.head, 1)
   lens('tail', TAIL_OFF, st.tail, -1)
@@ -1749,60 +1790,118 @@ export function buildCar(build = {}, opts = {}) {
   }
   const glowMeta = []
   let glowColor = null
+  // Optional mounted underglow LED rail hardware (visible even when glow === 0 or by day).
+  if (custom && glowZone > 0) {
+    const railCol = build.glow && lights[build.glow] && lights[build.glow] !== 'off' ? C(lights[build.glow]) : C('#364354')
+    const wantSides = glowZone === 1 || glowZone === 3 || glowZone === 5
+    const wantFront = glowZone === 2 || glowZone === 3
+    const wantRear = glowZone === 4
+    const ry = Math.max(0.11, st.sill - 0.03)
+    if (wantSides) {
+      for (const s of [-1, 1]) {
+        const xIn = s * (hw - 0.14), xOut = s * (hw - 0.09)
+        const c = glowZone === 5 && s > 0 && build.glow ? railCol.map((v) => 1 - v * 0.7) : railCol
+        box(body, c, Math.min(xIn, xOut), Math.max(xIn, xOut), ry, ry + 0.025, st.ra + st.arch + 0.12, st.fa - st.arch - 0.12, { warp: null })
+      }
+    }
+    if (wantFront) box(body, railCol, -hw * 0.68, hw * 0.68, ry, ry + 0.025, h - 0.16, h - 0.09, { warp: null })
+    if (wantRear) box(body, railCol, -hw * 0.68, hw * 0.68, ry, ry + 0.025, -h + 0.09, -h + 0.16, { warp: null })
+  }
   if (build.glow && lights[build.glow] && lights[build.glow] !== 'off' && full) {
     // City roads reach 0.098 m and car origins sit at 0.07 m. Stay below
     // the lowest chassis, with the bright edge visible in chase view.
     const neon = C(lights[build.glow]), y = 0.05
     glowColor = neon
-    // Follow the perimeter of the chassis with rounded corners. Fade in
-    // linear colour space, allowing for the display gamma near the edge.
-    const ring = (d) => {
-      const points = []
-      for (let i = 0; i < 4; i++) {
-        const x = (i === 0 || i === 3 ? 1 : -1) * (hw - 0.29)
-        const u = (i < 2 ? 1 : -1) * (h - 0.24)
-        for (let j = 0; j <= 3; j++) {
-          const angle = (i + j / 3) * Math.PI / 2
-          points.push([x + d * Math.cos(angle), y, u + d * Math.sin(angle)])
+    const pushGlowVert = (idx, power, uVal, xVal = 0) => {
+      glowMeta.push([idx, power, uVal / (h || 1), xVal / (hw || 1)])
+    }
+    const addGlowQuad = (a, b, c, d, pA, pB, pC, pD) => {
+      const start = fx.triangles * 3
+      const colA = neon.map((v) => v * pA)
+      fx.quad(a, b, c, d, colA)
+      if (fx.triangles * 3 > start) {
+        const cols = [pA, pB, pC, pA, pC, pD]
+        const verts = [a, b, c, a, c, d]
+        for (let k = 0; k < 6; k++) {
+          const pk = cols[k]
+          for (let ch = 0; ch < 3; ch++) fx.col[(start + k) * 3 + ch] = neon[ch] * pk
+          pushGlowVert(start + k, pk, verts[k][2], verts[k][0])
         }
       }
-      return points
     }
-    const pushGlowVert = (idx, power, uVal) => {
-      glowMeta.push([idx, power, uVal / (h || 1)])
-    }
-    let inside = ring(0.23)
-    const core = neon.map((x) => x * 0.58)
-    for (let i = 0; i < inside.length; i++) {
-      const start = fx.pos.length / 3
-      fx.tri([0, y, 0], inside[i], inside[(i + 1) % inside.length], core)
-      if (fx.pos.length / 3 > start) {
-        pushGlowVert(start, 0.58, 0)
-        pushGlowVert(start + 1, 0.58, inside[i][2])
-        pushGlowVert(start + 2, 0.58, inside[(i + 1) % inside.length][2])
+    if (glowZone === 0) {
+      // Follow the perimeter of the chassis with rounded corners. Fade in
+      // linear colour space, allowing for the display gamma near the edge.
+      const ring = (d) => {
+        const points = []
+        for (let i = 0; i < 4; i++) {
+          const x = (i === 0 || i === 3 ? 1 : -1) * (hw - 0.29)
+          const u = (i < 2 ? 1 : -1) * (h - 0.24)
+          for (let j = 0; j <= 3; j++) {
+            const angle = (i + j / 3) * Math.PI / 2
+            points.push([x + d * Math.cos(angle), y, u + d * Math.sin(angle)])
+          }
+        }
+        return points
       }
-    }
-    let innerColor = core, innerPower = 0.58
-    for (const [distance, power] of [[0.52, 0.14], [0.78, 0.014], [1.14, 0]]) {
-      const outside = ring(distance), outerColor = neon.map((x) => x * power)
+      let inside = ring(0.23)
+      const core = neon.map((x) => x * 0.58)
       for (let i = 0; i < inside.length; i++) {
-        const j = (i + 1) % inside.length
-        const start = fx.triangles * 3
-        fx.quad(inside[i], outside[i], outside[j], inside[j], innerColor)
-        for (const k of [1, 2, 4])
-          for (let c = 0; c < 3; c++) fx.col[(start + k) * 3 + c] = outerColor[c]
-        if (fx.triangles * 3 > start) {
-          pushGlowVert(start, innerPower, inside[i][2])
-          pushGlowVert(start + 1, power, outside[i][2])
-          pushGlowVert(start + 2, power, outside[j][2])
-          pushGlowVert(start + 3, innerPower, inside[i][2])
-          pushGlowVert(start + 4, power, outside[j][2])
-          pushGlowVert(start + 5, innerPower, inside[j][2])
+        const start = fx.pos.length / 3
+        fx.tri([0, y, 0], inside[i], inside[(i + 1) % inside.length], core)
+        if (fx.pos.length / 3 > start) {
+          pushGlowVert(start, 0.58, 0, 0)
+          pushGlowVert(start + 1, 0.58, inside[i][2], inside[i][0])
+          pushGlowVert(start + 2, 0.58, inside[(i + 1) % inside.length][2], inside[(i + 1) % inside.length][0])
         }
       }
-      inside = outside
-      innerColor = outerColor
-      innerPower = power
+      let innerColor = core, innerPower = 0.58
+      for (const [distance, power] of [[0.52, 0.14], [0.78, 0.014], [1.14, 0]]) {
+        const outside = ring(distance), outerColor = neon.map((x) => x * power)
+        for (let i = 0; i < inside.length; i++) {
+          const j = (i + 1) % inside.length
+          const start = fx.triangles * 3
+          fx.quad(inside[i], outside[i], outside[j], inside[j], innerColor)
+          for (const k of [1, 2, 4])
+            for (let c = 0; c < 3; c++) fx.col[(start + k) * 3 + c] = outerColor[c]
+          if (fx.triangles * 3 > start) {
+            pushGlowVert(start, innerPower, inside[i][2], inside[i][0])
+            pushGlowVert(start + 1, power, outside[i][2], outside[i][0])
+            pushGlowVert(start + 2, power, outside[j][2], outside[j][0])
+            pushGlowVert(start + 3, innerPower, inside[i][2], inside[i][0])
+            pushGlowVert(start + 4, power, outside[j][2], outside[j][0])
+            pushGlowVert(start + 5, innerPower, inside[j][2], inside[j][0])
+          }
+        }
+        inside = outside
+        innerColor = outerColor
+        innerPower = power
+      }
+    } else {
+      // Targeted underglow zones: sideways rocker rails, front lip, rear diffuser, or dual-colour split sides.
+      const wantSides = glowZone === 1 || glowZone === 3 || glowZone === 5
+      const wantFront = glowZone === 2 || glowZone === 3
+      const wantRear = glowZone === 4
+      if (wantSides) {
+        const u0 = st.ra + st.arch * 0.45, u1 = st.fa - st.arch * 0.45
+        for (const s of [-1, 1]) {
+          addGlowQuad([s * (hw - 0.18), y, u0], [s * (hw + 0.08), y, u0], [s * (hw + 0.08), y, u1], [s * (hw - 0.18), y, u1], 0.35, 0.72, 0.72, 0.35)
+          addGlowQuad([s * (hw + 0.08), y, u0 - 0.15], [s * (hw + 0.55), y, u0 - 0.25], [s * (hw + 0.55), y, u1 + 0.25], [s * (hw + 0.08), y, u1 + 0.15], 0.72, 0.2, 0.2, 0.72)
+          addGlowQuad([s * (hw + 0.55), y, u0 - 0.25], [s * (hw + 1.05), y, u0 - 0.4], [s * (hw + 1.05), y, u1 + 0.4], [s * (hw + 0.55), y, u1 + 0.25], 0.2, 0, 0, 0.2)
+        }
+      }
+      if (wantFront) {
+        const x0 = -hw * 0.78, x1 = hw * 0.78
+        addGlowQuad([x0, y, h - 0.2], [x1, y, h - 0.2], [x1, y, h + 0.14], [x0, y, h + 0.14], 0.38, 0.38, 0.78, 0.78)
+        addGlowQuad([x0 - 0.25, y, h + 0.14], [x1 + 0.25, y, h + 0.14], [x1 + 0.52, y, h + 0.62], [x0 - 0.52, y, h + 0.62], 0.78, 0.78, 0.22, 0.22)
+        addGlowQuad([x0 - 0.52, y, h + 0.62], [x1 + 0.52, y, h + 0.62], [x1 + 0.75, y, h + 1.1], [x0 - 0.75, y, h + 1.1], 0.22, 0.22, 0, 0)
+      }
+      if (wantRear) {
+        const x0 = -hw * 0.78, x1 = hw * 0.78
+        addGlowQuad([x0, y, -h + 0.2], [x1, y, -h + 0.2], [x1, y, -h - 0.14], [x0, y, -h - 0.14], 0.38, 0.38, 0.78, 0.78)
+        addGlowQuad([x0 - 0.25, y, -h - 0.14], [x1 + 0.25, y, -h - 0.14], [x1 + 0.52, y, -h - 0.62], [x0 - 0.52, y, -h - 0.62], 0.78, 0.78, 0.22, 0.22)
+        addGlowQuad([x0 - 0.52, y, -h - 0.62], [x1 + 0.52, y, -h - 0.62], [x1 + 0.75, y, -h - 1.1], [x0 - 0.75, y, -h - 1.1], 0.22, 0.22, 0, 0)
+      }
     }
   }
   // Tail pipes as [x, y, radius]: the standard ones, a pair in place of each, or one big bore.
@@ -1898,7 +1997,7 @@ export function buildCar(build = {}, opts = {}) {
   }
   coats(bodyMesh.geometry, paint, [GLASS, SCREEN])
   if (full) {
-    const pane = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: tint.metal ?? 0, emissive: 0x04070b })
+    const pane = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.06, metalness: tint.metal ?? 0.08, emissive: 0x04070b, envMapIntensity: tint.metal ? 1.85 : 1.3 })
     if (seeIn) {
       pane.transparent = true
       pane.opacity = tint.opacity
@@ -1908,13 +2007,27 @@ export function buildCar(build = {}, opts = {}) {
   const lampMesh = add(chassis, 'lamps', lamps, dentable(lampMaterial(), dentU), 20)
   let wheels = null, brakes = null
   if (full) {
+    const wf = WHEEL_FINISHES[build.finish ?? 0] ?? WHEEL_FINISHES[0]
     const W = wheelGeometry(r, st.tyre, build.rims ?? 0, build.finish ?? 0, hero ? 'alloy' : 'plain', casing)
-    wheels = new THREE.InstancedMesh(keep(W.geometry(hero ? 40 : 35)), keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.15 })), 4)
+    const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02 })
+    wheelMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uRimRough = { value: wf.rough }
+      shader.uniforms.uRimMetal = { value: wf.metal }
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float rimMask;\nvarying float vRim;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRim = rimMask;')
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uRimRough, uRimMetal;\nvarying float vRim;')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(0.88, uRimRough, vRim);')
+        .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(0.02, uRimMetal, vRim);')
+    }
+    wheelMat.customProgramCacheKey = () => 'kassie-wheel-pbr'
+    wheels = new THREE.InstancedMesh(keep(W.geometry(hero ? 40 : 35)), keep(wheelMat), 4)
     wheels.name = 'wheels'
     wheels.castShadow = true
     group.add(wheels)
     if (hero) {
-      brakes = new THREE.InstancedMesh(keep(caliperGeometry(r, st.tyre, caliper).geometry(30)), keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.2 })), 4)
+      brakes = new THREE.InstancedMesh(keep(caliperGeometry(r, st.tyre, caliper).geometry(30)), keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.45 })), 4)
       brakes.name = 'brakes'
       group.add(brakes)
     }
@@ -2165,8 +2278,10 @@ void main() {
           r = hslTmp.r; g = hslTmp.g; bl = hslTmp.b
           mul *= 1.1
         }
-        for (const [idx, pwr, uFrac] of glowMeta) {
-          if (mode === 'split' && uFrac < 0) {
+        for (const [idx, pwr, uFrac, xFrac] of glowMeta) {
+          if (glowZone === 5 && xFrac > 0.02) {
+            a.setXYZ(idx, compCol[0] * pwr * mul, compCol[1] * pwr * mul, compCol[2] * pwr * mul)
+          } else if (mode === 'split' && uFrac < 0) {
             const mix = Math.min(1, -uFrac * 1.4)
             a.setXYZ(
               idx,
@@ -2194,6 +2309,7 @@ void main() {
     },
     vehicle: v,
     detail,
+    headlightBeam: headlightStyle.beam,
     body: spec,
     front: new THREE.Vector3(0, 0, -1),
     state,

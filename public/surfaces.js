@@ -181,12 +181,13 @@ const paving = /* glsl */ `
     float seam=1.-smoothstep(.003,.008+aa,gap*min(scale.x,scale.y));
     float tint=speck(floor(uv));
     if(kerb){
-      diffuseColor.rgb=vec3(.46,.43,.37);
-      diffuseColor.rgb*=.45+.55*smoothstep(.045,.068,p.x)+.22*edgeLine(p.x-.07,.012,aa);
+      diffuseColor.rgb=vec3(.48,.45,.39);
+      diffuseColor.rgb*=.42+.58*smoothstep(.04,.07,p.x)+.24*edgeLine(p.x-.07,.012,aa);
     }
     diffuseColor.rgb*=(.66+.24*tint+.28*(dirt.r-.5)+.4*(dirt.g-.5));
-    diffuseColor.rgb*=1.-nearDetail*(.55*seam+.25*dirt.b);
-    diffuseColor.rgb*=.7+.3*smoothstep(0.,.35,p.x);
+    diffuseColor.rgb*=1.-nearDetail*(.58*seam+.26*dirt.b);
+    // Subtle gutter darkening right alongside the kerb edge.
+    diffuseColor.rgb*=.64+.36*smoothstep(0.,.42,p.x);
   }
   // Settled snow on the paving and margins, patchy with the ground's own variation.
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.82,.87),uSnow*.8*(.65+.35*speck(floor(vSurface.xz*.45))));
@@ -216,8 +217,14 @@ const road = /* glsl */ `
   float cover=step(.62,speck(mid+2.))*(1.-smoothstep(.33,.36,length(mf)));
   float tread=step(.5,fract(mf.x*6.))*step(.5,fract(mf.y*6.));
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.07,.066,.06)*(.75+.5*tread)+.05*edgeLine(length(mf)-.3,.02,.02),bare*cover);
-  float pool=clamp(smoothstep(.42,.79,tar.g+.15*(stone.g-.5))+hole,0.,1.)*uWet;
-  diffuseColor.rgb*=1.-.35*pool;
+  float pool=clamp(smoothstep(.4,.76,tar.g+.18*(stone.g-.5))+hole,0.,1.)*uWet;
+  float roadFar=length(vViewPosition);
+  float roadNear=1.-smoothstep(10.,55.,roadFar);
+  float roadBump=((stone.r-.5)*.018*bare+(tar.g-.5)*.01-tar.b*.034*bare-hole*.06)*roadNear*(1.-pool*.88)*(1.-uSnow*.8);
+  // Sealed glossy tar snakes along cracks and faint retro-reflective lift on thermoplastic lane paint.
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.032,.034,.038),bare*smoothstep(.55,.88,tar.b)*.65);
+  float trackSheen=bare*smoothstep(.46,.72,stone.g)*0.12*(1.-uSnow);
+  diffuseColor.rgb*=1.-.38*pool;
   // Settled snow lies patchy on the tar, thinner over the paint (the markings slush through first).
   float drift=smoothstep(.3,.78,tar.g*.55+stone.g*.45);
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.84,.9),uSnow*(.62+.33*drift)*(1.-.3*paint));
@@ -448,8 +455,9 @@ export function applySurfaces(scene,materials,uniforms,neon=null){
         .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.105,gWindow);')
         .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+reflection)
       if(name==='roads')s.fragmentShader=s.fragmentShader
-        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.075,pool);')
-        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\ntotalEmissiveRadiance+=uSkyTint*pool*.45*pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.);')
+        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,mix(.52,.055,pool),max(pool,trackSheen*2.8));')
+        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{ vec3 rdpx=dFdx(-vViewPosition), rdpy=dFdy(-vViewPosition); vec3 rr1=cross(rdpy,normal), rr2=cross(normal,rdpx); float rdet=dot(rdpx,rr1); vec3 rgrad=sign(rdet)*(dFdx(roadBump)*rr1+dFdy(roadBump)*rr2); normal=normalize(abs(rdet)*normal-rgrad); }')
+        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\nfloat rFres=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.2); totalEmissiveRadiance+=uSkyTint*(pool*.62+trackSheen*.35)*rFres+diffuseColor.rgb*paint*uNight*.08;')
       if(name==='land'||name==='ground')s.fragmentShader=s.fragmentShader.replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+relief)
       if(neon)(name==='roads'||name==='paving'?neon.road(s):name==='land'||name==='ground'?neon.lit(s):0)
     }

@@ -2,8 +2,25 @@
 // play.mjs under the system Node runtime, whose OpenSSL build provides the hybrid key exchange.
 const { app, BrowserWindow, Menu, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
+const { existsSync } = require('node:fs')
 const { writeFile } = require('node:fs/promises')
 const path = require('node:path')
+
+function resolveNode() {
+  if (process.env.NFK_NODE && existsSync(process.env.NFK_NODE)) return process.env.NFK_NODE
+  const candidates = process.platform === 'win32'
+    ? [
+        path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'),
+        path.join(process.env.LOCALAPPDATA || '', 'Programs', 'nodejs', 'node.exe'),
+      ]
+    : process.platform === 'darwin'
+      ? ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node']
+      : ['/usr/local/bin/node', '/usr/bin/node']
+  for (const c of candidates) {
+    if (c && existsSync(c)) return c
+  }
+  return 'node'
+}
 
 const root = path.join(__dirname, '..')
 const flag = (name) => process.argv.find((a) => a === '--' + name || a.startsWith('--' + name + '='))
@@ -20,7 +37,7 @@ if (flag('second') === undefined && !app.requestSingleInstanceLock()) app.quit()
 
 function launch() {
   return new Promise((resolve, reject) => {
-    backend = spawn(process.env.NFK_NODE || 'node', [path.join(root, 'play.mjs'), '--no-open'], {
+    backend = spawn(resolveNode(), [path.join(root, 'play.mjs'), '--no-open'], {
       cwd: root,
       stdio: ['ignore', 'pipe', 'inherit'],
       env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined },
@@ -89,7 +106,7 @@ async function open() {
       window.setFullScreen(!window.isFullScreen())
       event.preventDefault()
     }
-    if (input.control && input.shift && input.key.toLowerCase() === 'i') window.webContents.toggleDevTools()
+    if ((input.control || input.meta) && input.shift && input.key.toLowerCase() === 'i') window.webContents.toggleDevTools()
   })
   window.once('ready-to-show', () => {
     // A self-test window is shown without taking the keyboard, so it neither interrupts the person at the machine nor is driven by their typing.

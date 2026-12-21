@@ -65,21 +65,23 @@ export const parts = {
   glow: lights,
   graphics: ['Clean', 'Vector', 'Club 07', 'Twin stripe', 'Mzansi flag', 'Jozi gold', 'Carbon aero', 'Kasi checker', 'Apex drift', 'Night spec'],
   rims: ['Forged', 'Turbine', 'Crosslace'],
-  finish: ['Alloy', 'Graphite', 'Bronze'],
+  finish: ['Alloy', 'Graphite', 'Bronze', 'Gloss black', 'Gold', 'Chrome', 'White', 'Copper'],
   wing: ['Stock', 'Lip', 'GT wing'],
   engine: ['Street', 'Torque', 'High rev'],
   tyres: ['Balanced', 'Grip', 'Slide'],
   boost: ['Sport', 'Burst', 'Endurance'],
   // Looks only: none of these changes how a car drives. The names are the general ones; the
   // garage renames a few for a body they do not suit (garageNames below).
-  coat: ['Gloss', 'Metallic', 'Matte', 'Pearl', 'Chrome'],
-  tint: ['Clear', 'Smoke', 'Limo', 'Gold mirror'],
+  coat: ['Gloss', 'Metallic', 'Matte', 'Pearl', 'Chrome', 'Satin', 'Candy', 'Obsidian'],
+  tint: ['Clear', 'Smoke', 'Limo', 'Gold mirror', 'Ice blue', 'Emerald', 'Crimson', 'Violet', 'Bronze mirror', 'Chameleon'],
   stance: ['Standard', 'Lowered', 'Lifted'],
   front: ['Standard', 'Splitter', 'Nudge bar'],
   roof: ['Bare', 'Roof rack', 'Light bar'],
   kit: ['Standard', 'Side skirts', 'Wide arches'],
   exhaust: ['Standard', 'Twin tips', 'Big bore'],
-  calipers: ['Grey', 'Red', 'Yellow', 'Blue'],
+  calipers: ['Grey', 'Red', 'Yellow', 'Blue', 'Orange', 'Acid green', 'Rose pink', 'White'],
+  glowZone: ['Full', 'Sides', 'Front', 'Front & sides', 'Rear', 'Split side'],
+  headlight: ['Halogen', 'Xenon white', 'Ice blue', 'Amber gold', 'Emerald', 'Violet'],
   // Protection (see `protection` below): these change how the car takes a hit, not how it looks.
   armour: ['None', 'Plated', 'Armoured'],
   glass: ['Standard', 'Laminated', 'Bulletproof'],
@@ -87,7 +89,7 @@ export const parts = {
 }
 // Parts added after the first saves were written and the first peers paired. A build that
 // lacks one of them is a build with the standard part: see known() and whole().
-export const later = ['coat', 'tint', 'stance', 'front', 'roof', 'kit', 'exhaust', 'calipers']
+export const later = ['coat', 'tint', 'stance', 'front', 'roof', 'kit', 'exhaust', 'calipers', 'glowZone', 'headlight']
 // Protection, opened by crew ranks (crime.js) and added after the first saves too: a build that lacks one
 // has the standard part. Armour plating takes damage off every hit and weighs the car down; laminated glass
 // holds against a smash-and-grab half the time and bulletproof glass always (robots.js); a run-flat casing
@@ -143,6 +145,8 @@ export const stock = {
   kit: 0,
   exhaust: 0,
   calipers: 0,
+  glowZone: 0,
+  headlight: 0,
   armour: 0,
   glass: 0,
   casing: 0,

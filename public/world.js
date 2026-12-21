@@ -87,10 +87,10 @@ import { wallet, purse as soloPurse } from './career.js'
 import { sprints, ROADS as SPRINT_ROADS, REACH as SPRINT_REACH, RIVALS as SPRINT_RIVALS } from './sprints.js'
 import { setCoat } from './carPaint.js'
 import { createHeaps } from './rubbleHeap.js'
-import { createEmpire, BUSINESSES as EMPIRE_BIZ, STAFF_ROLES as EMPIRE_ROLES, upgradeCost as empireUpCost, staffCost as empireStaffCost } from './empire.js'
+import { createEmpire, STAFF_ROLES as EMPIRE_ROLES } from './empire.js'
 import { createGuild, GUILD_COLOURS } from './guild.js'
 import { createModeration } from './moderation.js'
-import { spec, valid, stock, factory, vehicles as FLEET, lights as GLOW_COLOURS } from './model.js'
+import { spec, valid, stock, factory, vehicles as FLEET, lights as GLOW_COLOURS, parts as CAR_PARTS } from './model.js'
 import { ITEMS as GOODS } from './inventory.js'
 import { cookie as lowBeamCookie, createBeams, SPREAD as BEAM_SPREAD } from './beams.js'
 import { gridStatus, SHED_MODES, PROVINCES, PROVINCE_CODES, formatPlate, createTolls, pitstopFor, loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS, compassOf, applySpeedLimiter } from './saFeatures.js'
@@ -601,6 +601,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const mod = createModeration(storage ?? undefined)
   const knownPeers = new Set()
   const filteredListeners = new Set()
+  const listenerWraps = new Map()
   const emitLeaveLocal = (id) => {
     for (const fn of filteredListeners) try { fn({ type: 'mesh-leave', id }) } catch {}
   }
@@ -609,6 +610,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     send: (...a) => online.send?.(...a),
     event: (...a) => online.event?.(...a),
     on(fn) {
+      if (listenerWraps.has(fn)) return
       const wrap = (m) => {
         if (m?.type === 'mesh-world') {
           if (Array.isArray(m.members)) for (const id of m.members) knownPeers.add(id)
@@ -625,13 +627,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         }
         fn(m)
       }
-      fn.__kassieWrap = wrap
+      listenerWraps.set(fn, wrap)
       filteredListeners.add(fn)
       return online.on?.(wrap)
     },
     off(fn) {
       filteredListeners.delete(fn)
-      const w = fn?.__kassieWrap ?? fn
+      const w = listenerWraps.get(fn) ?? fn
+      listenerWraps.delete(fn)
       return online.off?.(w)
     },
     get active() { return online.active },
@@ -683,8 +686,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           if (b.raid) {
             card.append(
               button(`Defend raid (${Math.ceil(b.raid.left)}s)`, () => {
-                const r = empire.defendRaid(b.id, { won: true })
-                say(r.ok ? `Raid defended! +${money(r.bounty ?? 0)}` : r.reason || 'Raid failed', 4)
+                const winOdds = clamp(0.55 + b.staff.guard * 0.14 + b.tier * 0.04 - car.damage * 0.35, 0.25, 0.98)
+                const r = empire.defendRaid(b.id, { won: random() < winOdds })
+                say(r.ok ? (r.outcome === 'won' ? `Raid defended! +${money(r.bounty ?? 0)}` : `Raid overrun · ${money(r.lost ?? 0)} taken`) : r.reason || 'Raid failed', 4)
                 empirePanel()
               }, 'rw-main'),
               button(`Bribe ${money(b.raid.demand)}`, () => {
@@ -731,11 +735,12 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         }, 'rw-main'),
         button('Launder 100% dirty', () => {
           const r = empire.launder(1)
-          say(r.ok ? `Laundered ${money(r.clean ?? 0)} clean` : r.reason || 'Nothing to launder', 3)
+          say(r.ok ? `Laundered ${money(r.net ?? 0)} clean (fee ${money(r.fee ?? 0)})` : r.reason || 'Nothing to launder', 3)
           empirePanel()
         }),
         button('Withdraw vault to wallet', () => {
           const r = empire.withdraw('all', (amt, lbl) => wallet.earn(amt, lbl))
+          if (r.ok && r.amount > 0) guild.progressGoal('cash', r.amount)
           say(r.ok ? `Withdrew ${money(r.amount ?? 0)} to wallet` : r.reason || 'Vault empty', 3)
           empirePanel()
         }),
@@ -783,7 +788,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         button('Deposit R5 000', () => {
           if (!wallet.spend(5000, 'Guild bank deposit')) return say('Need R5 000', 2)
           const r = guild.deposit(5000)
-          say(r.ok ? 'Deposited R5 000 to guild bank' : r.error || 'Deposit failed', 2)
+          if (!r.ok) {
+            wallet.earn(5000, 'Guild deposit refund')
+            say(r.error || 'Deposit failed', 2)
+          } else {
+            const refund = 5000 - (r.delta ?? 5000)
+            if (refund > 0) wallet.earn(refund, 'Guild deposit refund')
+            say(`Deposited ${money(r.delta ?? 5000)} to guild bank`, 2)
+          }
           guildPanel()
         }),
         button('Drop Guild Rally Beacon', () => {
@@ -814,8 +826,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         memBox.append(el('p', '', `${m.name} (${m.rank})`))
         if (m.id !== g.me && m.rank !== 'boss') {
           memBox.append(
-            button(`Promote ${m.name}`, () => { guild.promote(m.id); guildPanel() }),
-            button(`Kick ${m.name}`, () => { guild.kick(m.id); guildPanel() }),
+            button(`Promote ${m.name}`, () => { const r = guild.promote(m.id); if (!r.ok) say(r.error || 'Cannot promote', 2); guildPanel() }),
+            button(`Kick ${m.name}`, () => { const r = guild.kick(m.id); if (!r.ok) say(r.error || 'Cannot kick', 2); guildPanel() }),
           )
         }
       }
@@ -862,9 +874,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
     const blkBox = el('div', 'rw-group')
     blkBox.append(el('h3', '', `Removed / Muted (${lists.blocked.length} blocked · ${lists.hidden.length} hidden · ${lists.muted.length} muted)`))
-    for (const entry of lists.blocked) blkBox.append(button(`Unblock ${entry.id.slice(0, 8)}`, () => { mod.unblock(entry.id); modPanel() }))
-    for (const entry of lists.hidden) blkBox.append(button(`Unhide ${entry.id.slice(0, 8)}`, () => { mod.unhide(entry.id); modPanel() }))
-    for (const entry of lists.muted) blkBox.append(button(`Unmute ${entry.id.slice(0, 8)}`, () => { mod.unmute(entry.id); modPanel() }))
+    for (const entry of lists.blocked) blkBox.append(button(`Unblock ${entry.peerId.slice(0, 8)}`, () => { mod.unblock(entry.peerId); modPanel() }))
+    for (const entry of lists.hidden) blkBox.append(button(`Unhide ${entry.peerId.slice(0, 8)}`, () => { mod.unhide(entry.peerId); modPanel() }))
+    for (const entry of lists.muted) blkBox.append(button(`Unmute ${entry.peerId.slice(0, 8)}`, () => { mod.unmute(entry.peerId); modPanel() }))
     blkBox.append(button(`Export reports (${lists.reports.length})`, () => {
       try { navigator.clipboard?.writeText(mod.exportReports()); say('Copied local moderation reports JSON', 3) }
       catch { say(`${lists.reports.length} local reports stored`, 3) }
@@ -909,6 +921,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     mesh.add(shadow)
     mesh.userData.dirt?.(oldDirt)
     if (oldDents) mesh.userData.dents?.(oldDents)
+    if (typeof beam !== 'undefined') beam.color.setHex(mesh.userData.headlightBeam ?? 0xfff2d8)
     scene.add(mesh)
   }
   // Soft tyre contact shadow, including on devices without a realtime shadow pass.
@@ -936,7 +949,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Dipped headlamps (beams.js): one spotlight, aimed level, whose map is the low beam's pattern: a flat,
   // wide band with a sharp cut-off below the horizon that steps up on the kerb side. The map is there from
   // the first frame, so the lit materials are built with it once and never recompiled.
-  const beam = new THREE.SpotLight(0xfff2d8, 0, 130, BEAM_SPREAD, 0.12, 1.5)
+  const beam = new THREE.SpotLight(mesh.userData.headlightBeam ?? 0xfff2d8, 0, 130, BEAM_SPREAD, 0.12, 1.5)
   beam.map = lowBeamCookie(THREE)
   beam.position.set(0, 0.72, -body.length / 2)
   beam.target.position.set(0, 0.72, -40)
@@ -958,8 +971,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     mount.add(m)
     return m
   })()
-  // Dynamic underglow pool projected onto the tarmac beneath the player car (mirrors model.js glow & glowMode).
-  const underGlow = (() => {
+  // Dynamic underglow pools projected onto the tarmac (full perimeter, sideways left/right rails, front & rear zones).
+  const glowTex = (() => {
     const c = document.createElement('canvas')
     c.width = c.height = 128
     const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 14, 64, 64, 64)
@@ -968,10 +981,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     r.addColorStop(0.75, 'rgba(255,255,255,0.14)')
     r.addColorStop(1, 'rgba(255,255,255,0)')
     g.fillStyle = r; g.fillRect(0, 0, 128, 128)
+    return new THREE.CanvasTexture(c)
+  })()
+  const makeGlowPool = (w, l, x, z) => {
     const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(body.width * 2.15, body.length * 1.48).rotateX(-PI / 2),
+      new THREE.PlaneGeometry(w, l).rotateX(-PI / 2),
       new THREE.MeshBasicMaterial({
-        map: new THREE.CanvasTexture(c),
+        map: glowTex,
         color: 0xffffff,
         transparent: true,
         opacity: 0,
@@ -980,12 +996,18 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         toneMapped: false,
       }),
     )
-    m.position.set(0, 0.041, 0)
+    m.position.set(x, 0.041, z)
     m.renderOrder = -1
     mount.add(m)
     return m
-  })()
+  }
+  const underGlow = makeGlowPool(body.width * 2.15, body.length * 1.48, 0, 0)
+  const sideGlowL = makeGlowPool(1.45, body.length * 0.92, -body.width * 0.62, 0)
+  const sideGlowR = makeGlowPool(1.45, body.length * 0.92, body.width * 0.62, 0)
+  const frontGlow = makeGlowPool(body.width * 1.65, 1.55, 0, -body.length * 0.56)
+  const rearGlow = makeGlowPool(body.width * 1.65, 1.55, 0, body.length * 0.56)
   const underGlowCol = new THREE.Color()
+  const underGlowAlt = new THREE.Color()
   const unitMeshes = new Map()
   // Crash dents (impacts.js) to a car mesh (cars3d.js userData.dents), only when they change.
   let dentWas = 0
@@ -2572,9 +2594,33 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           build.glow = ((build.glow ?? 0) + 1) % GLOW_COLOURS.length
           rebuildPlayerCar()
         }),
+        setting('Glow zone', CAR_PARTS.glowZone[build.glowZone ?? 0] ?? 'Full', () => {
+          build.glowZone = ((build.glowZone ?? 0) + 1) % CAR_PARTS.glowZone.length
+          rebuildPlayerCar()
+        }),
         setting('Glow pattern', GLOW_MODE_LABELS[controls.glowMode] ?? 'Solid', () => {
           controls.glowMode = GLOW_MODES[(GLOW_MODES.indexOf(controls.glowMode) + 1) % GLOW_MODES.length]
           persistControls()
+        }),
+        setting('Headlights', CAR_PARTS.headlight[build.headlight ?? 0] ?? 'Halogen', () => {
+          build.headlight = ((build.headlight ?? 0) + 1) % CAR_PARTS.headlight.length
+          rebuildPlayerCar()
+        }),
+        setting('Glass tint', CAR_PARTS.tint[build.tint ?? 0] ?? 'Clear', () => {
+          build.tint = ((build.tint ?? 0) + 1) % CAR_PARTS.tint.length
+          rebuildPlayerCar()
+        }),
+        setting('Paint finish', CAR_PARTS.coat[build.coat ?? 0] ?? 'Gloss', () => {
+          build.coat = ((build.coat ?? 0) + 1) % CAR_PARTS.coat.length
+          rebuildPlayerCar()
+        }),
+        setting('Wheel finish', CAR_PARTS.finish[build.finish ?? 0] ?? 'Alloy', () => {
+          build.finish = ((build.finish ?? 0) + 1) % CAR_PARTS.finish.length
+          rebuildPlayerCar()
+        }),
+        setting('Calipers', CAR_PARTS.calipers[build.calipers ?? 0] ?? 'Grey', () => {
+          build.calipers = ((build.calipers ?? 0) + 1) % CAR_PARTS.calipers.length
+          rebuildPlayerCar()
         }),
         setting('Camera FOV', controls.camFov === 0 ? 'Normal' : controls.camFov === 8 ? 'Wide' : 'Cinema', () => {
           controls.camFov = controls.camFov === 0 ? 8 : controls.camFov === 8 ? 14 : 0
@@ -2618,8 +2664,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           const nearShop = trade.near?.(car.x, car.z, 45)
           if (!nearShop) return []
           const ps = pitstopFor(nearShop.kind)
-          return [setting(`Nearby ${nearShop.kind}: ${ps.name}`, money(ps.cost), () => {
-            if (!wallet.spend(ps.cost, ps.name)) return say(`Need ${money(ps.cost)} for ${ps.name}`, 3)
+          const pCost = ps.id === 'patch' ? round(ps.cost * (1 - empire.perks().repairDiscount)) : ps.id === 'kota' ? round(ps.cost * (1 - empire.perks().kotaDiscount)) : ps.cost
+          return [setting(`Nearby ${nearShop.kind}: ${ps.name}`, money(pCost), () => {
+            if (!wallet.spend(pCost, ps.name)) return say(`Need ${money(pCost)} for ${ps.name}`, 3)
             if (ps.id === 'wash') { mesh.userData.dirt?.(0); say('Car washed · gleaming', 3) }
             else if (ps.id === 'kota') { car.tank = 1; say('Boost tank topped up · lekker', 3) }
             else { car.damage = max(0, car.damage - 0.35); wear.repair(0.35); say('35% body and wear patched', 3) }
@@ -2629,9 +2676,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           if (wallet.spend(30, 'Car wash')) { mesh.userData.dirt?.(0); cue('pitstop-wash'); say('Car washed · gleaming', 3) }
           else say('Need R30 for a wash', 3)
         }),
-        setting('Shisanyama & kota', 'R60', () => {
-          if (wallet.spend(60, 'Shisanyama & kota')) { car.tank = 1; cue('pitstop-kota'); say('Boost tank topped up · lekker', 3) }
-          else say('Need R60 for a kota', 3)
+        setting('Shisanyama & kota', money(round(60 * (1 - empire.perks().kotaDiscount))), () => {
+          const kCost = round(60 * (1 - empire.perks().kotaDiscount))
+          if (wallet.spend(kCost, 'Shisanyama & kota')) { car.tank = 1; cue('pitstop-kota'); say('Boost tank topped up · lekker', 3) }
+          else say(`Need ${money(kCost)} for a kota`, 3)
         }),
         setting('Back-street fix', money(round(120 * (1 - empire.perks().repairDiscount))), () => {
           const cost = round(120 * (1 - empire.perks().repairDiscount))
@@ -3296,6 +3344,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (wasHot > 0 && chase.heat === 0 && !chase.busted && !wreck) {
       cue('escaped')
       noted('escaped', { peak: hotPeak })
+      guild.progressGoal('escapes', 1)
       for (const n of takedowns.escaped()) if (n.type === 'bounty' && n.cash > 0) { stage.event('bounty'); pay(round(n.cash), `Bounty banked  ·  ${n.count} takedown${n.count === 1 ? '' : 's'}`) }
       filed('escaped', { peak: hotPeak })
     }
@@ -3950,6 +3999,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       if (rv.kind === 'racer' && !job && !bust && clock - rv.duelAt > 45 && hypot(rv.x - car.x, rv.z - car.z) < 28 && car.speed > 18) {
         rv.duelAt = clock
         pay(1500, 'Street duel passed')
+        guild.progressGoal('duels', 1)
         cue('street-duel')
         say('Outran a roaming street racer · +R1 500', 4)
       }
@@ -4070,7 +4120,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     chase.clear()
     wasHot = hotPeak = 0
     // The fine grows with how far the chase escalated. It is taken from the wallet, never below zero.
-    const due = (400 + 350 * Math.ceil(peak) + (job?.heat ? 500 : 0)) * times
+    const due = max(0, round((400 + 350 * Math.ceil(peak) + (job?.heat ? 500 : 0)) * times * (1 - empire.perks().fineDiscount)))
     let paid = 0
     try { paid = fine(due, KSS + ' fine') || 0 } catch {}
     fined += paid
@@ -4121,17 +4171,18 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const r = traps.settle(choice, random)
     if (!r) return
     if (r.outcome === 'paid' || r.outcome === 'refused') {
+      const trapDue = max(0, round(r.paid * (1 - empire.perks().fineDiscount)))
       let paid = 0
-      try { paid = fine(r.paid, KSS + ' speeding fine') || 0 } catch {}
+      try { paid = fine(trapDue, KSS + ' speeding fine') || 0 } catch {}
       fined += paid
-      hustleOnly('fine', { amount: r.paid, paid })
-      const short = paid < r.paid ? '  ·  ' + money(paid) + ' was all you had' : ''
+      hustleOnly('fine', { amount: trapDue, paid })
+      const short = paid < trapDue ? '  ·  ' + money(paid) + ' was all you had' : ''
       if (r.outcome === 'refused') {
         bent.bribed('refused')
         filed('bribe-refused')
         cue('trap-refused')
-        say('The officer will not take it. Speeding fine doubled: ' + money(r.paid) + short, 5)
-      } else { cue('trap-paid'); say('Speeding fine ' + money(r.paid) + short, 4) }
+        say('The officer will not take it. Speeding fine doubled: ' + money(trapDue) + short, 5)
+      } else { cue('trap-paid'); say('Speeding fine ' + money(trapDue) + short, 4) }
     } else if (r.outcome === 'bribed') {
       wallet.spend(r.paid, KSS + ' cooldrink')
       fined += r.paid
@@ -4234,9 +4285,11 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const h = hide.frame(dt, car, chase)
     car.hidden = h.laying
     if (h.laying) {
-      if (chase.heat > 0) coolChase(chase, dt, h.cool)
+      if (chase.heat > 0) coolChase(chase, dt, h.cool * (1 + empire.perks().heatDecayBonus))
       else docket.lay(dt)
       if (h.repair) { car.damage = max(0, car.damage - h.repair * dt); wear.repair(h.repair * dt) }
+    } else if (chase.heat > 0.5 && !chase.seen && chase.unseen > 8 + min(floor(chase.heat), 5) && empire.perks().heatDecayBonus > 0) {
+      coolChase(chase, dt, 1 + empire.perks().heatDecayBonus)
     }
     for (const n of h.news) {
       cue(n.name)
@@ -4334,11 +4387,12 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if ((gridWait -= dt) <= 0) { gridWait = 4; syncGrid(true) }
     tickRoamers(dt)
     for (const ev of empire.tick(dt, { heat: chase.heat })) {
-      if (ev.type === 'raid') say(`RAID on ${ev.id}! Press F4 to defend or bribe`, 6)
-      else if (ev.type === 'event') say(`${ev.title ?? ev.id}: ${ev.text ?? ''}`.slice(0, 90), 5)
-      else if (ev.type === 'achievement') say(`Milestone: ${ev.title ?? ev.id} (+${money(ev.bonus ?? 0)} vault)`, 5)
-      else if (ev.type === 'rank-up') say(`Syndicate rank up: ${ev.title ?? ev.rank}`, 5)
-      else if (ev.type === 'raid-expired') say(`Raid lost at ${ev.id} · ${ev.defended ? 'guards held!' : money(ev.loss ?? 0) + ' taken'}`, 5)
+      if (ev.type === 'raid') say(`RAID on ${ev.name ?? ev.id} (${ev.attackerName ?? ev.attacker ?? 'rival'})! Press F4 to defend or bribe`, 6)
+      else if (ev.type === 'event') say(`${ev.name ?? ev.id}: ${ev.subtitle ?? ''}`.slice(0, 96), 5)
+      else if (ev.type === 'achievement') say(`Milestone: ${ev.name ?? ev.id} (+${money(ev.bonus ?? 0)} vault)`, 5)
+      else if (ev.type === 'rank-up') say(`Syndicate rank up: ${ev.rank ?? ev.previous ?? ''}`, 5)
+      else if (ev.type === 'supply-boost-ended') say(`2× supply boost ended at ${ev.name ?? ev.id}`, 4)
+      else if (ev.type === 'raid-expired') say(ev.outcome === 'held' ? `Guards held ${ev.id} against the raid!` : `Raid lost at ${ev.id} · ${money(ev.lost ?? 0)} taken`, 5)
     }
     // E-toll gantries along Gauteng freeways.
     if (!racing() && !bust)
@@ -4367,10 +4421,12 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         }
         else if (n.name === 'vip-broken') say(n.role === 'principal' ? `The ${vip.minister}’s car is broken! Stop beside it to grab the dossier (${money(n.dossier ?? vip.dossier)})` : `A convoy car is broken! Hold beside the motorcade to grab the dossier (${money(n.dossier ?? vip.dossier)})`, 6)
         else if (n.name === 'vip-dossier') {
-          if (!job?.convoy) pay(n.amount, `Minister dossier · ${n.title}`)
+          const payout = round(n.amount * (1 + empire.perks().megaContractBonus))
+          if (!job?.convoy) pay(payout, `Minister dossier · ${n.title}`)
+          guild.progressGoal('dossiers', 1)
           fame.note('hot-job', { heat: n.tier === 'state' ? 8 : 4 })
           raiseChase(n.tier === 'state' ? 8 : n.tier === 'cabinet' ? 6 : 4, n.tier === 'state' ? 8 : 6)
-          say(`Sealed dossier grabbed!${job?.convoy ? '' : ' +' + money(n.amount)} · ${n.tier === 'state' ? 'Task Force Ndlovu deployed' : 'every KSS unit in Gauteng wants you'}`, 6)
+          say(`Sealed dossier grabbed!${job?.convoy ? '' : ' +' + money(payout)} · ${n.tier === 'state' ? 'Task Force Ndlovu deployed' : 'every KSS unit in Gauteng wants you'}`, 6)
         } else if (n.name === 'vip-obstructed') {
           chase.raise(2)
           filed('convoy', { level: 1 })
@@ -5632,8 +5688,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     mount.position.copy(mesh.position)
     mount.rotation.copy(mesh.rotation)
     mesh.userData.update?.({ speed: car.speed, steer: car.steer, brake: car.brake, boost: car.fire, drift: abs(car.slide ?? 0) > 0.25, glowMode: controls.glowMode, lights: night > 0.3 || blackout, hazard: wreck > 0 || !!bust || worse.dead, time: clock, dt })
-    // Dynamic road glow beneath the car (brighter at night, during blackouts, boost or drifting).
+    // Dynamic road glow beneath the car (full perimeter, sideways rails, front lip, rear diffuser, or split side).
     const gHex = GLOW_COLOURS[build.glow]
+    const zone = build.glowZone ?? 0
     if (gHex && gHex !== 'off') {
       const mode = controls.glowMode
       let mul = (night > 0.15 || blackout ? 0.52 : 0.18) + (car.fire ? 0.32 : 0) + (abs(car.slide ?? 0) > 0.25 ? 0.2 : 0)
@@ -5641,9 +5698,26 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       else if (mode === 'breathe') mul *= 0.35 + 0.8 * (0.5 + 0.5 * sin(clock * 2.4))
       if (mode === 'rainbow') underGlowCol.setHSL((clock * 0.28) % 1, 1, 0.55)
       else underGlowCol.set(gHex)
+      underGlowAlt.setRGB(1 - underGlowCol.r * 0.7, 1 - underGlowCol.g * 0.7, 1 - underGlowCol.b * 0.7)
+      const op = clamp(mul * (1 + 0.35 * (weather?.wetness ?? 0)), 0, 0.94)
       underGlow.material.color.copy(underGlowCol)
-      underGlow.material.opacity = clamp(mul * (1 + 0.35 * (weather?.wetness ?? 0)), 0, 0.92)
-    } else underGlow.material.opacity = 0
+      underGlow.material.opacity = zone === 0 ? op : 0
+      const sideOp = zone === 1 || zone === 3 || zone === 5 ? op * 0.95 : 0
+      sideGlowL.material.color.copy(underGlowCol)
+      sideGlowL.material.opacity = sideOp
+      sideGlowR.material.color.copy(zone === 5 ? underGlowAlt : underGlowCol)
+      sideGlowR.material.opacity = sideOp
+      frontGlow.material.color.copy(underGlowCol)
+      frontGlow.material.opacity = zone === 2 || zone === 3 ? op : 0
+      rearGlow.material.color.copy(mode === 'split' ? underGlowAlt : underGlowCol)
+      rearGlow.material.opacity = zone === 4 ? op : 0
+    } else {
+      underGlow.material.opacity = 0
+      sideGlowL.material.opacity = 0
+      sideGlowR.material.opacity = 0
+      frontGlow.material.opacity = 0
+      rearGlow.material.opacity = 0
+    }
     if (controls.telemetry && (tick & 3) === 0) {
       const tEl = $('telemetry')
       tEl.hidden = false
@@ -5947,7 +6021,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     shafts.dispose()
     beam.map?.dispose()
     tailGlow.geometry.dispose(); tailGlow.material.map.dispose(); tailGlow.material.dispose()
-    underGlow.geometry.dispose(); underGlow.material.map.dispose(); underGlow.material.dispose()
+    for (const gp of [underGlow, sideGlowL, sideGlowR, frontGlow, rearGlow]) { gp.geometry.dispose(); gp.material.dispose() }
+    glowTex.dispose()
     mesh.userData.dispose?.()
     clearStrip()
     targetMesh.mesh?.userData.dispose?.()

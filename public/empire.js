@@ -750,8 +750,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       remaining -= take
     }
     if (remaining > 0) {
-      deductDirty(remaining)
-      return takenTotal
+      return (takenTotal - remaining) + deductDirty(remaining)
     }
     return takenTotal - remaining
   }

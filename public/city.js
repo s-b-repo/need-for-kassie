@@ -62,11 +62,19 @@ function roadAtlas() {
         g.fillRect(x-edge,0,edge*2,c.height)
       }
     }
-    for(let j=0;j<4;j++){
-      g.fillStyle=random()<.5?'#1c202452':'#81807d28'
-      g.fillRect((s+.08+random()*.73)*size,random()*460,7+random()*22,15+random()*46)
+    // Aggregate grit & subtle bitumen streaking for crisp close-up tarmac realism.
+    for(let j=0;j<18;j++){
+      g.fillStyle=random()<.62?'#14181e40':'#94948e24'
+      g.fillRect((s+.06+random()*.82)*size,random()*500,4+random()*24,10+random()*56)
     }
-    const w = 5.8/n+.62
+    // Thin edge rumble/dirt shadow along outer shoulders.
+    const shL=g.createLinearGradient(s*size,0,s*size+size*.06,0)
+    shL.addColorStop(0,'#0e111655'); shL.addColorStop(1,'#0e111600')
+    g.fillStyle=shL; g.fillRect(s*size,0,size*.06,c.height)
+    const shR=g.createLinearGradient((s+1)*size,0,(s+1)*size-size*.06,0)
+    shR.addColorStop(0,'#0e111655'); shR.addColorStop(1,'#0e111600')
+    g.fillStyle=shR; g.fillRect((s+1)*size-size*.06,0,size*.06,c.height)
+    const w = 5.8/n+.68
     line(s, 0.055, w, yellow)
     line(s, 0.945, w, twoWay[s] ? yellow : white)
     for (let i = 1; i < n; i++) {
@@ -360,8 +368,8 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
   shop.anisotropy = min(4, anisotropy)
   const signs = new THREE.MeshStandardMaterial({ map: shop, emissiveMap: shop, emissive: 0xffffff, emissiveIntensity: 0.08, roughness: 0.6 })
   road.anisotropy = anisotropy
-  const roads = new THREE.MeshStandardMaterial({ map: road, vertexColors: true, roughness: 0.92, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
-  const paving = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+  const roads = new THREE.MeshStandardMaterial({ map: road, vertexColors: true, roughness: 0.85, metalness: 0.04, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
+  const paving = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
   const land = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })
   const roofs = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })
   const concrete = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide })

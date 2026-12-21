@@ -312,8 +312,10 @@ const FRAGMENT = /* glsl */ `
   if (coatPaint > 0.01) {
     vec3 coatN = normal;
     float coatNV = saturate(dot(coatN, geometryViewDir));
-    float coatF = mix(0.07, 0.15, coatGlass);
-    coatF = coatF + (1.0 - coatF) * pow(1.0 - coatNV, 4.0);
+    float coatF = mix(0.08, 0.18, coatGlass);
+    coatF = coatF + (1.0 - coatF) * pow(1.0 - coatNV, 4.2);
+    // Grounded sill/arch contact AO: lower bodywork stays slightly deeper in ambient bounce.
+    float coatGroundAO = mix(0.76 + 0.24 * smoothstep(0.08, 0.42, vGrimeP.y), 1.0, coatGlass);
     float coatAmount = coatF * coatPaint * uCoatGain * (1.0 - 0.8 * coatGrime) * (1.0 - 0.75 * coatCrack);
     #ifdef COAT_STRENGTH
     coatAmount *= mix(float(COAT_STRENGTH), 1.0, coatGlass);
@@ -325,21 +327,26 @@ const FRAGMENT = /* glsl */ `
     reflectedLight.directDiffuse *= mix(vec3(1.0), coatShift * 1.5, coatPearl);
     reflectedLight.indirectDiffuse *= mix(vec3(1.0), coatShift * 1.5, coatPearl);
     #endif
-    reflectedLight.directDiffuse *= 1.0 - 0.6 * coatAmount;
-    reflectedLight.indirectDiffuse *= 1.0 - 0.6 * coatAmount;
+    reflectedLight.directDiffuse *= (1.0 - 0.58 * coatAmount) * coatGroundAO;
+    reflectedLight.indirectDiffuse *= (1.0 - 0.58 * coatAmount) * coatGroundAO;
     #ifdef USE_ENVMAP
     // Glass is flat and sharp. Paint has a trace of orange peel that softens the mirror.
-    vec3 coatSky = getIBLRadiance(geometryViewDir, coatN, mix(0.1, 0.03, coatGlass)) * 2.0;
+    vec3 coatSky = getIBLRadiance(geometryViewDir, coatN, mix(0.085, 0.025, coatGlass)) * 2.15;
     vec3 coatDir = inverseTransformDirection(reflect(-geometryViewDir, coatN), viewMatrix);
-    float coatCrisp = 1.0 - smoothstep(0.45, 0.85, inverseTransformDirection(coatN, viewMatrix).y);
-    reflectedLight.indirectSpecular += coatStreet(coatDir, coatSky, mix(0.03, 0.008, coatGlass), coatCrisp) * coatAmount;
+    float coatCrisp = 1.0 - smoothstep(0.42, 0.82, inverseTransformDirection(coatN, viewMatrix).y);
+    reflectedLight.indirectSpecular += coatStreet(coatDir, coatSky, mix(0.028, 0.007, coatGlass), coatCrisp) * coatAmount;
     #endif
     #if NUM_DIR_LIGHTS > 0
     vec3 coatL = directionalLights[0].direction;
     float coatNL = saturate(dot(coatN, coatL));
     float coatNH = saturate(dot(coatN, normalize(coatL + geometryViewDir)));
-    // The sun or moon as a small hot spot, with a wider soft bloom round it.
-    float coatSpot = pow(coatNH, 1400.0) * 26.0 + pow(coatNH, 90.0) * 0.5;
+    // Tight clearcoat sun highlight plus subtle micro metallic flake sparkle at close range.
+    float coatSpot = pow(coatNH, 1500.0) * 30.0 + pow(coatNH, 88.0) * 0.55;
+    #ifdef COAT_STRENGTH
+    float flakeFar = 1.0 - smoothstep(6.0, 26.0, length(vViewPosition));
+    float flake = smoothstep(0.84, 0.99, coatNoise(vGrimeP * 190.0)) * flakeFar * (1.0 - coatGlass) * (1.0 - coatGrime);
+    coatSpot += flake * pow(coatNH, 22.0) * 0.72 * clamp(float(COAT_STRENGTH) - 0.5, 0.0, 1.2);
+    #endif
     reflectedLight.directSpecular += directionalLights[0].color * coatSpot * coatNL * coatAmount;
     #endif
   }

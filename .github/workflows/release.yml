@@ -1,0 +1,71 @@
+name: Multi-Platform Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm test
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux
+          - os: windows-latest
+            target: win
+          - os: macos-latest
+            target: mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+      - name: Install runtime deps
+        run: npm ci
+      - name: Install Electron desktop runtime
+        working-directory: desktop
+        run: npm ci
+      - name: Build native platform package
+        run: node tools/build-release.mjs --platform=${{ matrix.target }} --include-electron --out=release-out
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nfk-${{ matrix.target }}
+          path: release-out/*
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect checksums and publish assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p upload
+          find artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} upload/ \;
+          (cd upload && sha256sum * > SHA256SUMS.txt)
+          gh release upload "${GITHUB_REF_NAME}" upload/* --clobber

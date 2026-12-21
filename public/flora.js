@@ -188,10 +188,12 @@ function paintCrown(sp, seed) {
     }
   }
   for (const c of clumps) {
-    const base = mix(sp.leaf, sp.leaf2, c.hue), lift = 0.84 + 0.28 * c.y
-    leaves(c, 1, 0, 0, 0.5 * lift, 1, S.dab, base)
-    leaves(c, 0.78, -0.18, 0.2, 0.8 * lift, 0.75, S.dab, base)
-    leaves(c, 0.48, -0.34, 0.42, 1.14 * lift, 0.5, S.dab, base)
+    const base = mix(sp.leaf, sp.leaf2, c.hue), lift = 0.8 + 0.34 * c.y
+    const shade = [max(0, base[0] * 0.86), base[1] * 0.94, min(255, base[2] * 1.06)]
+    const sunlit = [min(255, base[0] * 1.08), min(255, base[1] * 1.04), base[2] * 0.88]
+    leaves(c, 1, 0, 0, 0.46 * lift, 1, S.dab, shade)
+    leaves(c, 0.78, -0.18, 0.2, 0.82 * lift, 0.78, S.dab, base)
+    leaves(c, 0.48, -0.34, 0.42, 1.18 * lift, 0.56, S.dab, sunlit)
   }
   // The crown from above: a ragged disc of clumps, brighter at the dome.
   const tops = []
@@ -417,6 +419,10 @@ const VERTEX = /* glsl */ `
   floraMove = vec3(dot(instanceMatrix[0].xyz, floraMove), dot(instanceMatrix[1].xyz, floraMove), dot(instanceMatrix[2].xyz, floraMove)) / (floraScale * floraScale);
 #endif
   transformed += floraMove;
+#ifdef FLORA_SHADED
+  vFloraRise = clamp(rise, 0.0, 1.0);
+  vFloraHue = floraHash(floraAt * 0.19 + 3.1);
+#endif
 }`
 
 // Every painting in one atlas, RGBA, a row of SLOTS per pool: the side painting over the crown
@@ -476,20 +482,25 @@ export function createFlora({ anisotropy = 4, seed = 7411, worker = false } = {}
     uWindDir: { value: new THREE.Vector2(sin(wind.heading), -cos(wind.heading)) },
   }
   const pars = VERTEX_PARS()
-  const sway = (m, key) => {
+  const sway = (m, key, shaded = false) => {
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\n' + pars)
+        .replace('#include <common>', '#include <common>\n' + (shaded ? '#define FLORA_SHADED\nvarying float vFloraRise;\nvarying float vFloraHue;\n' : '') + pars)
         .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERTEX)
+      if (shaded) {
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying float vFloraRise;\nvarying float vFloraHue;')
+          .replace('#include <map_fragment>', '#include <map_fragment>\nfloat fAO = mix(0.68, 1.08, smoothstep(0.18, 0.92, vFloraRise));\nvec3 fTint = mix(vec3(0.92, 0.98, 0.94), vec3(1.07, 1.02, 0.92), vFloraHue);\ndiffuseColor.rgb *= fAO * fTint;')
+      }
     }
     m.customProgramCacheKey = () => key
     return m
   }
   // Data textures are not flipped: row 0 of the atlas is v = 0. The paintings have y down.
-  const material = sway(new THREE.MeshLambertMaterial({ map, alphaTest: 0.38, alphaToCoverage: true, shadowSide: THREE.DoubleSide }), 'kassie-flora')
+  const material = sway(new THREE.MeshLambertMaterial({ map, alphaTest: 0.38, alphaToCoverage: true, shadowSide: THREE.DoubleSide }), 'kassie-flora', true)
   // The shadow pass draws the same species, shapes and sway.
-  const depth = sway(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.38 }), 'kassie-flora-depth')
+  const depth = sway(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.38 }), 'kassie-flora-depth', false)
   // For a test or a console: the material knows how to find its wind.
   material.userData.wind = wind
   material.userData.setWind = (strength, heading) => out.setWind(strength, heading)

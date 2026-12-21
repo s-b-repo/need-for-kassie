@@ -109,7 +109,7 @@ const COLOURS = [
 const PART_NAMES = {
   paint: 'Body paint', glow: 'Underglow', graphics: 'Livery', rims: 'Wheels', finish: 'Wheel finish', wing: 'Spoiler',
   engine: 'Engine', tyres: 'Tyres', boost: 'Boost kit', coat: 'Paint finish', tint: 'Glass tint', stance: 'Stance',
-  front: 'Front end', roof: 'Roof', kit: 'Body kit', exhaust: 'Exhaust', calipers: 'Calipers', armour: 'Armour',
+  front: 'Front end', roof: 'Roof', kit: 'Body kit', exhaust: 'Exhaust', calipers: 'Calipers', glowZone: 'Glow zone', headlight: 'Headlights', armour: 'Armour',
   glass: 'Glass', casing: 'Tyre casing',
 }
 const optionName = (k, i) => (k === 'paint' ? COLOURS[0][i] : k === 'glow' ? COLOURS[1][i] : parts[k]?.[i]) ?? String(i)
@@ -350,6 +350,8 @@ function update() {
     kit: 'Body kit',
     exhaust: 'Exhaust',
     calipers: 'Calipers',
+    glowZone: 'Glow zone',
+    headlight: 'Headlights',
     armour: 'Armour',
     glass: 'Glass',
     casing: 'Tyre casing',

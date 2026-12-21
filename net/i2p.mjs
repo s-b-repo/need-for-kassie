@@ -545,7 +545,13 @@ export function createI2pDiscovery({
       return
     }
     if (parsed.verb === 'SESSION STATUS') {
-      sessionReady = parsed.params.RESULT === 'OK'
+      if (parsed.params.RESULT === 'OK') {
+        sessionReady = true
+      } else {
+        sessionReady = false
+        closeSocket()
+        status = 'unreachable'
+      }
       return
     }
     if (parsed.verb === 'DATAGRAM RECEIVED') {
