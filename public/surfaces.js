@@ -24,7 +24,7 @@ export function detailTexture(size=512) {
   // Aggregate micro-clumps in channel A (2-3 px rolled stone grit) + fine gravel flecks in R.
   for(let i=0;i<tone.length;i++){
     bytes[i*4]=Math.min(255,Math.max(0,random()*256))
-    bytes[i*4+1]=Math.min(255,Math.max(0,128+tone[i]*355))
+    bytes[i*4+1]=Math.min(255,Math.max(0,128+tone[i]*320))
     bytes[i*4+3]=Math.min(255,Math.max(0,96+tone[i]*120+(random()-.5)*110))
   }
   for(let i=0;i<2400;i++){
