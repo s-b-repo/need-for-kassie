@@ -1038,8 +1038,10 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     const cut = f.staff.guard * guardSpec.lossReduction + Math.max(0, f.tier - 1) * 0.06
     const floor = f.staff.guard > 0 ? 0.05 : 0.1
     const pct = clamp(baseSlice * (1 - cut), floor, 0.5)
-    const targetPool = Math.max(f.dirty, totalDirty())
-    const lossRaw = Math.floor(targetPool * pct)
+    // Raid loss targets the raided front's own dirty cash (never draining unrelated fronts),
+    // falling back to stashDirty only when that front itself holds no cash yet.
+    const frontPool = f.dirty > 0 ? f.dirty : stashDirty
+    const lossRaw = Math.floor(frontPool * pct)
     return deductDirtyFromFrontFirst(f.id, lossRaw)
   }
 
@@ -1264,8 +1266,12 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     f.supply = null
     f.boostLeft = SUPPLY_BOOST_SEC
     const baseBonus = biz.baseIncome * 3 * Math.pow(TIER_INCOME_MULT, f.tier - 1)
-    const driverMult = 1 + f.staff.driver * STAFF_MAP.get('driver').supplyBonus
-    const bonus = Math.round(baseBonus * driverMult * (1 + p.supplyBonus) * evMods.supplyMult)
+    const driverSpec = STAFF_MAP.get('driver')
+    const frontDriverBonus = f.staff.driver * driverSpec.supplyBonus
+    // Avoid double-counting this front's own drivers (already included inside p.supplyBonus).
+    const otherSupplyBonus = Math.max(0, p.supplyBonus - frontDriverBonus)
+    const driverMult = 1 + frontDriverBonus
+    const bonus = Math.round(baseBonus * driverMult * (1 + otherSupplyBonus) * evMods.supplyMult)
     addDirty(bonus, id)
     rollDay()
     daily.suppliesRun++
@@ -1349,8 +1355,9 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     if (!f.owned || !f.raid) return { ok: false, reason: 'no-active-raid' }
     const biz = BUSINESS_MAP.get(id)
     const raid = f.raid
-    const payment = safeCallSpend(spend, raid.demand, `Raid payoff • ${biz.name}`)
-    if (!payment.ok) return { ok: false, reason: payment.reason, demand: raid.demand }
+    const demand = Math.max(0, Math.round(raid.demand * (1 - perks().fineDiscount)))
+    const payment = safeCallSpend(spend, demand, `Raid payoff • ${biz.name}`)
+    if (!payment.ok) return { ok: false, reason: payment.reason, demand }
     f.raid = null
     rollDay()
     daily.bribesPaid++

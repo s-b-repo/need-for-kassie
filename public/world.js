@@ -96,6 +96,7 @@ import { cookie as lowBeamCookie, createBeams, SPREAD as BEAM_SPREAD } from './b
 import { gridStatus, SHED_MODES, PROVINCES, PROVINCE_CODES, formatPlate, createTolls, pitstopFor, loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS, compassOf, applySpeedLimiter } from './saFeatures.js'
 import { createUpgrades } from './upgrades.js'
 import { GADGETS, gadgetById, createTacticalStore, createTacticalRuntime, armourHud } from './tactical.js'
+import { createCashDrops, hootEffect } from './streetFun.js'
 
 const { sin, cos, hypot, abs, min, max, floor, atan2, PI, sqrt, round } = Math
 const el = (tag, cls, text) => {
@@ -1053,6 +1054,93 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   tacRing.rotation.x = -PI / 2
   tacRing.position.y = 0.25
   mount.add(tacRing)
+  // Pooled 3D smoke puffs for the Smoke Screen tactical gadget.
+  const smokeGeo = new THREE.SphereGeometry(1, 10, 8)
+  const tacSmoke = Array.from({ length: 18 }, () => {
+    const m = new THREE.Mesh(
+      smokeGeo,
+      new THREE.MeshBasicMaterial({ color: 0xd6dce4, transparent: true, opacity: 0, depthWrite: false }),
+    )
+    m.visible = false
+    scene.add(m)
+    return { m, age: 0, life: 0, vx: 0, vy: 0, vz: 0 }
+  })
+  let smokeSpawnIn = 0
+  const emitSmokePuff = () => {
+    const slot = tacSmoke.find((p) => p.life <= 0) ?? tacSmoke[0]
+    const bx = car.x - sin(car.h) * (body.length * 0.55) + (random() - 0.5) * 1.4
+    const bz = car.z + cos(car.h) * (body.length * 0.55) + (random() - 0.5) * 1.4
+    slot.m.position.set(bx, car.y + 0.55, bz)
+    slot.m.scale.setScalar(0.8 + random() * 0.5)
+    slot.m.visible = true
+    slot.age = 0
+    slot.life = 2.2 + random() * 0.6
+    slot.vx = (random() - 0.5) * 2.2 - car.vx * 0.12
+    slot.vy = 1.4 + random() * 1.1
+    slot.vz = (random() - 0.5) * 2.2 - car.vz * 0.12
+  }
+  // Glowing Cash Drop Beacons (streetFun.js): pulsing vertical pillar + rotating ground ring.
+  const cashDrops = createCashDrops({ rng: random })
+  const dropGroup = new THREE.Group()
+  const dropBeam = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.1, 2.2, 62, 16, 1, true),
+    new THREE.MeshBasicMaterial({ color: 0xffd147, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+  )
+  dropBeam.position.y = 31
+  const dropRing = new THREE.Mesh(
+    new THREE.RingGeometry(2.6, 3.6, 32),
+    new THREE.MeshBasicMaterial({ color: 0x45ffd0, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+  )
+  dropRing.rotation.x = -PI / 2
+  dropRing.position.y = 0.22
+  dropGroup.add(dropBeam, dropRing)
+  dropGroup.visible = false
+  scene.add(dropGroup)
+  const playToneFX = (kind) => {
+    if (!audio || !sound()) return
+    try {
+      const t = audio.currentTime
+      const out = audio.createGain()
+      out.connect(audio.destination)
+      if (kind === 'hoot') {
+        out.gain.setValueAtTime(0.001, t)
+        out.gain.linearRampToValueAtTime(0.08, t + 0.02)
+        out.gain.setValueAtTime(0.08, t + 0.22)
+        out.gain.exponentialRampToValueAtTime(0.001, t + 0.34)
+        for (const freq of [392, 494]) {
+          const o = audio.createOscillator()
+          o.type = 'sawtooth'
+          o.frequency.setValueAtTime(freq, t)
+          o.connect(out)
+          o.start(t)
+          o.stop(t + 0.36)
+        }
+      } else {
+        const notes = kind === 'streak' ? [523.25, 659.25, 783.99, 1046.5] : [523.25, 659.25, 783.99]
+        out.gain.setValueAtTime(0.075, t)
+        out.gain.exponentialRampToValueAtTime(0.001, t + notes.length * 0.085 + 0.22)
+        notes.forEach((f, idx) => {
+          const o = audio.createOscillator()
+          o.type = 'triangle'
+          o.frequency.setValueAtTime(f, t + idx * 0.08)
+          o.connect(out)
+          o.start(t + idx * 0.08)
+          o.stop(t + idx * 0.08 + 0.22)
+        })
+      }
+    } catch {}
+  }
+  let lastHootAt = -9
+  const honkHoot = () => {
+    if (clock - lastHootAt < 0.7) return
+    lastHootAt = clock
+    playToneFX('hoot')
+    const r = hootEffect(car, traffic, roamers)
+    if (r.challenged) say(`Hoot! Challenged ${r.challenged} street racer${r.challenged === 1 ? '' : 's'} · pass for +R2 500`, 3)
+    else if (r.cleared) say(`HOOT! ${r.cleared} car${r.cleared === 1 ? '' : 's'} moved aside`, 1.8)
+  }
+  let quickTierIdx = 0
+  const quickTiers = ['deputy', 'minister', 'cabinet', 'state']
   const triggerGadget = () => {
     const cur = gadgetById(controls.gadget)
     if (cur.id === 'none') {
@@ -2938,6 +3026,34 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         }),
         ...(fame.owns('scanner') ? [setting('Police scanner', fame.scanner ? 'listening' : 'off', () => { stage.scanner = fame.listen(!fame.listening) })] : []),
       ]),
+      group('Quick Action', [
+        setting('Spawn minister convoy', quickTiers[quickTierIdx].toUpperCase(), () => {
+          const tier = quickTiers[quickTierIdx++ % quickTiers.length]
+          if (vip.on) vip.clear()
+          const ok = vip.spawn(car, tier, { forced: true, ahead: 160, trip: 6000 })
+          closePanel()
+          if (ok) say(`${vip.title} rolling 160 m ahead · catch it!`, 4)
+          else say('Find an arterial road to spawn a convoy', 3)
+        }),
+        setting('Instant 3★ chase', 'HEAT', () => {
+          chase.raise(3, 5)
+          music?.track?.(2)
+          closePanel()
+          say('KSS dispatch alerted · 3 stars live!', 3)
+        }),
+        setting('Spawn cash drop', 'BEACON', () => {
+          const d = cashDrops.spawnNow(car, (x, z, r) => city.nearestRoad(x, z, r, (e) => e.kind >= 1 && e.kind <= 6 && !(e.flags & F.tunnel)))
+          closePanel()
+          if (d) say(`Stash drop spotted ${round(hypot(d.x - car.x, d.z - car.z))} m away · follow the gold beam!`, 4)
+          else say('Drive onto a main road to spawn a cash drop', 3)
+        }),
+        setting('Taxi hoot  ·  2', 'Clear lane', () => { closePanel(); honkHoot() }),
+        setting('Random street sprint', 'GO', () => {
+          const pick = sprints[floor(random() * sprints.length)]
+          closePanel()
+          if (pick) freewayRace(pick, { city: true, heat: false })
+        }),
+      ]),
       group('Tools & Pitstop', [
         setting('Live car editor  ·  F3', 'Open', () => openCustomizer('lights')),
         setting('Radio / Next track  ·  O', 'Skip', () => document.getElementById('next-track')?.click()),
@@ -3003,7 +3119,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const about = el('details', 'rw-about')
     about.append(
       el('summary', '', 'Controls, keys & map credits'),
-      el('p', '', 'Keys: WASD / Arrows drive · Space handbrake · Shift boost · 1 tactical gadget (Jammer/EMP/Smoke/Flipper/Surge) · F3 live car & lights editor · C camera · B robots · Z fine · X cooldrink · G give · J jobs · Q/E contacts · O radio · L slow-mo · V photo · I boot/carry · 4 walk in · U online · Y callout · F2 telemetry · F4 empire · F6 guild · F7 mod/I2P · F9 record · Tab map · R recover · Esc menu.'),
+      el('p', '', 'Keys: WASD / Arrows drive · Space handbrake · Shift boost · 1 tactical gadget (Jammer/EMP/Smoke/Flipper/Surge) · 2 taxi hoot · F3 live car & lights editor · C camera · B robots · Z fine · X cooldrink · G give · J jobs · Q/E contacts · O radio · L slow-mo · V photo · I boot/carry · 4 walk in · U online · Y callout · F2 telemetry · F4 empire · F6 guild · F7 mod/I2P · F9 record · Tab map · R recover · Esc menu.'),
       el('p', '', 'Street name: escapes, hot jobs, forced roadblocks, crew ranks and story wins raise it; a bust lowers it.'),
       el('p', '', `${manifest.name}: ${st.drivable_km.toLocaleString()} km of streets and ${(st.building_records ?? st.buildings).toLocaleString()} building outlines at 1:1 scale. ${terrain.flat ? 'This map pack has no elevation, so the ground is flat.' : 'Ground heights come from a 30 m satellite elevation model, smoothed to bare earth. Bridge decks are modelled.'} ${st.footprint_buildings ? 'Most outlines were detected by machine from imagery and some are wrong. ' : ''}Facades, garden walls, trees, parked cars and people are generated. ${st.height_estimator?.height_dataset ? 'Most building heights are estimated from satellite imagery, and a tall building without a mapped height is usually drawn too low.' : 'Nearly all building heights are estimates.'}`),
       el('p', '', credits),
@@ -3683,6 +3799,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (!paused && (nightOut?.key(e) || netplay?.key(e))) return
     if (e.code === 'KeyC') { cam = (cam + 1) % 4; camPos.set(0,0,0) }
     else if (e.code === 'Digit1') triggerGadget()
+    else if (e.code === 'Digit2') honkHoot()
     else if (e.code === 'KeyN') zoom = (zoom + 1) % 3
     else if (e.code === 'KeyJ') jobBoard()
     else if (e.code === 'F4') empirePanel()
@@ -4295,10 +4412,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       rv.h = atan2((bx - ax) * rv.dir, -(bz - az) * rv.dir)
       if (rv.kind === 'racer' && !job && !bust && clock - rv.duelAt > 45 && hypot(rv.x - car.x, rv.z - car.z) < 28 && car.speed > 18) {
         rv.duelAt = clock
-        pay(1500, 'Street duel passed')
+        const payout = rv.challenged ? 2500 : 1500
+        rv.challenged = false
+        pay(payout, 'Street duel passed')
         guild.progressGoal('duels', 1)
+        playToneFX('drop')
         cue('street-duel')
-        say('Outran a roaming street racer · +R1 500', 4)
+        say(`Outran a roaming street racer · +${money(payout)}`, 4)
       }
     }
   }
@@ -4311,7 +4431,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         continue
       }
       if (!m) {
-        m = buildCar({ ...stock, vehicle: rv.kind === 'patrol' ? 5 : 2, paint: rv.kind === 'patrol' ? 7 : 6, glow: rv.kind === 'patrol' ? 4 : 5 }, { detail: low ? 0 : 1 })
+        m = buildCar({ ...stock, vehicle: rv.kind === 'patrol' ? 5 : 2, paint: rv.kind === 'patrol' ? 7 : 6, glow: rv.kind === 'patrol' ? 5 : 7 }, { detail: low ? 0 : 1 })
         scene.add(m)
         roamerMeshes.set(rv, m)
       }
@@ -4319,7 +4439,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       rv.y = surf.y + (!surf.e && !surf.roof && city.mapped?.rise ? city.mapped.rise(rv.x, rv.z) : 0)
       m.position.set(rv.x, rv.y + 0.07, rv.z)
       m.rotation.set(0, -rv.h, 0, 'YXZ')
-      m.userData.update?.({ speed: rv.speed, steer: 0, lights: night > 0.3, siren: false, time: clock, dt })
+      m.userData.update?.({ speed: rv.speed, steer: 0, lights: night > 0.3, siren: rv.kind === 'patrol', time: clock, dt })
     }
   }
   if (online?.on) online.on((m) => { if (m?.type === 'mesh-world' && typeof m.map === 'string') { meshMapStamp = m.map; if (online) online.mapStamp = m.map } })
@@ -4337,7 +4457,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     else if (ev === 'wheel') wear.repair(0.2)
     else if (ev === 'boost') car.tank = min(worse?.cap ?? 1, car.tank + 0.6)
     else if (ev === 'slowmo-fill') slowmo.gain(0.35)
-    else if (ev === 'plates' && car.hidden) { chase.clear(); hunters.clear(); if (netSquad) netSquad = null; recog = 0; say('New plates on. They are looking for another car', 4) }
+    else if (ev === 'plates' && car.hidden) { chase.clear(); hunters.clear(); if (netSquad) netSquad = null; recog = 0; wasHot = 0; hotPeak = 0; say('New plates on. They are looking for another car', 4) }
     else if (ev === 'spikes') {
       let n = 0
       for (const u of chase.units) {
@@ -5764,6 +5884,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     for (const z of zones.state.near) dot(z.x, z.z, 6, z.kind === 'drift' ? '#ff40a8' : '#38d6ff')
     for (const b of nearBoards) if (!b.found) dot(b.x, b.z, 3.5, '#ffd34a')
     if (chase.heat > 0) for (const d of drops.list(car.x, car.z, 600)) dot(d.x, d.z, 5, '#ffb020')
+    if (cashDrops.active) {
+      const cd = cashDrops.active
+      const dx = (cd.x - car.x) * scale, dz = (cd.z - car.z) * scale
+      const u = dx * cos(car.h) + dz * sin(car.h), v = dz * cos(car.h) - dx * sin(car.h)
+      const k = max(1, abs(u) / 103, -v / 130, v / 76)
+      dot(car.x + (cd.x - car.x) / k, car.z + (cd.z - car.z) / k, 6.5, '#071222')
+      dot(car.x + (cd.x - car.x) / k, car.z + (cd.z - car.z) / k, 4.8, '#ffd147')
+    }
     if (job?.route) {
       const pts = job.route.points
       g.lineJoin = 'round'
@@ -5904,7 +6032,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const fx = sin(car.h), fz = -cos(car.h), speed = car.speed, cy = car.y
     shake = max(0, shake - dt * 2.2)
     const jx = (random() - 0.5) * shake * 0.5, jy = (random() - 0.5) * shake * 0.4
-    let fov = 60 + (controls.camFov ?? 0) + min(18, speed * 0.25) + (car.fire ? 6 : 0)
+    let fov = 60 + (controls.camFov ?? 0) + min(18, speed * 0.25) + (car.fire ? 6 : 0) + (car.surge > 0 ? 9 : 0)
     if (cam === 1) {
       // Dashcam: a wide lens fixed to the cabin, with body roll and road buzz.
       camPos.set(car.x + fx * 0.35, cy + min(1.9, body.height * 0.78) + jy + sin(clock * 31) * 0.004 * min(1, speed / 20), car.z + fz * 0.35)
@@ -6315,6 +6443,43 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     } else {
       tacRing.material.opacity = 0
     }
+    // Smoke Screen 3D billowing plume behind the player car.
+    if (tactical.status().id === 'smoke' && tactical.status().state === 'active') {
+      smokeSpawnIn -= dt
+      if (smokeSpawnIn <= 0) { smokeSpawnIn = 0.08; emitSmokePuff() }
+    }
+    for (const sp of tacSmoke) {
+      if (sp.life <= 0) continue
+      sp.age += dt
+      if (sp.age >= sp.life) { sp.life = 0; sp.m.visible = false; continue }
+      const p = sp.age / sp.life
+      sp.m.position.x += sp.vx * dt
+      sp.m.position.y += sp.vy * dt
+      sp.m.position.z += sp.vz * dt
+      sp.m.scale.setScalar(0.9 + p * 3.8)
+      sp.m.material.opacity = (1 - p) * 0.48
+    }
+    // Cash Drop Beacon events + 3D golden light pillar.
+    for (const ev of cashDrops.frame(dt, car, { hold: racing() || !!mission || !!bust, findRoad: (x, z, r) => city.nearestRoad(x, z, r, (e) => e.kind >= 1 && e.kind <= 6 && !(e.flags & F.tunnel)) })) {
+      if (ev.type === 'drop-hit') {
+        pay(ev.total, ev.isStreak ? `Stash drop ×${ev.streak} hot streak` : 'Stash drop')
+        car.tank = 1
+        car.damage = max(0, car.damage - 0.25)
+        wear.repair(0.25)
+        bump(4)
+        hustleOnly('thread')
+        playToneFX(ev.isStreak ? 'streak' : 'drop')
+        say(ev.isStreak ? `HOT STREAK ×${ev.streak}! +${money(ev.total)} · full boost & patch` : `Stash drop! +${money(ev.total)} · full boost & patch`, 4)
+      }
+    }
+    if (cashDrops.active) {
+      const cd = cashDrops.active
+      dropGroup.visible = true
+      dropGroup.position.set(cd.x, cd.y, cd.z)
+      dropRing.rotation.z = clock * 2.1
+      dropRing.scale.setScalar(0.95 + 0.16 * sin(clock * 5))
+      dropBeam.material.opacity = 0.18 + 0.1 * sin(clock * 4)
+    } else dropGroup.visible = false
     $('tank').style.transform = `scaleX(${car.tank})`
     $('body').style.transform = `scaleX(${1 - car.damage})`
     $('body').className = car.damage > 0.65 ? 'bad' : ''
@@ -6326,11 +6491,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       $('cash').textContent = (earned ? '+' + money(earned) : '') + (fined ? '  −' + money(fined) : '')
       // Up to eight stars: offences give the first five, time on the run the rest.
       const level = clamp(Math.ceil(chase.heat), 0, 8)
-      $('heat').className = level ? (level > 5 ? 'on high' : 'on') : ''
+      const jammedNow = (chase.jammed ?? 0) > 0
+      $('heat').className = jammedNow ? 'on jammed' : level ? (level > 5 ? 'on high' : 'on') : ''
       // The next star fills as time in sight builds the pursuit's meter (roam.js chase.meter); not while
       // the stars are fading after the car was lost.
-      const meter = level >= 1 && level < 8 && level === floor(chase.heat) ? clamp(chase.meter ?? 0, 0, 1) : 0
-      if (meter > 0.02) {
+      const meter = !jammedNow && level >= 1 && level < 8 && level === floor(chase.heat) ? clamp(chase.meter ?? 0, 0, 1) : 0
+      if (jammedNow) $('heat').textContent = '★'.repeat(level) + '☆'.repeat(max(0, 8 - level)) + ' JAM'
+      else if (meter > 0.02) {
         const next = el('span', 'next', '★')
         next.style.setProperty('--m', round(meter * 100) + '%')
         $('heat').replaceChildren('★'.repeat(level), next, '☆'.repeat(7 - level))
@@ -6424,7 +6591,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     shafts.dispose()
     beam.map?.dispose()
     tailGlow.geometry.dispose(); tailGlow.material.map.dispose(); tailGlow.material.dispose()
-    for (const gp of [underGlow, sideGlowL, sideGlowR, frontGlow, rearGlow, tacRing]) { gp.geometry.dispose(); gp.material.dispose() }
+    for (const gp of [underGlow, sideGlowL, sideGlowR, frontGlow, rearGlow, tacRing, dropBeam, dropRing]) { gp.geometry.dispose(); gp.material.dispose() }
+    for (const sp of tacSmoke) { scene.remove(sp.m); sp.m.material.dispose() }
+    smokeGeo.dispose()
+    scene.remove(dropGroup)
     glowTex.dispose()
     mesh.userData.dispose?.()
     clearStrip()

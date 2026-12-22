@@ -88,6 +88,11 @@
   color: #ff3b2f;
   text-shadow: 0 0 0.4em #ff3b2f88;
 }
+#rw-heat.jammed {
+  color: #45ffd0;
+  text-shadow: 0 0 0.55em #45ffd0aa;
+  animation: rw-blink 0.65s steps(2) infinite;
+}
 /* The next star, filling as the pursuit's meter climbs (left to right). */
 #rw-heat .next {
   background: linear-gradient(90deg, #ff7261 var(--m), #f0f5ff40 var(--m));
