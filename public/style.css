@@ -107,7 +107,9 @@ footer {
   width: 100%;
   padding: 0 3.4rem;
   justify-content: space-between;
-  background: #080e17e8;
+  background: linear-gradient(180deg, #091220ea, #060d17d8);
+  backdrop-filter: blur(12px) saturate(1.18);
+  box-shadow: inset 0 1px 0 #ffffff14;
 }
 header {
   height: 5.35rem;
@@ -215,7 +217,7 @@ button svg {
   position: absolute;
   top: 7rem;
   left: 3.5rem;
-  text-shadow: 0 0.2rem 1rem #020710;
+  text-shadow: 0 0.25rem 1.4rem #01050dcc, 0 0 2.5rem #0a182b99;
 }
 label {
   font: bold 0.85rem Space;
@@ -234,6 +236,11 @@ h1 {
   font-size: 4.9rem;
   line-height: 0.96;
   margin: 0.5rem 0 1.1rem -0.12rem;
+  background: linear-gradient(180deg, #ffffff 15%, #dbe7f5 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0.2rem 1.1rem #020812cc);
 }
 #spec {
   display: flex;
@@ -267,10 +274,15 @@ aside {
   position: absolute;
   right: 3.4rem;
   top: 7.45rem;
-  background: linear-gradient(120deg, #151e2bf7, #0b111bf7);
-  border: 1px solid #ffffff27;
+  background: linear-gradient(145deg, #162233e6, #0a111be8);
+  backdrop-filter: blur(14px) saturate(1.2);
+  border: 1px solid #a8cbec2e;
+  border-top: 1px solid #ffffff36;
   border-radius: 1rem;
-  box-shadow: 0 1.6rem 4rem #0006;
+  box-shadow:
+    inset 0 1px 0 #ffffff1a,
+    0 1.6rem 4rem #0008,
+    0 0 2.5rem #0a2a422b;
   overflow: hidden;
 }
 .tabs {
@@ -395,7 +407,8 @@ aside {
 }
 .meter div {
   height: 100%;
-  background: var(--accent);
+  background: linear-gradient(90deg, #ffb424, #ffe066);
+  box-shadow: 0 0 0.65rem #ffce3855;
 }
 footer {
   bottom: 0;
@@ -462,8 +475,11 @@ footer {
 }
 #race,
 .action {
-  background: var(--accent);
+  background: linear-gradient(110deg, #ffd84d 0%, #ffbe24 100%);
   color: #101607;
+  box-shadow:
+    inset 0 1px 0 #fff6c999,
+    0 0.45rem 1.8rem #ffbe2436;
 }
 #race {
   width: 29.4rem;
@@ -471,6 +487,7 @@ footer {
   padding: 0 2.1rem;
   font-size: 2.15rem;
   white-space: nowrap;
+  transition: transform 0.16s ease, box-shadow 0.18s ease, filter 0.18s ease;
 }
 #race i {
   --accent: #101607;
@@ -478,8 +495,12 @@ footer {
 }
 #race:hover,
 .action:hover {
-  background: #ffdf78;
+  background: linear-gradient(110deg, #ffe784 0%, #ffd24a 100%);
   color: #101607;
+  box-shadow:
+    inset 0 1px 0 #ffffffee,
+    0 0.6rem 2.4rem #ffce3858;
+  transform: translateY(-1px);
 }
 #overlay {
   /* Above the car's title line (#title, z-index 1), which once showed through every dialog. */
@@ -588,14 +609,16 @@ p {
   align-items: center;
   gap: 0.55rem;
   justify-content: center;
-  border: 1px solid #fff3;
+  border: 1px solid #b5d3f033;
   border-radius: 0.48rem;
   padding: 0 0.7rem;
   height: 2.4rem;
   font-size: 0.88rem;
-  background: #0c1624df;
+  background: #0b1523cc;
+  backdrop-filter: blur(8px);
   color: #d2d8e3;
   white-space: nowrap;
+  transition: border-color 0.15s, background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 #fleet button svg {
   width: 1.9rem;
@@ -625,9 +648,10 @@ p {
   color: #fff;
 }
 #fleet button[aria-pressed='true'] {
-  background: #251f13eb;
+  background: linear-gradient(120deg, #2b2211ee, #1d1a14eb);
   color: var(--accent);
   border-color: var(--accent);
+  box-shadow: 0 0 1.2rem #ffce3833, inset 0 1px 0 #ffdf7838;
 }
 #fleet button:hover {
   color: #fff;

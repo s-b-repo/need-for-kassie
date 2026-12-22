@@ -11,6 +11,9 @@ export const GADGETS = [
     name: 'None',
     short: 'None',
     badge: 'NO TECH',
+    comboTag: 'STOCK',
+    callout: '',
+    accent: '#9cb0c6',
     price: 0,
     duration: 0,
     cooldown: 0,
@@ -21,6 +24,9 @@ export const GADGETS = [
     name: 'Radio jammer',
     short: 'Jammer',
     badge: 'JAM',
+    comboTag: 'BLACKOUT',
+    callout: 'JAMMER BLACKOUT',
+    accent: '#45ffd0',
     price: 12500,
     duration: 12,
     cooldown: 32,
@@ -31,6 +37,9 @@ export const GADGETS = [
     name: 'EMP pulse',
     short: 'EMP',
     badge: 'EMP',
+    comboTag: 'SYSTEM SHOCK',
+    callout: 'EMP DISRUPTION',
+    accent: '#3ba4ff',
     price: 28000,
     duration: 6,
     cooldown: 40,
@@ -41,6 +50,9 @@ export const GADGETS = [
     name: 'Smoke screen',
     short: 'Smoke',
     badge: 'SMOKE',
+    comboTag: 'GHOST VEIL',
+    callout: 'SMOKE VEIL LIVE',
+    accent: '#d6dce4',
     price: 16000,
     duration: 7,
     cooldown: 26,
@@ -51,6 +63,9 @@ export const GADGETS = [
     name: 'Plate flipper',
     short: 'Flipper',
     badge: 'FLIP',
+    comboTag: 'CLEAN SLATE',
+    callout: 'PLATES CLONED',
+    accent: '#ffce38',
     price: 35000,
     duration: 10,
     cooldown: 55,
@@ -61,6 +76,9 @@ export const GADGETS = [
     name: 'Boost overcharge',
     short: 'Surge',
     badge: 'SURGE',
+    comboTag: 'APEX SURGE',
+    callout: 'OVERDRIVE SURGE',
+    accent: '#ff6b2b',
     price: 22000,
     duration: 8,
     cooldown: 38,
@@ -128,6 +146,8 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
   let activeLeft = 0
   let cooldownLeft = 0
   const max = Math.max
+  const min = Math.min
+  const round = Math.round
   const hypot = Math.hypot
 
   return {
@@ -142,6 +162,20 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
       if (activeLeft === 0) activeId = 'none'
       if (cooldownLeft > 0) cooldownLeft = max(0, cooldownLeft - dt)
     },
+    // Shave seconds off active recharge on clean escapes, takedowns, blitz clears, or duels.
+    reduceCooldown(sec) {
+      const cut = Number(sec)
+      if (!(cut > 0) || !Number.isFinite(cut) || cooldownLeft <= 0) {
+        return { reduced: 0, cooldownLeft, ready: activeLeft === 0 && cooldownLeft === 0 }
+      }
+      const before = cooldownLeft
+      cooldownLeft = max(0, cooldownLeft - cut)
+      return {
+        reduced: Number((before - cooldownLeft).toFixed(2)),
+        cooldownLeft,
+        ready: activeLeft === 0 && cooldownLeft === 0,
+      }
+    },
     activate({ chase = null, hunters = null, car = null, controls = null, radius = 35 } = {}) {
       const g = gadgetById(getGadgetId())
       if (g.id === 'none') return { ok: false, reason: 'none', id: 'none', name: g.name }
@@ -155,10 +189,12 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
       let starsDropped = 0
       let escaped = false
       let plate = null
+      let synergy = null
 
       if (g.id === 'jammer') {
         if (chase) chase.jammed = max(chase.jammed ?? 0, g.duration)
         if (hunters) hunters.jammed = max(hunters.jammed ?? 0, g.duration)
+        if ((chase?.heat ?? 0) >= 4) synergy = 'HIGH-HEAT BLACKOUT'
       } else if (g.id === 'emp') {
         if (chase) chase.blind = max(chase.blind ?? 0, g.duration)
         if (hunters) hunters.blind = max(hunters.blind ?? 0, g.duration)
@@ -177,9 +213,11 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
             }
           }
         }
+        if (affected >= 2) synergy = 'MULTI-STALL'
       } else if (g.id === 'smoke') {
         if (chase) chase.blind = max(chase.blind ?? 0, g.duration)
         if (hunters) hunters.blind = max(hunters.blind ?? 0, g.duration)
+        if (chase?.seen) synergy = 'LINE BROKEN'
       } else if (g.id === 'flipper') {
         if (chase && (chase.heat ?? 0) > 0) {
           const before = chase.heat
@@ -188,6 +226,7 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
           chase.meter = 0
           starsDropped = Number((before - chase.heat).toFixed(2))
           escaped = before > 0 && chase.heat === 0
+          if (escaped) synergy = 'GHOST ESCAPE'
         }
         plate = spoofPlate(controls?.plateText ?? '')
         if (controls) controls.plateText = plate
@@ -196,6 +235,7 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
           car.tank = 1
           car.surge = max(car.surge ?? 0, g.duration)
         }
+        if ((chase?.heat ?? 0) >= 2) synergy = 'INTERCEPT BREAK'
       }
 
       return {
@@ -203,6 +243,10 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
         id: g.id,
         name: g.name,
         badge: g.badge,
+        comboTag: g.comboTag,
+        callout: g.callout,
+        accent: g.accent,
+        synergy,
         duration: g.duration,
         cooldown: g.cooldown,
         affected,
@@ -214,16 +258,42 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
     status() {
       if (activeLeft > 0) {
         const a = gadgetById(activeId)
-        return { id: a.id, name: a.name, short: a.short, badge: a.badge, state: 'active', activeLeft, cooldownLeft, duration: a.duration, cooldown: a.cooldown, pct: a.duration ? Math.min(1, activeLeft / a.duration) : 0 }
+        const pct = a.duration ? min(1, activeLeft / a.duration) : 0
+        return {
+          id: a.id, name: a.name, short: a.short, badge: a.badge,
+          comboTag: a.comboTag, callout: a.callout, accent: a.accent,
+          state: 'active', activeLeft, cooldownLeft,
+          duration: a.duration, cooldown: a.cooldown,
+          pct, progressPct: round(pct * 100), cooldownPct: 100,
+        }
       }
       const g = gadgetById(getGadgetId())
       if (g.id === 'none') {
-        return { id: 'none', name: g.name, short: g.short, badge: g.badge, state: 'off', activeLeft: 0, cooldownLeft: 0, duration: 0, cooldown: 0, pct: 0 }
+        return {
+          id: 'none', name: g.name, short: g.short, badge: g.badge,
+          comboTag: g.comboTag, callout: g.callout, accent: g.accent,
+          state: 'off', activeLeft: 0, cooldownLeft: 0,
+          duration: 0, cooldown: 0,
+          pct: 0, progressPct: 0, cooldownPct: 0,
+        }
       }
       if (cooldownLeft > 0) {
-        return { id: g.id, name: g.name, short: g.short, badge: g.badge, state: 'cooldown', activeLeft: 0, cooldownLeft, duration: g.duration, cooldown: g.cooldown, pct: g.cooldown ? 1 - cooldownLeft / g.cooldown : 0 }
+        const pct = g.cooldown ? max(0, min(1, 1 - cooldownLeft / g.cooldown)) : 0
+        return {
+          id: g.id, name: g.name, short: g.short, badge: g.badge,
+          comboTag: g.comboTag, callout: g.callout, accent: g.accent,
+          state: 'cooldown', activeLeft: 0, cooldownLeft,
+          duration: g.duration, cooldown: g.cooldown,
+          pct, progressPct: round(pct * 100), cooldownPct: round(pct * 100),
+        }
       }
-      return { id: g.id, name: g.name, short: g.short, badge: g.badge, state: 'ready', activeLeft: 0, cooldownLeft: 0, duration: g.duration, cooldown: g.cooldown, pct: 1 }
+      return {
+        id: g.id, name: g.name, short: g.short, badge: g.badge,
+        comboTag: g.comboTag, callout: g.callout, accent: g.accent,
+        state: 'ready', activeLeft: 0, cooldownLeft: 0,
+        duration: g.duration, cooldown: g.cooldown,
+        pct: 1, progressPct: 100, cooldownPct: 100,
+      }
     },
   }
 }
