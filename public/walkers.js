@@ -355,7 +355,7 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
   }
   const geo = figure(), mesh = rig(geo, 'walkers', 1, 0.27)
   const rigs = []
-  let gone = false, started = false, dirty = false, knocked = 0, down = 0, fleeing = 0
+  let gone = false, started = false, dirty = false, knocked = 0, down = 0, fleeing = 0, tick = 0, lastMeshCount = -1
   // Before a pack arrives (or in the low preset, or with no page to fetch from), the plain figure is drawn.
   async function fetched() {
     for (const name of packs) {
@@ -405,6 +405,7 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       fear: 0, delay: 0, fx: 0, fz: 0, think: 0, ux: 0, uz: 0,
       wary: 0, reflex: 0.22 + 0.3 * random(), notice: 0.45 + 0.8 * random(), dodge: 0, hurry: 1,
       ax: 0, az: 0, slow: 1, shaken: 0, hard: 0, lie: 1, spin: 0, T: 1, apex: 0, x0: 0, z0: 0, tx: 0, tz: 0, hTo: 0, downFor: 0,
+      _dt: 0, _moved: true, _y: 0, _d2: 0,
       top: colour.setHex(pick(TOPS)).toArray(), legs: colour.setHex(pick(LEGS)).toArray(), skin: colour.setHex(pick(SKIN)).toArray(),
     }
     p.size = p.scale
@@ -423,7 +424,8 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     if (!city.cell(floor(hit.x / 25), floor(hit.z / 25))?.walls.length && random() < 0.85) return false
     const e = hit.e, side = random() < 0.5 ? 1 : -1, dir = random() < 0.5 ? 1 : -1, role = random()
     const p = person(e, random() * e.len, side, dir, random() * 0.9)
-    if (hypot(p.x - car.x, p.z - car.z) < (far ? 60 : 12) || city.inBuilding(p.x, p.z)) return false
+    const sdX = p.x - car.x, sdZ = p.z - car.z, minR = far ? 60 : 12
+    if (sdX * sdX + sdZ * sdZ < minR * minR || city.inBuilding(p.x, p.z)) return false
     const road = along(e, p.d, out).h + side * PI / 2 // facing the street from this pavement
     if (role < 0.06) p.jog = true
     else if (role < 0.15) {
@@ -494,7 +496,7 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     const s = shapes[k] ?? (shapes[k] = {})
     s.k = k; s.x = c.x; s.z = c.z
     s.vx = c.vx ?? 0; s.vz = c.vz ?? 0
-    s.s = hypot(s.vx, s.vz)
+    s.s = sqrt(s.vx * s.vx + s.vz * s.vz)
     s.boxed = Number.isFinite(c.h)
     if (s.boxed) { s.fx = sin(c.h); s.fz = -cos(c.h); s.hl = (c.length ?? 4.3) / 2; s.hw = (c.width ?? 1.8) / 2 }
     else { s.fx = 0; s.fz = -1; s.hl = s.hw = c.r ?? 1.6 }
@@ -620,11 +622,12 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
           // Directly away, or round the corner of a building rather than into it.
           p.think = 0.2
           let ax = p.x - p.fx, az = p.z - p.fz
-          const d = hypot(ax, az) || 1
+          const d = sqrt(ax * ax + az * az) || 1
           ax /= d; az /= d
           p.ux = ax; p.uz = az
-          for (const t of TURNS) {
-            const ux = ax * cos(t) - az * sin(t), uz = ax * sin(t) + az * cos(t)
+          for (let ti = 0; ti < TURNS.length; ti++) {
+            const t = TURNS[ti], ct = cos(t), st = sin(t)
+            const ux = ax * ct - az * st, uz = ax * st + az * ct
             if (!city.inBuilding(p.x + ux * 1.5, p.z + uz * 1.5)) { p.ux = ux; p.uz = uz; break }
           }
         }
@@ -638,34 +641,30 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       else if (gaze === null) gaze = p.h + 0.5 * sin(time.value * 0.35 + p.seed * 50) // looking about
     } else {
       // The mark keeps ahead of them along the pavement, however far to one side they have stepped.
+      const sinCh = sin(p.ch), cosCh = cos(p.ch)
       let dx = p.cx - p.x, dz = p.cz - p.z
-      const on = dx * sin(p.ch) - dz * cos(p.ch)
+      const on = dx * sinCh - dz * cosCh
       if (on < LEAD) { advance(p, min(LEAD - on + 0.02, 8 * dt)); dx = p.cx - p.x; dz = p.cz - p.z }
-      const d = hypot(dx, dz)
+      const d = sqrt(dx * dx + dz * dz)
       // A small figure (a child) takes shorter steps and does not keep an adult's pace.
       const pace = (p.jog ? 0.78 * p.run : p.pace) * (0.4 + (0.6 * p.size) / p.scale) * (p.shaken > 0 ? 0.6 : 1) * p.slow * min(1, d / 0.4)
       if (d > 1e-3) { p.gx = dx / d; p.gz = dz / d; wx = p.gx * pace; wz = p.gz * pace }
       if (p.drunk) {
-        // Drunk: slower, weaving across the pavement, and stopping now and then to get steady.
         const w = sin(time.value * 1.25 + p.seed * 40) * 0.55 * p.drunk, slow = 1 - 0.35 * p.drunk
         wx = wx * slow - p.gz * w; wz = wz * slow + p.gx * w
         if (random() < 0.06 * dt) { p.wait = 1.5 + random() * 4; p.face = null }
-        // Now and then he wanders off the kerb into the edge of the road for a few seconds.
         if (p.reel > 0) { p.reel -= dt; if (p.reel <= 0) p.lane = p.home }
         else if (random() < 0.03 * dt * p.drunk) { p.home = p.lane; p.lane = -2.2; p.reel = 2 + random() * 2 }
       }
-      // Stepping round somebody is not a reason to step off the kerb: once well to the road's side
-      // of their line, nothing pushes them further that way.
-      const ox = -cos(p.ch) * p.dir * p.side, oz = -sin(p.ch) * p.dir * p.side, off = p.ax * ox + p.az * oz
+      const ox = -cosCh * p.dir * p.side, oz = -sinCh * p.dir * p.side, off = p.ax * ox + p.az * oz
       if (off < 0 && -dx * ox - dz * oz < -0.8) { p.ax -= off * ox; p.az -= off * oz }
-      const push = hypot(p.ax, p.az), k = push > 1.3 ? 1.3 / push : 1
+      const push = sqrt(p.ax * p.ax + p.az * p.az), k = push > 1.3 ? 1.3 / push : 1
       wx += p.ax * k; wz += p.az * k
     }
-    const ex = wx - p.vx, ez = wz - p.vz, e = hypot(ex, ez), k = e > acc * dt ? (acc * dt) / e : 1
+    const ex = wx - p.vx, ez = wz - p.vz, e = sqrt(ex * ex + ez * ez), k = e > acc * dt ? (acc * dt) / e : 1
     p.vx += ex * k; p.vz += ez * k
     p.x += p.vx * dt; p.z += p.vz * dt
-    // The body comes round to the way it is going; it does not snap there.
-    const sp = hypot(p.vx, p.vz)
+    const sp = sqrt(p.vx * p.vx + p.vz * p.vz)
     if (p.dodge > 0 || p.fear > 0) { p.gx = sp > 0.2 ? p.vx / sp : sin(p.h); p.gz = sp > 0.2 ? p.vz / sp : -cos(p.h) }
     p.h += max(-quick * dt, min(quick * dt, wrap((sp > 0.3 ? atan2(p.vx, -p.vz) : p.face ?? p.h) - p.h) * (1 - exp(-quick * dt))))
     p.head += ((gaze === null ? 0 : max(-1.2, min(1.2, wrap(gaze - p.h)))) - p.head) * (1 - exp(-6 * dt))
@@ -716,26 +715,38 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     if (into < 0) { p.vx -= into * nx; p.vz -= into * nz }
   }
   function draw() {
-    mesh.visible = !rigs.length
-    for (const r of rigs) r.count = 0
-    for (let i = 0; i < people.length; i++) {
-      const p = people[i], r = rigs.length ? rigs[p.kind % rigs.length] : mesh, j = rigs.length ? r.count++ : i, a = r.geometry.attributes
-      p.size = p.scale * r.userData.size
-      // Heading 0 faces north (−z) and grows clockwise. The figure looks along local +z.
-      q.setFromAxisAngle(up, PI - p.h)
-      m.compose(v.set(p.x, ground(p.x, p.z) + p.lift, p.z), q, one.setScalar(p.size))
-      r.setMatrixAt(j, m)
-      const gait = a.aGait.array, pose = a.aPose.array
-      gait[4 * j] = p.phase; gait[4 * j + 1] = p.gait; gait[4 * j + 2] = p.tilt; gait[4 * j + 3] = p.seed
-      // Local +x is the figure's left, and headings grow clockwise: hence the sign of the head's turn.
-      pose[4 * j] = p.act + r.userData.armX; pose[4 * j + 1] = -p.head; pose[4 * j + 2] = p.limp; pose[4 * j + 3] = p.bend
+    const hasRigs = rigs.length > 0, rCount = rigs.length
+    mesh.visible = !hasRigs
+    for (let k = 0; k < rCount; k++) rigs[k].count = 0
+    for (let i = 0, n = people.length; i < n; i++) {
+      const p = people[i], r = hasRigs ? rigs[p.kind % rCount] : mesh, j = hasRigs ? r.count++ : i, a = r.geometry.attributes
+      if (hasRigs || dirty || p._moved) {
+        p.size = p.scale * r.userData.size
+        if (dirty || p._moved) { p._y = ground(p.x, p.z); p._moved = false }
+        // Heading 0 faces north (−z) and grows clockwise. The figure looks along local +z.
+        q.setFromAxisAngle(up, PI - p.h)
+        m.compose(v.set(p.x, p._y + p.lift, p.z), q, one.setScalar(p.size))
+        r.setMatrixAt(j, m)
+        const gait = a.aGait.array, pose = a.aPose.array, o = 4 * j
+        gait[o] = p.phase; gait[o + 1] = p.gait; gait[o + 2] = p.tilt; gait[o + 3] = p.seed
+        pose[o] = p.act + r.userData.armX; pose[o + 1] = -p.head; pose[o + 2] = p.limp; pose[o + 3] = p.bend
+      }
       if (dirty) { a.aTop.array.set(p.top, 3 * j); a.aLegs.array.set(p.legs, 3 * j); a.aSkin.array.set(p.skin, 3 * j) }
     }
-    mesh.count = rigs.length ? 0 : people.length
-    for (const r of rigs.length ? rigs : [mesh]) {
-      const a = r.geometry.attributes
-      r.instanceMatrix.needsUpdate = a.aGait.needsUpdate = a.aPose.needsUpdate = true
+    mesh.count = hasRigs ? 0 : people.length
+    if (hasRigs) {
+      for (let k = 0; k < rCount; k++) {
+        const r = rigs[k], a = r.geometry.attributes
+        if (r.count > 0 || dirty) {
+          r.instanceMatrix.needsUpdate = a.aGait.needsUpdate = a.aPose.needsUpdate = true
+          if (dirty) a.aTop.needsUpdate = a.aLegs.needsUpdate = a.aSkin.needsUpdate = true
+        }
+      }
+    } else if (mesh.count > 0 || lastMeshCount > 0 || dirty) {
+      const a = mesh.geometry.attributes
+      mesh.instanceMatrix.needsUpdate = a.aGait.needsUpdate = a.aPose.needsUpdate = true
       if (dirty) a.aTop.needsUpdate = a.aLegs.needsUpdate = a.aSkin.needsUpdate = true
+      lastMeshCount = mesh.count
     }
     dirty = false
   }
@@ -754,6 +765,7 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     // busy: 0..1 share of capacity wanted.
     update(dt, car, cars = [car], busy = 1) {
       dt = min(0.1, max(0, dt || 0))
+      tick = (tick + 1) % 3
       time.value = (time.value + dt) % 3600
       hits.length = 0
       const want = floor(capacity * busy)
@@ -761,33 +773,78 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       started = true
       shapes.length = cars.length
       for (let k = 0; k < cars.length; k++) shape(cars[k], k)
-      for (const p of people) { p.ax = 0; p.az = 0; p.slow = 1 }
-      for (let i = 0; i < people.length; i++) {
+      const carX = car.x, carZ = car.z, nP = people.length
+      for (let i = 0; i < nP; i++) {
+        const p = people[i], dx = p.x - carX, dz = p.z - carZ
+        p.ax = 0; p.az = 0; p.slow = 1
+        p._d2 = dx * dx + dz * dz
+      }
+      // Skip steering avoidance (mind) beyond the 140 m render ring while still preventing overlaps.
+      for (let i = 0; i < nP; i++) {
         const a = people[i]
-        for (let j = i + 1; j < people.length; j++) {
+        const farPair = a._d2 >= 19600 && a.state === UP && a.fear <= 0
+        const maxD2 = farPair ? 0.25 : 5.76
+        for (let j = i + 1; j < nP; j++) {
           const b = people[j], dx = b.x - a.x, dz = b.z - a.z, d2 = dx * dx + dz * dz
-          if (d2 > 5.76) continue
+          if (d2 > maxD2) continue
           const d = sqrt(d2) || 0.001, ux = dx / d, uz = dz / d
-          mind(a, b, ux, uz, d)
-          mind(b, a, -ux, -uz, d)
+          if (!farPair) {
+            mind(a, b, ux, uz, d)
+            mind(b, a, -ux, -uz, d)
+          }
           if (d < 0.5 && a.state === UP && b.state === UP) {
-            // Never through each other: whoever is walking gives way.
             const ka = a.wait > 0 === b.wait > 0 ? 0.5 : a.wait > 0 ? 0 : 1, kb = 1 - ka, apart = min(0.5 - d, 6 * dt)
             a.x -= ux * apart * ka; a.z -= uz * apart * ka
             b.x += ux * apart * kb; b.z += uz * apart * kb
+            a._moved = b._moved = true
           }
         }
       }
+      // Distance-tiered AI/animation update:
+      //   < 60 m (d2 < 3600): full AI + animation every frame
+      //   60-140 m (d2 < 19600): throttled AI (every 3rd frame) with lightweight stride/position step
+      //   >= 140 m: skipped unless hit, falling, rising, fleeing, dodging, or settling from a run
+      const fullStep = dt >= 0.08
       for (let i = people.length - 1; i >= 0; i--) {
         const p = people[i]
-        if (p.e.dead || hypot(p.x - car.x, p.z - car.z) > 240 || (people.length > want && p.state === UP && !p.pin && !p.drunk && random() < 0.02)) { drop(i); continue }
+        if (p.e.dead || p._d2 > 57600 || (people.length > want && p.state === UP && !p.pin && !p.drunk && random() < 0.02)) { drop(i); continue }
+        const v2 = p.vx * p.vx + p.vz * p.vz
+        const urgent = p.state !== UP || p.fear > 0 || p.dodge > 0 || p.hop > 0 || v2 > p.pace * p.pace * 2.5
+        if (!urgent && p._d2 >= 19600) {
+          p._dt = 0
+          // Keep phase locked to residual velocity so calm walkers never desync stride/speed.
+          if (v2 > 0) {
+            const sp = sqrt(v2)
+            p.x += p.vx * dt; p.z += p.vz * dt
+            p.phase = (p.phase + (sp * dt) / (p.size * strideLength(p.gait, p.seed))) % 1
+            p._moved = true
+          }
+          continue
+        }
+        if (!urgent && !fullStep && p._d2 >= 3600 && (i + tick) % 3 !== 0) {
+          p._dt += dt
+          if (v2 > 0) {
+            const sp = sqrt(v2)
+            p.x += p.vx * dt; p.z += p.vz * dt
+            p.phase = (p.phase + (sp * dt) / (p.size * strideLength(p.gait, p.seed))) % 1
+            p._moved = true
+          }
+          continue
+        }
+        if (p._dt > 0) {
+          if (p.wait > 0) p.wait = max(0, p.wait - p._dt)
+          p._dt = 0
+        }
         if (p.state === UP) walk(p, dt)
         else fallen(p, dt)
+        p._moved = true
       }
       down = fleeing = 0
-      for (const p of people) {
-        for (const c of shapes) touch(p, c, dt)
-        if (p.state !== UP) down++
+      const sLen = shapes.length
+      for (let i = 0, n = people.length; i < n; i++) {
+        const p = people[i]
+        for (let k = 0; k < sLen; k++) touch(p, shapes[k], dt)
+        if (p.state !== UP) { down++; p._moved = true }
         else if (p.fear > 0 && p.delay <= 0) fleeing++
       }
       draw()
@@ -854,38 +911,36 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     // `seconds`, those further off a moment later. Returns how many took fright.
     scare(x, z, radius = 40, seconds = 6) {
       let n = 0
+      const r2 = radius * radius
       for (const p of people) {
-        const d = hypot(p.x - x, p.z - z)
-        if (p.state !== UP || d > radius) continue
+        const dx = p.x - x, dz = p.z - z, d2 = dx * dx + dz * dz
+        if (p.state !== UP || d2 > r2) continue
+        const d = sqrt(d2)
         p.fear = max(p.fear, seconds * (0.75 + 0.5 * random()))
         p.delay = (0.5 * d) / radius + 0.3 * random()
         p.fx = x; p.fz = z
         p.think = 0
         p.wait = 0; p.face = null
         if (p.act > 1) p.act = 0
+        p._moved = true
         n++
       }
       return n
     },
-    // Someone goes down where they stand and stays down: the person on their feet nearest (x, z),
-    // within `radius`, falls away from `from` (a point such as a shooter; without one, forwards). It is
-    // the tumble of a light knock from a car, non-graphic, but not a car knock-down: it is not in hits
-    // or knocked. They are left where they lie until they are far enough away to be cleared.
-    // Returns their index in people, or -1 when nobody was there.
     fell(x, z, radius = 3, from = null) {
-      let i = -1, best = radius
+      let i = -1, best2 = radius * radius
       for (let k = 0; k < people.length; k++) {
-        const p = people[k], d = hypot(p.x - x, p.z - z)
-        if (p.state === UP && d <= best) { best = d; i = k }
+        const p = people[k], dx = p.x - x, dz = p.z - z, d2 = dx * dx + dz * dz
+        if (p.state === UP && d2 <= best2) { best2 = d2; i = k }
       }
       if (i < 0) return -1
       const p = people[i]
       let ux = from ? p.x - from.x : sin(p.h), uz = from ? p.z - from.z : -cos(p.h)
-      const d = hypot(ux, uz) || 1
+      const d = sqrt(ux * ux + uz * uz) || 1
       ux /= d; uz /= d
       knock(p, { s: 2, ux, uz, x: from?.x ?? p.x - ux, z: from?.z ?? p.z - uz }, 0, false)
       p.downFor = Infinity
-      p.pin = null; p.wait = 0
+      p.pin = null; p.wait = 0; p._moved = true
       return i
     },
     clear() {

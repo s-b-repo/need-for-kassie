@@ -896,9 +896,20 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
   }
   for (const name of PROPS) dress(name, STANDIN[name]())
 
-  let file = data, lines = power, cams = cameras, gone = false, stale = true, lastX = 1e9, lastZ = 1e9
+  let file = data, lines = power, cams = cameras, gone = false, stale = true, lastX = 1e9, lastZ = 1e9, lastNight = NaN, totalCrossings = 0
   const tiles = new Map() // tile -> { city, decoded, plan }
   const down = new Set() // ids of pieces knocked flat, kept while the game runs
+  const shown = Object.fromEntries(PROPS.map((k) => [k, 0]))
+  const prevShown = Object.fromEntries(PROPS.map((k) => [k, -1]))
+  const allCrossings = []
+  function rebuildCrossings() {
+    allCrossings.length = 0
+    for (const { plan: p } of tiles.values()) {
+      const cs = p.crossings
+      if (cs) for (let i = 0; i < cs.length; i++) allCrossings.push(cs[i])
+    }
+    totalCrossings = allCrossings.length
+  }
 
   // Walls, posts and every mapped line filed by 25 m cell, so a car asks about the few near it.
   const GRID = 25, grid = new Map()
@@ -944,6 +955,7 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
     filing(entry, true)
     // Power lines, and the contact wires over the railways the pack draws.
     if (lines && (lines.tiles?.[tile.id] || tile.lines?.some((l) => l.kind === 0))) powered(tile, city, entry)
+    if (entry.plan.crossings?.length) rebuildCrossings()
     camerasNear(city)
     stale = true
   }
@@ -1023,6 +1035,7 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
       entry.wires.geometry.dispose()
     }
     tiles.delete(tile)
+    if (entry.plan.crossings?.length) rebuildCrossings()
     stale = true
   }
   function pieces(tile, city = tiles.get(tile)?.city) {
@@ -1070,69 +1083,84 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
 
   const counts = Object.fromEntries(PROPS.map((k) => [k, 0]))
   function update({ x = 0, z = 0, night = 0, time = (globalThis.performance?.now?.() ?? Date.now()) / 1000 } = {}) {
-    glowMaterial.color.setScalar(0.35 + 1.4 * night)
+    if (!(abs(night - lastNight) < 0.002)) {
+      lastNight = night
+      glowMaterial.color.setScalar(0.35 + 1.4 * night)
+    }
     swing(x, z, time)
-    if (!stale && hypot(x - lastX, z - lastZ) < 30) return
+    const dx = x - lastX, dz = z - lastZ
+    if (!stale && dx * dx + dz * dz < 900) return
     stale = false
     lastX = x
     lastZ = z
-    const shown = Object.fromEntries(PROPS.map((k) => [k, 0]))
-    for (const k of PROPS) counts[k] = 0
-    for (const { plan: p } of [...tiles.values(), ...sites.values()])
-      for (const k of PROPS) {
+    for (let ki = 0; ki < PROPS.length; ki++) { const k = PROPS[ki]; shown[k] = 0; counts[k] = 0 }
+    const fillFrom = (p) => {
+      for (let ki = 0; ki < PROPS.length; ki++) {
+        const k = PROPS[ki]
         if (MOVING.has(k)) continue
         const list = p.items[k], { meshes } = slots[k], reach = reachOf(k), cap = capOf(k)
         counts[k] += list.length
-        for (const it of list) {
+        for (let i = 0, len = list.length; i < len; i++) {
+          const it = list[i]
           if (shown[k] >= cap || abs(it.x - x) > reach || abs(it.z - z) > reach) continue
-          const n = shown[k]++
-          for (const m of meshes) m.instanceMatrix.array.set(it.m, n * 16)
+          const off = shown[k]++ * 16
+          for (let mi = 0; mi < meshes.length; mi++) meshes[mi].instanceMatrix.array.set(it.m, off)
         }
       }
-    for (const k of PROPS)
-      for (const m of slots[k].meshes) {
-        if (MOVING.has(k)) continue
-        m.count = shown[k]
-        m.instanceMatrix.needsUpdate = true
+    }
+    for (const entry of tiles.values()) fillFrom(entry.plan)
+    for (const site of sites.values()) fillFrom(site.plan)
+    for (let ki = 0; ki < PROPS.length; ki++) {
+      const k = PROPS[ki]
+      if (MOVING.has(k)) continue
+      const c = shown[k]
+      if (c === 0 && prevShown[k] === 0) continue
+      prevShown[k] = c
+      const meshes = slots[k].meshes
+      for (let mi = 0; mi < meshes.length; mi++) {
+        meshes[mi].count = c
+        meshes[mi].instanceMatrix.needsUpdate = true
       }
+    }
   }
-  // The crossings in sight, each frame: a boom lowers while a train is near and rises after; the lamps
-  // flash in turn while it is down or moving.
   const MOVING = new Set(['railboom', 'raillamp'])
   const CM = new THREE.Matrix4(), CT = new THREE.Matrix4(), CR = new THREE.Matrix4()
   let clockWas = null, booms = 0, lamps = 0
   function swing(x, z, t) {
     const dt = clockWas === null ? 0 : min(0.25, max(0, t - clockWas))
     clockWas = t
+    if (totalCrossings === 0 && !booms && !lamps) return
     const reach = reachOf('railcross'), ask = api.trainNear
     const capB = capOf('railboom'), capL = capOf('raillamp')
     const boomMeshes = slots.railboom.meshes, lampMeshes = slots.raillamp.meshes
     let nb = 0, nl = 0
     const beat = floor(t / CROSSING.flash) % 2
-    for (const { plan: p } of tiles.values())
-      for (const c of p.crossings ?? []) {
-        if (abs(c.x - x) > reach || abs(c.z - z) > reach) continue
-        let train = false
-        if (typeof ask === 'function') try { train = !!ask(c.x, c.z, CROSSING.warn) } catch { train = false }
-        c.a = train ? min(1, c.a + dt / CROSSING.swing) : max(0, c.a - dt / CROSSING.swing)
-        c.train = train
-        const k = c.a * c.a * (3 - 2 * c.a), angle = (k * PI) / 2
-        for (const m of c.posts) {
-          if (nb < capB) {
-            CM.fromArray(m).multiply(CT.makeTranslation(...CROSSING.pivot)).multiply(CR.makeRotationZ(-angle))
-            for (const mesh of boomMeshes) CM.toArray(mesh.instanceMatrix.array, nb * 16)
-            nb++
-          }
-          if ((train || c.a > 0) && nl < capL) {
-            CM.fromArray(m).multiply(CT.makeTranslation(...CROSSING.lamps[beat]))
-            for (const mesh of lampMeshes) CM.toArray(mesh.instanceMatrix.array, nl * 16)
-            nl++
-          }
+    const pv = CROSSING.pivot, lm = CROSSING.lamps[beat]
+    for (let ci = 0; ci < totalCrossings; ci++) {
+      const c = allCrossings[ci]
+      if (abs(c.x - x) > reach || abs(c.z - z) > reach) continue
+      let train = false
+      if (typeof ask === 'function') try { train = !!ask(c.x, c.z, CROSSING.warn) } catch { train = false }
+      c.a = train ? min(1, c.a + dt / CROSSING.swing) : max(0, c.a - dt / CROSSING.swing)
+      c.train = train
+      const k = c.a * c.a * (3 - 2 * c.a), angle = (k * PI) / 2
+      const posts = c.posts
+      for (let pi = 0; pi < posts.length; pi++) {
+        const m = posts[pi]
+        if (nb < capB) {
+          CM.fromArray(m).multiply(CT.makeTranslation(pv[0], pv[1], pv[2])).multiply(CR.makeRotationZ(-angle))
+          for (let mi = 0; mi < boomMeshes.length; mi++) CM.toArray(boomMeshes[mi].instanceMatrix.array, nb * 16)
+          nb++
+        }
+        if ((train || c.a > 0) && nl < capL) {
+          CM.fromArray(m).multiply(CT.makeTranslation(lm[0], lm[1], lm[2]))
+          for (let mi = 0; mi < lampMeshes.length; mi++) CM.toArray(lampMeshes[mi].instanceMatrix.array, nl * 16)
+          nl++
         }
       }
-    // Uploaded only while something is in sight or was a moment ago.
-    if (nb || booms) for (const mesh of boomMeshes) { mesh.count = nb; mesh.instanceMatrix.needsUpdate = true }
-    if (nl || lamps) for (const mesh of lampMeshes) { mesh.count = nl; mesh.instanceMatrix.needsUpdate = true }
+    }
+    if (nb || booms) for (let mi = 0; mi < boomMeshes.length; mi++) { boomMeshes[mi].count = nb; boomMeshes[mi].instanceMatrix.needsUpdate = true }
+    if (nl || lamps) for (let mi = 0; mi < lampMeshes.length; mi++) { lampMeshes[mi].count = nl; lampMeshes[mi].instanceMatrix.needsUpdate = true }
     booms = nb
     lamps = nl
   }
@@ -1258,7 +1286,10 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
     tiles.clear()
     sites.clear()
     grid.clear()
-    for (const k of PROPS) for (const m of slots[k].meshes) m.geometry.dispose()
+    lent.clear()
+    allCrossings.length = 0
+    totalCrossings = 0
+    for (const k of PROPS) for (const m of slots[k].meshes) { m.geometry.dispose(); m.dispose?.() }
     for (const m of materials) m.dispose()
     scene?.remove(group)
   }

@@ -255,20 +255,23 @@ varying vec3 vNeonAt;
 // water is. stretch: how far the image is drawn out towards the eye (a wet road draws a sign into
 // a long streak, a car door does not). mirror: how much of the image shows.
 vec3 neonShine(vec3 P, vec3 N, vec3 V, vec3 albedo, float spread, float stretch, float mirror) {
+  if (uNeonCount <= 0) return vec3(0.0);
   vec3 R = reflect(-V, N), sum = vec3(0.0);
   for (int i = 0; i < ${LIGHTS}; i++) {
     if (i >= uNeonCount) break;
     vec3 to = uNeonAt[i].xyz - P;
-    float d2 = dot(to, to), size = uNeonAt[i].w;
-    vec3 L = to * inversesqrt(d2);
+    float d2 = max(dot(to, to), 1e-4), size = uNeonAt[i].w;
+    float invD = inversesqrt(d2);
+    vec3 L = to * invD;
     float s2 = size * size;
-    // A sign on a wall lights the street in front of the wall, not the one behind the building.
     vec3 hue = uNeonHue[i] * clamp(0.4 * (1.4 - dot(uNeonFace[i], to.xz)), 0.0, 1.0);
     sum += hue * albedo * max(dot(N, L), 0.0) * 3.0 * s2 / (d2 + 3.0 * s2);
-    vec3 off = R - L;
-    float wide = s2 / d2 + spread * spread;
-    float image = exp(-dot(off.xz, off.xz) / wide - off.y * off.y / (wide * stretch + 0.004));
-    sum += hue * mirror * image * clamp(size * inversesqrt(d2 * wide) * 1.6, 0.2, 1.0);
+    if (mirror > 0.001) {
+      vec3 off = R - L;
+      float wide = s2 / d2 + spread * spread;
+      float image = exp(-dot(off.xz, off.xz) / wide - off.y * off.y / (wide * stretch + 0.004));
+      sum += hue * mirror * image * clamp(size * invD * inversesqrt(wide) * 1.6, 0.2, 1.0);
+    }
   }
   return sum;
 }`
@@ -280,27 +283,30 @@ const ROAD_NORMAL = /* glsl */ `
   normal = normalize(normal + (viewMatrix * vec4(neonTilt.x, 0.0, neonTilt.y, 0.0)).xyz);
 `
 const ROAD_SHINE = /* glsl */ `
-  {
+  if (uNeonCount > 0) {
     vec3 nV = normalize(cameraPosition - vNeonAt);
     vec3 nN = inverseTransformDirection(normal, viewMatrix);
-    float nF = 0.03 + 0.97 * pow(1.0 - clamp(dot(nN, nV), 0.0, 1.0), 5.0);
+    float nF1 = 1.0 - clamp(dot(nN, nV), 0.0, 1.0), nF2 = nF1 * nF1;
+    float nF = 0.03 + 0.97 * nF2 * nF2 * nF1;
     float film = uNeonWet * (0.3 + 0.7 * neonPool);
     totalEmissiveRadiance += neonShine(vNeonAt, nN, nV, diffuseColor.rgb, mix(0.075, 0.014, neonPool), 34.0, nF * (0.05 + 0.95 * film) * 1.25);
   }
 `
 const LAND_SHINE = /* glsl */ `
-  {
+  if (uNeonCount > 0) {
     vec3 nV = normalize(cameraPosition - vNeonAt);
     vec3 nN = inverseTransformDirection(normal, viewMatrix);
-    float nF = 0.03 + 0.97 * pow(1.0 - clamp(dot(nN, nV), 0.0, 1.0), 5.0);
+    float nF1 = 1.0 - clamp(dot(nN, nV), 0.0, 1.0), nF2 = nF1 * nF1;
+    float nF = 0.03 + 0.97 * nF2 * nF2 * nF1;
     totalEmissiveRadiance += neonShine(vNeonAt, nN, nV, diffuseColor.rgb, 0.11, 12.0, nF * 0.5 * uNeonWet * (1.0 - roughnessFactor));
   }
 `
 const PAINT_SHINE = /* glsl */ `
-  {
+  if (uNeonCount > 0) {
     vec3 nV = normalize(cameraPosition - vNeonAt);
     vec3 nN = inverseTransformDirection(normal, viewMatrix);
-    float nF = 0.05 + 0.95 * pow(1.0 - clamp(dot(nN, nV), 0.0, 1.0), 5.0);
+    float nF1 = 1.0 - clamp(dot(nN, nV), 0.0, 1.0), nF2 = nF1 * nF1;
+    float nF = 0.05 + 0.95 * nF2 * nF2 * nF1;
     totalEmissiveRadiance += neonShine(vNeonAt, nN, nV, diffuseColor.rgb, 0.05 + roughnessFactor * 0.3, 1.0, nF * (1.0 - roughnessFactor) * (0.6 + 0.4 * uNeonWet));
   }
 `
@@ -435,7 +441,8 @@ void main() {
   ad *= step(0.0, c.y) * step(c.y, 1.0);
   float lines = 0.72 + 0.28 * sin(vUv.y * 420.0 - uNeonTime * 6.0) * (1.0 - smoothstep(60.0, 260.0, vFar));
   float rings = smoothstep(0.035, 0.0, abs(fract(vUv.y * 5.0 - uNeonTime * 0.3) - 0.5)) * 0.35;
-  float column = pow(1.0 - vUv.y, 2.0) * 0.22 + 0.04;
+  float vy1 = 1.0 - vUv.y;
+  float column = vy1 * vy1 * 0.22 + 0.04;
   float drop = step(0.06, neonHash(vec2(floor(uNeonTime * 20.0), seed))) * (0.9 + 0.1 * neonHash(vec2(floor(uNeonTime * 60.0), seed + 3.0)));
   float edge = smoothstep(0.0, 0.1, vUv.y) * smoothstep(1.0, 0.86, vUv.y);
   vec3 col = (ad * (ad + 0.4) * 2.1 + vTint * (column + rings)) * lines * drop * edge;
@@ -467,7 +474,8 @@ varying vec4 vTile;
 varying float vFar;
 void main() {
   vec2 p = vUv * 2.0 - 1.0;
-  float fall = pow(max(0.0, 1.0 - dot(p, p)), 1.8);
+  float r2 = max(0.0, 1.0 - dot(p, p));
+  float fall = r2 * r2;
   float hum = 0.94 + 0.06 * sin(uNeonTime * 41.0 + vTile.z * 90.0);
   // On the ground the pool is brighter on a wet surface, which throws more of it at the eye.
   float gain = vTile.x * mix(1.0, 0.75 + 0.7 * uNeonWet, vTile.y);
@@ -651,85 +659,129 @@ export function createNeon({ scene, low = false, density = 1, anisotropy = 4, ba
 
   const tiles = new Map() // tile id -> { tile, items, lights }
   let stale = true, since = 0, lastX = Infinity, lastZ = Infinity, near = [], shown = 0, drawn = 0
-  const order = []
+  let lastWet = NaN, lastFog = NaN, lastOn = NaN, lastHaloN = -1
+  let lastSx = NaN, lastSy = NaN, lastSz = NaN, lastFx = NaN, lastFz = NaN, lastShineOn = NaN, lastHasCam = false
+  const order = [], refillCounts = {}, prevSlotCounts = {}
   const items0 = (name) => !(name in FAR)
   function refill(x, z) {
-    stale = false; since = 0; lastX = x; lastZ = z
+    stale = false; since = 0; lastX = x; lastZ = z; lastShineOn = NaN
     order.length = 0
-    for (const t of tiles.values()) order.push(t)
-    const mid = (t) => hypot((t.tile.tx + 0.5) * 500 - x, -(t.tile.ty + 0.5) * 500 - z)
-    order.sort((a, b) => mid(a) - mid(b))
+    for (const t of tiles.values()) {
+      const dx = (t.tile.tx + 0.5) * 500 - x, dz = -(t.tile.ty + 0.5) * 500 - z
+      t._d2 = dx * dx + dz * dz
+      order.push(t)
+    }
+    order.sort((a, b) => a._d2 - b._d2)
     shown = drawn = 0
     const fill = (slot, it, n) => {
       slot.mesh.instanceMatrix.array.set(it.m, n * 16)
       slot.tints.array.set(it.tint, n * 3)
       slot.tiles.array.set(it.tile, n * 4)
     }
-    const counts = {}
-    for (const name in meshes) counts[name] = 0
+    for (const name in meshes) refillCounts[name] = 0
+    refillCounts.holo = 0
     for (const name in meshes) {
       if (!items0(name)) continue
-      const slot = meshes[name], reach2 = ALL[name].reach ** 2
-      const far = meshes[ALL[name].far], far2 = far ? PROPS[PROPS[name].far].reach ** 2 : 0
+      const slot = meshes[name], reach2 = ALL[name].reach * ALL[name].reach
+      const farName = ALL[name].far, far = meshes[farName], far2 = far ? PROPS[PROPS[name].far].reach * PROPS[PROPS[name].far].reach : 0
       const hm = name === 'pylon' && holo ? holo : null
-      for (const t of order) {
-        for (const it of t.items[name]) {
+      const hmArr = hm ? hm.mesh.instanceMatrix.array : null
+      for (let ti = 0; ti < order.length; ti++) {
+        const list = order[ti].items[name]
+        if (!list) continue
+        for (let i = 0, len = list.length; i < len; i++) {
+          const it = list[i]
           if (it.b?.down || it.dead) continue
-          const d2 = (it.x - x) ** 2 + (it.z - z) ** 2
-          if (d2 <= reach2 && counts[name] < slot.cap) {
-            const n = counts[name]++
+          const dx = it.x - x, dz = it.z - z, d2 = dx * dx + dz * dz
+          if (d2 <= reach2 && refillCounts[name] < slot.cap) {
+            const n = refillCounts[name]++
             fill(slot, it, n)
             if (hm) {
-              // The drum floats above the projector ring.
-              hm.mesh.instanceMatrix.array.set([2.5, 0, 0, 0, 0, 7.2, 0, 0, 0, 0, 2.5, 0, it.x, it.m[13] + 8.3, it.z, 1], n * 16)
+              const o = n * 16
+              hmArr[o] = 2.5; hmArr[o + 1] = 0; hmArr[o + 2] = 0; hmArr[o + 3] = 0
+              hmArr[o + 4] = 0; hmArr[o + 5] = 7.2; hmArr[o + 6] = 0; hmArr[o + 7] = 0
+              hmArr[o + 8] = 0; hmArr[o + 9] = 0; hmArr[o + 10] = 2.5; hmArr[o + 11] = 0
+              hmArr[o + 12] = it.x; hmArr[o + 13] = it.m[13] + 8.3; hmArr[o + 14] = it.z; hmArr[o + 15] = 1
               hm.tints.array.set(it.tint, n * 3)
               hm.tiles.array.set(it.tile, n * 4)
             }
-          } else if (far && d2 <= far2 && counts[PROPS[name].far] < far.cap) fill(far, it, counts[PROPS[name].far]++)
+          } else if (far && d2 <= far2 && refillCounts[farName] < far.cap) fill(far, it, refillCounts[farName]++)
         }
       }
-      if (hm) counts.holo = counts[name]
+      if (hm) refillCounts.holo = refillCounts[name]
     }
-    for (const [name, slot] of [...Object.entries(meshes), ...(holo ? [['holo', holo]] : [])]) {
-      const n = counts[name] ?? 0
+    const flushSlot = (name, slot) => {
+      const n = refillCounts[name] ?? 0
       slot.mesh.count = n
-      slot.mesh.instanceMatrix.needsUpdate = slot.tints.needsUpdate = slot.tiles.needsUpdate = true
       shown += n
       drawn += n * slot.triangles
+      if (n > 0 || (prevSlotCounts[name] ?? -1) > 0) {
+        prevSlotCounts[name] = n
+        slot.mesh.instanceMatrix.needsUpdate = slot.tints.needsUpdate = slot.tiles.needsUpdate = true
+      }
     }
+    for (const name in meshes) flushSlot(name, meshes[name])
+    if (holo) flushSlot('holo', holo)
     if (halo) {
-      const m = halo.mesh.instanceMatrix.array, tint = halo.tints.array, tl = halo.tiles.array, reach2 = HALO.reach ** 2
+      const m = halo.mesh.instanceMatrix.array, tint = halo.tints.array, tl = halo.tiles.array, reach2 = HALO.reach * HALO.reach
       let n = 0
-      for (const t of order)
-        for (const it of t.halos) {
-          if (n >= halo.cap) break
-          if (it.b?.down || it.dead || (it.x - x) ** 2 + (it.z - z) ** 2 > reach2) continue
+      for (let ti = 0; ti < order.length; ti++) {
+        const halos = order[ti].halos
+        for (let i = 0, len = halos.length; i < len && n < halo.cap; i++) {
+          const it = halos[i]
+          if (it.b?.down || it.dead) continue
+          const dx = it.x - x, dz = it.z - z
+          if (dx * dx + dz * dz > reach2) continue
           m.set(it.m, n * 16); tint.set(it.tint, n * 3); tl.set(it.tile, n * 4)
           n++
         }
+      }
       halo.mesh.count = n
-      halo.mesh.instanceMatrix.needsUpdate = halo.tints.needsUpdate = halo.tiles.needsUpdate = true
+      if (n > 0 || lastHaloN > 0) {
+        lastHaloN = n
+        halo.mesh.instanceMatrix.needsUpdate = halo.tints.needsUpdate = halo.tiles.needsUpdate = true
+      }
       drawn += n * 2
     }
-    near = []
-    for (const t of order) for (const l of t.lights) if (!l.b?.down && !l.dead && (l.x - x) ** 2 + (l.z - z) ** 2 < 300 * 300) near.push(l)
+    near.length = 0
+    for (let ti = 0; ti < order.length; ti++) {
+      const lights = order[ti].lights
+      for (let i = 0, len = lights.length; i < len; i++) {
+        const l = lights[i]
+        if (l.b?.down || l.dead) continue
+        const dx = l.x - x, dz = l.z - z
+        if (dx * dx + dz * dz < 90000) near.push(l)
+      }
+    }
   }
   const best = [], look = new THREE.Vector3()
   function shine(state, on) {
-    // The few signs that matter most to the picture: big, near, and ahead of the camera.
-    const cam = state.camera
+    if (on <= 0) {
+      if (uniforms.uNeonCount.value !== 0) {
+        uniforms.uNeonCount.value = 0
+        for (let i = 0; i < LIGHTS; i++) {
+          uniforms.uNeonHue.value[i].set(0, 0, 0)
+          uniforms.uNeonAt.value[i].set(0, -1e4, 0, 1)
+        }
+      }
+      lastShineOn = 0
+      return
+    }
+    const cam = state.camera, hasCam = !!cam
     let ex = state.x, ey = 0, ez = state.z, fx = 0, fz = 0
     if (cam) {
       ex = cam.position.x; ey = cam.position.y; ez = cam.position.z
       cam.getWorldDirection(look)
       fx = look.x; fz = look.z
     }
+    if (hasCam === lastHasCam && abs(on - lastShineOn) < 0.002 && abs(ex - lastSx) < 0.5 && abs(ey - lastSy) < 0.5 && abs(ez - lastSz) < 0.5 && (!hasCam || fx * lastFx + fz * lastFz > 0.9995)) return
+    lastHasCam = hasCam; lastShineOn = on; lastSx = ex; lastSy = ey; lastSz = ez; lastFx = fx; lastFz = fz
     best.length = 0
-    for (const l of near) {
+    for (let li = 0, nlen = near.length; li < nlen; li++) {
+      const l = near[li]
       if (l.b?.down || l.dead) continue
       const dx = l.x - ex, dz = l.z - ez, d2 = dx * dx + dz * dz + 30
       const ahead = cam ? (dx * fx + dz * fz) / sqrt(d2) : 1
-      // Seen from behind its wall a sign lights nothing the camera is likely to see.
       const behind = l.nx * dx + l.nz * dz > 3 ? 0.2 : 1
       l.score = (l.size * l.size) / d2 * (0.3 + 0.7 * min(1, max(0, ahead * 2.5 + 0.6))) * behind
       let i = best.length
@@ -738,9 +790,8 @@ export function createNeon({ scene, low = false, density = 1, anisotropy = 4, ba
       else continue
       for (i = best.length - 1; i > 0 && best[i].score > best[i - 1].score; i--) { const s = best[i]; best[i] = best[i - 1]; best[i - 1] = s }
     }
-    // The ninth sets the floor, so a sign fades in and out of the eight instead of popping.
     const cut = best.length > LIGHTS ? best[LIGHTS].score : 0
-    uniforms.uNeonCount.value = on > 0 ? min(LIGHTS, best.length) : 0
+    uniforms.uNeonCount.value = min(LIGHTS, best.length)
     for (let i = 0; i < LIGHTS; i++) {
       const l = best[i], at = uniforms.uNeonAt.value[i], hue = uniforms.uNeonHue.value[i]
       if (!l) { hue.set(0, 0, 0); at.set(0, -1e4, 0, 1); continue }
@@ -802,18 +853,20 @@ export function createNeon({ scene, low = false, density = 1, anisotropy = 4, ba
       return hit
     },
     update(dt, state) {
-      const night = state.night ?? 0, wet = state.wet ?? 0
-      uniforms.uNeonTime.value = state.time ?? uniforms.uNeonTime.value + dt
-      uniforms.uNeonWet.value = wet
-      uniforms.uNeonFog.value = scene.fog?.density ?? 0
+      const night = state.night ?? 0, wet = state.wet ?? 0, fogD = scene.fog?.density ?? 0
+      const visible = state.effects !== 0
+      group.visible = visible
+      if (!(abs(wet - lastWet) <= 1e-4)) { uniforms.uNeonWet.value = lastWet = wet }
+      if (!(abs(fogD - lastFog) <= 1e-6)) { uniforms.uNeonFog.value = lastFog = fogD }
       // Lit from dusk, and under heavy cloud and rain by day, as shopkeepers do.
       const dusk = min(1, max(0, (night - 0.16) / 0.3))
-      const on = state.effects === 0 ? 0 : max(0.1, dusk * dusk * (3 - 2 * dusk), 0.55 * min(1, wet * 1.6))
-      uniforms.uNeonOn.value = on
-      group.visible = state.effects !== 0
-      if (!group.visible) { shine({ ...state, camera: null }, 0); return }
+      const on = !visible ? 0 : max(0.1, dusk * dusk * (3 - 2 * dusk), 0.55 * min(1, wet * 1.6))
+      if (!(abs(on - lastOn) <= 1e-4)) { uniforms.uNeonOn.value = lastOn = on }
+      if (!visible) { shine(state, 0); return }
+      uniforms.uNeonTime.value = state.time ?? uniforms.uNeonTime.value + dt
       since += dt
-      if (stale || since > 0.35 || hypot(state.x - lastX, state.z - lastZ) > 18) refill(state.x, state.z)
+      const dx = state.x - lastX, dz = state.z - lastZ
+      if (stale || since > 0.35 || dx * dx + dz * dz > 324) refill(state.x, state.z)
       shine(state, on)
     },
     // draws: batches that hold something just now. An empty batch is skipped by the renderer.

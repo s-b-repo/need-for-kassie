@@ -119,7 +119,7 @@ function model(k, addBatch, material) {
       const mat = decal.material.clone()
       mat.map = decal.material.map.clone()
       mat.map.needsUpdate = true
-      addBatch('labels',decal.geometry.clone().scale(1,1,size),mat)
+      info.labels = addBatch('labels',decal.geometry.clone().scale(1,1,size),mat)
     }
     // Exact lens rectangles come from the existing vehicle geometries.
     const lens = (anchor,w,h) => [anchor.x,anchor.y,anchor.z*size+Math.sign(anchor.z)*.029,w,h]
@@ -231,95 +231,152 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
   const brakes=batch('commuter-brake-pools',ground,new THREE.MeshBasicMaterial({
     map:tf,color:0xff1808,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false
   }))
-  const selected=new Set()
+  let selected=new Set(), prevSelected=new Set()
   const slots=new Int32Array(limit), distances=new Float64Array(limit)
   function nearest(t,player){
-    // Rank by distance, but a car already modelled ranks a quarter closer than it is: at the
-    // limit's edge it keeps its model until another car is plainly nearer, instead of the two
-    // swapping model and box every frame (a visible pop). The reach itself also holds to 1.3x.
-    const scored=[]
-    for(let i=0;i<t.n;i++){
-      const dx=t.x[i]-player.x, dz=t.z[i]-player.z, d=dx*dx+dz*dz
-      if(!(d<=farHold)||!fleet[t.kind[i]]||!Number.isFinite(t.h[i])) continue
-      scored.push([selected.has(i)?d*.75:d, i])
-    }
-    scored.sort((a,b)=>a[0]-b[0])
+    // Rank by distance using fixed top-K typed arrays (zero heap allocations). A car already
+    // modelled ranks a quarter closer so it keeps its model across the limit boundary.
+    const tmpSel=prevSelected; prevSelected=selected; selected=tmpSel
     selected.clear()
-    for(let i=0;i<Math.min(limit,scored.length);i++)selected.add(scored[i][1])
+    const px=player.x, pz=player.z, tx=t.x, tz=t.z, th=t.h, tkind=t.kind, n=t.n
+    let count=0, worstSlot=0, worstDist=-1
+    for(let i=0;i<n;i++){
+      const dx=tx[i]-px, dz=tz[i]-pz, d=dx*dx+dz*dz
+      if(!(d<=farHold)||!fleet[tkind[i]]||!Number.isFinite(th[i])) continue
+      const score=prevSelected.has(i)?d*.75:d
+      if(count<limit){
+        slots[count]=i; distances[count]=score
+        if(score>worstDist){worstDist=score;worstSlot=count}
+        count++
+      }else if(score<worstDist){
+        slots[worstSlot]=i; distances[worstSlot]=score
+        worstDist=score
+        for(let j=0;j<limit;j++) if(distances[j]>worstDist){worstDist=distances[j];worstSlot=j}
+      }
+    }
+    for(let i=0;i<count;i++) selected.add(slots[i])
   }
   const base=new THREE.Matrix4(), tmp=new THREE.Matrix4(), local=new THREE.Matrix4()
   const lamps=new THREE.Color(), tail=new THREE.Color(), amber=new THREE.Color(1,.5,.04)
-  const phase=new Map()
-  let last=0, disposed=false
+  const phase=new Map(), poolState=[]
+  // Cache parked transforms so stationary/unchanged parked sets skip all matrix math & uploads.
+  const pkIdx=new Int32Array(limit), pkX=new Float64Array(limit), pkY=new Float64Array(limit), pkZ=new Float64Array(limit)
+  const pkH=new Float64Array(limit), pkKind=new Uint8Array(limit), pkTint=new Uint8Array(limit)
+  let pkCount=-1, pkSkipSize=-1
+  const prevCounts=new Int32Array(32)
+  let last=0, lastDusk=-1, disposed=false
   function place(mesh,matrix,colour){
     if(colour)mesh.setColorAt(mesh.count,colour)
     mesh.setMatrixAt(mesh.count++,matrix)
   }
+  function setWheelLocal(spin, r, s){
+    const e=local.elements, cs=Math.cos(spin)*r, sn=Math.sin(spin)*r
+    e[0]=s<0?-r:r; e[1]=0; e[2]=0; e[3]=0
+    e[4]=0; e[5]=cs; e[6]=sn; e[7]=0
+    e[8]=0; e[9]=s<0?sn:-sn; e[10]=s<0?-cs:cs; e[11]=0
+    e[15]=1
+  }
   // skip: traffic indices the host draws itself (a wreck swapped for a full, dented car).
-  // A wrecked car (t.wrecked) or one that crashed on its own (t.crashed) flashes its hazards: every lamp
-  // amber, about 1.3 times a second. t.sig: an indicator (−1 left, 1 right), blinking in the driver's own
-  // rhythm (drivers.js lamp), on the lamps on that side.
   function update(t,player,night=0,clock=0,skip=null){
     if(disposed)return selected
     nearest(t,player)
+    const tx=t.x, ty=t.y, tz=t.z, th=t.h, tv=t.v, tkind=t.kind, ttint=t.tint
+    if(parked){
+      const skipSize=skip?skip.size:0
+      let same=skipSize===0&&pkSkipSize===0&&selected.size===pkCount
+      if(same){
+        let k=0
+        for(const i of selected){
+          if(pkIdx[k]!==i||pkX[k]!==tx[i]||pkY[k]!==(ty?ty[i]:0)||pkZ[k]!==tz[i]||pkH[k]!==th[i]||pkKind[k]!==tkind[i]||pkTint[k]!==ttint[i]){same=false;break}
+          k++
+        }
+      }
+      if(same)return selected
+      pkSkipSize=skipSize
+      let k=0
+      for(const i of selected){
+        pkIdx[k]=i; pkX[k]=tx[i]; pkY[k]=ty?ty[i]:0; pkZ[k]=tz[i]; pkH[k]=th[i]; pkKind[k]=tkind[i]; pkTint[k]=ttint[i]
+        k++
+      }
+      pkCount=k
+    }
     for(const mesh of batches)mesh.count=0
-    for (const slot of phase.keys()) if(!selected.has(slot)) phase.delete(slot)
+    if(!parked){
+      for (const [slot, st] of phase) if(!selected.has(slot)){phase.delete(slot);poolState.push(st)}
+    }
     const dt=Math.max(0, Math.min(clock-last,.15))
     last=clock
     const dusk=parked?0:Math.max(0,Math.min(1,(night-.16)*3))
-    pools.material.opacity=.42*dusk
-    tails.material.opacity=brakes.material.opacity=.55*dusk
-    lamps.setRGB(.4+.6*dusk,.43+.54*dusk,.45+.31*dusk)
-    const blink=Math.floor(clock*2.6)%2===0
+    if(dusk!==lastDusk){
+      lastDusk=dusk
+      pools.material.opacity=.42*dusk
+      tails.material.opacity=brakes.material.opacity=.55*dusk
+      lamps.setRGB(.4+.6*dusk,.43+.54*dusk,.45+.31*dusk)
+    }
+    const blink=!parked&&Math.floor(clock*2.6)%2===0
+    const le=local.elements
     for(const i of selected){
       if(skip?.has(i))continue
-      const k=t.kind[i], data=fleet[k], hazard=blink&&((t.wrecked?.[i]&&t.state?.[i])||t.crashed?.[i]>0)
-      const turn=t.sig?.[i]&&t.drv?.[i]&&lamp(t.drv[i],clock)?t.sig[i]:0
-      base.makeRotationY(-t.h[i]).setPosition(t.x[i],(t.y?t.y[i]:0)+.07,t.z[i])
+      const k=tkind[i], data=fleet[k]
+      const hazard=blink&&((t.wrecked?.[i]&&t.state?.[i])||t.crashed?.[i]>0)
+      const turn=!parked&&t.sig?.[i]&&t.drv?.[i]&&lamp(t.drv[i],clock)?t.sig[i]:0
+      base.makeRotationY(-th[i]).setPosition(tx[i],(ty?ty[i]:0)+.07,tz[i])
       place(data.trim,base)
-      if(data.skin)place(data.skin,base,palette[t.tint[i]]??palette[0])
-      const labels=root.getObjectByName(kinds[k]+'-labels')
-      if(labels)place(labels,base)
-      const speed=t.v[i]
-      let state=phase.get(i)
-      if(!state){state={spin:0,v:speed,braking:0};phase.set(i,state)}
-      if(speed<state.v-.025)state.braking=clock+.13
-      state.v=speed
-      state.spin=(state.spin-speed*dt/data.radius)%(2*pi)
-      const braking=!parked&&(state.braking>clock||speed<.25)
+      if(data.skin)place(data.skin,base,palette[ttint[i]]??palette[0])
+      if(data.labels)place(data.labels,base)
+      let spin=0, braking=false
+      if(!parked){
+        const speed=tv[i]
+        let state=phase.get(i)
+        if(!state){state=poolState.pop()??{spin:0,v:0,braking:0};state.spin=0;state.v=speed;state.braking=0;phase.set(i,state)}
+        if(speed<state.v-.025)state.braking=clock+.13
+        state.v=speed
+        state.spin=(state.spin-speed*dt/data.radius)%(2*pi)
+        spin=state.spin
+        braking=state.braking>clock||speed<.25
+      }
       tail.setRGB(braking?1:.26+.57*dusk,braking?.067:.008,.008)
-      for(const s of [-1,1]){
-        local.makeRotationX(state.spin).multiply(tmp.makeRotationY(s<0?pi:0))
-        local.scale(scale.setScalar(data.radius))
-        for(const z of data.axles){
-          local.setPosition(s*data.track/2,data.radius,z)
+      const axles=data.axles, halfTrack=data.track*.5, rad=data.radius
+      for(let si=0;si<2;si++){
+        const s=si?1:-1
+        setWheelLocal(spin,rad,s)
+        le[12]=s*halfTrack; le[13]=rad
+        for(let a=0,alen=axles.length;a<alen;a++){
+          le[14]=axles[a]
           place(tyres,tmp.multiplyMatrices(base,local))
         }
         for(let j=0;j<2;j++){
           const l=j?data.tail:data.head
-          local.makeScale(l[3],l[4],.018).setPosition(s*l[0],l[1],l[2])
+          le[0]=l[3]; le[1]=0; le[2]=0; le[3]=0
+          le[4]=0; le[5]=l[4]; le[6]=0; le[7]=0
+          le[8]=0; le[9]=0; le[10]=.018; le[11]=0
+          le[12]=s*l[0]; le[13]=l[1]; le[14]=l[2]; le[15]=1
           place(lenses,tmp.multiplyMatrices(base,local),hazard||turn===s?amber:j?tail:lamps)
         }
       }
-      local.makeScale(data.width*2.06,1,trafficLength[k]*1.65).setPosition(0,.041,0)
+      le[0]=data.width*2.06; le[1]=0; le[2]=0; le[3]=0
+      le[4]=0; le[5]=1; le[6]=0; le[7]=0
+      le[8]=0; le[9]=0; le[10]=trafficLength[k]*1.65; le[11]=0
+      le[12]=0; le[13]=.041; le[14]=0; le[15]=1
       place(shadows,tmp.multiplyMatrices(base,local))
       if(dusk>0){
-        // From just ahead of the bumper out to about 17 m (the fan's v runs from the bumper outwards).
-        local.makeScale(6.4,1,16).setPosition(0,.047,data.head[2]-8.6)
+        le[0]=6.4; le[5]=1; le[10]=16; le[12]=0; le[13]=.047; le[14]=data.head[2]-8.6
         place(pools,tmp.multiplyMatrices(base,local))
-        local.makeScale(data.width*1.35,1,braking?3.4:2.4).setPosition(0,.046,data.tail[2]+(braking?1.5:1.05))
+        le[0]=data.width*1.35; le[5]=1; le[10]=braking?3.4:2.4; le[12]=0; le[13]=.046; le[14]=data.tail[2]+(braking?1.5:1.05)
         place(braking?brakes:tails,tmp.multiplyMatrices(base,local))
       }
     }
-    for(const mesh of batches){
-      mesh.visible=mesh.count>0
+    for(let bi=0,blen=batches.length;bi<blen;bi++){
+      const mesh=batches[bi], c=mesh.count
+      mesh.visible=c>0
+      if(c===0&&prevCounts[bi]===0)continue
+      prevCounts[bi]=c
       if(!mesh.visible)continue
       mesh.instanceMatrix.needsUpdate=true
       if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true
     }
     return selected
   }
-  const scale=new THREE.Vector3()
   function dispose(){
     if(disposed)return
     disposed=true
@@ -327,7 +384,9 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
     for(const m of batches)m.dispose()
     for(const item of resources)item.dispose()
     phase.clear()
+    poolState.length=0
     selected.clear()
+    prevSelected.clear()
   }
   return {update,dispose}
 }

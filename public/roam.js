@@ -369,73 +369,137 @@ export class City {
   nearestRoad(x, z, reach = 30, filter, y) {
     const r = Math.ceil(reach / CELL),
       cx = floor(x / CELL),
-      cz = floor(z / CELL)
-    let best = null,
-      bd = reach
-    for (let i = -r; i <= r; i++)
+      cz = floor(z / CELL),
+      grid = this.grid,
+      checkY = y !== undefined
+    let bestE = null, bestSeg = 0, bestT = 0, bestPx = 0, bestPz = 0, bestPy = 0, bestLift = 0
+    let bestDx = 0, bestDz = 0, bestL2 = 0, bd2 = reach * reach
+    for (let i = -r; i <= r; i++) {
+      const gcx = cx + i, xMin = gcx * CELL, xMax = xMin + CELL
+      const cdx = x < xMin ? xMin - x : x > xMax ? x - xMax : 0
+      const cdx2 = cdx * cdx
+      if (cdx2 > bd2 + 1e-6) continue
+      const rowKey = (gcx + 32768) * 65536 + 32768
       for (let j = -r; j <= r; j++) {
-        const c = this.cell(cx + i, cz + j)
+        const gcz = cz + j, zMin = gcz * CELL, zMax = zMin + CELL
+        const cdz = z < zMin ? zMin - z : z > zMax ? z - zMax : 0
+        if (cdx2 + cdz * cdz > bd2 + 1e-6) continue
+        const c = grid.get(rowKey + gcz)
         if (!c) continue
-        for (const { e, i: s } of c.roads) {
+        const roads = c.roads
+        for (let m = 0, len = roads.length; m < len; m++) {
+          const item = roads[m], e = item.e
           if (filter && !filter(e)) continue
-          const p = e.pts,
-            ax = p[2 * s], az = p[2 * s + 1],
-            dx = p[2 * s + 2] - ax, dz = p[2 * s + 3] - az,
+          const s = item.i, p = e.pts, k = 2 * s,
+            ax = p[k], az = p[k + 1],
+            dx = p[k + 2] - ax, dz = p[k + 3] - az,
             l2 = dx * dx + dz * dz,
-            t = l2 ? clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1) : 0,
+            raw = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0,
+            t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw,
             px = ax + dx * t, pz = az + dz * t,
-            d = hypot(x - px, z - pz)
-          if (d < bd) {
-            const lift = e.lift ? e.lift[s] + (e.lift[s + 1] - e.lift[s]) * t : 0, py = this.roadY(e, s, t, px, pz)
-            if (y !== undefined && abs(py - y) > 4) continue
-            bd = d
-            best = { e, seg: s, t, x: px, z: pz, y: py, lift, d, s: e.cum[s] + sqrt(l2) * t, h: atan2(dx, -dz) }
+            ex = x - px, ez = z - pz,
+            d2 = ex * ex + ez * ez
+          if (d2 >= bd2) continue
+          let py = 0, lift = 0
+          if (checkY) {
+            lift = e.lift ? e.lift[s] + (e.lift[s + 1] - e.lift[s]) * t : 0
+            py = this.roadY(e, s, t, px, pz)
+            if (abs(py - y) > 4) continue
           }
+          bd2 = d2
+          bestE = e; bestSeg = s; bestT = t
+          bestPx = px; bestPz = pz; bestPy = py; bestLift = lift
+          bestDx = dx; bestDz = dz; bestL2 = l2
         }
       }
-    return best
+    }
+    if (!bestE) return null
+    if (!checkY) {
+      bestLift = bestE.lift ? bestE.lift[bestSeg] + (bestE.lift[bestSeg + 1] - bestE.lift[bestSeg]) * bestT : 0
+      bestPy = this.roadY(bestE, bestSeg, bestT, bestPx, bestPz)
+    }
+    return {
+      e: bestE, seg: bestSeg, t: bestT, x: bestPx, z: bestPz, y: bestPy, lift: bestLift,
+      d: sqrt(bd2), s: bestE.cum[bestSeg] + sqrt(bestL2) * bestT, h: atan2(bestDx, -bestDz),
+    }
   }
   // 0 when on the carriageway, otherwise metres beyond its edge (Infinity when no road is near).
   offRoad(x, z, y) {
-    const cx = floor(x / CELL), cz = floor(z / CELL)
-    let best = Infinity
-    for (let i = -1; i <= 1; i++)
+    const cx = floor(x / CELL), cz = floor(z / CELL), grid = this.grid, checkY = y !== undefined
+    let best = Infinity, gy = NaN
+    for (let i = -1; i <= 1; i++) {
+      const rowKey = (cx + i + 32768) * 65536 + 32768
       for (let j = -1; j <= 1; j++) {
-        const c = this.cell(cx + i, cz + j)
+        const c = grid.get(rowKey + cz + j)
         if (!c) continue
-        for (const { e, i: s } of c.roads) {
-          const p = e.pts, ax = p[2 * s], az = p[2 * s + 1], dx = p[2 * s + 2] - ax, dz = p[2 * s + 3] - az,
-            l2 = dx * dx + dz * dz, t = l2 ? clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1) : 0,
-            d = hypot(x - ax - dx * t, z - az - dz * t) - e.width / 2 - 1
-          if (d < best) {
-            // A deck overhead, or a street far below, is not the surface being driven on.
-            if (y !== undefined && e.lift && abs(this.roadY(e, s, t, x, z) - y) > 3) continue
-            if (y !== undefined && !e.lift && y - this.terrain.height(x, z) > 3) continue
-            best = d
+        const roads = c.roads
+        for (let m = 0, len = roads.length; m < len; m++) {
+          const item = roads[m], e = item.e, s = item.i, p = e.pts, k = 2 * s,
+            ax = p[k], az = p[k + 1], dx = p[k + 2] - ax, dz = p[k + 3] - az,
+            l2 = dx * dx + dz * dz,
+            raw = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0,
+            t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw,
+            ex = x - ax - dx * t, ez = z - az - dz * t,
+            d2 = ex * ex + ez * ez, pad = e.width * 0.5 + 1
+          if (best !== Infinity) {
+            const lim = best + pad
+            if (lim >= 0 && d2 >= lim * lim) continue
           }
+          const d = sqrt(d2) - pad
+          if (d >= best) continue
+          if (checkY) {
+            // A deck overhead, or a street far below, is not the surface being driven on.
+            if (e.lift) {
+              if (abs(this.roadY(e, s, t, x, z) - y) > 3) continue
+            } else {
+              if (gy !== gy) gy = this.terrain.height(x, z)
+              if (y - gy > 3) continue
+            }
+          }
+          if (d <= 0) return 0
+          best = d
         }
       }
-    return max(0, best)
+    }
+    return best > 0 ? best : 0
   }
   inWater(x, z) {
     const c = this.cell(floor(x / CELL), floor(z / CELL))
     if (!c) return false
-    for (const a of c.water) if (inside(a.pts, x, z) && !a.holes.some((h) => inside(h, x, z))) return true
+    const water = c.water
+    for (let m = 0, len = water.length; m < len; m++) {
+      const a = water[m]
+      if (!inside(a.pts, x, z)) continue
+      let inHole = false
+      const holes = a.holes
+      for (let h = 0, hlen = holes.length; h < hlen; h++) if (inside(holes[h], x, z)) { inHole = true; break }
+      if (!inHole) return true
+    }
     return false
   }
   inBuilding(x, z, fallen = false) {
     const c = this.cell(floor(x / CELL), floor(z / CELL))
     if (!c) return null
     let last = null
-    for (const w of c.walls) {
-      const b = w.building
+    const walls = c.walls
+    for (let m = 0, len = walls.length; m < len; m++) {
+      const b = walls[m].building
       if (b === last || b.down !== fallen) continue
       last = b
-      if (inside(b.pts, x, z) && !b.holes.some((h) => inside(h, x, z))) return b
+      if (!inside(b.pts, x, z)) continue
+      let inHole = false
+      const holes = b.holes
+      for (let h = 0, hlen = holes.length; h < hlen; h++) if (inside(holes[h], x, z)) { inHole = true; break }
+      if (!inHole) return b
     }
-    for (const b of c.big) {
-      if (b.down !== fallen) continue
-      if (inside(b.pts, x, z) && !b.holes.some((h) => inside(h, x, z))) return b
+    const big = c.big
+    for (let m = 0, len = big.length; m < len; m++) {
+      const b = big[m]
+      if (b.down !== fallen || !inside(b.pts, x, z)) continue
+      let inHole = false
+      const holes = b.holes
+      for (let h = 0, hlen = holes.length; h < hlen; h++) if (inside(holes[h], x, z)) { inHole = true; break }
+      if (!inHole) return b
     }
     return null
   }
@@ -604,35 +668,53 @@ export class City {
     out.margin = Infinity
     out.roof = null
     out.cover = null // the lowest roof over the point, or null: cover, not a surface to stand on
-    const cx = floor(x / CELL), cz = floor(z / CELL)
+    const cx = floor(x / CELL), cz = floor(z / CELL), grid = this.grid
     // Along a deck its own surface counts. The rounded cap at a joint only fills the wedge that
     // neither neighbouring stretch covers, so it is used when nothing else is found.
-    let cap = null
-    for (let i = -1; i <= 1; i++)
+    let hasCap = false, capY = 0, capE = null, capLift = 0, capMargin = 0, capPx = 0, capPz = 0
+    for (let i = -1; i <= 1; i++) {
+      const rowKey = (cx + i + 32768) * 65536 + 32768
       for (let j = -1; j <= 1; j++) {
-        const c = this.cell(cx + i, cz + j)
-        if (!c || !c.decks.length) continue
-        for (const { e, i: s } of c.decks) {
-          const p = e.pts, ax = p[2 * s], az = p[2 * s + 1], dx = p[2 * s + 2] - ax, dz = p[2 * s + 3] - az,
-            l2 = dx * dx + dz * dz, raw = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0, t = clamp(raw, 0, 1),
-            px = ax + dx * t, pz = az + dz * t, margin = e.width / 2 + 0.4 - hypot(x - px, z - pz)
-          if (margin < 0) continue
-          const lift = e.lift[s] + (e.lift[s + 1] - e.lift[s]) * t, top = this.roadY(e, s, t, x, z)
-          if (lift <= 0 || top > y + 0.7) continue
-          if (raw !== t) {
-            if (!cap || top > cap.y) cap = { y: top, e, lift, margin, px, pz }
-            continue
+        const c = grid.get(rowKey + cz + j)
+        if (!c) continue
+        const decks = c.decks
+        if (decks.length) {
+          for (let m = 0, len = decks.length; m < len; m++) {
+            const item = decks[m], e = item.e, s = item.i, p = e.pts, k = 2 * s
+            const ax = p[k], az = p[k + 1], dx = p[k + 2] - ax, dz = p[k + 3] - az
+            const l2 = dx * dx + dz * dz, raw = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0
+            const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
+            const px = ax + dx * t, pz = az + dz * t, ex = x - px, ez = z - pz
+            const maxR = e.width * 0.5 + 0.4, d2 = ex * ex + ez * ez
+            if (d2 > maxR * maxR) continue
+            const margin = maxR - sqrt(d2)
+            const lift = e.lift[s] + (e.lift[s + 1] - e.lift[s]) * t, top = this.roadY(e, s, t, x, z)
+            if (lift <= 0 || top > y + 0.7) continue
+            if (raw !== t) {
+              if (!hasCap || top > capY) { hasCap = true; capY = top; capE = e; capLift = lift; capMargin = margin; capPx = px; capPz = pz }
+              continue
+            }
+            if (!out.e || top > out.y + 0.6) { out.y = top > g ? top : g; out.e = e; out.lift = lift; out.margin = margin; out.px = px; out.pz = pz }
+            else if (top > out.y - 0.6) {
+              // Decks that meet at this level act as one surface: keep the roomier one.
+              if (top > out.y) { out.y = top; out.lift = lift }
+              if (margin > out.margin) { out.e = e; out.margin = margin; out.px = px; out.pz = pz }
+            }
           }
-          if (!out.e || top > out.y + 0.6) { out.y = max(top, g); out.e = e; out.lift = lift; out.margin = margin; out.px = px; out.pz = pz }
-          else if (top > out.y - 0.6) {
-            // Decks that meet at this level act as one surface: keep the roomier one.
-            if (top > out.y) { out.y = top; out.lift = lift }
-            if (margin > out.margin) { out.e = e; out.margin = margin; out.px = px; out.pz = pz }
+        }
+        // A roof over a road tunnel. The wheel still stands on the street under it; what the roof
+        // gives is cover, for the air unit looking down (see Pursuit.update).
+        const roofs = c.roofs
+        if (roofs.length) {
+          for (let m = 0, len = roofs.length; m < len; m++) {
+            const r = roofs[m]
+            if (inside(r.pts, x, z) && (out.cover === null || r.top < out.cover)) out.cover = r.top
           }
         }
       }
-    if (cap && !out.e) { out.y = max(cap.y, g); out.e = cap.e; out.lift = cap.lift; out.margin = cap.margin; out.px = cap.px; out.pz = cap.pz }
-    else if (cap && out.e && cap.margin > out.margin && abs(cap.y - out.y) < 0.6) out.margin = cap.margin
+    }
+    if (hasCap && !out.e) { out.y = capY > g ? capY : g; out.e = capE; out.lift = capLift; out.margin = capMargin; out.px = capPx; out.pz = capPz }
+    else if (hasCap && out.e && capMargin > out.margin && abs(capY - out.y) < 0.6) out.margin = capMargin
     if (y - g > 2 && y < Infinity) {
       const b = this.inBuilding(x, z)
       if (b && b.base < 2.5) {
@@ -640,15 +722,6 @@ export class City {
         if (top <= y + 0.7 && top > out.y) { out.y = top; out.e = null; out.lift = 0; out.margin = Infinity; out.roof = b }
       }
     }
-    // A roof over a road tunnel. The wheel still stands on the street under it; what the roof
-    // gives is cover, for the air unit looking down (see Pursuit.update).
-    for (let i = -1; i <= 1; i++)
-      for (let j = -1; j <= 1; j++) {
-        const c = this.cell(cx + i, cz + j)
-        if (!c || !c.roofs.length) continue
-        for (const r of c.roofs)
-          if (inside(r.pts, x, z) && (out.cover === null || r.top < out.cover)) out.cover = r.top
-      }
     return out
   }
   // Mark a building as collapsed. Its walls stop blocking and its footprint becomes rubble.
@@ -658,107 +731,163 @@ export class City {
   }
   // Push a circle out of building walls. Returns the strongest closing speed met.
   collide(body, r, restitution = 0.15) {
-    const cx = floor(body.x / CELL), cz = floor(body.z / CELL)
+    const bx = body.x, bz = body.z, by = body.y, hasY = by !== undefined, r2 = r * r
+    const cx = floor(bx / CELL), cz = floor(bz / CELL), grid = this.grid
     let hit = 0
-    for (let i = -1; i <= 1; i++)
+    for (let i = -1; i <= 1; i++) {
+      const rowKey = (cx + i + 32768) * 65536 + 32768
       for (let j = -1; j <= 1; j++) {
-        const c = this.cell(cx + i, cz + j)
+        const c = grid.get(rowKey + cz + j)
         if (!c) continue
-        for (const w of c.walls) {
-          const b = w.building
-          if (b.down || (body.y !== undefined && body.y > b.g + b.h - 0.4)) continue
-          const dx = w.x1 - w.x0, dz = w.z1 - w.z0, l2 = dx * dx + dz * dz
-          const t = l2 ? clamp(((body.x - w.x0) * dx + (body.z - w.z0) * dz) / l2, 0, 1) : 0
-          let nx = body.x - (w.x0 + dx * t), nz = body.z - (w.z0 + dz * t)
-          const d = hypot(nx, nz)
-          if (d >= r) continue
-          if (d < 1e-4) { nx = -dz; nz = dx }
-          const l = hypot(nx, nz) || 1
-          nx /= l; nz /= l
-          body.x += nx * (r - d)
-          body.z += nz * (r - d)
+        const walls = c.walls
+        for (let m = 0, len = walls.length; m < len; m++) {
+          const w = walls[m], b = w.building
+          if (b.down || (hasY && by > b.g + b.h - 0.4)) continue
+          const x0 = w.x0, z0 = w.z0, dx = w.x1 - x0, dz = w.z1 - z0
+          const curX = body.x, curZ = body.z
+          const l2 = dx * dx + dz * dz
+          const raw = l2 ? ((curX - x0) * dx + (curZ - z0) * dz) / l2 : 0
+          const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
+          let nx = curX - (x0 + dx * t), nz = curZ - (z0 + dz * t)
+          const d2 = nx * nx + nz * nz
+          if (d2 >= r2) continue
+          const d = sqrt(d2)
+          let invL
+          if (d < 1e-4) {
+            nx = -dz; nz = dx
+            invL = 1 / (sqrt(nx * nx + nz * nz) || 1)
+          } else invL = 1 / d
+          nx *= invL; nz *= invL
+          const push = r - d
+          body.x = curX + nx * push
+          body.z = curZ + nz * push
           const vn = body.vx * nx + body.vz * nz
           if (vn < 0) {
             body.vx -= (1 + restitution) * vn * nx
             body.vz -= (1 + restitution) * vn * nz
             // Scrub along the wall.
             const tx = -nz, tz = nx, vt = body.vx * tx + body.vz * tz, loss = min(abs(vt), -vn * 0.35)
-            body.vx -= sign(vt) * loss * tx
-            body.vz -= sign(vt) * loss * tz
+            const s = vt > 0 ? 1 : vt < 0 ? -1 : 0
+            body.vx -= s * loss * tx
+            body.vz -= s * loss * tz
             if (-vn > hit) { hit = -vn; body.nx = nx; body.nz = nz; body.wall = w }
           }
         }
       }
+    }
     return hit
   }
   // True when a wall a car could hide behind (taller than `low`, about 1.6 m), or (cover) a bush of about
   // head height, crosses the sight line. The camera and the scenery generator pass (2.2, false): only
   // buildings, never a garden wall or a bush.
   blocked(x0, z0, x1, z1, low = 1.6, cover = true) {
-    const d = hypot(x1 - x0, z1 - z0), steps = max(1, Math.ceil(d / (CELL * 0.7)))
+    const sdx = x1 - x0, sdz = z1 - z0, sl2 = sdx * sdx + sdz * sdz
+    const d = sqrt(sl2), steps = max(1, Math.ceil(d / (CELL * 0.7)))
+    const stepX = sdx / steps, stepZ = sdz / steps
+    const minX = x0 < x1 ? x0 : x1, maxX = x0 > x1 ? x0 : x1
+    const minZ = z0 < z1 ? z0 : z1, maxZ = z0 > z1 ? z0 : z1
+    const grid = this.grid
     let last = -1
     for (let s = 0; s <= steps; s++) {
-      const x = x0 + ((x1 - x0) * s) / steps, z = z0 + ((z1 - z0) * s) / steps
+      const x = x0 + stepX * s, z = z0 + stepZ * s
       const k = cellKey(floor(x / CELL), floor(z / CELL))
       if (k === last) continue
       last = k
-      const c = this.grid.get(k)
+      const c = grid.get(k)
       if (!c) continue
-      for (const w of c.walls) if (w.building.h > low && !w.building.down && crosses(x0, z0, x1, z1, w.x0, w.z0, w.x1, w.z1)) return true
-      if (cover) for (const b of c.cover) if (!b.crown && b.h >= 1.3 && through(x0, z0, x1, z1, b.x, b.z, b.r * 0.85)) return true
+      const walls = c.walls
+      for (let m = 0, len = walls.length; m < len; m++) {
+        const w = walls[m], b = w.building
+        if (b.h <= low || b.down) continue
+        const wx0 = w.x0, wz0 = w.z0, wx1 = w.x1, wz1 = w.z1
+        if ((wx0 < minX && wx1 < minX) || (wx0 > maxX && wx1 > maxX) || (wz0 < minZ && wz1 < minZ) || (wz0 > maxZ && wz1 > maxZ)) continue
+        const wdx = wx1 - wx0, wdz = wz1 - wz0
+        const det = sdx * wdz - sdz * wdx
+        if (!det) continue
+        const qx = wx0 - x0, qz = wz0 - z0
+        const t = (qx * wdz - qz * wdx) / det
+        if (t <= 0 || t >= 1) continue
+        const u = (qx * sdz - qz * sdx) / det
+        if (u > 0 && u < 1) return true
+      }
+      if (cover) {
+        const cov = c.cover
+        for (let m = 0, len = cov.length; m < len; m++) {
+          const b = cov[m]
+          if (b.crown || b.h < 1.3) continue
+          const r = b.r * 0.85, bx = b.x, bz = b.z
+          if (bx + r < minX || bx - r > maxX || bz + r < minZ || bz - r > maxZ) continue
+          const raw = sl2 ? ((bx - x0) * sdx + (bz - z0) * sdz) / sl2 : 0
+          const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
+          const px = x0 + sdx * t - bx, pz = z0 + sdz * t - bz
+          if (px * px + pz * pz < r * r) return true
+        }
+      }
     }
     return false
   }
   // Shortest street route between two nodes (A*). Returns a list of { e, dir } or null.
   route(from, to, limit = 6000) {
     if (!from || !to) return null
-    // A binary heap on the estimated cost: the old linear scan for the minimum made this
-    // O(n^2) (tens of millions of steps on a suburb-wide graph), which froze the game on every
-    // sat-nav replan. Entries carry their g, so a superseded one is skipped when popped.
-    const open = [], g = new Map([[from, 0]]), came = new Map()
+    // A binary heap on the estimated cost with flat parallel arrays (zero tuple allocations).
+    const openF = [], openN = [], openG = [], g = new Map([[from, 0]]), came = new Map()
     const push = (f, node, gv) => {
-      open.push([f, node, gv])
-      let i = open.length - 1
-      while (i > 0) { const p = (i - 1) >> 1; if (open[p][0] <= open[i][0]) break; [open[p], open[i]] = [open[i], open[p]]; i = p }
+      let i = openF.length
+      openF.push(f); openN.push(node); openG.push(gv)
+      while (i > 0) {
+        const p = (i - 1) >> 1
+        if (openF[p] <= f) break
+        openF[i] = openF[p]; openN[i] = openN[p]; openG[i] = openG[p]
+        i = p
+      }
+      openF[i] = f; openN[i] = node; openG[i] = gv
     }
-    const pop = () => {
-      const top = open[0], last = open.pop()
-      if (open.length) {
-        open[0] = last
+    const invHSpeed = 1 / max(34, this.maxSpeed), toX = to.x, toZ = to.z, nodes = this.nodes
+    push(sqrt((from.x - toX) * (from.x - toX) + (from.z - toZ) * (from.z - toZ)) * invHSpeed, from, 0)
+    let count = 0
+    while (openF.length && count++ < limit) {
+      const node = openN[0], gv = openG[0]
+      const last = openF.length - 1
+      if (last > 0) {
+        const lf = openF.pop(), ln = openN.pop(), lg = openG.pop()
         let i = 0
         for (;;) {
           const l = 2 * i + 1, r = l + 1
           let m = i
-          if (l < open.length && open[l][0] < open[m][0]) m = l
-          if (r < open.length && open[r][0] < open[m][0]) m = r
+          if (l < last && openF[l] < lf) m = l
+          if (r < last && openF[r] < (m === i ? lf : openF[m])) m = r
           if (m === i) break
-          [open[m], open[i]] = [open[i], open[m]]
+          openF[i] = openF[m]; openN[i] = openN[m]; openG[i] = openG[m]
           i = m
         }
+        openF[i] = lf; openN[i] = ln; openG[i] = lg
+      } else {
+        openF.pop(); openN.pop(); openG.pop()
       }
-      return top
-    }
-    const hSpeed = max(34, this.maxSpeed)
-    push(hypot(from.x - to.x, from.z - to.z) / hSpeed, from, 0)
-    let count = 0
-    while (open.length && count++ < limit) {
-      const [, node, gv] = pop()
       if (gv !== g.get(node)) continue
       if (node === to) {
         const path = []
-        for (let n = to; came.has(n); n = came.get(n).from) path.unshift(came.get(n))
+        for (let n = to; came.has(n); ) {
+          const step = came.get(n)
+          path.push(step)
+          n = step.from
+        }
+        path.reverse()
         return path
       }
-      for (const e of node.edges) {
-        const forward = e.a === node.key
-        if (!forward && e.flags & F.oneway) continue
-        const next = this.nodes.get(forward ? e.b : e.a)
+      const edges = node.edges, key = node.key
+      for (let m = 0, len = edges.length; m < len; m++) {
+        const e = edges[m], forward = e.a === key
+        if (!forward && (e.flags & F.oneway)) continue
+        const next = nodes.get(forward ? e.b : e.a)
         if (!next) continue
         const cost = gv + e.len / max(4, e.speed)
-        if (cost < (g.get(next) ?? Infinity)) {
+        const prev = g.get(next)
+        if (prev === undefined || cost < prev) {
           g.set(next, cost)
           came.set(next, { from: node, e, dir: forward ? 1 : -1 })
-          push(cost + hypot(next.x - to.x, next.z - to.z) / hSpeed, next, cost)
+          const dx = next.x - toX, dz = next.z - toZ
+          push(cost + sqrt(dx * dx + dz * dz) * invHSpeed, next, cost)
         }
       }
     }
@@ -768,7 +897,10 @@ export class City {
     const r = this.nearestRoad(x, z, reach, (e) => e.kind !== 12)
     if (!r) return null
     const a = this.nodes.get(r.e.a), b = this.nodes.get(r.e.b)
-    return !b || (a && hypot(a.x - x, a.z - z) < hypot(b.x - x, b.z - z)) ? a : b
+    if (!b) return a
+    if (!a) return b
+    const dax = a.x - x, daz = a.z - z, dbx = b.x - x, dbz = b.z - z
+    return dax * dax + daz * daz < dbx * dbx + dbz * dbz ? a : b
   }
 }
 export function inside(p, x, z) {
@@ -1087,14 +1219,25 @@ export class Traffic {
     while (this.n > this.target) this.leave(--this.n)
   }
   next(i, node) {
-    const e = this.edge[i], h = this.h[i]
-    let best = null, total = 0
-    const options = []
+    const e = this.edge[i], h = this.h[i], myKind = this.kind[i]
+    let total = 0
+    const optW = (this._optW ??= []), optE = (this._optE ??= []), optD = (this._optD ??= [])
+    optW.length = optE.length = optD.length = 0
+    const edges = node.edges, eLen = edges.length
     // Whether this car will take a busway at this junction: already on one, a bus, or a rule-breaker's whim,
     // rolled only where there is a busway to take (so the random stream of every other junction is as it was).
-    const dv = this.drv[i], dare = e.kind === BUSWAY || e.busOnly || this.kind[i] >= BUS_KINDS ? 1 : this.kind[i] === 3 ? ROGUE.taxi : ROGUE[dv?.type] ?? 0
-    const busway = dare >= 1 || (dare > 0 && node.edges.some((o) => o !== e && (o.kind === BUSWAY || o.busOnly)) && this.random() < dare)
-    for (const o of node.edges) {
+    const dv = this.drv[i], dare = e.kind === BUSWAY || e.busOnly || myKind >= BUS_KINDS ? 1 : myKind === 3 ? ROGUE.taxi : ROGUE[dv?.type] ?? 0
+    let busway = dare >= 1
+    if (!busway && dare > 0) {
+      let hasBusway = false
+      for (let m = 0; m < eLen; m++) {
+        const o = edges[m]
+        if (o !== e && (o.kind === BUSWAY || o.busOnly)) { hasBusway = true; break }
+      }
+      if (hasBusway && this.random() < dare) busway = true
+    }
+    for (let m = 0; m < eLen; m++) {
+      const o = edges[m]
       if (o === e || o.dead) continue
       const forward = o.a === node.key
       if ((!forward && o.flags & F.oneway) || o.kind === 10 || o.kind === 12 || ((o.kind === BUSWAY || o.busOnly) && !busway)) continue
@@ -1103,333 +1246,375 @@ export class Traffic {
       const oh = forward ? atan2(p[2] - p[0], -(p[3] - p[1])) : atan2(p[n - 4] - p[n - 2], -(p[n - 3] - p[n - 1]))
       const straight = cos(wrap(oh - h))
       if (straight < -0.75) continue
+      const sPos = straight > 0 ? straight : 0
       // A busway that is allowed at all weighs like a main road: the driver has made up their mind.
-      const w = (0.15 + max(0, straight) ** 3 * 3) * ((o.kind === BUSWAY || o.busOnly ? WEIGHT[2] : WEIGHT[o.kind]) + 0.2) * (o.name && o.name === e.name ? 2.5 : 1)
+      const w = (0.15 + sPos * sPos * sPos * 3) * ((o.kind === BUSWAY || o.busOnly ? WEIGHT[2] : WEIGHT[o.kind]) + 0.2) * (o.name && o.name === e.name ? 2.5 : 1)
       total += w
-      options.push([w, o, forward ? 1 : -1])
+      optW.push(w); optE.push(o); optD.push(forward ? 1 : -1)
     }
     let r = this.random() * total
-    for (const o of options) if ((r -= o[0]) <= 0) { best = o; break }
-    return best ?? options[0] ?? null
+    if (!optW.length) return null
+    for (let m = 0, len = optW.length; m < len; m++) {
+      if ((r -= optW[m]) <= 0) return [optW[m], optE[m], optD[m]]
+    }
+    return [optW[0], optE[0], optD[0]]
   }
   green(node, h) {
-    return ['go','green'].includes(signal(node, h, this.time, this.signalMode))
+    const code = signal(node, h, this.time, this.signalMode)
+    return code === 'go' || code === 'green'
   }
   update(dt, player, env = {}) {
     this.time += dt
-    const { city } = this, px = player?.x ?? 0, pz = player?.z ?? 0
+    const { city, x: xArr, y: yArr, z: zArr, h: hArr, v: vArr, s: sArr, off: offArr, vx: vxArr, vz: vzArr } = this
+    const { spin: spinArr, timer: timerArr, pace: paceArr, dare: dareArr, halt: haltArr, hold: holdArr, due: dueArr, stuck: stuckArr } = this
+    const { verge: vergeArr, vergeSide: vsArr, kind: kindArr, dir: dirArr, lane: laneArr, state: stateArr, sig: sigArr, crashed: crashedArr, ids: idsArr } = this
+    const { edge: edgeArr, drv: drvArr, plan: planArr, ahead: aheadArr, stops, honks } = this
+    const px = player?.x ?? 0, pz = player?.z ?? 0, py = player?.y, hasPlayer = !!player
     // Where the player is looking (their travel heading when moving): spawns are kept out of it.
-    const ph = player && hypot(player.vx ?? 0, player.vz ?? 0) > 3 ? atan2(player.vx, -player.vz) : player?.h
+    const pvx = player?.vx ?? 0, pvz = player?.vz ?? 0
+    const ph = player && pvx * pvx + pvz * pvz > 9 ? atan2(pvx, -pvz) : player?.h
     const slow = env.grip !== undefined ? 0.72 + 0.28 * env.grip : 1
     let respawn = 12
+    const loose = (this._loose ??= { x: 0, z: 0, y: 0, vx: 0, vz: 0 })
+    const moveArg = (this._moveArg ??= { from: 0, to: 0 })
+    const mishapEnv = (this._mishapEnv ??= { night: 0, wet: 0, speed: 0, busy: 0, random: this.random })
+    mishapEnv.night = this.night; mishapEnv.wet = this.wet; mishapEnv.busy = min(1, this.n / max(1, xArr.length)); mishapEnv.random = this.random
+    const yld = this.yieldTo, yldSin = yld ? sin(yld.h) : 0, yldCos = yld ? cos(yld.h) : 0
+    const pl = this.plough?.plough
+    const hasStops = stops.length > 0, mappedHumps = city.mapped?.humps, closedFn = this.closed
+    const nodes = city.nodes
     // Cars far from the player move in longer, less frequent steps.
     const step = dt, turn = (this.turn = ((this.turn ?? 0) + 1) % 3)
-    for (let i = 0; i < this.n; i++) {
-      const e = this.edge[i]
-      const far = abs(this.x[i] - px) > 420 || abs(this.z[i] - pz) > 420
+    for (let i = 0, n = this.n; i < n; i++) {
+      const e = edgeArr[i]
+      const xi = xArr[i], zi = zArr[i]
+      const far = abs(xi - px) > 420 || abs(zi - pz) > 420
       if (far && i % 3 !== turn && e && !e.dead) continue
       const dt = far ? step * 3 : step
       this._dt = dt
-      if (this.state[i]) {
+      if (stateArr[i]) {
         // Knocked loose: slide, spin, hit walls, rest, then return to the flow elsewhere.
-        const sp = hypot(this.vx[i], this.vz[i])
+        const vxi = vxArr[i], vzi = vzArr[i], sp2 = vxi * vxi + vzi * vzi
+        const sp = sqrt(sp2)
         if (sp > 0.05) {
           const drop = min(sp, 7 * dt) / sp
-          this.vx[i] -= this.vx[i] * drop
-          this.vz[i] -= this.vz[i] * drop
-          const b = { x: this.x[i] + this.vx[i] * dt, z: this.z[i] + this.vz[i] * dt, y: this.y[i], vx: this.vx[i], vz: this.vz[i] }
-          city.collide(b, 1, 0.25)
-          this.x[i] = b.x; this.z[i] = b.z; this.vx[i] = b.vx; this.vz[i] = b.vz
+          const nvx = vxi - vxi * drop, nvz = vzi - vzi * drop
+          loose.x = xi + nvx * dt; loose.z = zi + nvz * dt; loose.y = yArr[i]; loose.vx = nvx; loose.vz = nvz
+          city.collide(loose, 1, 0.25)
+          xArr[i] = loose.x; zArr[i] = loose.z; vxArr[i] = loose.vx; vzArr[i] = loose.vz
           // Knocked off a deck, it drops to whatever is below.
-          this.y[i] = max(city.surface(b.x, b.z, this.y[i], SUP).y, this.y[i] - 14 * dt)
-          this.h[i] += this.spin[i] * dt
-          this.spin[i] *= exp(-dt * 1.4)
+          yArr[i] = max(city.surface(loose.x, loose.z, yArr[i], SUP).y, yArr[i] - 14 * dt)
+          hArr[i] += spinArr[i] * dt
+          spinArr[i] *= exp(-dt * 1.4)
         }
-        this.v[i] = sp
-        if ((this.timer[i] -= dt) < 0 && hypot(this.x[i] - px, this.z[i] - pz) > 90 && respawn-- > 0) this.spawn(i, px, pz, ph)
+        vArr[i] = sp
+        if ((timerArr[i] -= dt) < 0) {
+          const dxp = xArr[i] - px, dzp = zArr[i] - pz
+          if (dxp * dxp + dzp * dzp > 8100 && respawn-- > 0) this.spawn(i, px, pz, ph)
+        }
         continue
       }
       if (!e || e.dead) {
         if (respawn-- > 0) this.spawn(i, px, pz, ph)
         continue
       }
-      const d = this.dir[i], s = this.s[i], v = this.v[i]
+      const d = dirArr[i], s = sArr[i], v = vArr[i], k = kindArr[i], lenK = trafficLength[k]
       const left = d > 0 ? e.len - s : s
-      const dv = this.drv[i]
+      const dv = drvArr[i]
       // A dawdler crawls on the freeway and the main roads; in town everyone is held to about the limit.
-      let want = e.speed * (dv?.type === 'dawdler' && e.kind > 3 ? 0.85 * PACE[this.kind[i]] : this.pace[i]) * slow
-      const taxi = this.kind[i] === 3, dare = this.dare[i]
+      let want = e.speed * (dv?.type === 'dawdler' && e.kind > 3 ? 0.85 * PACE[k] : paceArr[i]) * slow
+      const taxi = k === 3, dare = dareArr[i]
       // Crashed on its own: stopped in its lane, hazards on, until the tow (crashed counts down).
-      if (this.crashed[i] > 0) {
-        this.crashed[i] -= dt
-        this.v[i] = 0
-        this.sig[i] = 0
-        if (this.crashed[i] <= 0) this.crashed[i] = 0
+      if (crashedArr[i] > 0) {
+        crashedArr[i] -= dt
+        vArr[i] = 0
+        sigArr[i] = 0
+        if (crashedArr[i] <= 0) crashedArr[i] = 0
         else continue
       }
+      const hi = hArr[i], fx = sin(hi), fz = -cos(hi)
       // Speed humps and raised tables ahead (barriers.js, from OpenStreetMap): most drivers cross at
       // about 25 km/h and brake gently for them; a bold taxi takes them faster. Only near the player.
-      if (!e.lift && e.kind >= 2 && city.mapped?.humps && abs(this.x[i] - px) < 250 && abs(this.z[i] - pz) < 250) {
-        const fx = sin(this.h[i]), fz = -cos(this.h[i]), cross = taxi ? 7 + 4 * dare : 6.5 + 1.5 * this.pace[i]
-        for (const u of city.mapped.humps(this.x[i], this.z[i], 32)) {
-          const ax = u.x - this.x[i], az = u.z - this.z[i], ahead = ax * fx + az * fz
-          if (ahead < -2 || abs(ax * fz - az * fx) > u.w / 2 + 1) continue
-          want = min(want, sqrt(cross * cross + 2 * 2.8 * max(0, ahead - 2)))
+      if (!e.lift && e.kind >= 2 && mappedHumps && abs(xi - px) < 250 && abs(zi - pz) < 250) {
+        const cross = taxi ? 7 + 4 * dare : 6.5 + 1.5 * paceArr[i]
+        const humps = city.mapped.humps(xi, zi, 32)
+        for (let m = 0, hlen = humps.length; m < hlen; m++) {
+          const u = humps[m], ax = u.x - xi, az = u.z - zi, ah = ax * fx + az * fz
+          if (ah < -2 || abs(ax * fz - az * fx) > u.w * 0.5 + 1) continue
+          want = min(want, sqrt(cross * cross + 2 * 2.8 * max(0, ah - 2)))
         }
       }
       // Leader on the same street and lane.
-      // gap: room to the next thing to stop for; follow: a taxi's room to the car ahead, which it
-      // closes up on more than other drivers do.
       let gap = Infinity, follow = Infinity, lead = -1, lg = Infinity
-      for (const j of e.cars) {
-        if (j === i || this.dir[j] !== d || this.lane[j] !== this.lane[i] || this.state[j]) continue
-        const g = (this.s[j] - s) * d
-        if (g > 0 && g < lg) { lg = g - (trafficLength[this.kind[j]] + trafficLength[this.kind[i]]) / 2; lead = j }
+      const myLane = laneArr[i], eCars = e.cars, eCarsLen = eCars.length
+      for (let m = 0; m < eCarsLen; m++) {
+        const j = eCars[m]
+        if (j === i || dirArr[j] !== d || laneArr[j] !== myLane || stateArr[j]) continue
+        const g = (sArr[j] - s) * d
+        if (g > 0 && g < lg) { lg = g - (trafficLength[kindArr[j]] + lenK) * 0.5; lead = j }
       }
       if (taxi) follow = lg
       else gap = lg
+      const lanesHere = this.lanes(e)
       // A taxi stuck behind a slower car on a street with more lanes this way takes another one,
       // into a gap other drivers would not.
-      if (taxi && lead >= 0 && lg < 22 && this.v[lead] < want - 2.5 && this.hold[i] <= 0 && this.halt[i] < 0 && this.lanes(e) > 1) {
-        for (const lane of [this.lane[i] - 1, this.lane[i] + 1]) {
-          if (lane < 0 || lane >= this.lanes(e)) continue
+      if (taxi && lead >= 0 && lg < 22 && vArr[lead] < want - 2.5 && holdArr[i] <= 0 && haltArr[i] < 0 && lanesHere > 1) {
+        for (let side = -1; side <= 1; side += 2) {
+          const lane = myLane + side
+          if (lane < 0 || lane >= lanesHere) continue
           let free = true
-          for (const j of e.cars) {
-            if (j === i || this.dir[j] !== d || this.lane[j] !== lane) continue
-            const g = (this.s[j] - s) * d
-            if (g > -7 - 0.4 * this.v[j] && g < 16) { free = false; break }
+          for (let m = 0; m < eCarsLen; m++) {
+            const j = eCars[m]
+            if (j === i || dirArr[j] !== d || laneArr[j] !== lane) continue
+            const g = (sArr[j] - s) * d
+            if (g > -7 - 0.4 * vArr[j] && g < 16) { free = false; break }
           }
-          if (free) { this.lane[i] = lane; follow = Infinity; lead = -1; break }
+          if (free) { laneArr[i] = lane; follow = Infinity; lead = -1; break }
         }
       }
-      // Everyone else stuck behind a slower car moves over too, indicating first if they bother (drivers.js
-      // move): a careful driver a lane at a time after three seconds' blinking, a chancer straight across.
-      const lanesHere = this.lanes(e)
-      if (dv && !this.plan[i] && lead >= 0 && lg < 25 && this.v[lead] < want - 3 && lanesHere > 1 && this.verge[i] <= 0) {
-        for (const reach of dv.swing > 1 ? [1, 2] : [1]) {
-          for (const to of [this.lane[i] - reach, this.lane[i] + reach]) {
+      // Everyone else stuck behind a slower car moves over too, indicating first if they bother.
+      if (dv && !planArr[i] && lead >= 0 && lg < 25 && vArr[lead] < want - 3 && lanesHere > 1 && vergeArr[i] <= 0) {
+        const maxReach = dv.swing > 1 ? 2 : 1
+        outer: for (let reach = 1; reach <= maxReach; reach++) {
+          for (let side = -1; side <= 1; side += 2) {
+            const to = myLane + side * reach
             if (to < 0 || to >= lanesHere) continue
             let free = true
-            for (const j of e.cars) {
-              if (j === i || this.dir[j] !== d || this.state[j] || (this.lane[j] - this.lane[i]) * (this.lane[j] - to) > 0 && this.lane[j] !== to) continue
-              if (this.lane[j] === this.lane[i]) continue
-              const g = (this.s[j] - s) * d
-              if (g > -9 - 0.5 * this.v[j] && g < 18) { free = false; break }
+            for (let m = 0; m < eCarsLen; m++) {
+              const j = eCars[m]
+              if (j === i || dirArr[j] !== d || stateArr[j]) continue
+              const lj = laneArr[j]
+              if (lj === myLane || ((lj - myLane) * (lj - to) > 0 && lj !== to)) continue
+              const g = (sArr[j] - s) * d
+              if (g > -9 - 0.5 * vArr[j] && g < 18) { free = false; break }
             }
-            if (free) { this.plan[i] = { ...laneMove(dv, this.random, { from: this.lane[i], to }), k: 0 }; break }
+            if (free) {
+              moveArg.from = myLane; moveArg.to = to
+              const mv = laneMove(dv, this.random, moveArg)
+              mv.k = 0
+              planArr[i] = mv
+              break outer
+            }
           }
-          if (this.plan[i]) break
         }
       }
-      // Coming up to a junction: choose the next street now, and indicate for a turn (and move to the kerb
-      // lane for a left, the lane by the centre line for a right, on a street with more than one lane).
-      if (dv && !this.ahead[i] && left < 70 && left > 8) {
-        const nd = city.nodes.get(d > 0 ? e.b : e.a), pick = nd ? this.next(i, nd) : null
+      // Coming up to a junction: choose the next street now, and indicate for a turn.
+      if (dv && !aheadArr[i] && left < 70 && left > 8) {
+        const nd = nodes.get(d > 0 ? e.b : e.a), pick = nd ? this.next(i, nd) : null
         if (pick) {
-          this.ahead[i] = pick
+          aheadArr[i] = pick
           const o = pick[1], q = o.pts, m = q.length, fwd = pick[2] > 0
           const oh = fwd ? atan2(q[2] - q[0], -(q[3] - q[1])) : atan2(q[m - 4] - q[m - 2], -(q[m - 3] - q[m - 1]))
-          const bend = wrap(oh - this.h[i]), side = abs(bend) < 0.45 ? 0 : bend > 0 ? 1 : -1
-          if (side && !this.plan[i]) {
-            const to = lanesHere > 1 ? (side > 0 ? 0 : lanesHere - 1) : this.lane[i]
-            const p = { ...laneMove(dv, this.random, { from: this.lane[i], to }), k: 0 }
+          const bend = wrap(oh - hi), side = abs(bend) < 0.45 ? 0 : bend > 0 ? 1 : -1
+          if (side && !planArr[i]) {
+            const to = lanesHere > 1 ? (side > 0 ? 0 : lanesHere - 1) : laneArr[i]
+            moveArg.from = laneArr[i]; moveArg.to = to
+            const p = laneMove(dv, this.random, moveArg)
+            p.k = 0
             // A turn on a single lane, or from the right lane already: only the indicator.
             if (!p.steps.length && this.random() < dv.signal.chance) { p.signal = side; p.lead = 0 }
-            if (p.steps.length || p.signal) this.plan[i] = p
+            if (p.steps.length || p.signal) planArr[i] = p
           }
         }
       }
-      const plan = this.plan[i]
+      const plan = planArr[i]
       if (plan) {
-        this.sig[i] = plan.signal
+        sigArr[i] = plan.signal
         if ((plan.lead -= dt) <= 0) {
           if (plan.k < plan.steps.length) {
-            this.lane[i] = plan.steps[plan.k]
-            if (abs(this.off[i] - this.offset(e, this.lane[i])) < 0.25) plan.k++
-          } else if (!this.ahead[i] || left > 70) {
+            laneArr[i] = plan.steps[plan.k]
+            if (abs(offArr[i] - this.offset(e, laneArr[i])) < 0.25) plan.k++
+          } else if (!aheadArr[i] || left > 70) {
             // Done: the indicator goes off a moment after the move (or after the turn, on the next street).
-            if ((plan.after = (plan.after ?? 0.6) - dt) <= 0) { this.plan[i] = null; this.sig[i] = 0 }
+            if ((plan.after = (plan.after ?? 0.6) - dt) <= 0) { planArr[i] = null; sigArr[i] = 0 }
           }
         }
-      } else if (this.sig[i]) this.sig[i] = 0
+      } else if (sigArr[i]) sigArr[i] = 0
       // A driver may crash on their own (drivers.js crash): near the player only, where it shows.
-      if (dv && v > 3 && abs(this.x[i] - px) < 450 && abs(this.z[i] - pz) < 450) {
-        const c = mishap(dv, dt, { night: this.night, wet: this.wet, speed: v, busy: min(1, this.n / max(1, this.x.length)), random: this.random })
+      if (dv && v > 3 && abs(xi - px) < 450 && abs(zi - pz) < 450) {
+        mishapEnv.speed = v
+        const c = mishap(dv, dt, mishapEnv)
         if (c) {
           this.crashes++
-          this.crashed[i] = c.hold
-          this.v[i] = 0
-          if (c.kind === 'rear-end' && lead >= 0 && lg < 12) { this.crashed[lead] = c.hold; this.v[lead] = 0; this.sig[lead] = 0 }
+          crashedArr[i] = c.hold
+          vArr[i] = 0
+          if (c.kind === 'rear-end' && lead >= 0 && lg < 12) { crashedArr[lead] = c.hold; vArr[lead] = 0; sigArr[lead] = 0 }
           this.dents[i] = { front: 0.35, rear: 0, left: 0, right: 0, at: { front: 0, rear: 0, left: 0, right: 0 } }
           this.harm[i] = 0.4
-          this.lastCrash = { i, kind: c.kind, x: this.x[i], z: this.z[i] }
+          this.lastCrash = { i, kind: c.kind, x: xi, z: zi }
           if (c.kind === 'spin') {
             // Lost it: the car spins out of its lane and stands where it stops until the tow.
-            const k = 0.6 * v
-            this.knock(i, sin(this.h[i]) * k, -cos(this.h[i]) * k, (this.random() < 0.5 ? -1 : 1) * (1.5 + this.random()))
-            this.timer[i] = c.hold
+            const sk = 0.6 * v
+            this.knock(i, fx * sk, fz * sk, (this.random() < 0.5 ? -1 : 1) * (1.5 + this.random()))
+            timerArr[i] = c.hold
             continue
           }
-          if (c.kind === 'kerb') this.off[i] = e.width / 2 - 0.6
+          if (c.kind === 'kerb') offArr[i] = e.width * 0.5 - 0.6
           this.pose(i)
           continue
         }
       }
       let playerGap = Infinity
-      // The player's car, crashed cars and closures ahead in this lane.
-      const fx = sin(this.h[i]), fz = -cos(this.h[i])
-      const ahead = (ox, oz, r) => {
-        const dx = ox - this.x[i], dz = oz - this.z[i], f = dx * fx + dz * fz
-        if (f > 0 && f < 14 + v * 2.2 && abs(dx * -fz + dz * fx) < r) gap = min(gap, f - 2.6 - r)
+      const maxAhead = 14 + v * 2.2, yi = yArr[i]
+      // The player's car and closures ahead in this lane (inlined, zero closure allocation).
+      if (hasPlayer && !(abs((py ?? yi) - yi) > 3)) {
+        const dx = px - xi, dz = pz - zi, f = dx * fx + dz * fz
+        if (f > 0 && f < maxAhead && abs(dx * -fz + dz * fx) < 2) {
+          const g = f - 4.6
+          if (g < gap) { gap = g; playerGap = gap }
+        }
       }
-      if (player && !(abs((player.y ?? this.y[i]) - this.y[i]) > 3)) { const g0 = gap; ahead(px, pz, 2); if (gap < g0) playerGap = gap }
-      for (const st of this.stops) if ((st.y === undefined || abs(st.y - this.y[i]) <= 3) && abs(st.x - this.x[i]) < 120 && abs(st.z - this.z[i]) < 120) ahead(st.x, st.z, st.radius)
-      const node = city.nodes.get(d > 0 ? e.b : e.a)
+      if (hasStops) {
+        for (let m = 0, slen = stops.length; m < slen; m++) {
+          const st = stops[m]
+          if ((st.y !== undefined && abs(st.y - yi) > 3) || abs(st.x - xi) >= 120 || abs(st.z - zi) >= 120) continue
+          const dx = st.x - xi, dz = st.z - zi, f = dx * fx + dz * fz
+          if (f > 0 && f < maxAhead && abs(dx * -fz + dz * fx) < st.radius) {
+            const g = f - 2.6 - st.radius
+            if (g < gap) gap = g
+          }
+        }
+      }
+      const node = nodes.get(d > 0 ? e.b : e.a)
       if (node) {
         const ways = node.edges.length
         if (node.signal && ways > 2 && left < 110) {
-          const arm = armFor(node,this.h[i])
-          const code = signal(node,this.h[i],this.time,this.signalMode)
-          const line = min((arm?.line ?? 8)+trafficLength[this.kind[i]]/2, e.len*.82)
-          const space=left-line
-          let stop = code==='red'||code==='hold'||(code==='amber' && space>v*.9)
+          const arm = armFor(node, hi)
+          const code = signal(node, hi, this.time, this.signalMode)
+          const line = min((arm?.line ?? 8) + lenK * 0.5, e.len * 0.82)
+          const space = left - line
+          let stop = code === 'red' || code === 'hold' || (code === 'amber' && space > v * 0.9)
           // A taxi does not stop for an amber, and a bold one goes through a red it is already close to.
           if (taxi && v > 3 && (code === 'amber' || (code === 'red' && dare > 0.45 && space < v * 1.6))) stop = false
-          if(code==='dark'||code==='flash') stop=!this.order.mayEnter(node,this.ids[i],this.time,space,v)
-          if(stop && space>=-.75){
-            gap=min(gap,space+2.2)
-            if(space < v*dt+.04) this.v[i]=0
+          if (code === 'dark' || code === 'flash') stop = !this.order.mayEnter(node, idsArr[i], this.time, space, v)
+          if (stop && space >= -0.75) {
+            if (space + 2.2 < gap) gap = space + 2.2
+            if (space < v * dt + 0.04) vArr[i] = 0
           }
-        }
-        else if (ways > 2 && left < 60 && e.kind <= 7 && stopArms(node).length) {
-          // A stop sign: come to rest at the line, then cross in order of arrival.
-          const arm = armFor(node, this.h[i])
-          if (arm && arm.e === e && stopArms(node).includes(arm)) {
-            const space = left - min(stopLine(arm) + trafficLength[this.kind[i]] / 2, e.len * .82)
-            // A mapped give-way sign (transit.js marks node.yields): slow to a walk, and stop only for a car
-            // already crossing.
-            if (node.yields?.has(e)) {
-              if (space < 16) want = min(want, 4.5)
-              if (space >= -.75 && space < 6 && this.order.busy(node, this.ids[i], this.time)) {
-                gap = min(gap, space + 2.2)
-                if (space < v * dt + .04) this.v[i] = 0
+        } else if (ways > 2 && left < 60 && e.kind <= 7) {
+          const sArms = stopArms(node)
+          if (sArms.length) {
+            // A stop sign: come to rest at the line, then cross in order of arrival.
+            const arm = armFor(node, hi)
+            if (arm && arm.e === e && sArms.includes(arm)) {
+              const space = left - min(stopLine(arm) + lenK * 0.5, e.len * 0.82)
+              if (node.yields?.has(e)) {
+                if (space < 16) want = min(want, 4.5)
+                if (space >= -0.75 && space < 6 && this.order.busy(node, idsArr[i], this.time)) {
+                  if (space + 2.2 < gap) gap = space + 2.2
+                  if (space < v * dt + 0.04) vArr[i] = 0
+                }
+              } else if (taxi && dare > 0.25) {
+                if (space < 14) want = min(want, 2.5 + 9 * dare)
+              } else if (space >= -0.75 && !this.order.mayEnter(node, idsArr[i], this.time, space, v)) {
+                if (space + 2.2 < gap) gap = space + 2.2
+                if (space < v * dt + 0.04) vArr[i] = 0
               }
-            }
-            // Most taxi drivers roll a stop sign at walking pace or better; the boldest barely slow.
-            else if (taxi && dare > 0.25) { if (space < 14) want = min(want, 2.5 + 9 * dare) }
-            else if (space >= -.75 && !this.order.mayEnter(node, this.ids[i], this.time, space, v)) {
-              gap = min(gap, space + 2.2)
-              if (space < v * dt + .04) this.v[i] = 0
-            }
-          } else if (left < 30) want = min(want, e.kind <= 3 ? 14 : 9)
-        }
-        else if (ways > 2 && left < 30) want = min(want, e.kind <= 3 ? 12 : 6.5)
+            } else if (left < 30) want = min(want, e.kind <= 3 ? 14 : 9)
+          } else if (left < 30) want = min(want, e.kind <= 3 ? 12 : 6.5)
+        } else if (ways > 2 && left < 30) want = min(want, e.kind <= 3 ? 12 : 6.5)
         else if (ways === 2 && left < 16) want = min(want, 16)
       }
-      // Roadworks along the left kerb (this.closed is set by whoever knows where they are): the kerb
-      // lane moves over past the cones at a crawl, and waits for oncoming cars where that takes it
-      // over the centre line.
-      let aim = this.offset(e, this.lane[i])
-      const strip = d > 0 && this.closed ? this.closed(e) : null
+      // Roadworks along the left kerb.
+      let aim = this.offset(e, laneArr[i])
+      const strip = d > 0 && closedFn ? closedFn(e) : null
       if (strip && s < strip.to + 5 && strip.from - s < 34) {
-        const clear = e.width / 2 - strip.width - 1.25
+        const clear = e.width * 0.5 - strip.width - 1.25
         if (aim > clear) {
           const before = strip.from - s
           aim = clear
-          // Down to 25 km/h by the first cone, braking gently on the way in.
           want = min(want, sqrt(49 + 6 * max(0, before)))
           if (!(e.flags & F.oneway) && before > 2) {
-            const w = min(3.4, e.width / (2 * this.lanes(e)))
+            const w = min(3.4, e.width / (2 * lanesHere))
             if (1.05 - clear > 0.5 * w - 1.35)
-              for (const j of e.cars)
-                if (this.dir[j] < 0 && !this.state[j] && this.s[j] > s && this.s[j] < strip.to + 22 + this.v[j] * 2.5) { gap = min(gap, before - 1.5); break }
+              for (let m = 0; m < eCarsLen; m++) {
+                const j = eCars[m]
+                if (dirArr[j] < 0 && !stateArr[j] && sArr[j] > s && sArr[j] < strip.to + 22 + vArr[j] * 2.5) {
+                  if (before - 1.5 < gap) gap = before - 1.5
+                  break
+                }
+              }
           }
         }
       }
-      const y = this.yieldTo
-      if (y) {
-        const dx = this.x[i] - y.x, dz = this.z[i] - y.z, ahead = dx * sin(y.h) - dz * cos(y.h)
-        if (ahead > -6 && ahead < y.reach && abs(dx * cos(y.h) + dz * sin(y.h)) < 12 && cos(this.h[i] - y.h) > 0.3) {
-          aim = max(aim, e.width / 2 - 1.15)
+      if (yld) {
+        const dx = xi - yld.x, dz = zi - yld.z, ah = dx * yldSin - dz * yldCos
+        if (ah > -6 && ah < yld.reach && abs(dx * yldCos + dz * yldSin) < 12 && cos(hi - yld.h) > 0.3) {
+          aim = max(aim, e.width * 0.5 - 1.15)
           want = min(want, max(5, v * 0.7))
         }
       }
-      const pl = this.plough?.plough
-      if (pl && this.verge[i] <= 0 && abs(this.x[i] - pl.x) < pl.reach + 10 && abs(this.z[i] - pl.z) < pl.reach + 10) {
-        const to = this.plough.shove(this.x[i], this.z[i])
+      if (pl && vergeArr[i] <= 0 && abs(xi - pl.x) < pl.reach + 10 && abs(zi - pl.z) < pl.reach + 10) {
+        const to = this.plough.shove(xi, zi)
         if (to) {
-          const left = (to.x - this.x[i]) * -cos(this.h[i]) + (to.z - this.z[i]) * -sin(this.h[i])
-          this.verge[i] = 4 + 2 * this.random()
-          this.vergeSide[i] = left >= 0 ? 1 : -1
+          const lf = (to.x - xi) * fz - (to.z - zi) * fx
+          vergeArr[i] = 4 + 2 * this.random()
+          vsArr[i] = lf >= 0 ? 1 : -1
           this.ploughed++
         }
       }
-      if (this.verge[i] > 0) {
-        this.verge[i] -= dt
-        aim = this.vergeSide[i] * (e.width / 2 + 2.5)
+      if (vergeArr[i] > 0) {
+        vergeArr[i] -= dt
+        aim = vsArr[i] * (e.width * 0.5 + 2.5)
         want = 0
       }
       if (taxi) {
-        // A passenger at the roadside: the taxi brakes hard, pulls in to the kerb anywhere along the
-        // street, stops for a few seconds and pulls straight out again.
-        const kerb = e.width / 2 - 1.15
-        if (this.hold[i] > 0) {
-          this.hold[i] -= dt
+        const kerb = e.width * 0.5 - 1.15
+        if (holdArr[i] > 0) {
+          holdArr[i] -= dt
           want = 0
-          if (this.verge[i] <= 0) {
-            this.v[i] = 0
+          if (vergeArr[i] <= 0) {
+            vArr[i] = 0
             aim = max(aim, kerb)
           }
-        } else if (this.halt[i] >= 0) {
-          const to = (this.halt[i] - s) * d
-          if (this.verge[i] <= 0) aim = max(aim, kerb)
+        } else if (haltArr[i] >= 0) {
+          const to = (haltArr[i] - s) * d
+          if (vergeArr[i] <= 0) aim = max(aim, kerb)
           if (to <= 0.4 || (to < 3 && v < 1)) {
-            this.halt[i] = -1
-            this.hold[i] = 3 + 5 * this.random()
-            this.due[i] = 25 + 50 * this.random()
-            if (this.verge[i] <= 0) this.v[i] = 0
+            haltArr[i] = -1
+            holdArr[i] = 3 + 5 * this.random()
+            dueArr[i] = 25 + 50 * this.random()
+            if (vergeArr[i] <= 0) vArr[i] = 0
             want = 0
-            if (player && hypot(this.x[i] - px, this.z[i] - pz) < 45) this.honks.length < 8 && this.honks.push({ x: this.x[i], z: this.z[i], kind: 'rank' })
-          } else want = min(want, sqrt(max(0, 2 * 7 * to)))
-        } else if (this.verge[i] <= 0 && (this.due[i] -= dt) <= 0) {
+            if (hasPlayer && (xi - px) * (xi - px) + (zi - pz) * (zi - pz) < 2025 && honks.length < 8)
+              honks.push({ x: xi, z: zi, kind: 'rank' })
+          } else want = min(want, sqrt(max(0, 14 * to)))
+        } else if (vergeArr[i] <= 0 && (dueArr[i] -= dt) <= 0) {
           const brake = max(9, (v * v) / 14) + 2
           if (e.kind >= 2 && e.kind <= 7 && !(e.flags & (F.bridge | F.tunnel | F.link | F.roundabout)) && v > 4 && left > brake + 25 && (d > 0 ? s : e.len - s) > 15) {
-            this.halt[i] = s + d * brake
-            this.lane[i] = this.lanes(e) - 1 // the kerb lane, so cars in it queue behind
-          } else this.due[i] = 3
+            haltArr[i] = s + d * brake
+            laneArr[i] = lanesHere - 1
+          } else dueArr[i] = 3
         }
-        // Held up by the player's car: a few seconds of that and the horn goes.
-        if (playerGap < 8 && v < 2 && this.hold[i] <= 0) {
-          if ((this.stuck[i] += dt) > 1.8) { this.stuck[i] = -6; this.honks.length < 8 && this.honks.push({ x: this.x[i], z: this.z[i], kind: 'angry' }) }
-        } else if (this.stuck[i] > 0) this.stuck[i] = 0
-        else if (this.stuck[i] < 0) this.stuck[i] = min(0, this.stuck[i] + dt)
+        if (playerGap < 8 && v < 2 && holdArr[i] <= 0) {
+          if ((stuckArr[i] += dt) > 1.8) {
+            stuckArr[i] = -6
+            if (honks.length < 8) honks.push({ x: xi, z: zi, kind: 'angry' })
+          }
+        } else if (stuckArr[i] > 0) stuckArr[i] = 0
+        else if (stuckArr[i] < 0) stuckArr[i] = min(0, stuckArr[i] + dt)
       }
-      const sway = this.verge[i] > 0 ? 10 : taxi ? 2.6 : plan ? plan.rate : 1.5 // shoved off the road: fast
-      // Wander inside the lane: a few centimetres, or half a lane for a driver who has been drinking.
-      if (dv && dv.weave > 0.1 && this.verge[i] <= 0) aim += wander(dv, this.time)
-      const offBefore = this.off[i]
-      if (this.off[i] !== aim) this.off[i] += clamp(aim - this.off[i], -sway * dt, sway * dt)
-      // Taxis sit closer to the car ahead and brake later and harder.
-      if (gap < Infinity) want = min(want, sqrt(max(0, 2 * 4.2 * (gap - 2.2 - (dv ? dv.headway * v * 0.3 : 0)))))
-      if (follow < Infinity) want = min(want, sqrt(max(0, 2 * 6.5 * (follow - 1.1))))
-      const near = min(gap, follow)
-      const nv = this.v[i]===0 && v>0 ? 0 : v < want ? min(want, v + (taxi ? 3.3 : 2.4) * dt) : max(want, v - (near < 6 ? (taxi ? 11 : 9) : taxi ? 7 : 5) * dt)
-      this.v[i] = nv
+      const sway = vergeArr[i] > 0 ? 10 : taxi ? 2.6 : plan ? plan.rate : 1.5
+      if (dv && dv.weave > 0.1 && vergeArr[i] <= 0) aim += wander(dv, this.time)
+      const offBefore = offArr[i]
+      if (offBefore !== aim) offArr[i] = offBefore + clamp(aim - offBefore, -sway * dt, sway * dt)
+      if (gap < Infinity) want = min(want, sqrt(max(0, 8.4 * (gap - 2.2 - (dv ? dv.headway * v * 0.3 : 0)))))
+      if (follow < Infinity) want = min(want, sqrt(max(0, 13 * (follow - 1.1))))
+      const near = gap < follow ? gap : follow
+      const nv = vArr[i] === 0 && v > 0 ? 0 : v < want ? min(want, v + (taxi ? 3.3 : 2.4) * dt) : max(want, v - (near < 6 ? (taxi ? 11 : 9) : taxi ? 7 : 5) * dt)
+      vArr[i] = nv
       let ns = s + nv * dt * d
       if (ns > e.len || ns < 0) {
-        const early = this.ahead[i], pick = early && !early[1].dead ? early : node ? this.next(i, node) : null
+        const early = aheadArr[i], pick = early && !early[1].dead ? early : node ? this.next(i, node) : null
         if (!pick) {
-          // Dead end or the edge of the loaded streets.
-          if (node && node.edges.length === 1 && !(e.flags & F.oneway) && hypot(this.x[i] - px, this.z[i] - pz) < 900) {
-            this.dir[i] = -d
-            this.ahead[i] = null
-            // The same side of the road, seen from the other way: negating the offset keeps the
-            // car where it is while the heading slews round, instead of jumping across the road.
-            this.off[i] = clamp(-this.off[i], -e.width / 2 + 0.6, e.width / 2 - 0.6)
+          if (node && node.edges.length === 1 && !(e.flags & F.oneway) && (xi - px) * (xi - px) + (zi - pz) * (zi - pz) < 810000) {
+            dirArr[i] = -d
+            aheadArr[i] = null
+            offArr[i] = clamp(-offArr[i], -e.width * 0.5 + 0.6, e.width * 0.5 - 0.6)
             ns = clamp(ns, 0, e.len)
           } else {
             if (respawn-- > 0) this.spawn(i, px, pz, ph)
-            else this.v[i] = 0
+            else vArr[i] = 0
             continue
           }
         } else {
@@ -1438,14 +1623,11 @@ export class Traffic {
           continue
         }
       }
-      this.s[i] = ns
-      const beforeH = this.h[i]
+      sArr[i] = ns
       this.pose(i)
-      // Turn at a car's rate (a junction, a bend in the street), and crab a little into a lane
-      // change: the car yaws towards where it is moving instead of strafing sideways.
-      const lat = dt > 0 ? (this.off[i] - offBefore) / dt : 0
-      const target = this.h[i] + clamp(atan2(lat, max(2.5, nv)), -0.22, 0.22)
-      this.h[i] = beforeH + clamp(wrap(target - beforeH), -2.4 * dt, 2.4 * dt)
+      const lat = dt > 0 ? (offArr[i] - offBefore) / dt : 0
+      const target = hArr[i] + clamp(atan2(lat, max(2.5, nv)), -0.22, 0.22)
+      hArr[i] = hi + clamp(wrap(target - hi), -2.4 * dt, 2.4 * dt)
     }
     this.populate(px, pz, 60, ph)
   }
@@ -1698,9 +1880,14 @@ export class Pursuit {
   // Which firm would send a bakkie now, or null.
   firm(player) {
     if (this.civil || this.heat < 1) return null
-    const has = (f) => this.units.some((u) => u.firm === f)
-    if (this.taken && !has('recovery')) return 'recovery'
-    if (this.heat >= 2 && !has('response')) {
+    let hasRec = false, hasResp = false
+    for (let i = 0, n = this.units.length; i < n; i++) {
+      const f = this.units[i].firm
+      if (f === 'recovery') hasRec = true
+      else if (f === 'response') hasResp = true
+    }
+    if (this.taken && !hasRec) return 'recovery'
+    if (this.heat >= 2 && !hasResp) {
       if (this.heat >= 7) return 'response'
       const r = this.city.nearestRoad(player.x, player.z, 25)
       if (r && (r.e.kind === 6 || r.e.kind === 7)) return 'response'
@@ -1709,9 +1896,18 @@ export class Pursuit {
   }
   // The kind of car the plan for this many stars still lacks, or null.
   next() {
-    const have = {}
-    for (const u of this.units) if (u.role !== 3 && !u.firm) have[u.kind] = (have[u.kind] ?? 0) + 1
-    for (const k of PLAN[min(TOP, floor(this.heat))]) if (have[k] > 0) have[k]--; else return k
+    const have = (this._have ??= {})
+    for (const key in have) have[key] = 0
+    for (let i = 0, n = this.units.length; i < n; i++) {
+      const u = this.units[i]
+      if (u.role !== 3 && !u.firm) have[u.kind] = (have[u.kind] ?? 0) + 1
+    }
+    const plan = PLAN[min(TOP, floor(this.heat))]
+    for (let i = 0, n = plan.length; i < n; i++) {
+      const k = plan[i]
+      if (have[k] > 0) have[k]--
+      else return k
+    }
     return null
   }
   spawn(player, firm = null, kind = null) {
@@ -1835,89 +2031,114 @@ export class Pursuit {
       this.crashGrace = this.heat > 0 ? max(0, this.crashGrace - dt) : 0
       this.block = this.stinger = null
       if (air.on) { air.on = air.military = false; this.news.push('air-off') }
-      if (this.units.length) this.units = this.units.filter((u) => u.role !== 3 && hypot(u.car.x - player.x, u.car.z - player.z) < 260)
-      for (const u of this.units) drive(u.car, { gas: 0, brake: u.car.speed > 1 ? 0.6 : 0, dir: 0, hand: u.car.speed <= 1 }, unit, env, city)
+      const units = this.units
+      if (units.length) {
+        let w = 0
+        for (let i = 0, n = units.length; i < n; i++) {
+          const u = units[i], dx = u.car.x - player.x, dz = u.car.z - player.z
+          if (u.role !== 3 && dx * dx + dz * dz < 67600) {
+            units[w++] = u
+            drive(u.car, { gas: 0, brake: u.car.speed > 1 ? 0.6 : 0, dir: 0, hand: u.car.speed <= 1 }, unit, env, city)
+          }
+        }
+        units.length = w
+      }
       this.updateWrecks(dt, player)
       return
+    }
+    const units = this.units
+    const countChasing = () => {
+      let c = 0
+      for (let i = 0, n = units.length; i < n; i++) if (units[i].role !== 3 && !units[i].firm) c++
+      return c
     }
     // Reinforcements only arrive while the player is still being followed and radio is not jammed.
     const jammed = this.jammed > 0
     if (jammed) this.jammed = max(0, this.jammed - dt)
-    const chasing = () => this.units.reduce((n, u) => n + (u.role !== 3 && !u.firm), 0)
-    if (this.civil) while (!jammed && chasing() < level && this.unseen < 4 && this.spawn(player));
+    if (this.civil) while (!jammed && countChasing() < level && this.unseen < 4 && this.spawn(player));
     else {
       const plan = PLAN[level]
-      for (let k; !jammed && this.unseen < 4 && chasing() < plan.length + 2 && (k = this.next()) && this.spawn(player, null, k););
+      let ch = countChasing()
+      for (let k; !jammed && this.unseen < 4 && ch < plan.length + 2 && (k = this.next()) && this.spawn(player, null, k); ch++);
       // A car the plan no longer needs peels away once it is well out of the way.
-      if (chasing() > plan.length) {
-        const spare = {}
-        for (const u of this.units) if (u.role !== 3 && !u.firm) spare[u.kind] = (spare[u.kind] ?? 0) + 1
-        for (const k of plan) spare[k]--
-        const u = this.units.find((u) => u.role !== 3 && !u.firm && spare[u.kind] > 0 && hypot(u.car.x - player.x, u.car.z - player.z) > 200)
-        if (u) u.gone = true
+      if (ch > plan.length) {
+        const spare = (this._spare ??= {})
+        for (const key in spare) spare[key] = 0
+        for (let i = 0, n = units.length; i < n; i++) {
+          const u = units[i]
+          if (u.role !== 3 && !u.firm) spare[u.kind] = (spare[u.kind] ?? 0) + 1
+        }
+        for (let i = 0, n = plan.length; i < n; i++) spare[plan[i]]--
+        for (let i = 0, n = units.length; i < n; i++) {
+          const u = units[i]
+          if (u.role !== 3 && !u.firm && spare[u.kind] > 0) {
+            const dx = u.car.x - player.x, dz = u.car.z - player.z
+            if (dx * dx + dz * dz > 40000) { u.gone = true; break }
+          }
+        }
       }
     }
     if (!jammed && (this.firmIn -= dt) <= 0) {
       const firm = this.unseen < 4 ? this.firm(player) : null
       this.firmIn = firm && this.spawn(player, firm) ? 25 : 3
     }
-    // The units drive the player's car without its armour and casing (spec.base when the host gives it):
-    // plating slows the player, not the police.
+    // The units drive the player's car without its armour and casing.
     this.armour = spec?.armour ?? 0
     if (this.blind > 0) this.blind = max(0, this.blind - dt)
-    const near = player.hidden ? 45 : this.blind > 0 ? 20 : 45
+    const isHidden = !!player.hidden, isBlind = this.blind > 0
+    const near = isHidden ? 45 : isBlind ? 20 : 45
+    const grip = env.grip ?? 1, sqrtGrip = sqrt(grip), specTop = spec?.top ?? Infinity
+    let unitSpec = this._unitSpec
+    if (!unitSpec) unitSpec = this._unitSpec = { ...unit }
+    else Object.assign(unitSpec, unit)
+    const baseTop = unit.top, baseAcc = unit.acc
     let seen = false, close = false, routed = 0
-    for (const u of this.units) {
-      const c = u.car, dx = player.x - c.x, dz = player.z - c.z, d = hypot(dx, dz)
-      // Laid low in a hideout (player.hidden), the car is out of sight of anything further than 45 m.
-      const hid = city.blocked(c.x, c.z, player.x, player.z)
-      const sight = !player.hidden && !(this.blind > 0) && d < 220 && !hid
-      // A moving car is heard and glimpsed within `near`; one stopped behind a wall or in a bush has to be
-      // driven up to before it is spotted.
-      const reach = hid && player.speed < 2.5 ? min(near, 12) : near
+    const px = player.x, pz = player.z, py = player.y, pSpeed = player.speed, pDamage = player.damage ?? 0
+    for (let ui = 0, un = units.length; ui < un; ui++) {
+      const u = units[ui], c = u.car, dx = px - c.x, dz = pz - c.z, d2 = dx * dx + dz * dz, d = sqrt(d2)
+      // Skip raycast when unit is outside maximum sight/reach radius (220 m).
+      let hid = true, sight = false
+      if (d2 < 48400) {
+        if (!isHidden && !isBlind) {
+          hid = city.blocked(c.x, c.z, px, pz)
+          sight = !hid
+        } else if (d < near) {
+          hid = city.blocked(c.x, c.z, px, pz)
+        }
+      }
+      const reach = hid && pSpeed < 2.5 ? min(near, 12) : near
       if (sight || d < reach) seen = true
       const heavy = u.heavy ?? HEAVY[u.kind] ?? 1
       if (u.role === 3) {
         drive(c, u.input, unit, env, city)
-        // A parked vehicle is long: test both ends of it.
-        for (const o of [-1.25, 1.25]) this.shoulder(u, player, c.x + sin(c.h) * o, c.z - cos(c.h) * o, 2.5, heavy)
+        const sCh = sin(c.h), cCh = cos(c.h)
+        for (let o = -1.25; o <= 1.25; o += 2.5) this.shoulder(u, player, c.x + sCh * o, c.z - cCh * o, 2.5, heavy)
         continue
       }
-      // Close enough to arrest: bumpers nearly touching (centres ~5 m), on the same level.
-      // At 8.5 m the hold started with a visible gap — being taken down from across the road.
-      // The frame needs a unit at bumper distance with the player holding still on its own:
-      // a unit that just crashed the player does not count for a grace period after.
-      if (this.crashGrace <= 0 && d < 5.6 && !(abs((player.y ?? c.y) - c.y) > 2.5) && (player.damage ?? 0) < 1) close = true
+      if (this.crashGrace <= 0 && d2 < 31.36 && !(abs((py ?? c.y) - c.y) > 2.5) && pDamage < 1) close = true
       const lead = u.role === 1 ? min(1.4, d / 40) : 0.5
-      let tx = player.x + player.vx * lead, tz = player.z + player.vz * lead
-      // Close in, a second car comes at a flank rather than queue behind the first: that is how a car is boxed.
+      let tx = px + player.vx * lead, tz = pz + player.vz * lead
       if (u.flank && sight && d < 30) { tx += cos(player.h) * u.side * 2.4; tz += sin(player.h) * u.side * 2.4 }
-      // The speed to be down to at the aim point, and the distance left to do it in.
-      let slow = player.speed + 6, room = d - 12
+      let slow = pSpeed + 6, room = d - 12
       if (!(sight && d < 60)) {
         if ((u.think -= dt) <= 0 && routed < 2) {
           routed++
           u.think = 0.8
-          // Head for where the car will be, not where it is; Kestrels cut further ahead.
           const t = u.role === 1 ? 4 : 1.5
-          const goal = city.nearestNode(player.x + player.vx * t, player.z + player.vz * t) ?? city.nearestNode(player.x, player.z)
+          const goal = city.nearestNode(px + player.vx * t, pz + player.vz * t) ?? city.nearestNode(px, pz)
           u.path = city.route(city.nearestNode(c.x, c.z), goal, 2500)
           u.step = 0
         }
         if (u.path?.length) {
-          // Aim at the far end of the current street on the route.
-          while (u.step < u.path.length - 1) {
-            const s = u.path[u.step], n = city.nodes.get(s.dir > 0 ? s.e.b : s.e.a)
-            if (n && hypot(n.x - c.x, n.z - c.z) < 11) u.step++
+          const path = u.path, pLast = path.length - 1
+          while (u.step < pLast) {
+            const s = path[u.step], n = city.nodes.get(s.dir > 0 ? s.e.b : s.e.a)
+            if (n && (n.x - c.x) * (n.x - c.x) + (n.z - c.z) * (n.z - c.z) < 121) u.step++
             else break
           }
-          const s = u.path[u.step], n = city.nodes.get(s.dir > 0 ? s.e.b : s.e.a)
-          // At the junction nearest the car the route is done: drive the rest of the way at the car itself,
-          // rather than circle the junction.
-          if (n && !(u.step === u.path.length - 1 && hypot(n.x - c.x, n.z - c.z) < 14)) {
+          const s = path[u.step], n = city.nodes.get(s.dir > 0 ? s.e.b : s.e.a)
+          if (n && !(u.step === pLast && (n.x - c.x) * (n.x - c.x) + (n.z - c.z) * (n.z - c.z) < 196)) {
             tx = n.x; tz = n.z
-            // On a long street aim a little way along it, not straight at its far end, so the car follows
-            // the road round a bend instead of cutting into the buildings.
             if (s.e.len > 30) {
               const on = city.nearestRoad(c.x, c.z, 30, (e) => e === s.e)
               if (on && (s.dir > 0 ? s.e.len - on.s : on.s) > 25) {
@@ -1925,28 +2146,23 @@ export class Pursuit {
                 tx = p.x; tz = p.z
               }
             }
-            // How fast the junction can be taken depends on how sharply the route bends there.
-            const t = u.path[u.step + 1], m = t && city.nodes.get(t.dir > 0 ? t.e.b : t.e.a)
+            const t = path[u.step + 1], m = t && city.nodes.get(t.dir > 0 ? t.e.b : t.e.a)
             const bend = m ? abs(wrap(atan2(m.x - n.x, -(m.z - n.z)) - atan2(n.x - c.x, -(n.z - c.z)))) : 0
-            slow = bend < 0.3 ? Infinity : max(9, 21 - 8 * bend) * sqrt(env.grip ?? 1)
-            room = hypot(n.x - c.x, n.z - c.z) - 11
+            slow = bend < 0.3 ? Infinity : max(9, 21 - 8 * bend) * sqrtGrip
+            room = sqrt((n.x - c.x) * (n.x - c.x) + (n.z - c.z) * (n.z - c.z)) - 11
           }
         }
       }
-      // Just backed off a wall: drive away at an angle to it for a moment before taking aim again.
       const dodge = u.dodge > 0 ? ((u.dodge -= dt), u.side * 0.9) : 0
       const want = atan2(tx - c.x, -(tz - c.z)) + dodge, err = wrap(want - c.h)
       const k = u.input
       k.dir = clamp(err * 2.4, -1, 1)
       const turn = abs(err)
-      // Brake in time: the car sheds about 7 m/s every second on dry tarmac, less in the wet.
-      // When holding a stopped car at bumper distance, brake to box it in rather than endlessly ramming.
-      const holding = sight && d < 5.0 && player.speed < 2.5
-      const late = c.speed * c.speed > slow * slow + 2 * 6.5 * (env.grip ?? 1) * max(0, room)
-      k.brake = holding || late || (turn > 0.7 && c.speed > 14) || (d < 14 && c.speed > player.speed + 6) ? 0.8 : 0
+      const holding = sight && d < 5.0 && pSpeed < 2.5
+      const late = c.speed * c.speed > slow * slow + 13 * grip * max(0, room)
+      k.brake = holding || late || (turn > 0.7 && c.speed > 14) || (d < 14 && c.speed > pSpeed + 6) ? 0.8 : 0
       k.gas = k.brake ? 0 : turn > 1.2 ? 0.45 : 1
       k.hand = !holding && turn > 1.3 && c.speed > 9
-      // Reverse out when wedged against something (not while holding a stopped player).
       if (!holding && c.speed < 0.8 && k.gas) u.stuck += dt
       else u.stuck = max(0, u.stuck - dt * 0.5)
       if (u.stuck > 1.6 && !(u.backing > 0)) {
@@ -1955,7 +2171,6 @@ export class Pursuit {
         u.lock = abs(k.dir) > 0.3 ? -sign(k.dir) : -u.side
       }
       if (u.backing > 0) {
-        // Back out on full lock, so the nose comes round off whatever stopped it, then drive off at an angle.
         k.gas = 0; k.brake = 1; k.dir = u.lock; k.hand = false
         if ((u.backing -= dt) <= 0) { u.dodge = 1.2; u.think = 0 }
       }
@@ -1963,37 +2178,31 @@ export class Pursuit {
         u.emp = max(0, u.emp - dt)
         k.gas = 0; k.brake = 0.7; k.hand = false
       }
-      // Faster with every star, the firms keener from seven, and a car left far behind makes up ground.
       const pace = 0.94 + 0.035 * min(level, 5) + 0.02 * max(0, level - 5) + (KEEN[u.kind] ?? 0) + (u.firm && level >= 7 ? 0.05 : 0) + (!sight && d > 140 ? 0.05 : 0)
-      // A unit never outruns the player's car's own top speed on the straight, however many
-      // stars: pace buys acceleration and cornering, not a higher ceiling than the player has.
-      drive(c, k, { ...unit, top: min(unit.top * pace, spec?.top ?? Infinity), acc: unit.acc * (pace + 0.08) }, env, city)
-      // Keep moving units from ghosting through parked roadblock vehicles or wrecks.
+      unitSpec.top = min(baseTop * pace, specTop)
+      unitSpec.acc = baseAcc * (pace + 0.08)
+      drive(c, k, unitSpec, env, city)
       this.separate(u)
-      // Units and the player crash as two boxes (impacts.js), each taking its share.
       this.crash(u, player, dt)
-      // Must exceed the ahead-spawn ring (480-750 m), or newly spawned units vanish on frame 1.
-      if (d > 820) u.gone = true
+      if (d2 > 672400) u.gone = true
     }
-    // The roadblock stands until the player is past it or far away.
     const b = this.block
     if (b) {
       b.age += dt
       if (this.spikes(b, player)) {
         b.hit = true
-        player.flat = FLAT[spec?.casing ?? 0] ?? 26 // seconds on shredded tyres
+        player.flat = FLAT[spec?.casing ?? 0] ?? 26
         this.news.push(player.flat ? 'spiked' : 'spikes-held')
       }
-      const far = hypot(player.x - b.cx, player.z - b.cz)
-      if (b.age > 75 || far > 520 || (b.age > 6 && b.f > 45) || level < 3) {
+      const fdx = px - b.cx, fdz = pz - b.cz
+      if (b.age > 75 || fdx * fdx + fdz * fdz > 270400 || (b.age > 6 && b.f > 45) || level < 3) {
         this.block = null
-        for (const u of this.units) if (u.role === 3) u.gone = true
+        for (let i = 0, n = units.length; i < n; i++) if (units[i].role === 3) units[i].gone = true
         this.blockIn = (level >= 7 ? 12 + this.random() * 8 : level >= 6 ? 16 + this.random() * 10 : 22 + this.random() * 14) * this.blockScale
       }
-    } else if (!jammed && !this.civil && level >= 4 && seen && player.speed > 9 && (this.blockIn -= dt) <= 0) {
+    } else if (!jammed && !this.civil && level >= 4 && seen && pSpeed > 9 && (this.blockIn -= dt) <= 0) {
       if (!this.roadblock(player)) this.blockIn = 5
     }
-    // The stinger lies until the player is past it.
     const g = this.stinger
     if (g) {
       g.age += dt
@@ -2002,31 +2211,40 @@ export class Pursuit {
         player.flat = FLAT[spec?.casing ?? 0] ?? 26
         this.news.push(player.flat ? 'spiked' : 'spikes-held')
       }
-      if (g.age > 30 || (g.age > 3 && g.f > 40) || hypot(player.x - g.x, player.z - g.z) > 450 || level < 6) {
+      const gdx = px - g.x, gdz = pz - g.z
+      if (g.age > 30 || (g.age > 3 && g.f > 40) || gdx * gdx + gdz * gdz > 202500 || level < 6) {
         this.stinger = null
         this.stingIn = 26 + this.random() * 16
       }
-    } else if (!jammed && !this.civil && level >= 6 && seen && player.speed > 12 && (this.stingIn -= dt) <= 0) {
-      const kestrel = this.units.some((u) => u.kind === 'kestrel' && hypot(u.car.x - player.x, u.car.z - player.z) < 200)
-      if (!kestrel || !this.lay(player)) this.stingIn = 4
+    } else if (!jammed && !this.civil && level >= 6 && seen && pSpeed > 12 && (this.stingIn -= dt) <= 0) {
+      let hasKestrel = false
+      for (let i = 0, n = units.length; i < n; i++) {
+        const u = units[i]
+        if (u.kind === 'kestrel') {
+          const kdx = u.car.x - px, kdz = u.car.z - pz
+          if (kdx * kdx + kdz * kdz < 40000) { hasKestrel = true; break }
+        }
+      }
+      if (!hasKestrel || !this.lay(player)) this.stingIn = 4
     }
-    // A unit wrecked, by the player or by traffic, drops out of the chase and stays where it stopped;
-    // dispatch sends another as the plan for this star asks (next()).
-    for (const u of this.units)
+    for (let i = 0, n = units.length; i < n; i++) {
+      const u = units[i]
       if (u.role !== 3 && !u.gone && (u.car.damage ?? 0) >= 1) {
         u.gone = true
         this.wrecks.push({ car: u.car, vehicle: u.vehicle, kind: u.kind, firm: u.firm, paint: u.paint, t: 0, unit: u, byPlayer: !!u.byPlayer })
         if (!u.wreckSaid) this.news.push('unit-wrecked')
       }
+    }
     this.updateWrecks(dt, player)
-    this.units = this.units.filter((u) => !u.gone)
-    // The air unit: called at heat 5, on station for a while, then away to refuel. At eight stars the army's
-    // helicopter takes the watch: it stays longer and sees further.
+    let w = 0
+    for (let i = 0, n = units.length; i < n; i++) if (!units[i].gone) units[w++] = units[i]
+    units.length = w
     if (!this.civil) {
       air.rest = max(0, air.rest - dt)
       const army = level >= TOP
       if (!jammed && !air.on && level >= 5 && air.rest <= 0) {
-        Object.assign(air, { on: true, military: army, fuel: army ? 140 : 80, x: player.x - 240, z: player.z + 180, y: (player.y || 0) + 95, h: 0 })
+        air.on = true; air.military = army; air.fuel = army ? 140 : 80
+        air.x = px - 240; air.z = pz + 180; air.y = (py || 0) + 95; air.h = 0
         this.news.push(army ? 'military-air' : 'air')
       } else if (!jammed && air.on && army && !air.military) {
         air.military = true
@@ -2036,18 +2254,16 @@ export class Pursuit {
       air.sees = false
       if (air.on) {
         air.fuel -= dt
-        // Orbit a point above and behind the car.
-        const ox = player.x - sin(player.h) * 35 + cos(air.fuel * 0.35) * 30, oz = player.z + cos(player.h) * 35 + sin(air.fuel * 0.35) * 30
-        const dx = ox - air.x, dz = oz - air.z, d = hypot(dx, dz) || 1, v = min(62, d * 1.2)
+        const ox = px - sin(player.h) * 35 + cos(air.fuel * 0.35) * 30, oz = pz + cos(player.h) * 35 + sin(air.fuel * 0.35) * 30
+        const dx = ox - air.x, dz = oz - air.z, d = sqrt(dx * dx + dz * dz) || 1, v = min(62, d * 1.2)
         air.x += (dx / d) * v * dt; air.z += (dz / d) * v * dt
-        air.y += ((player.y || 0) + 75 - air.y) * min(1, dt * 0.8)
+        air.y += ((py || 0) + 75 - air.y) * min(1, dt * 0.8)
         if (d > 3) air.h += wrap(atan2(dx, -dz) - air.h) * min(1, dt * 2)
-        // Anything overhead hides the car: a bridge deck, a tunnel roof, a canopy.
-        const over = city.surface(player.x, player.z, Infinity, OVER)
+        const over = city.surface(px, pz, Infinity, OVER)
         const top = max(over.y, over.cover ?? 0)
-        // So does a tree's crown over a car that has stopped under it.
-        const shade = player.speed < 3 && !!city.coverAt?.(player.x, player.z, true)
-        air.sees = !player.hidden && !(this.blind > 0) && !shade && hypot(player.x - air.x, player.z - air.z) < (air.military ? 230 : 170) && !(top > (player.y ?? top) + 2.5)
+        const shade = pSpeed < 3 && !!city.coverAt?.(px, pz, true)
+        const adx = px - air.x, adz = pz - air.z, aReach = air.military ? 230 : 170
+        air.sees = !isHidden && !isBlind && !shade && adx * adx + adz * adz < aReach * aReach && !(top > (py ?? top) + 2.5)
         if (air.sees) seen = true
         if (air.fuel <= 0 || level < 4) {
           air.rest = air.military ? 35 : 55
@@ -2058,9 +2274,8 @@ export class Pursuit {
     }
     this.seen = seen
     this.unseen = seen ? 0 : this.unseen + dt
-    // Time in sight while fleeing earns the next star; out of sight (or while radio is jammed) the meter runs back down.
     if (!this.civil && level < TOP) {
-      if (!jammed && seen && player.speed > 5) this.meter += dt / CLIMB[level]
+      if (!jammed && seen && pSpeed > 5) this.meter += dt / CLIMB[level]
       else if (!seen || jammed) this.meter = max(0, this.meter - dt / (jammed ? 15 : 30))
       if (this.meter >= 1) {
         this.meter = 0
@@ -2068,29 +2283,32 @@ export class Pursuit {
         this.climbed(level, 'escalate')
       }
     } else this.meter = 0
-    // Lost for long enough, the stars go one at a time, slower from a big chase. Jamming doubles cool-down.
     if (this.unseen > 8 + min(level, 5)) this.heat = max(0.5, this.heat - (dt * (jammed ? 2 : 1)) / (4 + 1.5 * level))
     this.crashGrace = max(0, this.crashGrace - dt)
-    this.held = close && player.speed < 2.5 ? this.held + dt : max(0, this.held - dt * 2)
+    this.held = close && pSpeed < 2.5 ? this.held + dt : max(0, this.held - dt * 2)
     if (this.held > 2.6) this.busted = true
   }
   // Advance wrecked pursuit cars with wall collision and ground/deck height.
   updateWrecks(dt, player) {
-    if (!this.wrecks.length) return
-    const { city } = this
-    for (const w of this.wrecks) {
-      const c = w.car, k = exp(-2.5 * dt)
+    const wrecks = this.wrecks
+    if (!wrecks.length) return
+    const { city } = this, k = exp(-2.5 * dt), probe = (this._wreckProbe ??= { x: 0, z: 0, y: 0, vx: 0, vz: 0 })
+    let out = 0
+    for (let i = 0, n = wrecks.length; i < n; i++) {
+      const w = wrecks[i], c = w.car
       w.t += dt
       c.vx *= k; c.vz *= k; c.w = (c.w ?? 0) * k
-      const probe = { x: c.x + c.vx * dt, z: c.z + c.vz * dt, y: c.y, vx: c.vx, vz: c.vz }
+      probe.x = c.x + c.vx * dt; probe.z = c.z + c.vz * dt; probe.y = c.y; probe.vx = c.vx; probe.vz = c.vz
       city.collide(probe, 1, 0.2)
       c.x = probe.x; c.z = probe.z; c.vx = probe.vx; c.vz = probe.vz
       c.y = max(city.surface(c.x, c.z, c.y, SUP).y, (c.y ?? 0) - 14 * dt)
       c.h += (c.w ?? 0) * dt
-      c.speed = hypot(c.vx, c.vz)
+      c.speed = sqrt(c.vx * c.vx + c.vz * c.vz)
       this.bump(w, player)
+      const dx = c.x - player.x, dz = c.z - player.z
+      if (w.t < 40 || dx * dx + dz * dz < 67600) wrecks[out++] = w
     }
-    this.wrecks = this.wrecks.filter((w) => w.t < 40 || hypot(w.car.x - player.x, w.car.z - player.z) < 260)
+    wrecks.length = out
   }
   // Keep a unit and the player apart and trade the blow. heavy: how much harder this unit hits. A hard unit
   // (army armour in a roadblock) does not move at all: the car bounces off it.
@@ -2102,7 +2320,8 @@ export class Pursuit {
   crash(u, player, dt = 1 / 60) {
     const c = u.car
     if (abs((player.y ?? c.y) - c.y) > 2.5 || abs(player.x - c.x) > 8 || abs(player.z - c.z) > 8) return null
-    const [a, b] = this.boxes(u, player), touch = overlap(a, b)
+    this.fillBoxes(u, player)
+    const a = this.pa, b = this.pb, touch = overlap(a, b)
     if (!touch) return null
     // Full plating turns ordinary rams aside entirely; army armour (Tactical, Rhino, the
     // Ndlovu carriers, roadblock armour) still hits with its full weight.
@@ -2172,20 +2391,25 @@ export class Pursuit {
     for (const v of this.units) if (v !== u && v.role === 3 && !v.gone) pushAway(v, builtFor(v), true)
     for (const w of this.wrecks) pushAway(w, builtFor(w), false)
   }
-  // The two as boxes for impacts.js: [the player, the unit].
-  boxes(u, player) {
+  // Populate reusable box scratch objects without allocating a tuple.
+  fillBoxes(u, player) {
     const c = u.car, built = builtFor(u), a = (this.pa ??= {}), b = (this.pb ??= {})
     a.x = player.x; a.z = player.z; a.h = player.h; a.vx = player.vx; a.vz = player.vz; a.w = player.w ?? 0
     a.hw = player.hw ?? 0.95; a.hl = player.hl ?? 2.25; a.mass = player.mass ?? 1; a.tough = player.tough ?? 1
     b.x = c.x; b.z = c.z; b.h = c.h; b.vx = c.vx; b.vz = c.vz; b.w = c.w ?? 0
     b.hw = built.hw; b.hl = built.hl; b.mass = built.mass; b.tough = built.tough
-    return [a, b]
+  }
+  // The two as boxes for impacts.js: [the player, the unit].
+  boxes(u, player) {
+    this.fillBoxes(u, player)
+    return [this.pa, this.pb]
   }
   // The player against a wreck: the same crash, the wreck shoved where it is hit.
   bump(w, player) {
     const c = w.car
     if (abs((player.y ?? c.y) - c.y) > 2.5 || abs(player.x - c.x) > 8 || abs(player.z - c.z) > 8) return
-    const r = collide(...this.boxes(w, player))
+    this.fillBoxes(w, player)
+    const r = collide(this.pa, this.pb)
     if (!r) return
     r.harm = hit(player, r.a, { armour: this.armour >= 0.5 && !HEAVY[w.kind] ? 1 : this.armour })
     hit(c, r.b)

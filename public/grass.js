@@ -84,17 +84,18 @@ export function groundCover(x, z, made) {
   const wideG = tap(turf, size, gqx * 0.017 + 0.2, gqz * 0.017 + 0.2, 1), wideB = tap(turf, size, gqx * 0.017 + 0.2, gqz * 0.017 + 0.2, 2)
   const tuftsB = tap(turf, size, gqx * 0.13 + 0.5, gqz * 0.13 + 0.5, 2)
   const patchy = (macroB - 0.5) * 0.9 + (macro2B - 0.5) * 0.7 + (shade - 0.5) * 0.5
-  const lum = luma(made), hi = max(...made), lo = min(...made)
+  const lum = luma(made)
+  const hi = max(made[0], made[1], made[2]), lo = min(made[0], made[1], made[2])
   const veg = smooth(-0.015, 0.05, made[1] - made[0] * 0.92)
   const sat = (hi - lo) / max(lum, 0.004), red = smooth(0.06, 0.2, (made[0] - made[1]) / max(lum, 0.004))
   const cover = 0.6 + 0.3 * veg - 0.45 * red - 0.35 * (1 - smooth(0.08, 0.22, sat)) + patchy + (midB - 0.5) * 1.1 + (wideG - 0.5) * 0.7 + (tuftsB - 0.5) * 0.35
   const fresh = min(1, max(0, veg * 0.85 + (macroG - 0.5) * 1.1 + (midG - 0.5) * 0.9))
   const burnt = smooth(0.56, 0.8, wideB) * 0.55, tone = 1 + 0.24 * (macroG - 0.5) + 0.16 * (macro2G - 0.5)
-  const STRAW = [1.28, 1.1, 0.68], CUT = [0.94, 1, 0.88], BURNT = [0.8, 0.7, 0.58]
-  const colour = [0, 1, 2].map((k) => {
-    const c = lum * STRAW[k] + ((lum + (made[k] - lum) * 0.85) * CUT[k] - lum * STRAW[k]) * fresh
-    return c * (1 + (BURNT[k] - 1) * burnt) * tone
-  })
+  const colour = [
+    (lum * 1.28 + ((lum + (made[0] - lum) * 0.85) * 0.94 - lum * 1.28) * fresh) * (1 - 0.2 * burnt) * tone,
+    (lum * 1.1 + ((lum + (made[1] - lum) * 0.85) - lum * 1.1) * fresh) * (1 - 0.3 * burnt) * tone,
+    (lum * 0.68 + ((lum + (made[2] - lum) * 0.85) * 0.88 - lum * 0.68) * fresh) * (1 - 0.42 * burnt) * tone,
+  ]
   return { grass: smooth(0.3, 0.7, cover), fresh, colour, sat }
 }
 
@@ -109,7 +110,7 @@ export function plantCell(cx, cz, { city, height, sample = () => false, gain = 1
   const areas = tile.areas.filter((a) => { const [ax0, az0, ax1, az1] = box(a); return ax1 > x0 && ax0 < x0 + CELL && az1 > z0 && az0 < z0 + CELL })
   // Lawns round the houses are mown short; the veld is not.
   const town = !!city.cell(cx, cz)?.walls.length
-  const n = floor(CELL / spacing), out = [], tone = [0, 0, 0]
+  const n = floor(CELL / spacing), out = [], tone = [0, 0, 0], madeBuf = [0, 0, 0]
   for (let i = 0; i < n; i++)
     for (let j = 0; j < n; j++) {
       const x = x0 + (i + 0.5 + (random() - 0.5) * 0.95) * spacing, z = z0 + (j + 0.5 + (random() - 0.5) * 0.95) * spacing
@@ -118,8 +119,12 @@ export function plantCell(cx, cz, { city, height, sample = () => false, gain = 1
       // the same way (uGroundGain, then 1.35), or a dry Highveld tone where there is no picture.
       let made = NOPICTURE
       if (sample(x, z, tone)) {
-        const c = [lin(tone[0]) * gain, lin(tone[1]) * gain, lin(tone[2]) * gain], l = luma(c)
-        made = c.map((v) => max(0, l + (v - l) * 1.35))
+        const c0 = lin(tone[0]) * gain, c1 = lin(tone[1]) * gain, c2 = lin(tone[2]) * gain
+        const l = 0.2126 * c0 + 0.7152 * c1 + 0.0722 * c2
+        madeBuf[0] = max(0, l + (c0 - l) * 1.35)
+        madeBuf[1] = max(0, l + (c1 - l) * 1.35)
+        madeBuf[2] = max(0, l + (c2 - l) * 1.35)
+        made = madeBuf
       }
       const ground = groundCover(x, z, made)
       // Tufts where the ground is drawn as grass, the odd weed on bare soil, hardly any on paving.
@@ -127,8 +132,12 @@ export function plantCell(cx, cz, { city, height, sample = () => false, gain = 1
       const paved = ground.sat < 0.06
       if (paved) chance *= 0.2
       let short = town, kind = -1
-      for (const a of areas) {
-        if (!inside(a.pts, x, z) || a.holes.some((h) => inside(h, x, z))) continue
+      for (let ai = 0; ai < areas.length; ai++) {
+        const a = areas[ai]
+        if (!inside(a.pts, x, z)) continue
+        let inHole = false
+        for (let hi = 0; hi < a.holes.length; hi++) if (inside(a.holes[hi], x, z)) { inHole = true; break }
+        if (inHole) continue
         kind = a.kind
         break
       }
@@ -137,17 +146,12 @@ export function plantCell(cx, cz, { city, height, sample = () => false, gain = 1
       if (kind === 0 || kind === 4) chance = paved ? 0.15 : max(chance, 0.6)
       if (kind === 5) { chance = 0.95; short = true; dry = min(dry, 0.25) }
       if (roll > chance) continue
-      // city.js lays a 2.3 m footpath beside most streets, ending 1.2 m past offRoad's margin.
-      // Nor on an airfield's runways, taxiways and aprons (aero.js, through world.js city.airfield).
       if (city.offRoad(x, z) < 1.3 || city.inBuilding(x, z) || city.inWater(x, z) || city.airfield?.(x, z)) continue
-      // Bunch grass stands taller than it is wide; a mown lawn is mostly the ground's own texture,
-      // with a sparse tuft or weed standing up from it.
       if (short && kind !== 5 && random() > 0.55) continue
       const tall = short ? 0.12 + 0.12 * random() : 0.28 + 0.47 * random() * (0.6 + 0.4 * chance)
       const wide = short ? 0.22 + 0.16 * random() : max(0.26, tall * (0.55 + 0.3 * random()))
-      // The tuft is the colour of the turf round it, a little varied.
-      const v = 0.85 + 0.3 * random(), c = ground.colour.map((k) => k * v)
-      out.push(x, height(x, z), z, random() * PI * 2, wide, tall, seed, short ? dry * 0.3 : dry, c[0], c[1], c[2])
+      const v = 0.85 + 0.3 * random(), gc = ground.colour
+      out.push(x, height(x, z), z, random() * PI * 2, wide, tall, seed, short ? dry * 0.3 : dry, gc[0] * v, gc[1] * v, gc[2] * v)
     }
   return Float32Array.from(out)
 }
@@ -324,30 +328,42 @@ varying float vRise, vFlower;
 const MOVE = /* glsl */ `
   vec3 transformed = vec3(position);
   float rise = clamp(position.y, 0., 1.2);
-  float far = distance(root.xz, uCentre.xz);
-  float fade = 1. - smoothstep(uReach * .72, uReach, far);
-  // Further out, only some tufts are kept, a little wider: the mipmapped ground carries the rest.
-  fade *= step(shape.z, mix(1., uThin, smoothstep(uReach * .35, uReach * .8, far)));
-  float yc = cos(root.w), ys = sin(root.w);
-  transformed.xz *= shape.x * mix(.4, 1., fade) * (1. + WIDEN * smoothstep(uReach * .35, uReach, far));
-  transformed.y *= shape.y * fade;
-  transformed.xz = vec2(yc * transformed.x - ys * transformed.z, ys * transformed.x + yc * transformed.z);
-  // Wind: gusts rolling across the ground, and each tuft's own flutter.
-  vec2 across = vec2(-uWindDir.y, uWindDir.x);
-  float gust = .5 + .5 * sin(dot(root.xz, uWindDir) * .09 - uTime * 1.7 + 1.7 * sin(dot(root.xz, across) * .031 + uTime * .21));
-  float flutter = sin(uTime * (5.5 + shape.z * 3.) + shape.z * 40. + position.x * 3.);
-  float bend = uWind * (.5 * gust + .22 * flutter * (.35 + gust)) * rise * rise;
-  transformed.xz += (uWindDir * bend * .32 + across * flutter * uWind * .04 * rise) * shape.y * BEND;
-  // The car parting it.
-  vec2 away = root.xz - uPush.xy;
-  float dd = length(away);
-  float push = uPush.z * (1. - smoothstep(PUSHR * .5, PUSHR, dd)) * rise;
-  transformed.xz += away / max(dd, .01) * push * PUSHK * shape.y;
-  transformed.y -= push * PUSHK * .55 * shape.y;
-  transformed += root.xyz;
+  vec2 rel = root.xz - uCentre.xz;
+  float far2 = dot(rel, rel);
+  float fade = 0.;
+  float far = 0.;
+  if (far2 < uReach * uReach) {
+    far = sqrt(far2);
+    fade = 1. - smoothstep(uReach * .72, uReach, far);
+    fade *= step(shape.z, mix(1., uThin, smoothstep(uReach * .35, uReach * .8, far)));
+  }
   vTint = tint;
   vRise = rise;
   vFlower = shape.w;
+  if (fade <= 0.001) {
+    transformed = vec3(root.x, root.y - 10., root.z);
+  } else {
+    float yc = cos(root.w), ys = sin(root.w);
+    transformed.xz *= shape.x * mix(.4, 1., fade) * (1. + WIDEN * smoothstep(uReach * .35, uReach, far));
+    transformed.y *= shape.y * fade;
+    transformed.xz = vec2(yc * transformed.x - ys * transformed.z, ys * transformed.x + yc * transformed.z);
+    // Wind: gusts rolling across the ground, and each tuft's own flutter.
+    vec2 across = vec2(-uWindDir.y, uWindDir.x);
+    float gust = .5 + .5 * sin(dot(root.xz, uWindDir) * .09 - uTime * 1.7 + 1.7 * sin(dot(root.xz, across) * .031 + uTime * .21));
+    float flutter = sin(uTime * (5.5 + shape.z * 3.) + shape.z * 40. + position.x * 3.);
+    float bend = uWind * (.5 * gust + .22 * flutter * (.35 + gust)) * rise * rise;
+    transformed.xz += (uWindDir * bend * .32 + across * flutter * uWind * .04 * rise) * shape.y * BEND;
+    // The car parting it.
+    vec2 away = root.xz - uPush.xy;
+    float dd2 = dot(away, away);
+    if (dd2 < PUSHR * PUSHR) {
+      float dd = sqrt(dd2);
+      float push = uPush.z * (1. - smoothstep(PUSHR * .5, PUSHR, dd)) * rise;
+      transformed.xz += away / max(dd, .01) * push * PUSHK * shape.y;
+      transformed.y -= push * PUSHK * .55 * shape.y;
+    }
+    transformed += root.xyz;
+  }
 `
 const PAINT = /* glsl */ `
 #ifdef USE_MAP
@@ -366,7 +382,7 @@ const PAINT = /* glsl */ `
   diffuseColor.rgb *= 1. - .22 * uWet;
   // Thin blades vanish in the mipmaps: keep their cover as they get small.
   vec2 tx = vMapUv * TEXSIZE;
-  float lod = max(0., .5 * log2(max(dot(dFdx(tx), dFdx(tx)), dot(dFdy(tx), dFdy(tx)))));
+  float lod = max(0., .5 * log2(max(1e-6, max(dot(dFdx(tx), dFdx(tx)), dot(dFdy(tx), dFdy(tx))))));
   diffuseColor.a = texel.a * (1. + lod * .32);
 #endif
 `
@@ -438,11 +454,12 @@ export function createGrass({ scene, city, ground, imagery = null, low = false }
 
   const cells = new Map()
   const at = { x: NaN, z: NaN, bx: NaN, bz: NaN }
-  let tuftsDirty = false, bushesDirty = false
+  let tuftsDirty = false, bushesDirty = false, allPlanted = false, lastCcx = NaN, lastCcz = NaN
+  let lastSnow = NaN, lastWet = NaN, lastPushX = NaN, lastPushZ = NaN, lastPushS = NaN, lastTuftN = -1
+  const bushPrevN = layers.map(() => -1)
   const stats = { tufts: 0, bushes: 0, cells: 0 }
   const tone = [0, 0, 0]
   const sample = imagery ? (x, z, out) => imagery.sample(x, z, out) : () => false
-  // A cell is planted only when every tile round it is in, so no street is missing from offRoad.
   const loaded = (cx, cz) => {
     for (const x of [cx * CELL - CELL, cx * CELL + 2 * CELL])
       for (const z of [cz * CELL - CELL, cz * CELL + 2 * CELL]) if (!city.has(floor(x / TILE), floor(-z / TILE))) return false
@@ -452,14 +469,14 @@ export function createGrass({ scene, city, ground, imagery = null, low = false }
   function fillTufts(x, z) {
     const g = tuftGeo, root = g.attributes.root.array, shape = g.attributes.shape.array, tint = g.attributes.tint.array
     let n = 0
-    const r = reach + 12
-    for (const [k, c] of cells) {
+    const r = reach + 9, r2 = r * r, rCell = r + CELL
+    for (const c of cells.values()) {
       const cx = c.cx * CELL + CELL / 2, cz = c.cz * CELL + CELL / 2
-      if (abs(cx - x) > r + CELL || abs(cz - z) > r + CELL) continue
+      if (abs(cx - x) > rCell || abs(cz - z) > rCell) continue
       const d = c.data
-      for (let i = 0; i < d.length && n < cap; i += STRIDE) {
+      for (let i = 0, len = d.length; i < len && n < cap; i += STRIDE) {
         const dx = d[i] - x, dz = d[i + 2] - z
-        if (dx * dx + dz * dz > r * r) continue
+        if (dx * dx + dz * dz > r2) continue
         const o = 4 * n
         root[o] = d[i]; root[o + 1] = d[i + 1]; root[o + 2] = d[i + 2]; root[o + 3] = d[i + 3]
         shape[o] = d[i + 4]; shape[o + 1] = d[i + 5]; shape[o + 2] = d[i + 6]; shape[o + 3] = 0
@@ -468,12 +485,13 @@ export function createGrass({ scene, city, ground, imagery = null, low = false }
       }
     }
     g.instanceCount = n
-    for (const a of ['root', 'shape', 'tint']) g.attributes[a].needsUpdate = true
     stats.tufts = n
+    if (n > 0 || lastTuftN > 0) {
+      g.attributes.root.needsUpdate = g.attributes.shape.needsUpdate = g.attributes.tint.needsUpdate = true
+      lastTuftN = n
+    }
   }
 
-  // A bush's look, from its seed: garden shrubs are a richer green and some flower; veld bushes are
-  // olive and grey-green.
   function dress(b) {
     if (b.look) return b.look
     const r = rng(floor(b.seed * 4294967296) >>> 0)
@@ -488,19 +506,22 @@ export function createGrass({ scene, city, ground, imagery = null, low = false }
     return (b.look = { tint: [c[0] * v, c[1] * v, c[2] * v, amount], flower, yaw: r() * PI * 2 })
   }
 
+  const fillCounts = layers.map(() => 0)
   function fillBushes(x, z) {
-    const fill = layers.map((l) => ({ ...l, n: 0 }))
+    const lCount = layers.length, br2 = (bushReach + 30) * (bushReach + 30), nr2 = nearReach * nearReach
+    for (let li = 0; li < lCount; li++) fillCounts[li] = 0
     for (const tile of city.tiles.values()) {
       const list = tile.bushes
       if (!list?.length) continue
       const ox = tile.tx * TILE, oz = -(tile.ty + 1) * TILE
       if (x < ox - bushReach || x > ox + TILE + bushReach || z < oz - bushReach || z > oz + TILE + bushReach) continue
-      for (const b of list) {
-        const d2 = (b.x - x) ** 2 + (b.z - z) ** 2
-        if (d2 > (bushReach + 30) ** 2) continue
-        const layer = fill.find((l) => (l.near ? d2 < nearReach * nearReach : true))
-        if (layer.n >= layer.cap) continue
-        const look = dress(b), g = layer.geo, o = 4 * layer.n++
+      for (let bi = 0, blen = list.length; bi < blen; bi++) {
+        const b = list[bi], dx = b.x - x, dz = b.z - z, d2 = dx * dx + dz * dz
+        if (d2 > br2) continue
+        const li = lCount > 1 && d2 < nr2 ? 0 : lCount - 1
+        const layer = layers[li]
+        if (fillCounts[li] >= layer.cap) continue
+        const look = dress(b), g = layer.geo, o = 4 * fillCounts[li]++
         const root = g.attributes.root.array, shape = g.attributes.shape.array, tint = g.attributes.tint.array
         root[o] = b.x; root[o + 1] = b.y; root[o + 2] = b.z; root[o + 3] = look.yaw
         shape[o] = b.r; shape[o + 1] = b.h; shape[o + 2] = b.seed; shape[o + 3] = look.flower
@@ -508,23 +529,27 @@ export function createGrass({ scene, city, ground, imagery = null, low = false }
       }
     }
     stats.bushes = 0
-    for (const l of fill) {
-      l.geo.instanceCount = l.n
-      stats.bushes += l.n
-      for (const a of ['root', 'shape', 'tint']) l.geo.attributes[a].needsUpdate = true
+    for (let li = 0; li < lCount; li++) {
+      const l = layers[li], n = fillCounts[li]
+      l.geo.instanceCount = n
+      stats.bushes += n
+      if (n > 0 || bushPrevN[li] > 0) {
+        l.geo.attributes.root.needsUpdate = l.geo.attributes.shape.needsUpdate = l.geo.attributes.tint.needsUpdate = true
+        bushPrevN[li] = n
+      }
     }
   }
 
   return {
     tufts, layers, stats, uniforms,
     add(tile) {
-      // A tile arriving can bring streets into cells planted before it: plant those again.
       const ox = tile.tx * TILE, oz = -(tile.ty + 1) * TILE
       for (const [k, c] of cells) {
         const x = c.cx * CELL, z = c.cz * CELL
         if (x > ox - 2 * CELL && x < ox + TILE + CELL && z > oz - 2 * CELL && z < oz + TILE + CELL) cells.delete(k)
       }
       tuftsDirty = bushesDirty = true
+      allPlanted = false
     },
     remove(tile) {
       const ox = tile.tx * TILE, oz = -(tile.ty + 1) * TILE
@@ -533,37 +558,54 @@ export function createGrass({ scene, city, ground, imagery = null, low = false }
         if (x >= ox && x < ox + TILE && z >= oz && z < oz + TILE) cells.delete(k)
       }
       tuftsDirty = bushesDirty = true
+      allPlanted = false
     },
     update({ x, z, speed = 0, snow = 0, wet = 0, time = performance.now() / 1000 } = {}) {
       uniforms.uTime.value = time
-      uniforms.uCentre.value.set(x, 0, z)
-      uniforms.uSnow.value = snow
-      uniforms.uWet.value = wet
-      // The car parts the grass round it, more as it moves.
-      uniforms.uPush.value.set(x, z, 0.55 + 0.45 * min(1, speed / 8))
-      // Plant a few cells a frame, nearest first.
-      const ccx = floor(x / CELL), ccz = floor(z / CELL), rc = ceil((reach + 12) / CELL)
-      const start = performance.now()
+      if (!(abs(snow - lastSnow) <= 1e-4)) { uniforms.uSnow.value = lastSnow = snow }
+      if (!(abs(wet - lastWet) <= 1e-4)) { uniforms.uWet.value = lastWet = wet }
+      const pushS = 0.55 + 0.45 * min(1, speed / 8)
+      if (!(abs(x - lastPushX) <= 0.01 && abs(z - lastPushZ) <= 0.01)) {
+        uniforms.uCentre.value.set(x, 0, z)
+        lastPushX = x; lastPushZ = z
+        uniforms.uPush.value.set(x, z, lastPushS = pushS)
+      } else if (!(abs(pushS - lastPushS) <= 1e-3)) {
+        uniforms.uPush.value.z = lastPushS = pushS
+      }
+      const ccx = floor(x / CELL), ccz = floor(z / CELL), rc = ceil((reach + 9) / CELL)
+      const movedCell = ccx !== lastCcx || ccz !== lastCcz
       let planted = 0
-      for (let ring = 0; ring <= rc && performance.now() - start < 3; ring++)
-        for (let i = -ring; i <= ring; i++)
-          for (let j = -ring; j <= ring; j++) {
-            if (max(abs(i), abs(j)) !== ring) continue
-            const cx = ccx + i, cz = ccz + j, k = cx + '_' + cz
-            if (cells.has(k) || !loaded(cx, cz)) continue
-            if (performance.now() - start > 3) break
-            cells.set(k, { cx, cz, data: plantCell(cx, cz, { city, height: ground, sample, gain: imagery?.gain ?? 1, spacing }) })
-            planted++
-          }
-      // Forget cells left far behind.
-      for (const [k, c] of cells) if (abs(c.cx - ccx) > rc + 6 || abs(c.cz - ccz) > rc + 6) cells.delete(k)
+      if (!allPlanted || movedCell || tuftsDirty) {
+        const start = performance.now()
+        let finished = true
+        for (let ring = 0; ring <= rc; ring++) {
+          if (performance.now() - start >= 3) { finished = false; break }
+          for (let i = -ring; i <= ring; i++)
+            for (let j = -ring; j <= ring; j++) {
+              if (max(abs(i), abs(j)) !== ring) continue
+              const cx = ccx + i, cz = ccz + j, k = cx + '_' + cz
+              if (cells.has(k)) continue
+              if (!loaded(cx, cz)) { finished = false; continue }
+              if (performance.now() - start > 3) { finished = false; break }
+              cells.set(k, { cx, cz, data: plantCell(cx, cz, { city, height: ground, sample, gain: imagery?.gain ?? 1, spacing }) })
+              planted++
+            }
+        }
+        allPlanted = finished
+      }
+      if (movedCell) {
+        lastCcx = ccx; lastCcz = ccz
+        for (const [k, c] of cells) if (abs(c.cx - ccx) > rc + 6 || abs(c.cz - ccz) > rc + 6) cells.delete(k)
+      }
       stats.cells = cells.size
-      if (planted || tuftsDirty || hypot(x - at.x, z - at.z) > 8 || !(at.x === at.x)) {
+      const tdx = x - at.x, tdz = z - at.z
+      if (planted || tuftsDirty || tdx * tdx + tdz * tdz > 64 || !(at.x === at.x)) {
         fillTufts(x, z)
         at.x = x; at.z = z
         tuftsDirty = false
       }
-      if (bushesDirty || hypot(x - at.bx, z - at.bz) > 25 || !(at.bx === at.bx)) {
+      const bdx = x - at.bx, bdz = z - at.bz
+      if (bushesDirty || bdx * bdx + bdz * bdz > 625 || !(at.bx === at.bx)) {
         fillBushes(x, z)
         at.bx = x; at.bz = z
         bushesDirty = false

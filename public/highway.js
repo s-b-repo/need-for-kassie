@@ -421,8 +421,15 @@ export function createHighway({ scene = null, low = false, proj = null, n1 = nul
   group.add(poolMesh)
 
   const tiles = new Map() // tile -> { plan, boards: [Mesh] }
-  let gantries = [], gone = false, stale = true, lastX = 1e9, lastZ = 1e9
+  let gantries = [], gone = false, stale = true, lastX = 1e9, lastZ = 1e9, lastNight = NaN, lastPools = -1
   const boardMaterials = new Set()
+  const shown = Object.fromEntries(KINDS.map((k) => [k, 0]))
+  const prevShown = Object.fromEntries(KINDS.map((k) => [k, -1]))
+  const poolArrInit = poolMesh.instanceMatrix.array
+  for (let i = 0; i < POOLS; i++) {
+    const o = i * 16
+    poolArrInit[o] = 9; poolArrInit[o + 5] = 1; poolArrInit[o + 10] = 9; poolArrInit[o + 15] = 1
+  }
 
   // One list of gantries from every freeway file, in game space.
   const sets = new Map()
@@ -453,6 +460,7 @@ export function createHighway({ scene = null, low = false, proj = null, n1 = nul
       group.add(mesh)
       entry.boards.push(mesh)
       boardMaterials.add(face)
+      lastNight = NaN
     }
   }
   // Walls and posts filed by 25 m cell, so a car asks about the few near it and not every piece
@@ -543,41 +551,57 @@ export function createHighway({ scene = null, low = false, proj = null, n1 = nul
 
   const counts = Object.fromEntries(KINDS.map((k) => [k, 0]))
   function update({ x = 0, z = 0, night = 0 } = {}) {
-    glowMaterial.color.setScalar(0.35 + 1.4 * night)
-    poolMaterial.color.setScalar(night)
-    poolMesh.visible = night > 0.05
-    for (const m of boardMaterials) m.emissiveIntensity = 0.12 + 0.3 * night
-    if (!stale && hypot(x - lastX, z - lastZ) < 30) return
+    if (!(abs(night - lastNight) < 0.002)) {
+      lastNight = night
+      glowMaterial.color.setScalar(0.35 + 1.4 * night)
+      poolMaterial.color.setScalar(night)
+      poolMesh.visible = night > 0.05
+      const emissive = 0.12 + 0.3 * night
+      for (const m of boardMaterials) m.emissiveIntensity = emissive
+    }
+    const dx = x - lastX, dz = z - lastZ
+    if (!stale && dx * dx + dz * dz < 900) return
     stale = false
     lastX = x
     lastZ = z
-    for (const k of KINDS) counts[k] = 0
-    const shown = Object.fromEntries(KINDS.map((k) => [k, 0]))
+    for (let ki = 0; ki < KINDS.length; ki++) { const k = KINDS[ki]; counts[k] = 0; shown[k] = 0 }
     let pools = 0
-    const poolReach = reachOf('mast') * 0.6
+    const poolReach = reachOf('mast') * 0.6, poolArr = poolMesh.instanceMatrix.array
     for (const { plan: p } of tiles.values()) {
-      for (const k of KINDS) {
-        const list = p.items[k], { meshes } = slots[k], reach = reachOf(k), cap = capOf(k)
+      for (let ki = 0; ki < KINDS.length; ki++) {
+        const k = KINDS[ki], list = p.items[k], { meshes } = slots[k], reach = reachOf(k), cap = capOf(k)
         counts[k] += list.length
-        for (const it of list) {
+        for (let i = 0, len = list.length; i < len; i++) {
+          const it = list[i]
           if (shown[k] >= cap || abs(it.x - x) > reach || abs(it.z - z) > reach) continue
-          const n = shown[k]++
-          for (const m of meshes) m.instanceMatrix.array.set(it.m, n * 16)
+          const off = shown[k]++ * 16
+          for (let mi = 0; mi < meshes.length; mi++) meshes[mi].instanceMatrix.array.set(it.m, off)
         }
       }
-      for (const q of p.pools) {
-          if (pools >= POOLS || abs(q.x - x) > poolReach || abs(q.z - z) > poolReach) continue
-          const a = poolMesh.instanceMatrix.array, o = pools++ * 16
-          a.set([9, 0, 0, 0, 0, 1, 0, 0, 0, 0, 9, 0, q.x, q.y + 0.04, q.z, 1], o)
-        }
+      const pList = p.pools
+      for (let i = 0, len = pList.length; i < len; i++) {
+        if (pools >= POOLS) break
+        const q = pList[i]
+        if (abs(q.x - x) > poolReach || abs(q.z - z) > poolReach) continue
+        const o = pools++ * 16
+        poolArr[o + 12] = q.x; poolArr[o + 13] = q.y + 0.04; poolArr[o + 14] = q.z
+      }
     }
-    for (const k of KINDS)
-      for (const m of slots[k].meshes) {
-        m.count = shown[k]
-        m.instanceMatrix.needsUpdate = true
+    for (let ki = 0; ki < KINDS.length; ki++) {
+      const k = KINDS[ki], c = shown[k]
+      if (c === 0 && prevShown[k] === 0) continue
+      prevShown[k] = c
+      const meshes = slots[k].meshes
+      for (let mi = 0; mi < meshes.length; mi++) {
+        meshes[mi].count = c
+        meshes[mi].instanceMatrix.needsUpdate = true
       }
-    poolMesh.count = pools
-    poolMesh.instanceMatrix.needsUpdate = true
+    }
+    if (pools > 0 || lastPools > 0) {
+      poolMesh.count = pools
+      poolMesh.instanceMatrix.needsUpdate = true
+      lastPools = pools
+    }
   }
 
   // Everything filed in the cells within reach of (x, z), each once, that passes near(item).
@@ -601,7 +625,8 @@ export function createHighway({ scene = null, low = false, proj = null, n1 = nul
     for (const entry of tiles.values()) dropBoards(entry)
     tiles.clear()
     grid.clear()
-    for (const k of KINDS) for (const m of slots[k].meshes) m.geometry.dispose()
+    for (const k of KINDS) for (const m of slots[k].meshes) { m.geometry.dispose(); m.dispose?.() }
+    poolMesh.dispose?.()
     material.dispose()
     glowMaterial.dispose()
     poolGeo.dispose()

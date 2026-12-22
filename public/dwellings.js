@@ -238,7 +238,8 @@ lp.y = aCorner.z < 0.5 ? -0.5 : (aCorner.z < 1.5 ? (aCorner.y > 0.0 ? eF : eB) :
 vDwY = lp.y;
 vec3 transformed = aPlace.xyz + vec3(ca * lp.x + sa * lp.z, lp.y - aSize.w, -sa * lp.x + ca * lp.z);
 // Inside the near circle the detailed model stands here instead; fallen homes are gone.
-if (length(aPlace.xz - uNear.xy) < uNear.z || aSize.w > dwH + 1.0) transformed = vec3(aPlace.x, -1.0e5, aPlace.z);
+vec2 dwNearD = aPlace.xz - uNear.xy;
+if (dot(dwNearD, dwNearD) < uNear.z * uNear.z || aSize.w > dwH + 1.0) transformed = vec3(aPlace.x, -1.0e5, aPlace.z);
 `
 const NEAR_BEGIN = /* glsl */ `
 #include <begin_vertex>
@@ -402,7 +403,9 @@ export function createDwellings({ scene = null, low = false, stamp = '', base, l
   const reach = low ? NEAR * 0.6 : NEAR, cap = low ? CAP >> 1 : CAP
   const tiles = new Map() // tile -> { entries, byIndex, far }
   const counts = { homes: 0, near: 0, far: 0 }
-  let gone = false, stale = true, lastX = 1e9, lastZ = 1e9, falling = 0
+  const close = Object.fromEntries(NAMES.map((n) => [n, []]))
+  const prevNear = Object.fromEntries(NAMES.map((n) => [n, -1]))
+  let gone = false, stale = true, lastX = 1e9, lastZ = 1e9, falling = 0, lastNight = NaN, lastSnow = NaN
 
   // Near: one InstancedMesh per model, with its copies' colours.
   const near = {}
@@ -502,60 +505,76 @@ export function createDwellings({ scene = null, low = false, stamp = '', base, l
 
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pos = new THREE.Vector3(), scl = new THREE.Vector3()
   function update({ x = 0, z = 0, night = 0, snow = 0 } = {}) {
-    uniforms.uNight.value = night
-    uniforms.uSnow.value = snow
-    const now = performance.now() / 1000
+    if (!(abs(night - lastNight) < 0.002)) { uniforms.uNight.value = lastNight = night }
+    if (!(abs(snow - lastSnow) < 0.002)) { uniforms.uSnow.value = lastSnow = snow }
     if (falling) {
+      const now = performance.now() / 1000
       falling = 0
-      for (const { entries, far: mesh } of tiles.values())
-        for (const e of entries) {
+      for (const { entries, far: mesh } of tiles.values()) {
+        let dirtyFar = false
+        for (let i = 0, len = entries.length; i < len; i++) {
+          const e = entries[i]
           if (!e.down || e.sink >= e.h + 1.5) continue
           e.sink = min(e.h + 1.5, ((now - e.fell) / 3) * (e.h + 1.5))
           if (e.sink < e.h + 1.5) falling++
           if (mesh) {
-            const a = mesh.geometry.attributes.aSize
-            a.array[4 * e.slot + 3] = e.sink
-            a.needsUpdate = true
+            mesh.geometry.attributes.aSize.array[4 * e.slot + 3] = e.sink
+            dirtyFar = true
           }
         }
+        if (dirtyFar) mesh.geometry.attributes.aSize.needsUpdate = true
+      }
       stale = true
     }
-    if (!stale && hypot(x - lastX, z - lastZ) < 8) return
+    const dx = x - lastX, dz = z - lastZ
+    if (!stale && dx * dx + dz * dz < 64) return
     stale = false
     lastX = x
     lastZ = z
-    // The near circle: NEAR, or less where one model would have more copies than it can draw.
-    const close = Object.fromEntries(NAMES.map((n) => [n, []]))
+    for (let ni = 0; ni < NAMES.length; ni++) close[NAMES[ni]].length = 0
+    const reach2 = reach * reach
     for (const { entries } of tiles.values())
-      for (const e of entries) {
+      for (let i = 0, len = entries.length; i < len; i++) {
+        const e = entries[i]
         if (e.sink >= e.h + 1.5) continue
-        const d = hypot(e.x - x, e.z - z)
-        if (d < reach) close[e.model].push([d, e])
+        const ex = e.x - x, ez = e.z - z, d2 = ex * ex + ez * ez
+        if (d2 < reach2) { e._d2 = d2; close[e.model].push(e) }
       }
-    let r = reach
-    for (const list of Object.values(close))
+    let r2 = reach2
+    for (let ni = 0; ni < NAMES.length; ni++) {
+      const list = close[NAMES[ni]]
       if (list.length > cap) {
-        list.sort((a, b) => a[0] - b[0])
-        r = min(r, list[cap - 1][0])
+        list.sort((a, b) => a._d2 - b._d2)
+        if (list[cap - 1]._d2 < r2) r2 = list[cap - 1]._d2
       }
+    }
+    const r = sqrt(r2)
     uniforms.uNear.value.set(x, z, r)
     counts.near = 0
-    for (const name of NAMES) {
-      const mesh = near[name], g = mesh.geometry, { size, wall } = MODELS[name]
+    for (let ni = 0; ni < NAMES.length; ni++) {
+      const name = NAMES[ni], mesh = near[name], g = mesh.geometry, { size, wall } = MODELS[name]
       const aw = g.attributes.aWall.array, ar = g.attributes.aRoof.array, at = g.attributes.aTrim.array
+      const list = close[name]
       let k = 0
-      for (const [d, e] of close[name]) {
-        if (d >= r || k >= cap) continue
+      for (let i = 0, len = list.length; i < len && k < cap; i++) {
+        const e = list[i]
+        if (e._d2 >= r2) continue
         q.setFromAxisAngle(up, e.angle)
         m4.compose(pos.set(e.x, e.y - e.sink, e.z), q, scl.set(e.L / size[0], e.h / wall, e.D / size[1]))
         mesh.setMatrixAt(k, m4)
-        aw.set(e.wall, 4 * k); ar.set(e.roof, 4 * k); at.set(e.trim, 4 * k)
+        const o = 4 * k
+        aw[o] = e.wall[0]; aw[o + 1] = e.wall[1]; aw[o + 2] = e.wall[2]; aw[o + 3] = e.wall[3]
+        ar[o] = e.roof[0]; ar[o + 1] = e.roof[1]; ar[o + 2] = e.roof[2]; ar[o + 3] = e.roof[3]
+        at[o] = e.trim[0]; at[o + 1] = e.trim[1]; at[o + 2] = e.trim[2]; at[o + 3] = e.trim[3]
         k++
       }
       mesh.count = k
       counts.near += k
-      mesh.instanceMatrix.needsUpdate = true
-      g.attributes.aWall.needsUpdate = g.attributes.aRoof.needsUpdate = g.attributes.aTrim.needsUpdate = true
+      if (k > 0 || prevNear[name] > 0) {
+        prevNear[name] = k
+        mesh.instanceMatrix.needsUpdate = true
+        g.attributes.aWall.needsUpdate = g.attributes.aRoof.needsUpdate = g.attributes.aTrim.needsUpdate = true
+      }
     }
     counts.far = counts.homes - counts.near
   }
@@ -563,7 +582,7 @@ export function createDwellings({ scene = null, low = false, stamp = '', base, l
   function dispose() {
     gone = true
     for (const tile of [...tiles.keys()]) remove(tile)
-    for (const mesh of Object.values(near)) mesh.geometry.dispose()
+    for (const mesh of Object.values(near)) { mesh.geometry.dispose(); mesh.dispose?.() }
     far.dispose()
     nearMaterial.dispose()
     farMaterial.dispose()
