@@ -133,13 +133,16 @@ function painter(sp, seed) {
   const S = { dab: (x, y, rx, ry, c, k, light = 0.4, grain = 0) => dab(side, CELL, CELL, x * CELL, (1 - y) * CELL, rx * CELL * ax, ry * CELL, c, k, light, grain) }
   const T = { dab: (x, y, rx, ry, c, k, light = 0.4) => dab(top, CELL, TOP, x * CELL, (1 - y) * TOP, rx * CELL, ry * TOP, c, k, light) }
   // A tapered stroke on the side painting, widths in tree heights: a limb, round and lit from the
-  // left, its brightness drifting slowly along it (not from one step to the next) with bark grain.
+  // left, its brightness drifting slowly along it with mottled Highveld bark texture & furrows.
   const stroke = (x0, y0, x1, y1, w0, w1, c, k = 1, bend = 0, lit = true) => {
     const steps = floor(hypot((x1 - x0) * sp.wide, y1 - y0) * CELL * 1.3) + 1, phase = random() * 6.28, drift = 0.08 + 0.06 * random()
+    const plate = sp.bark[0] > 118 ? 0.16 : 0.08
     for (let s = 0; s <= steps; s++) {
       const t = s / steps, w = w0 + (w1 - w0) * t, x = x0 + (x1 - x0) * t + bend * sin(PI * t), y = y0 + (y1 - y0) * t
-      const kk = k * (0.82 + drift * sin(phase + t * 9) + 0.04 * sin(phase * 3 + t * 31))
-      S.dab(x, y, w, w, c, kk, lit ? 1 : 0.5, w * CELL > 2 ? 0.22 : 0)
+      const mottle = sin(phase * 1.7 + t * 18) * cos(phase + t * 7.3)
+      const kk = k * (0.8 + drift * sin(phase + t * 9) + plate * mottle + 0.04 * sin(phase * 3 + t * 31))
+      const barkCol = mottle > 0.35 && plate > 0.1 ? [min(255, c[0] * 1.16), min(255, c[1] * 1.12), min(255, c[2] * 1.04)] : c
+      S.dab(x, y, w, w, barkCol, kk, lit ? 1 : 0.5, w * CELL > 2 ? 0.28 : 0)
     }
   }
   const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
@@ -188,14 +191,14 @@ function paintCrown(sp, seed) {
     }
   }
   for (const c of clumps) {
-    const base = mix(sp.leaf, sp.leaf2, c.hue), lift = 0.8 + 0.34 * c.y
-    const shade = [max(0, base[0] * 0.86), base[1] * 0.94, min(255, base[2] * 1.06)]
-    const sunlit = [min(255, base[0] * 1.08), min(255, base[1] * 1.04), base[2] * 0.88]
-    leaves(c, 1, 0, 0, 0.46 * lift, 1, S.dab, shade)
-    leaves(c, 0.78, -0.18, 0.2, 0.82 * lift, 0.78, S.dab, base)
-    leaves(c, 0.48, -0.34, 0.42, 1.18 * lift, 0.56, S.dab, sunlit)
+    const base = mix(sp.leaf, sp.leaf2, c.hue), lift = 0.78 + 0.36 * c.y
+    const shade = [max(0, base[0] * 0.78), max(0, base[1] * 0.9), min(255, base[2] * 1.1)]
+    const sunlit = [min(255, base[0] * 1.12), min(255, base[1] * 1.06), base[2] * 0.86]
+    leaves(c, 1, 0, 0, 0.42 * lift, 1, S.dab, shade)
+    leaves(c, 0.78, -0.18, 0.2, 0.84 * lift, 0.78, S.dab, base)
+    leaves(c, 0.48, -0.34, 0.42, 1.22 * lift, 0.56, S.dab, sunlit)
   }
-  // The crown from above: a ragged disc of clumps, brighter at the dome.
+  // The crown from above: a ragged disc of clumps, brighter & warmer at the dome.
   const tops = []
   for (let i = 0, n = round(1.9 * 0.46 * 0.46 / (sp.clump * sp.clump * 1.4) * (1 - sp.airy * 0.6)); i < n; i++) {
     const a = random() * 2 * PI, edge = 0.8 + 0.2 * sin(a * 7 + seed) * sin(a * 3), d = sqrt(random()) * edge * 0.46
@@ -204,12 +207,14 @@ function paintCrown(sp, seed) {
   tops.sort((a, b) => b.d - a.d)
   const topDab = (u, v, rx, ry, c, k) => T.dab(u, v, rx * sp.wide, ry * sp.wide, c, k)
   for (const c of tops) {
-    const base = mix(sp.leaf, sp.leaf2, c.hue), dome = 1.08 - 0.5 * (c.d / 0.46) ** 2
+    const base = mix(sp.leaf, sp.leaf2, c.hue), dome = 1.1 - 0.52 * (c.d / 0.46) ** 2
+    const shade = [max(0, base[0] * 0.82), base[1] * 0.92, min(255, base[2] * 1.08)]
+    const sunlit = [min(255, base[0] * 1.1), min(255, base[1] * 1.05), base[2] * 0.88]
     // Clumps are in crown units here: the card is `top * wide` across, so leaves keep their size.
     const cc = { ...c, r: c.r }
     const save = ax
-    leaves(cc, 1, 0, 0, 0.55 * dome, 0.9, (u, v, rx, ry, col, k) => T.dab(c.x + (u - c.x) * sp.wide, v, rx, ry, col, k), base)
-    leaves(cc, 0.6, -0.25, 0.25, 1.1 * dome, 0.55, (u, v, rx, ry, col, k) => T.dab(c.x + (u - c.x) * sp.wide, v, rx, ry, col, k), base)
+    leaves(cc, 1, 0, 0, 0.52 * dome, 0.9, (u, v, rx, ry, col, k) => T.dab(c.x + (u - c.x) * sp.wide, v, rx, ry, col, k), shade)
+    leaves(cc, 0.6, -0.25, 0.25, 1.16 * dome, 0.55, (u, v, rx, ry, col, k) => T.dab(c.x + (u - c.x) * sp.wide, v, rx, ry, col, k), sunlit)
     void save; void topDab
   }
   return P
@@ -406,15 +411,19 @@ const VERTEX = /* glsl */ `
     rise = shape.w;
   } else transformed.xz *= shape.y * (0.8 + 0.22 * smoothstep(2.0, 9.0, tall));
   transformed *= shape.x;
-  // Wind: a lean with each gust, the tree's own slow swing, and the leaves' flutter. Metres.
+  // Multi-phase wind: rolling gust lean, tree's primary slow swing, cross-axis harmonic sway & leaf flutter.
   vec2 across = vec2(-uWindDir.y, uWindDir.x);
   float gust = 0.5 + 0.5 * sin(dot(floraAt, uWindDir) * 0.06 - uWindTime * 0.5 + 1.7 * sin(dot(floraAt, across) * 0.015 + uWindTime * 0.07));
   float phase = floraHash(floraAt * 0.37 + 17.0) * 6.2832;
-  float swing = sin(uWindTime * 5.65 * inversesqrt(max(tall, 1.0)) + phase);
+  float swingFreq = 5.65 * inversesqrt(max(tall, 1.0));
+  float swing = sin(uWindTime * swingFreq + phase);
+  float crossSwing = sin(uWindTime * swingFreq * 0.73 + phase * 1.9 + 1.1);
   float give = uWind * FLORA_SWAY[pick];
-  float lean = give * (0.45 * gust + 0.3 * swing * (0.4 + gust)) * pow(rise, 1.7);
+  float risePow = pow(max(rise, 0.0), 1.7);
+  float lean = give * (0.45 * gust + 0.3 * swing * (0.4 + gust)) * risePow;
+  float crossLean = give * 0.16 * crossSwing * (0.35 + gust) * risePow;
   float flutter = give * 0.22 * rise * (0.3 + gust) * sin(uWindTime * 9.0 + phase * 3.0 + (position.x + position.z) * 9.0);
-  vec3 floraMove = (vec3(uWindDir.x, 0.0, uWindDir.y) * (lean + flutter) + vec3(across.x, 0.0, across.y) * flutter * 0.6) * 0.05 * tall;
+  vec3 floraMove = (vec3(uWindDir.x, 0.0, uWindDir.y) * (lean + flutter) + vec3(across.x, 0.0, across.y) * (crossLean + flutter * 0.6)) * 0.05 * tall;
 #ifdef USE_INSTANCING
   floraMove = vec3(dot(instanceMatrix[0].xyz, floraMove), dot(instanceMatrix[1].xyz, floraMove), dot(instanceMatrix[2].xyz, floraMove)) / (floraScale * floraScale);
 #endif
@@ -422,6 +431,7 @@ const VERTEX = /* glsl */ `
 #ifdef FLORA_SHADED
   vFloraRise = clamp(rise, 0.0, 1.0);
   vFloraHue = floraHash(floraAt * 0.19 + 3.1);
+  vFloraRad = clamp(length(position.xz) * 1.45, 0.0, 1.0);
 #endif
 }`
 
@@ -486,12 +496,13 @@ export function createFlora({ anisotropy = 4, seed = 7411, worker = false } = {}
     m.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\n' + (shaded ? '#define FLORA_SHADED\nvarying float vFloraRise;\nvarying float vFloraHue;\n' : '') + pars)
+        .replace('#include <common>', '#include <common>\n' + (shaded ? '#define FLORA_SHADED\nvarying float vFloraRise;\nvarying float vFloraHue;\nvarying float vFloraRad;\n' : '') + pars)
         .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + VERTEX)
       if (shaded) {
         shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', '#include <common>\nvarying float vFloraRise;\nvarying float vFloraHue;')
-          .replace('#include <map_fragment>', '#include <map_fragment>\nfloat fAO = mix(0.68, 1.08, smoothstep(0.18, 0.92, vFloraRise));\nvec3 fTint = mix(vec3(0.92, 0.98, 0.94), vec3(1.07, 1.02, 0.92), vFloraHue);\ndiffuseColor.rgb *= fAO * fTint;')
+          .replace('#include <common>', '#include <common>\nvarying float vFloraRise;\nvarying float vFloraHue;\nvarying float vFloraRad;')
+          .replace('#include <map_fragment>', '#include <map_fragment>\nfloat fCrown = smoothstep(0.16, 0.92, vFloraRise);\nfloat fAO = mix(0.62, 1.1, fCrown) * mix(0.84, 1.06, vFloraRad);\nvec3 fGrad = mix(vec3(0.82, 0.89, 0.96), vec3(1.1, 1.05, 0.91), fCrown);\nfloat fSat = fract(vFloraHue * 7.13);\nvec3 fTint = mix(vec3(0.9, 0.97, 0.94), vec3(1.09, 1.02, 0.9), vFloraHue) * (0.9 + 0.2 * fSat);\ndiffuseColor.rgb *= fAO * fGrad * fTint;')
+          .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n#if NUM_DIR_LIGHTS > 0\n{\n  float fBack = pow(max(dot(-geometryViewDir, directionalLights[0].direction), 0.0), 3.0);\n  float fEdge = smoothstep(0.22, 0.95, vFloraRise) * smoothstep(0.18, 0.85, vFloraRad);\n  reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * fBack * fEdge * 0.42;\n}\n#endif')
       }
     }
     m.customProgramCacheKey = () => key

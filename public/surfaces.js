@@ -21,27 +21,46 @@ export function detailTexture(size=512) {
       }
     }
   }
+  // Aggregate micro-clumps in channel A (2-3 px rolled stone grit) + fine gravel flecks in R.
   for(let i=0;i<tone.length;i++){
-    bytes[i*4]=random()*256
-    bytes[i*4+1]=Math.min(255,Math.max(0,128+tone[i]*320))
-    bytes[i*4+3]=random()*256
+    bytes[i*4]=Math.min(255,Math.max(0,random()*256))
+    bytes[i*4+1]=Math.min(255,Math.max(0,128+tone[i]*355))
+    bytes[i*4+3]=Math.min(255,Math.max(0,96+tone[i]*120+(random()-.5)*110))
   }
-  // Branching, imperfect crack lines, wrapping at texture boundaries.
-  const mark=(x,y,steps,angle,branch)=>{
-    for(let i=0;i<steps;i++){
-      const j=4*(((Math.floor(x)+size)%size)+size*((Math.floor(y)+size)%size))+2
-      bytes[j]=Math.max(bytes[j],(branch?120:205)+random()*48)
-      angle+=(random()-.5)*.9
-      x+=Math.cos(angle); y+=Math.sin(angle)
-      if(!branch&&random()<.025)mark(x,y,12+random()*31,angle+1.15,true)
+  for(let i=0;i<2400;i++){
+    const cx=Math.floor(random()*size), cy=Math.floor(random()*size), v=random()<.5?42+random()*58:180+random()*74
+    const rad=random()<.28?2:1
+    for(let dy=-rad;dy<=rad;dy++)for(let dx=-rad;dx<=rad;dx++){
+      if(dx*dx+dy*dy>rad*rad+1)continue
+      const j=4*(((cx+dx+size)%size)+size*((cy+dy+size)%size))+3
+      bytes[j]=Math.min(255,Math.max(0,Math.round(bytes[j]*.45+v*.55)))
     }
   }
-  for(let i=0;i<18;i++)mark(random()*size,random()*size,40+random()*110,random()*6.28,false)
+  // Branching, imperfect crack lines with feathered tar-sealed shoulders, wrapping at texture boundaries.
+  const mark=(x,y,steps,angle,branch)=>{
+    for(let i=0;i<steps;i++){
+      const ix=(Math.floor(x)+size)%size, iy=(Math.floor(y)+size)%size
+      const j=4*(ix+size*iy)+2
+      bytes[j]=Math.max(bytes[j],(branch?130:222)+random()*33)
+      const sOff=branch?0:1
+      if(sOff){
+        const nx=(ix+1)%size, ny=(iy+1)%size
+        const j1=4*(nx+size*iy)+2, j2=4*(ix+size*ny)+2
+        bytes[j1]=Math.max(bytes[j1],92+random()*42)
+        bytes[j2]=Math.max(bytes[j2],78+random()*38)
+      }
+      angle+=(random()-.5)*.9
+      x+=Math.cos(angle); y+=Math.sin(angle)
+      if(!branch&&random()<.028)mark(x,y,14+random()*32,angle+1.15,true)
+    }
+  }
+  for(let i=0;i<20;i++)mark(random()*size,random()*size,42+random()*115,random()*6.28,false)
   const tex=new THREE.DataTexture(bytes,size,size)
   tex.generateMipmaps=true
   tex.minFilter=THREE.LinearMipmapLinearFilter
   tex.magFilter=THREE.LinearFilter
   tex.wrapS=tex.wrapT=THREE.RepeatWrapping
+  tex.anisotropy=8
   tex.needsUpdate=true
   return tex
 }
@@ -168,26 +187,34 @@ float border(vec2 p){
 const paving = /* glsl */ `
   // Across and along the edge of the carriageway, in metres.
   vec2 p=vPave;
+  float gPaveBump=0.;
+  float gPaveWet=0.;
   if (p.x>=0.) {
     vec4 dirt=texture2D(uPatina,vSurface.xz*.19);
+    vec4 grain=texture2D(uPatina,vSurface.xz*.71);
     float aa=max(.002,max(fwidth(p.x),fwidth(p.y)));
-    float nearDetail=1.-smoothstep(.04,.21,aa);
+    float nearDetail=1.-smoothstep(.04,.22,aa);
     bool kerb=p.x<.21;
     bool brick=diffuseColor.r>diffuseColor.b*1.3;
     vec2 scale=kerb?vec2(.21,1.):brick?vec2(.21,.105):vec2(.99,1.15);
     vec2 uv=(p-vec2(kerb?0.:.21,0.))/scale;
     if(brick&&!kerb)uv.x+=mod(floor(uv.y),2.)*.5;
     float gap=border(fract(uv));
-    float seam=1.-smoothstep(.003,.008+aa,gap*min(scale.x,scale.y));
+    float seam=1.-smoothstep(.003,.009+aa,gap*min(scale.x,scale.y));
     float tint=speck(floor(uv));
     if(kerb){
-      diffuseColor.rgb=vec3(.48,.45,.39);
-      diffuseColor.rgb*=.42+.58*smoothstep(.04,.07,p.x)+.24*edgeLine(p.x-.07,.012,aa);
+      diffuseColor.rgb=vec3(.49,.455,.395);
+      diffuseColor.rgb*=.38+.62*smoothstep(.035,.072,p.x)+.28*edgeLine(p.x-.072,.011,aa);
     }
-    diffuseColor.rgb*=(.66+.24*tint+.28*(dirt.r-.5)+.4*(dirt.g-.5));
-    diffuseColor.rgb*=1.-nearDetail*(.58*seam+.26*dirt.b);
-    // Subtle gutter darkening right alongside the kerb edge.
-    diffuseColor.rgb*=.64+.36*smoothstep(0.,.42,p.x);
+    diffuseColor.rgb*=(.64+.28*tint+.28*(dirt.r-.5)+.42*(dirt.g-.5));
+    // Red-earth grit & damp darkening tucked into seams; crisp gutter contact AO beside kerb.
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.24,.17,.12),nearDetail*seam*dirt.g*.42);
+    diffuseColor.rgb*=1.-nearDetail*(.62*seam+.28*dirt.b);
+    float gutter=1.-smoothstep(0.,.48,p.x);
+    diffuseColor.rgb*=1.-gutter*(.38+.18*uWet);
+    gPaveWet=clamp((gutter*.75+smoothstep(.44,.76,dirt.g)*.65)*uWet,0.,1.);
+    diffuseColor.rgb*=1.-.26*gPaveWet;
+    gPaveBump=((-seam*.028+(grain.a-.5)*.012+(kerb?.016*smoothstep(.03,.075,p.x):0.))*nearDetail)*(1.-uSnow*.85);
   }
   // Settled snow on the paving and margins, patchy with the ground's own variation.
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.82,.87),uSnow*.8*(.65+.35*speck(floor(vSurface.xz*.45))));
@@ -196,10 +223,11 @@ const road = /* glsl */ `
   vec4 tar=texture2D(uPatina,vSurface.xz*.098);
   vec4 stone=texture2D(uPatina,vSurface.xz*.53);
   float flecks=stone.r-.5;
+  float chipA=stone.a-.5;
   float paint=smoothstep(.14,.45,diffuseColor.r);
-  float chips=smoothstep(.63,.86,stone.g*.7+stone.a*.3);
-  float grit=.37*flecks+.37*(tar.g-.5)+.21*(stone.g-.5);
-  diffuseColor.rgb*=max(.14,1.+grit-.54*tar.b-.84*paint*chips);
+  float chips=smoothstep(.61,.84,stone.g*.66+stone.a*.34);
+  float grit=.34*flecks+.26*chipA+.38*(tar.g-.5)+.19*(stone.g-.5);
+  diffuseColor.rgb*=max(.13,1.+grit-.56*tar.b-.84*paint*chips);
   float bare=1.-paint;
   // Repairs: irregular fresh patches, the odd pothole down to the gravel, and manhole covers.
   vec2 pc=vSurface.xz/vec2(13.,9.), pid=floor(pc);
@@ -207,37 +235,52 @@ const road = /* glsl */ `
   vec2 pf=(fract(pc)-vec2(.25+.5*speck(pid+3.),.25+.5*speck(pid+5.)))*vec2(13.,9.);
   float pd=length(pf*vec2(.55+.6*speck(pid+11.),1.))+1.1*(tar.g-.5);
   float mend=step(.8,pr)*(1.-smoothstep(1.1+1.6*pr,1.22+1.6*pr,pd));
-  diffuseColor.rgb*=1.-bare*mend*(.2+.18*stone.g);
+  diffuseColor.rgb*=1.-bare*mend*(.24+.18*stone.g);
   float hole=step(pr,.07)*(1.-smoothstep(.2+2.*pr,.34+2.*pr,pd));
   float rim=step(pr,.07)*(1.-smoothstep(.34+2.*pr,.62+2.*pr,pd))-hole;
-  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.045,.04,.036)+.1*stone.a*vec3(.5,.45,.38),bare*hole);
-  diffuseColor.rgb*=1.+.5*bare*rim*stone.a;
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.042,.038,.034)+.12*stone.a*vec3(.52,.46,.39),bare*hole);
+  diffuseColor.rgb*=1.+.52*bare*rim*stone.a;
   vec2 mc=vSurface.xz/31., mid=floor(mc);
   vec2 mf=(fract(mc)-.5)*31.-(vec2(speck(mid),speck(mid+9.))-.5)*20.;
   float cover=step(.62,speck(mid+2.))*(1.-smoothstep(.33,.36,length(mf)));
   float tread=step(.5,fract(mf.x*6.))*step(.5,fract(mf.y*6.));
-  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.07,.066,.06)*(.75+.5*tread)+.05*edgeLine(length(mf)-.3,.02,.02),bare*cover);
-  float pool=clamp(smoothstep(.4,.76,tar.g+.18*(stone.g-.5))+hole,0.,1.)*uWet;
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.065,.062,.058)*(.72+.54*tread)+.05*edgeLine(length(mf)-.3,.02,.02),bare*cover);
+  // Subtle oil-sheen darkening around repaired spots & manhole covers.
+  float oilSpot=bare*smoothstep(.45,.88,mend*.65+cover*.85)*smoothstep(.35,.78,tar.g);
+  float crackSeal=bare*smoothstep(.52,.86,tar.b);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.026,.028,.032),crackSeal*.72);
+  // Keep exact declaration name 'float pool =' so neon.js syncs wet puddle reflections with surfaces.js.
+  float pool=clamp(smoothstep(.41,.75,tar.g+.19*(stone.g-.5))+hole*.9,0.,1.)*uWet;
   float roadFar=length(vViewPosition);
-  float roadNear=1.-smoothstep(10.,55.,roadFar);
-  float roadBump=((stone.r-.5)*.018*bare+(tar.g-.5)*.01-tar.b*.034*bare-hole*.06)*roadNear*(1.-pool*.88)*(1.-uSnow*.8);
-  // Sealed glossy tar snakes along cracks and faint retro-reflective lift on thermoplastic lane paint.
-  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.032,.034,.038),bare*smoothstep(.55,.88,tar.b)*.65);
-  float trackSheen=bare*smoothstep(.46,.72,stone.g)*0.12*(1.-uSnow);
-  diffuseColor.rgb*=1.-.38*pool;
+  float roadNear=1.-smoothstep(9.,52.,roadFar);
+  float roadBump=((stone.a-.5)*.024*bare+(stone.r-.5)*.012*bare+(tar.g-.5)*.011-tar.b*.038*bare-hole*.065+paint*.008)*roadNear*(1.-pool*.94)*(1.-uSnow*.85);
+  // Dry asphalt stays authentically matte; damp non-puddle tarmac drops satin; puddles mirror crisply.
+  float trackSheen=bare*smoothstep(.48,.76,stone.g)*0.11*(1.-uSnow);
+  float dryRoadRough=mix(mix(.89,.76,trackSheen*3.5),.36,uWet*(1.-uSnow));
+  float gRoadRough=mix(dryRoadRough,mix(.42,.048,pool),max(pool,crackSeal*.55));
+  gRoadRough=mix(gRoadRough,.28,oilSpot*(.35+.65*uWet));
+  gRoadRough=mix(gRoadRough,.88,uSnow*.85);
+  diffuseColor.rgb*=1.-.42*pool-.14*uWet*(1.-pool)-.12*oilSpot;
   // Settled snow lies patchy on the tar, thinner over the paint (the markings slush through first).
   float drift=smoothstep(.3,.78,tar.g*.55+stone.g*.45);
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.84,.9),uSnow*(.62+.33*drift)*(1.-.3*paint));
 `
 const roof = /* glsl */ `
   vec4 dust=texture2D(uPatina,vSurface.xz*.074);
-  float detail=1.-smoothstep(.025,.3,length(fwidth(vSurface.xz)));
+  vec4 micro=texture2D(uPatina,vSurface.xz*.43);
+  float detail=1.-smoothstep(.025,.28,length(fwidth(vSurface.xz)));
   float rib=fract(4.*vSurface.x);
+  float wave=sin(rib*6.2831853);
   float gap=edgeLine(rib-.5,.04,.09)+edgeLine(fract(1.88*vSurface.z)-.5,.015,.04);
-  diffuseColor.rgb*=.76+.45*(dust.g-.5)+dust.r*.19-.13*gap*detail;
+  diffuseColor.rgb*=.75+.46*(dust.g-.5)+dust.r*.18-.14*gap*detail+.04*wave*detail;
   // Rust and water staining gather in patches and run down the sheets.
-  float rust=smoothstep(.52,.78,dust.g*.55+texture2D(uPatina,vSurface.xz*vec2(.31,.045)).g*.45);
-  diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.08,.7,.47),.42*rust*step(diffuseColor.b,diffuseColor.r*1.15));
+  float rust=smoothstep(.50,.78,dust.g*.55+texture2D(uPatina,vSurface.xz*vec2(.31,.045)).g*.45);
+  float zinc=step(diffuseColor.b,diffuseColor.r*1.15);
+  float gRoofRust=rust*zinc;
+  diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.1,.68,.43),.48*gRoofRust);
+  float gRoofBump=((wave*.016-gap*.018+(micro.a-.5)*.008)*detail)*(1.-uSnow*.9);
+  float gRoofRough=mix(mix(.58,.86,1.-zinc),.94,gRoofRust);
+  gRoofRough=mix(gRoofRough,.22,uWet*(1.-uSnow)*.55);
   // Snow settles on the roof: near-full cover, broken a little by the dust's own patches.
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.82,.85,.9),uSnow*.92*(.8+.2*dust.r));
 `
@@ -319,8 +362,10 @@ const relief = /* glsl */ `
     vec3 dpx=dFdx(-vViewPosition), dpy=dFdy(-vViewPosition);
     vec3 r1=cross(dpy,normal), r2=cross(normal,dpx);
     float det=dot(dpx,r1);
-    vec3 grad=sign(det)*(dFdx(earthBump)*r1+dFdy(earthBump)*r2);
-    normal=normalize(abs(det)*normal-grad);
+    if(abs(det)>1e-6){
+      vec3 grad=sign(det)*(dFdx(earthBump)*r1+dFdy(earthBump)*r2);
+      normal=normalize(abs(det)*normal-grad);
+    }
   }
 `
 const facade=/* glsl */ `
@@ -336,29 +381,41 @@ const facade=/* glsl */ `
   vec2 uvWall=vBay.xy+seed*37.;
   vec4 grit=texture2D(uPatina,uvWall*.16);
   vec4 streak=texture2D(uPatina,uvWall*vec2(.62,.036));
-  float stain=.55*(grit.g-.5)+.38*(streak.g-.5)+.17*(grit.r-.5);
+  float stain=.56*(grit.g-.5)+.4*(streak.g-.5)+.16*(grit.a-.5);
   vec3 base=diffuseColor.rgb;
+  gFacadeBump=0.;
+  gFacadeRough=.88;
   bool brick=(home&&seed<.42)||(flats&&seed<.3)||style==7.;
   if(brick){
     vec2 course=vBay.xy/vec2(.245,.093);
     course.x+=.5*mod(floor(course.y),2.);
     float mortar=1.-smoothstep(.014,.082,border(fract(course)));
-    base=mix(base*(.78+.41*speck(floor(course))),vec3(.36,.28,.21),.58*mortar*detail);
+    base=mix(base*(.76+.44*speck(floor(course))),vec3(.36,.285,.215),.6*mortar*detail);
+    gFacadeBump=-.016*mortar*detail;
+    gFacadeRough=mix(.81,.96,mortar*detail);
   } else if(factory||style==5.) {
-    base*=1.-detail*.23*edgeLine(fract(vBay.x*6.7)-.5,.035,.19);
+    float rib=sin(vBay.x*6.7*6.2831853);
+    base*=1.-detail*.24*edgeLine(fract(vBay.x*6.7)-.5,.035,.19)+detail*.04*rib;
+    gFacadeBump=.018*rib*detail;
+    gFacadeRough=mix(.54,.84,smoothstep(.45,.8,grit.g));
   }
   if(style==8.){
     // Precast concrete panels slotted between posts.
-    base*=1.-detail*(.3*edgeLine(fract(vBay.y/.3)-.5,.03,.08)+.36*edgeLine(fract(vBay.x/1.52)-.5,.05,.06));
+    float slot=edgeLine(fract(vBay.y/.3)-.5,.03,.08)+1.2*edgeLine(fract(vBay.x/1.52)-.5,.05,.06);
+    base*=1.-detail*.3*slot;
+    gFacadeBump=-.02*min(slot,1.)*detail;
+    gFacadeRough=.92;
   }
-  base*=max(.25,.89+stain-.35*grit.b*detail);
-  base*=.48+.52*smoothstep(.08,style>6.5?.6:1.46,vBay.y+.43*(streak.g-.5));
+  base*=max(.24,.89+stain-.36*grit.b*detail);
+  // Crisp kerb/pavement contact AO at base + warm subtle sky-bounce lift on upper storeys.
+  base*=.44+.56*smoothstep(.06,style>6.5?.65:1.58,vBay.y+.4*(streak.g-.5));
+  base*=mix(.92,1.08,smoothstep(.5,14.,vBay.y));
   if(style<4.5||matchbox) {
     // Stone lintels, vertical columns, metal floor spandrels.
     float cornice=edgeLine(f.y-.045,.03,px)*close;
     float pillar=edgeLine(f.x-.5,.43,px);
-    base*=1.-.27*cornice+.11*(1.-pillar)*close;
-    base*=1.-.29*close*edgeLine(f.y-.93,.018,px);
+    base*=1.-.29*cornice+.12*(1.-pillar)*close;
+    base*=1.-.31*close*edgeLine(f.y-.93,.018,px);
   }
   bool entry=cell.y==0.&&mod(cell.x+floor(seed*11.),home?4.:3.)==0.;
   bool shop=cell.y==0.&&(flats||office||factory||tower);
@@ -380,29 +437,33 @@ const facade=/* glsl */ `
   float verticalBars=edgeLine(fract(pane.x*(shop?4.:(flats||office)?3.:2.))-.5,.022,px);
   float mullion=max(verticalBars,edgeLine(pane.y-.77,.009,px));
   float opacity=1.-smoothstep(.13,.46,px);
-  vec3 glass=mix(vec3(.022,.051,.068),vec3(.114,.145,.168),r*r);
+  vec3 glass=tower?mix(vec3(.018,.048,.076),vec3(.085,.135,.168),r*r):mix(vec3(.022,.051,.068),vec3(.114,.145,.168),r*r);
   float blind=step(.73,r)*smoothstep(.25,.31,pane.y)*close;
   glass=mix(glass,vec3(.34,.32,.28)*(.92+.08*detail*sin(pane.y*140.)),blind*.65);
   // Net curtains and drawn curtains in homes and flats.
   float drape=(home||flats)?step(.3,r)*step(r,.62)*close:0.;
   vec3 cloth=mix(vec3(.5,.47,.41),vec3(.36,.2,.16),step(.52,r))*(.82+.18*sin(pane.x*46.+r*40.));
   glass=mix(glass,cloth,drape*(.38+.3*step(.52,r))*smoothstep(.04,.1,min(pane.x,1.-pane.x)));
-  glass*=.54+.46*smoothstep(.02,.16,edge);
+  glass*=.52+.48*smoothstep(.02,.16,edge);
   float shade=has*close*edgeLine(pane.y-.99,.07,.14)*step(-.05,pane.x)*step(pane.x,1.05);
-  base*=1.-.34*shade;
+  base*=1.-.36*shade;
   vec3 wall=mix(base,glass,win);
-  wall=mix(wall,vec3(.067,.066,.061),close*max(frame,win*mullion));
+  float barMask=close*max(frame,win*mullion);
+  wall=mix(wall,vec3(.062,.064,.062),barMask);
   float clear=win*(1.-close*mullion)*(1.-blind*.65);
+  gFacadeRough=mix(gFacadeRough,.52,barMask);
   if(shop&&(r<.39)&&!entry){
     float slat=fract(vBay.y*11.5);
     vec3 steel=mix(vec3(.12,.15,.18),vec3(.34,.31,.28),seed);
     steel*=.83+stain-.31*detail*edgeLine(slat-.15,.05,.13);
     steel*=.55+.45*smoothstep(.0,.18,edge);
     wall=mix(wall,steel,win);
+    gFacadeRough=mix(gFacadeRough,.44,win);
     clear=0.;
   }
   if(home&&entry){
     wall=mix(wall,vec3(.118,.057,.029)*(.77+.25*pane.y),win);
+    gFacadeRough=mix(gFacadeRough,.68,win);
     clear=0.;
   }
   if(flats&&cell.y>0.&&mod(cell.x+floor(seed*8.),3.)==0.){
@@ -417,21 +478,27 @@ const facade=/* glsl */ `
   }
   diffuseColor.rgb=mix(mix(base,glass,has*.42),wall,opacity);
   gWindow=clear*opacity;
-  gLit=clear*opacity*step(mix(.97,.68,uNight),r)*uNight*uLights;
+  gPaneJitter=(speck(cell*1.7+seed*512.)-.5)*(tower?.055:.025);
+  gLit=clear*opacity*step(mix(.97,.66,uNight),r)*uNight*uLights;
+  gShopGlow=(shop&&!entry?clear*opacity*step(.24,r)*uNight*uLights*.55:0.);
 `
 const reflection=/* glsl */ `
-  // Analytic sky and stylised distant blocks, sampled along the reflected view ray.
+  // Analytic sky and distant skyline blocks, with per-pane glass warp for architectural curtain walls.
   vec3 eye=normalize(vViewPosition);
   vec3 ray=inverseTransformDirection(reflect(-eye,normal),viewMatrix);
-  float fresnel=.24+.66*pow(1.-clamp(dot(normal,eye),0.,1.),4.);
-  float azimuth=atan(ray.x,ray.z)*21.;
+  ray.y+=gPaneJitter;
+  ray=normalize(ray);
+  float fresnel=.18+.76*pow(max(1.-clamp(dot(normal,eye),0.,1.),0.),4.4);
+  float azimuth=atan(ray.x,ray.z)*21.+gPaneJitter*12.;
   float skyline=.015+.19*speck(vec2(floor(azimuth),2.));
-  vec3 tint=mix(vec3(.023,.034,.048),uSkyTint*vec3(.69,.81,1.),smoothstep(skyline-.02,skyline+.025,ray.y));
-  tint*=1.-.42*smoothstep(.05,.6,ray.y);
-  // A band of bright haze just above the roofline is what daylight glass mostly shows.
-  tint+=uSkyTint*.35*(1.-uNight)*smoothstep(skyline,skyline+.05,ray.y)*(1.-smoothstep(.1,.45,ray.y));
+  vec3 tint=mix(vec3(.02,.032,.048),uSkyTint*vec3(.66,.81,1.02),smoothstep(skyline-.02,skyline+.025,ray.y));
+  tint*=1.-.4*smoothstep(.05,.6,ray.y);
+  // Bright horizon haze band reflected in curtain-wall glass without blowing out daylight facades.
+  tint+=uSkyTint*.38*(1.-uNight)*smoothstep(skyline,skyline+.05,ray.y)*(1.-smoothstep(.1,.45,ray.y));
   totalEmissiveRadiance += tint*gWindow*fresnel*(1.-gLit);
-  totalEmissiveRadiance += gLit*mix(vec3(1.12,.62,.22),vec3(.64,.76,.93),step(.65,r))*(.1+.26*fract(r*7.31));
+  vec3 winWarm=mix(vec3(1.18,.66,.24),vec3(.66,.78,.95),step(.68,r));
+  totalEmissiveRadiance += gLit*winWarm*(.12+.28*fract(r*7.31));
+  totalEmissiveRadiance += gShopGlow*vec3(1.05,.72,.38)*.32;
 `
 
 // neon: the night-sign module (neon.js), or null. It adds sign light and reflections to the ground.
@@ -449,16 +516,25 @@ export function applySurfaces(scene,materials,uniforms,neon=null){
         '#include <common>\nvarying vec3 vSurface;'+varyings+(walls?'attribute vec4 bay;':''))
         .replace('#include <begin_vertex>','#include <begin_vertex>\nvSurface=(modelMatrix*vec4(position,1.)).xyz;'+(walls?'vBay=bay;':paved?'vPave=uv;':''))
       s.fragmentShader=s.fragmentShader.replace('#include <common>',
-        '#include <common>\n'+helpers+varyings+(walls?'float gWindow; float gLit;':''))
+        '#include <common>\n'+helpers+varyings+(walls?'float gWindow; float gLit; float gShopGlow; float gPaneJitter; float gFacadeBump; float gFacadeRough;':''))
         .replace('#include <color_fragment>','#include <color_fragment>\n'+effects[name])
       if(walls)s.fragmentShader=s.fragmentShader
-        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.105,gWindow);')
+        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(gFacadeRough,.078,gWindow);')
+        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{ vec3 wdpx=dFdx(-vViewPosition), wdpy=dFdy(-vViewPosition); vec3 wr1=cross(wdpy,normal), wr2=cross(normal,wdpx); float wdet=dot(wdpx,wr1); if(abs(wdet)>1e-6){ vec3 wgrad=sign(wdet)*(dFdx(gFacadeBump)*wr1+dFdy(gFacadeBump)*wr2); normal=normalize(abs(wdet)*normal-wgrad); } }')
         .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\n'+reflection)
+      if(paved)s.fragmentShader=s.fragmentShader
+        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,mix(.24,.88,uSnow),max(gPaveWet,uSnow));')
+        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{ vec3 pdpx=dFdx(-vViewPosition), pdpy=dFdy(-vViewPosition); vec3 pr1=cross(pdpy,normal), pr2=cross(normal,pdpx); float pdet=dot(pdpx,pr1); if(abs(pdet)>1e-6){ vec3 pgrad=sign(pdet)*(dFdx(gPaveBump)*pr1+dFdy(gPaveBump)*pr2); normal=normalize(abs(pdet)*normal-pgrad); } }')
+      if(name==='roofs')s.fragmentShader=s.fragmentShader
+        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(gRoofRough,.9,uSnow*.85);')
+        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{ vec3 fdpx=dFdx(-vViewPosition), fdpy=dFdy(-vViewPosition); vec3 fr1=cross(fdpy,normal), fr2=cross(normal,fdpx); float fdet=dot(fdpx,fr1); if(abs(fdet)>1e-6){ vec3 fgrad=sign(fdet)*(dFdx(gRoofBump)*fr1+dFdy(gRoofBump)*fr2); normal=normalize(abs(fdet)*normal-fgrad); } }')
       if(name==='roads')s.fragmentShader=s.fragmentShader
-        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,mix(.52,.055,pool),max(pool,trackSheen*2.8));')
-        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{ vec3 rdpx=dFdx(-vViewPosition), rdpy=dFdy(-vViewPosition); vec3 rr1=cross(rdpy,normal), rr2=cross(normal,rdpx); float rdet=dot(rdpx,rr1); vec3 rgrad=sign(rdet)*(dFdx(roadBump)*rr1+dFdy(roadBump)*rr2); normal=normalize(abs(rdet)*normal-rgrad); }')
-        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\nfloat rFres=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),3.2); totalEmissiveRadiance+=uSkyTint*(pool*.62+trackSheen*.35)*rFres+diffuseColor.rgb*paint*uNight*.08;')
-      if(name==='land'||name==='ground')s.fragmentShader=s.fragmentShader.replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+relief)
+        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,gRoadRough,.88);')
+        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{ vec3 rdpx=dFdx(-vViewPosition), rdpy=dFdy(-vViewPosition); vec3 rr1=cross(rdpy,normal), rr2=cross(normal,rdpx); float rdet=dot(rdpx,rr1); if(abs(rdet)>1e-6){ vec3 rgrad=sign(rdet)*(dFdx(roadBump)*rr1+dFdy(roadBump)*rr2); normal=normalize(abs(rdet)*normal-rgrad); } }')
+        .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\nfloat rFres=pow(max(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),0.),3.6); totalEmissiveRadiance+=uSkyTint*(pool*.68+oilSpot*.18*uWet)*(1.-uSnow)*rFres+diffuseColor.rgb*paint*(.09*uNight+.03*(1.-uNight)*uWet);')
+      if(name==='land'||name==='ground')s.fragmentShader=s.fragmentShader
+        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,.62,uWet*(1.-uSnow)*.5);')
+        .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n'+relief)
       if(neon)(name==='roads'||name==='paving'?neon.road(s):name==='land'||name==='ground'?neon.lit(s):0)
     }
   }

@@ -62,18 +62,18 @@ function roadAtlas() {
         g.fillRect(x-edge,0,edge*2,c.height)
       }
     }
-    // Aggregate grit & subtle bitumen streaking for crisp close-up tarmac realism.
-    for(let j=0;j<18;j++){
-      g.fillStyle=random()<.62?'#14181e40':'#94948e24'
-      g.fillRect((s+.06+random()*.82)*size,random()*500,4+random()*24,10+random()*56)
+    // Aggregate grit, subtle longitudinal patching & bitumen streaking for crisp close-up tarmac realism.
+    for(let j=0;j<24;j++){
+      g.fillStyle=random()<.64?'#14181e46':'#9c9a9228'
+      g.fillRect((s+.06+random()*.82)*size,random()*500,3+random()*22,12+random()*64)
     }
-    // Thin edge rumble/dirt shadow along outer shoulders.
-    const shL=g.createLinearGradient(s*size,0,s*size+size*.06,0)
-    shL.addColorStop(0,'#0e111655'); shL.addColorStop(1,'#0e111600')
-    g.fillStyle=shL; g.fillRect(s*size,0,size*.06,c.height)
-    const shR=g.createLinearGradient((s+1)*size,0,(s+1)*size-size*.06,0)
-    shR.addColorStop(0,'#0e111655'); shR.addColorStop(1,'#0e111600')
-    g.fillStyle=shR; g.fillRect((s+1)*size-size*.06,0,size*.06,c.height)
+    // Crisp kerb/gutter contact AO shadow along outer shoulders.
+    const shL=g.createLinearGradient(s*size,0,s*size+size*.08,0)
+    shL.addColorStop(0,'#0b0e1275'); shL.addColorStop(1,'#0b0e1200')
+    g.fillStyle=shL; g.fillRect(s*size,0,size*.08,c.height)
+    const shR=g.createLinearGradient((s+1)*size,0,(s+1)*size-size*.08,0)
+    shR.addColorStop(0,'#0b0e1275'); shR.addColorStop(1,'#0b0e1200')
+    g.fillStyle=shR; g.fillRect((s+1)*size-size*.08,0,size*.08,c.height)
     const w = 5.8/n+.68
     line(s, 0.055, w, yellow)
     line(s, 0.945, w, twoWay[s] ? yellow : white)
@@ -84,6 +84,13 @@ function roadAtlas() {
         else line(s, u, w, white, true)
       } else line(s, u, w * 0.85, white, true)
     }
+  }
+  // Red-earth tyre ruts & subtle dust verges on unpaved Gauteng gravel roads (style 7).
+  for (const u of [0.28, 0.72]) {
+    const rx = (7 + u) * size, rw = size * 0.14
+    const gr = g.createLinearGradient(rx - rw, 0, rx + rw, 0)
+    gr.addColorStop(0, '#4f352000'); gr.addColorStop(0.5, '#4f352048'); gr.addColorStop(1, '#4f352000')
+    g.fillStyle = gr; g.fillRect(rx - rw, 0, rw * 2, c.height)
   }
   const t = new THREE.CanvasTexture(c)
   t.wrapS = THREE.ClampToEdgeWrapping
@@ -351,7 +358,7 @@ const ZINC = [0x8b8f91, 0x7b6a5c, 0x9a7b62, 0x6f7a80, 0xa09a8f, 0x4a4a48].map(rg
 const TILEROOF = [0x8f4a36, 0x7a3f30, 0x5d5a58, 0x9a5b40, 0x4f4b4a, 0x6b3a2e, 0x3a2a1a, 0x2e2018].map(rgb)
 const FLATROOF = [0x8b8a86, 0x777a7c, 0x9a968c, 0x6d6f70, 0x5c5a58, 0x4a4846].map(rgb)
 const PRECAST = [0xa9a69d, 0x98968f, 0xb5b1a6].map(rgb), TUNNEL = rgb(0x7d7c75)
-const DECK = rgb(0x9a988f), PIER = rgb(0x8c8a82), SOFFIT = rgb(0x6c6b66)
+const DECK = rgb(0x9a978d), PIER = rgb(0x88857c), SOFFIT = rgb(0x5b5a55)
 // Facade style per building type index (see index.json building_types):
 // 0 house, 1 flats, 2 office, 3 industrial, 4 shack / shed, 5 glass tower, 6 blank (tank, tower)
 const STYLE = [-1, 0, 0, 1, 2, 2, 2, 3, 3, 1, 0, 4, 4, 4, 4, 1, 1, 1, 6, 6, 6, 6, 6, 3, -1]
@@ -373,16 +380,20 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
   const land = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })
   const roofs = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })
   const concrete = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide })
-  const water = new THREE.MeshStandardMaterial({ color: 0x2c4a52, roughness: 0.12, metalness: 0.35, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
+  const water = new THREE.MeshStandardMaterial({ color: 0x26444e, roughness: 0.09, metalness: 0.42, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
   water.onBeforeCompile = (s) => {
     s.uniforms.uTime = uniforms.uTime
+    s.uniforms.uNight = uniforms.uNight
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWorld;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWorld = (modelMatrix * vec4(position, 1.0)).xyz;')
     s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime; varying vec3 vWorld;')
+      .replace('#include <common>', '#include <common>\nuniform float uTime, uNight; varying vec3 vWorld;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         vec2 w = vWorld.xz * 0.45;
-        float rip = sin(w.x * 1.7 + uTime * 1.3) * cos(w.y * 2.1 - uTime * 1.1) + 0.5 * sin((w.x + w.y) * 4.3 + uTime * 2.2);
-        normal = normalize(normal + vec3(dFdx(rip), 0.0, dFdy(rip)) * 2.5);`)
+        float rip = sin(w.x * 1.7 + uTime * 1.3) * cos(w.y * 2.1 - uTime * 1.1) + 0.48 * sin((w.x + w.y) * 4.3 + uTime * 2.2) + 0.22 * cos((w.x * 2.7 - w.y * 3.1) + uTime * 1.8);
+        normal = normalize(normal + vec3(dFdx(rip), 0.0, dFdy(rip)) * 2.6);`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float wF = pow(max(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 0.0), 4.0);
+        totalEmissiveRadiance += mix(vec3(0.28, 0.42, 0.56), vec3(0.03, 0.04, 0.06), uNight) * wF * 0.45;`)
   }
   // Walls: one material, windows drawn in the fragment shader from metres along the wall and height.
   const walls = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 })
@@ -579,7 +590,11 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       if (style < 0 && b.type) style = lookStyle(b.type)
       if (style < 0) style = b.h > 45 ? 5 : b.h > 13 ? (seed < 0.5 ? 2 : 1) : area < 45 ? 4 : area < 420 && b.h < 7.5 ? 0 : area > 2500 && b.h < 12 ? 3 : seed < 0.55 ? 1 : 2
       if (style === 2 && b.h > 60 && seed > 0.35) style = 5
-      const wall = b.made ? (b.made === 'tunnel' ? TUNNEL : b.look === 1 ? pick(BRICK) : b.look === 2 ? pick(PRECAST) : pick(PLASTER)) : style === 0 ? (seed < 0.42 ? pick(BRICK) : seed > 0.7 ? pick(PAINT) : pick(PLASTER)) : style === 1 ? (seed < 0.3 ? pick(BRICK) : pick(PLASTER)) : style === 2 ? pick(CONCRETE) : style === 3 ? pick(SHEET) : style === 4 ? pick(ZINC) : style === 5 ? pick(GLASS) : pick(CONCRETE)
+      const baseWall = b.made ? (b.made === 'tunnel' ? TUNNEL : b.look === 1 ? pick(BRICK) : b.look === 2 ? pick(PRECAST) : pick(PLASTER)) : style === 0 ? (seed < 0.42 ? pick(BRICK) : seed > 0.7 ? pick(PAINT) : pick(PLASTER)) : style === 1 ? (seed < 0.3 ? pick(BRICK) : pick(PLASTER)) : style === 2 ? pick(CONCRETE) : style === 3 ? pick(SHEET) : style === 4 ? pick(ZINC) : style === 5 ? pick(GLASS) : pick(CONCRETE)
+      // Subtle per-building warm/cool sun-bounce & weathering tint variation so neighbouring blocks stay natural.
+      const tintL = 0.91 + 0.18 * hash(cx * 0.37, cz * 0.41)
+      const tintW = (hash(cz * 0.29, cx * 0.53) - 0.5) * 0.12
+      const wall = [baseWall[0] * tintL * (1 + tintW), baseWall[1] * tintL, baseWall[2] * tintL * (1 - tintW)]
       const township = b.type === LOOKS.indexOf('township')
       const shader = b.made === 'wall' || b.made === 'mapped' ? 6 + b.look : style === 5 ? 4 : style === 4 ? 5 : style === 6 ? 6 : township ? 9 : style
       // A gable roof with a ridge belongs to a suburban house; a matchbox house or outbuilding
@@ -768,15 +783,18 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       uniforms.uNight.value = night
       uniforms.uLights.value = lights
       uniforms.uTime.value = time
-      uniforms.uWet.value = wetness * (1 - snow)
+      const wet = wetness * (1 - snow)
+      uniforms.uWet.value = wet
       uniforms.uSnow.value = snow
-      signs.emissiveIntensity = .12 + .58 * night
-      roads.roughness = 0.92 - 0.72 * wetness * (1 - snow)
-      roads.color.setScalar(1 - 0.38 * wetness * (1 - snow))
+      // Shopfront signs dim realistically during load-shedding / blackout mode.
+      signs.emissiveIntensity = (0.05 + 0.55 * night) * (0.14 + 0.86 * lights)
+      // Keep dry asphalt authentically matte and damp non-puddle tarmac satin; surfaces.js turns puddles mirror-smooth.
+      roads.roughness = 0.92 - 0.5 * wet
+      roads.color.setScalar(1 - 0.32 * wet)
       // Snow itself is in surfaces.js (diffuse, patchy, markings showing through): an emissive
       // wash here made every surface glow the same white, roads and pavements indistinguishable.
-      paving.roughness = 0.95 - 0.5 * wetness * (1 - snow)
-      ground.material.color.copy(groundBase).lerp(wetGround, wetness * 0.6).lerp(snowColor, snow * 0.85)
+      paving.roughness = 0.94 - 0.44 * wet
+      ground.material.color.copy(groundBase).lerp(wetGround, wet * 0.6).lerp(snowColor, snow * 0.85)
     },
     follow(x, z) {
       const ci = Math.round((x - terrain.x0) / SP), cj = Math.round((-z - terrain.y0) / SP)

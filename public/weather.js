@@ -3,7 +3,7 @@
 //
 // Renderer settings applied by createWeather (restored by dispose):
 //   toneMapping = ACESFilmicToneMapping, outputColorSpace = SRGBColorSpace,
-//   toneMappingExposure = 1.2 by day rising to 1.3 at night (about 8 % lower under storm cloud),
+//   toneMappingExposure = 1.06 by day (lifting gently at golden hour) to 1.24 at night (8 % lower under storm cloud),
 //   shadowMap.enabled = true, shadowMap.type = PCFSoftShadowMap.
 // Draw calls: sky dome 1, rain 1 while raining, snow 1 while snowing. The sun adds one shadow pass.
 import * as THREE from './three.module.min.js'
@@ -13,11 +13,11 @@ export const kinds = ['clear', 'cloudy', 'rain', 'storm', 'snow']
 // cover: cloud cover, dark: cloud base darkness, fog: FogExp2 density, wind in m/s,
 // sun: share of direct light that gets through, bolt: lightning.
 const presets = {
-  clear: { cover: 0.22, dark: 0, rain: 0, snow: 0, fog: 0.00016, wind: 2, sun: 1, bolt: 0 },
-  cloudy: { cover: 0.74, dark: 0.28, rain: 0, snow: 0, fog: 0.00034, wind: 4, sun: 0.4, bolt: 0 },
-  rain: { cover: 0.97, dark: 0.58, rain: 0.55, snow: 0, fog: 0.0013, wind: 6, sun: 0.15, bolt: 0 },
-  storm: { cover: 1, dark: 0.92, rain: 1, snow: 0, fog: 0.0021, wind: 13, sun: 0.06, bolt: 1 },
-  snow: { cover: 1, dark: 0.3, rain: 0, snow: 1, fog: 0.0026, wind: 2.5, sun: 0.2, bolt: 0 },
+  clear: { cover: 0.2, dark: 0, rain: 0, snow: 0, fog: 0.00014, wind: 2, sun: 1, bolt: 0 },
+  cloudy: { cover: 0.74, dark: 0.28, rain: 0, snow: 0, fog: 0.00032, wind: 4, sun: 0.4, bolt: 0 },
+  rain: { cover: 0.97, dark: 0.6, rain: 0.55, snow: 0, fog: 0.00125, wind: 6, sun: 0.14, bolt: 0 },
+  storm: { cover: 1, dark: 0.94, rain: 1, snow: 0, fog: 0.00195, wind: 13, sun: 0.06, bolt: 1 },
+  snow: { cover: 1, dark: 0.3, rain: 0, snow: 1, fog: 0.0024, wind: 2.5, sun: 0.2, bolt: 0 },
 }
 const fields = Object.keys(presets.clear)
 const LATITUDE = (-26.2 * Math.PI) / 180
@@ -63,9 +63,9 @@ float value(vec2 p) {
 }
 float fbm(vec2 p) {
   float a = 0.5, s = 0.0;
-  for (int i = 0; i < 5; i++) {
+  for (int i = 0; i < 4; i++) {
     s += a * value(p);
-    p = p * 2.03 + vec2(17.0, 9.0);
+    p = p * 2.04 + vec2(17.0, 9.0);
     a *= 0.5;
   }
   return s;
@@ -89,13 +89,19 @@ ${noise}
 void main() {
   vec3 d = normalize(vDir);
   float h = max(d.y, 0.0);
-  float g = pow(1.0 - h, 3.2);
+  float g = pow(1.0 - h, 3.35);
+  float golden = (1.0 - smoothstep(-0.02, 0.36, uSunDir.y)) * (1.0 - uNight) * (1.0 - 0.72 * uCover * uCover);
   vec3 col = mix(uZenith, uHorizon, g);
   // On clear days the physical sky (atmosphere.js) under the clouds; it has its own glow round the sun.
   if (uAtmoMix > 0.0) col = mix(col, textureCube(uAtmo, vec3(d.x, max(d.y, 0.004), d.z)).rgb * uAtmoScale, uAtmoMix);
   float sd = max(dot(d, uSunDir), 0.0);
-  // Warm scattering around a low sun.
-  col += uGlow * (pow(sd, 5.0) * 0.55 + pow(sd, 40.0) * 0.9) * (0.25 + 0.75 * g) * (1.0 - 0.7 * uAtmoMix);
+  // Highveld Rayleigh + Mie horizon warmth and crisp forward solar aureole.
+  float mie = pow(sd, 5.5) * 0.5 + pow(sd, 34.0) * 0.85;
+  col += uGlow * mie * (0.28 + 0.72 * g) * (1.0 - 0.62 * uAtmoMix);
+  // Anti-solar rose-violet Belt of Venus twilight arch opposite a low Highveld sun.
+  float antiSun = max(dot(d, -uSunDir), 0.0);
+  float venusBand = smoothstep(0.0, 0.11, h) * (1.0 - smoothstep(0.11, 0.34, h));
+  col += vec3(0.58, 0.24, 0.34) * golden * venusBand * (0.35 + 0.65 * antiSun) * 0.38;
   if (uNight > 0.02) {
     vec3 p = d * 190.0;
     vec3 f = fract(p) - 0.5;
@@ -104,35 +110,44 @@ void main() {
     star *= 0.55 + 0.45 * sin(uTime * 2.6 + r * 97.0);
     col += vec3(0.9, 0.95, 1.0) * star * uNight * uNight * smoothstep(0.02, 0.3, d.y) * (0.6 + 2.4 * fract(r * 211.0));
   }
-  col += uSunCol * (smoothstep(0.99982, 0.99993, sd) * 26.0 + pow(sd, 1400.0) * 5.0 + pow(sd, 120.0) * 0.45) * uSunVis;
+  col += uSunCol * (smoothstep(0.99982, 0.99993, sd) * 20.0 + pow(sd, 1900.0) * 4.2 + pow(sd, 150.0) * 0.42) * uSunVis;
   float md = max(dot(d, uMoonDir), 0.0);
   float moon = smoothstep(0.99986, 0.99992, md);
-  col += vec3(0.86, 0.92, 1.0) * (moon * (1.5 + 0.8 * value(d.xy * 260.0)) + pow(md, 500.0) * 0.12) * uMoonVis;
+  col += vec3(0.86, 0.92, 1.0) * (moon * (1.5 + 0.8 * value(d.xy * 260.0)) + pow(md, 500.0) * 0.14) * uMoonVis;
   float dens = 0.0;
   if (d.y > -0.03) {
-    vec2 uv = d.xz / (d.y + 0.17) * 1.05 + uScroll;
-    float f = fbm(uv) * 0.74 + fbm(uv * 2.9 + 31.0) * 0.26;
+    vec2 uv = d.xz / (d.y + 0.165) * 1.06 + uScroll;
+    float warp = fbm(uv * 1.15 - uScroll * 0.35);
+    float f = fbm(uv + (warp - 0.5) * 0.28) * 0.72 + fbm(uv * 2.85 + 31.0) * 0.28;
     float edge = mix(0.74, 0.13, uCover);
-    dens = smoothstep(edge, edge + 0.27, f) * smoothstep(-0.01, 0.13, d.y);
-    // Brighter on the side facing the light, darker in thick cores.
+    dens = smoothstep(edge, edge + 0.26, f) * smoothstep(-0.01, 0.125, d.y);
+    // Directional self-shadowing & warm/silver forward scattering rims on cumulus ridges.
     vec2 toSun = normalize(uSunDir.xz + vec2(1e-4));
-    float lit = clamp(0.5 + (f - fbm(uv + toSun * 0.13)) * 3.2, 0.0, 1.0) * (1.0 - 0.45 * smoothstep(edge + 0.1, edge + 0.5, f));
+    float fSun = fbm(uv + toSun * 0.14);
+    float lit = clamp(0.5 + (f - fSun) * 3.4, 0.0, 1.0) * (1.0 - 0.48 * smoothstep(edge + 0.1, edge + 0.48, f));
     vec3 cloud = mix(uCloudShade, uCloudLit, lit);
-    cloud += uFlash * vec3(0.75, 0.82, 1.0) * (0.45 + 2.2 * pow(max(dot(d, uFlashDir), 0.0), 3.0));
+    float silver = (1.0 - smoothstep(edge, edge + 0.32, f)) * pow(sd, 6.0) * (0.35 + 0.65 * golden);
+    cloud += uSunCol * silver * 0.85 * uSunVis;
+    // Sheet lightning lights the storm anvil from within around the bolt bearing.
+    cloud += uFlash * vec3(0.74, 0.83, 1.0) * (0.55 + 2.6 * pow(max(dot(d, uFlashDir), 0.0), 2.8));
     col = mix(col, cloud, dens);
   }
   if (uBolt > 0.0) {
-    // A forked stroke between the cloud base and the horizon.
+    // A forked stroke between the cloud base and the horizon, plus a secondary branch.
     float a = atan(d.x, -d.z) - atan(uFlashDir.x, -uFlashDir.z);
     a = mod(a + 3.14159265, 6.2831853) - 3.14159265;
     float y = clamp(d.y, 0.0, 1.0);
     float path = (value(vec2(y * 26.0, uTime)) - 0.5) * 0.16 + (value(vec2(y * 90.0, 3.0)) - 0.5) * 0.03;
     float w = 0.0022 + 0.004 * y;
-    float stroke = smoothstep(w, 0.0, abs(a - path * (1.2 - y))) * smoothstep(0.46, 0.38, y) * step(0.0, d.y);
-    col += vec3(0.85, 0.9, 1.0) * stroke * uBolt * 22.0;
+    float mainS = smoothstep(w, 0.0, abs(a - path * (1.2 - y)));
+    float forkY = 0.32;
+    float branchPath = path * (1.2 - y) + (forkY - y) * 0.38 + (value(vec2(y * 64.0, 7.0 + uTime)) - 0.5) * 0.024;
+    float branch = smoothstep(w * 0.65, 0.0, abs(a - branchPath)) * smoothstep(forkY, forkY - 0.02, y) * smoothstep(0.05, 0.14, y);
+    float stroke = max(mainS, branch * 0.72) * smoothstep(0.46, 0.38, y) * step(0.0, d.y);
+    col += vec3(0.84, 0.91, 1.0) * stroke * uBolt * 20.0;
   }
   // Fade into the fog colour so distant geometry meets the sky without a seam.
-  col = mix(col, uFog, smoothstep(0.11, -0.01, d.y) * (0.82 + 0.18 * uCover));
+  col = mix(col, uFog, smoothstep(0.115, -0.01, d.y) * (0.84 + 0.16 * uCover));
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -292,8 +307,9 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
   lens.near = 1
   lens.far = SHADOW_DISTANCE * 2
   lens.updateProjectionMatrix?.()
-  sun.shadow.bias = -0.0004
-  sun.shadow.normalBias = SHADOW_HALF > 100 ? 0.11 : 0.09
+  sun.shadow.bias = -0.00028
+  sun.shadow.normalBias = SHADOW_HALF > 100 ? 0.075 : 0.055
+  sun.shadow.radius = 2.4
 
   const skyUniforms = {
     uZenith: { value: new THREE.Color() },
@@ -380,23 +396,23 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     air: new THREE.Color(),
   }
   const palette = {
-    zenithDay: new THREE.Color(0.085, 0.24, 0.7),
-    horizonDay: new THREE.Color(0.5, 0.67, 0.93),
-    zenithDusk: new THREE.Color(0.09, 0.11, 0.3),
-    horizonDusk: new THREE.Color(0.95, 0.44, 0.17),
-    zenithNight: new THREE.Color(0.0045, 0.0075, 0.02),
-    horizonNight: new THREE.Color(0.036, 0.026, 0.02), // sodium glow of the city
-    sunHigh: new THREE.Color(1, 0.96, 0.88),
-    sunLow: new THREE.Color(1, 0.5, 0.2),
-    moon: new THREE.Color(0.6, 0.72, 1),
-    overcast: new THREE.Color(0.62, 0.66, 0.72),
-    stormBase: new THREE.Color(0.1, 0.115, 0.15),
-    cloudNight: new THREE.Color(0.05, 0.04, 0.034),
-    skyLightDay: new THREE.Color(0.62, 0.78, 1),
-    skyLightNight: new THREE.Color(0.22, 0.28, 0.48),
-    groundDay: new THREE.Color(0.42, 0.36, 0.28),
-    groundNight: new THREE.Color(0.24, 0.17, 0.1),
-    flash: new THREE.Color(0.78, 0.85, 1),
+    zenithDay: new THREE.Color(0.068, 0.215, 0.68),
+    horizonDay: new THREE.Color(0.52, 0.68, 0.91),
+    zenithDusk: new THREE.Color(0.075, 0.095, 0.29),
+    horizonDusk: new THREE.Color(0.98, 0.42, 0.16),
+    zenithNight: new THREE.Color(0.004, 0.007, 0.022),
+    horizonNight: new THREE.Color(0.042, 0.029, 0.022), // sodium glow of the city
+    sunHigh: new THREE.Color(1, 0.965, 0.89),
+    sunLow: new THREE.Color(1, 0.47, 0.19),
+    moon: new THREE.Color(0.62, 0.74, 1),
+    overcast: new THREE.Color(0.59, 0.64, 0.71),
+    stormBase: new THREE.Color(0.085, 0.105, 0.145),
+    cloudNight: new THREE.Color(0.048, 0.038, 0.033),
+    skyLightDay: new THREE.Color(0.58, 0.77, 1),
+    skyLightNight: new THREE.Color(0.22, 0.29, 0.48),
+    groundDay: new THREE.Color(0.44, 0.34, 0.24), // warm Gauteng red-earth & veld bounce
+    groundNight: new THREE.Color(0.24, 0.17, 0.105),
+    flash: new THREE.Color(0.76, 0.85, 1),
     white: new THREE.Color(1, 1, 1),
   }
 
@@ -544,22 +560,22 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     fog.color.lerp(c.cloud, cur.cover * 0.55)
     if (flash) fog.color.lerp(palette.flash, flash * 0.35)
     skyUniforms.uFog.value.copy(fog.color)
-    ambient.color.copy(palette.skyLightNight).lerp(palette.skyLightDay, daylight).lerp(palette.overcast, grey * daylight * 0.8)
+    ambient.color.copy(palette.skyLightNight).lerp(palette.skyLightDay, daylight).lerp(palette.overcast, grey * daylight * 0.78)
     ambient.groundColor.copy(palette.groundNight).lerp(palette.groundDay, daylight)
-    // Clear Highveld days are hard light: a strong sun and deep shade. Cloud fills the shade in.
-    ambient.intensity = mix(0.17, mix(0.52, 1.4, smooth(0.15, 0.85, cur.cover)) * (1 - 0.55 * cur.dark), daylight) + flash * 2.6
+    // Clear Highveld days are crisp hard light: warm sun, cool cerulean shadow fill, earthy bounce.
+    ambient.intensity = mix(0.18, mix(0.56, 1.38, smooth(0.15, 0.85, cur.cover)) * (1 - 0.52 * cur.dark), daylight) + flash * 2.8
     if (flash) ambient.color.lerp(palette.flash, Math.min(1, flash))
     if (alt > -0.04) {
       lightDir.copy(sunDir)
       sun.color.copy(sunColour)
-      sun.intensity = 3.9 * direct
+      sun.intensity = 3.7 * direct
     } else {
       lightDir.copy(moonDir)
       sun.color.copy(palette.moon)
-      sun.intensity = 0.26 * night * smooth(-0.04, -0.14, alt) * (0.3 + 0.7 * (1 - grey)) * smooth(0, 0.12, moonDir.y)
+      sun.intensity = 0.28 * night * smooth(-0.04, -0.14, alt) * (0.3 + 0.7 * (1 - grey)) * smooth(0, 0.12, moonDir.y)
     }
     follow(focus)
-    if (renderer) renderer.toneMappingExposure = mix(1.2, 1.3, night) * (1 - 0.08 * cur.dark * daylight)
+    if (renderer) renderer.toneMappingExposure = (mix(1.06, 1.24, night) + 0.04 * golden) * (1 - 0.08 * cur.dark * daylight)
 
     // Precipitation rides in a box around the camera and wraps in the shader.
     if (camera?.getWorldPosition) camera.getWorldPosition(eye)
@@ -571,7 +587,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     }
     lastEye.copy(eye)
     hasEye = true
-    const particleLight = mix(0.26, 1, daylight * (1 - 0.45 * cur.dark)) + flash * 0.8
+    const particleLight = mix(0.3, 1, daylight * (1 - 0.42 * cur.dark)) + flash * 1.1
     const rainAmount = clamp(cur.rain, 0, 1),
       rainCount = rainAmount > 0.02 ? Math.floor(RAIN_MAX * rainAmount ** 0.8) : 0
     rain.visible = rainCount > 0
@@ -587,8 +603,8 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
       const len = tmp.length()
       tmp.multiplyScalar(clamp(len, 0.3, 2.2) / (len || 1))
       u.uStreak.value.copy(tmp)
-      u.uColor.value.setRGB(0.72, 0.78, 0.87).multiplyScalar(particleLight)
-      u.uOpacity.value = 0.3 + 0.16 * rainAmount
+      u.uColor.value.setRGB(0.75, 0.82, 0.91).multiplyScalar(particleLight)
+      u.uOpacity.value = 0.32 + 0.16 * rainAmount
     }
     const snowAmount = clamp(cur.snow, 0, 1),
       snowCount = snowAmount > 0.02 ? Math.floor(SNOW_MAX * snowAmount) : 0

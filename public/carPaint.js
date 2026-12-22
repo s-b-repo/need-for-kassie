@@ -311,43 +311,76 @@ const FRAGMENT = /* glsl */ `
   float coatPaint = min(vCoat, 1.0), coatGlass = saturate(vCoat - 1.0);
   if (coatPaint > 0.01) {
     vec3 coatN = normal;
-    float coatNV = saturate(dot(coatN, geometryViewDir));
-    float coatF = mix(0.08, 0.18, coatGlass);
-    coatF = coatF + (1.0 - coatF) * pow(1.0 - coatNV, 4.2);
-    // Grounded sill/arch contact AO: lower bodywork stays slightly deeper in ambient bounce.
-    float coatGroundAO = mix(0.76 + 0.24 * smoothstep(0.08, 0.42, vGrimeP.y), 1.0, coatGlass);
-    float coatAmount = coatF * coatPaint * uCoatGain * (1.0 - 0.8 * coatGrime) * (1.0 - 0.75 * coatCrack);
+    float coatWet = saturate((uCoatGain - 1.0) * 1.15);
     #ifdef COAT_STRENGTH
-    coatAmount *= mix(float(COAT_STRENGTH), 1.0, coatGlass);
+    float coatStr = float(COAT_STRENGTH);
+    #else
+    float coatStr = 1.0;
     #endif
+    float coatEff = mix(coatStr, 1.0, coatGlass);
+    float coatMatte = smoothstep(0.1, 0.55, coatEff);
+    // Subtle close-range rain-bead surface micro-normal perturbation when wet (uniform branch keeps dFdx/dFdy legal).
+    float coatDist = length(vViewPosition);
+    if (uCoatGain > 1.08) {
+      float bN = coatNoise(vGrimeP * 54.0);
+      vec3 bDx = dFdx(vViewPosition), bDy = dFdy(vViewPosition);
+      vec3 bR1 = cross(bDy, coatN), bR2 = cross(coatN, bDx);
+      float bDet = dot(bDx, bR1);
+      float beadFade = (1.0 - smoothstep(4.0, 12.0, coatDist)) * coatWet * (1.0 - smoothstep(0.55, 0.85, coatGrime)) * (0.35 + 0.65 * saturate(vGrimeUp));
+      if (abs(bDet) > 1e-6 && beadFade > 0.005) {
+        vec3 bGrad = sign(bDet) * (dFdx(bN) * bR1 + dFdy(bN) * bR2);
+        coatN = normalize(abs(bDet) * coatN - bGrad * (0.045 * beadFade));
+      }
+    }
+    float coatNV = saturate(dot(coatN, geometryViewDir));
+    // Dielectric Fresnel: low head-on (keeps dark/obsidian paint deep & rich), razor crisp at grazing angles.
+    float coatF0 = mix(mix(0.045, 0.14, clamp(coatStr - 1.0, 0.0, 1.0)), 0.065, coatGlass);
+    float coatF = coatF0 + (1.0 - coatF0) * pow(max(1.0 - coatNV, 0.0), mix(4.8, 4.1, coatGlass));
+    // Deeper grounded sill, bumper valance & lower wheel-arch contact AO.
+    float coatArch = 0.88 + 0.12 * smoothstep(0.0, 0.55, abs(vGrimeUp));
+    float coatGroundAO = mix((0.68 + 0.32 * smoothstep(0.05, 0.5, vGrimeP.y)) * coatArch, 1.0, coatGlass);
+    float coatGainEff = mix(0.28 + 0.72 * coatMatte, 1.0, coatGlass) * uCoatGain;
+    float coatAmount = coatF * coatPaint * coatGainEff * (1.0 - 0.82 * coatGrime) * (1.0 - 0.75 * coatCrack);
+    coatAmount *= coatEff;
     #ifdef COAT_PEARL
     // Pearl: the colour under the lacquer leans through the spectrum as the panel turns away.
     vec3 coatShift = 0.5 + 0.5 * cos(6.2832 * (coatNV * 0.9 + vec3(0.0, 0.33, 0.67)));
     float coatPearl = float(COAT_PEARL) * (1.0 - coatGlass);
-    reflectedLight.directDiffuse *= mix(vec3(1.0), coatShift * 1.5, coatPearl);
-    reflectedLight.indirectDiffuse *= mix(vec3(1.0), coatShift * 1.5, coatPearl);
+    reflectedLight.directDiffuse *= mix(vec3(1.0), coatShift * 1.42, coatPearl);
+    reflectedLight.indirectDiffuse *= mix(vec3(1.0), coatShift * 1.42, coatPearl);
     #endif
-    reflectedLight.directDiffuse *= (1.0 - 0.58 * coatAmount) * coatGroundAO;
-    reflectedLight.indirectDiffuse *= (1.0 - 0.58 * coatAmount) * coatGroundAO;
+    // Energy conservation clamped so wet chrome never drives diffuse negative.
+    float coatDiffKeep = saturate(1.0 - 0.55 * min(coatAmount, 1.25)) * coatGroundAO;
+    reflectedLight.directDiffuse *= coatDiffKeep;
+    reflectedLight.indirectDiffuse *= coatDiffKeep;
     #ifdef USE_ENVMAP
-    // Glass is flat and sharp. Paint has a trace of orange peel that softens the mirror.
-    vec3 coatSky = getIBLRadiance(geometryViewDir, coatN, mix(0.085, 0.025, coatGlass)) * 2.15;
+    // Glass is optically sharp & subtly emerald-slate tinted; wet rain film sharpens paint clearcoat.
+    float coatRoughIBL = mix(mix(0.082, 0.032, coatWet) + (1.0 - coatMatte) * 0.24, 0.018, coatGlass);
+    vec3 coatSky = getIBLRadiance(geometryViewDir, coatN, coatRoughIBL) * mix(1.95, 2.15, coatGlass);
     vec3 coatDir = inverseTransformDirection(reflect(-geometryViewDir, coatN), viewMatrix);
-    float coatCrisp = 1.0 - smoothstep(0.42, 0.82, inverseTransformDirection(coatN, viewMatrix).y);
-    reflectedLight.indirectSpecular += coatStreet(coatDir, coatSky, mix(0.028, 0.007, coatGlass), coatCrisp) * coatAmount;
+    float coatCrisp = (1.0 - smoothstep(0.42, 0.82, inverseTransformDirection(coatN, viewMatrix).y)) * mix(coatMatte, 1.0, coatGlass);
+    vec3 coatTint = mix(vec3(1.0), vec3(0.84, 0.94, 0.98), coatGlass * 0.75);
+    float coatEnvAmt = min(coatAmount, mix(1.85, 2.35, clamp(coatStr - 1.0, 0.0, 1.0)));
+    reflectedLight.indirectSpecular += coatStreet(coatDir, coatSky, mix(0.028 + (1.0 - coatMatte) * 0.09, 0.006, coatGlass), coatCrisp) * coatTint * coatEnvAmt;
     #endif
     #if NUM_DIR_LIGHTS > 0
     vec3 coatL = directionalLights[0].direction;
     float coatNL = saturate(dot(coatN, coatL));
     float coatNH = saturate(dot(coatN, normalize(coatL + geometryViewDir)));
-    // Tight clearcoat sun highlight plus subtle micro metallic flake sparkle at close range.
-    float coatSpot = pow(coatNH, 1500.0) * 30.0 + pow(coatNH, 88.0) * 0.55;
-    #ifdef COAT_STRENGTH
-    float flakeFar = 1.0 - smoothstep(6.0, 26.0, length(vViewPosition));
-    float flake = smoothstep(0.84, 0.99, coatNoise(vGrimeP * 190.0)) * flakeFar * (1.0 - coatGlass) * (1.0 - coatGrime);
-    coatSpot += flake * pow(coatNH, 22.0) * 0.72 * clamp(float(COAT_STRENGTH) - 0.5, 0.0, 1.2);
-    #endif
-    reflectedLight.directSpecular += directionalLights[0].color * coatSpot * coatNL * coatAmount;
+    // Dual-lobe clearcoat specular: razor lacquer highlight + soft basecoat sheen, capped to avoid bloom blowout.
+    float lobeTight = pow(max(coatNH, 0.0), mix(1250.0, 1600.0, coatGlass)) * mix(16.0, 20.0, coatGlass) * mix(coatMatte, 1.0, coatGlass);
+    float lobeSoft = pow(max(coatNH, 0.0), 72.0) * 0.42 * (0.35 + 0.65 * coatMatte);
+    float coatSpot = lobeTight + lobeSoft;
+    float flakeFar = 1.0 - smoothstep(6.0, 24.0, coatDist);
+    if (flakeFar > 0.01 && coatGlass < 0.5 && coatGrime < 0.85 && coatStr > 0.35) {
+      float fA = coatNoise(vGrimeP * 175.0);
+      float fB = coatNoise(vGrimeP * 290.0 + 13.7);
+      float flake = smoothstep(0.82, 0.985, fA * 0.65 + fB * 0.35) * flakeFar * (1.0 - coatGrime);
+      vec3 flakeHue = mix(vec3(1.0), diffuseColor.rgb * 1.45 + 0.15, 0.42);
+      float flakeGain = flake * pow(max(coatNH, 0.0), 20.0) * 0.68 * clamp(coatStr, 0.0, 1.15);
+      reflectedLight.directSpecular += directionalLights[0].color * flakeHue * flakeGain * coatNL * min(coatAmount, 1.4);
+    }
+    reflectedLight.directSpecular += directionalLights[0].color * coatSpot * coatNL * min(coatAmount, mix(1.45, 2.0, coatGlass));
     #endif
   }
 }`

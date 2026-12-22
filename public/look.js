@@ -31,15 +31,66 @@ const { min, max, round, sqrt } = Math
 // framebuffer (about 46 MB at 1600×900, twice that at a 1.5 pixel ratio) and resolve it each frame.
 // Low never had it. Anything that would draw the game's scene straight to the canvas (a 'world' cut
 // scene, say) should draw through look.post instead: a direct draw compiles every material again.
+// Smart software-WebGL detection (SwiftShader, llvmpipe, Microsoft Basic Render Driver, etc.)
+// so low-end/software contexts shed pixel ratio, MSAA, and heavy occlusion immediately.
+export function detectSoftwareRenderer(renderer) {
+  try {
+    const gl = renderer?.getContext?.()
+    if (!gl) return false
+    const ext = gl.getExtension?.('WEBGL_debug_renderer_info')
+    const raw = ext
+      ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '')
+      : String(gl.getParameter?.(gl.RENDERER) ?? '')
+    return /swiftshader|llvmpipe|softpipe|software|basic render driver|warp/i.test(raw)
+  } catch {
+    return false
+  }
+}
+
+// Calibrates post-processing options handed to post.js against live Gauteng weather & time of day.
+// - Tames daylight bloom so crisp white cars & bright sky never halo or wash out.
+// - Lifts bloom subtly at golden hour, dusk, night, rain-wet streets, and lightning flashes.
+// - Tunes AO shade, film grain, vignette, and ultra-mode polish while capping software WebGL cost.
+export function calibrateLookOptions(options = {}, weather = null, { effects = 2, software = false } = {}) {
+  const plain = !!options.plain || !effects
+  if (plain) return { ...options, plain: true, ultra: false, shade: 0, lens: 0, rush: 0, grain: 0, vignette: 0, night: 0 }
+  const night = min(1, max(0, options.night ?? weather?.night ?? 0))
+  const wetness = min(1, max(0, weather?.wetness ?? 0)) * (1 - min(1, max(0, weather?.snow ?? 0)))
+  const cover = min(1, max(0, weather?.cover ?? 0))
+  const flash = min(1, max(0, weather?.flash ?? 0))
+  const alt = weather?.sunDirection?.y ?? 0.5
+  const golden = (1 - min(1, max(0, (alt + 0.04) / 0.36))) * (1 - night) * (1 - 0.65 * cover)
+  const ultra = effects >= 3 && !software
+
+  // Crisp daylight keeps bloom selective (prevents sunlit white car blowout); night/wet/flash sing.
+  const baseBloom = options.bloom ?? (0.35 + 0.4 * night)
+  const bloomScale = 0.62 + 0.38 * night + 0.14 * golden + 0.12 * wetness + 0.22 * flash
+  const bloom = min(ultra ? 0.92 : 0.88, max(0.08, baseBloom * bloomScale * (ultra ? 0.92 : 1)))
+
+  // Midday hard Highveld sun gets slightly crisper contact AO; thick overcast/fog softens it.
+  const rawShade = software ? 0 : (options.shade ?? (effects > 1 ? 0.85 : 0))
+  const shade = rawShade > 0
+    ? min(ultra ? 0.98 : 0.92, rawShade * (1.06 - 0.16 * cover - 0.08 * night))
+    : 0
+
+  // Subtle dynamic vignette & cleaner daylight film grain (sensor grain lifts naturally at night).
+  const rush = min(ultra ? 0.085 : 0.075, max(0, options.rush ?? 0))
+  const vignette = min(0.56, max(0.14, (options.vignette ?? 0.26) + 0.04 * golden + 0.05 * night + rush * 0.7))
+  const grain = min(0.055, max(0.004, (options.grain ?? 0.014) * (0.72 + 0.34 * night + 0.1 * flash)))
+
+  return { ...options, plain: false, ultra, shade, bloom, rush, vignette, grain, night }
+}
+
 export function createRenderer({ canvas, low = false }) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
   compressTextures(renderer)
-  renderer.setPixelRatio(low ? 1 : min(globalThis.devicePixelRatio || 1, 1.5))
+  const software = detectSoftwareRenderer(renderer)
+  renderer.setPixelRatio(low || software ? 1 : min(globalThis.devicePixelRatio || 1, 1.5))
   renderer.shadowMap.enabled = !low
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.ACESFilmicToneMapping
-  renderer.toneMappingExposure = 1.08
+  renderer.toneMappingExposure = 1.04
   return renderer
 }
 
@@ -102,9 +153,13 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
 
   const environment = !low && weather?.ambient ? createEnvironment({ renderer, scene, weather }) : null
 
+  const software = detectSoftwareRenderer(renderer)
   let post = null
   if (!low) {
-    try { post = createPost(renderer) } catch (e) { console.error('post', e) }
+    try {
+      post = createPost(renderer)
+      if (software && post) post.msaa = 0
+    } catch (e) { console.error('post', e) }
   }
   const keeper = createKeeper(settings.effects)
 
@@ -112,6 +167,7 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
     get post() { return post },
     get sunShadows() { return sunShadows },
     get air() { return air },
+    get isSoftware() { return software },
     // The Poly Haven sky being shown, for the studio shot (skylight.js `photos`), or null.
     get photos() { return environment?.photos ?? null },
     get wanted() { return keeper.wanted },
@@ -130,7 +186,8 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
         return
       }
       try {
-        post.render(scene, camera, { ...options, plain: !settings.effects, ultra: settings.effects >= 3 })
+        const tuned = calibrateLookOptions(options, weather, { effects: settings.effects, software })
+        post.render(scene, camera, tuned)
       } catch (e) {
         console.error('post', e)
         post.dispose()
@@ -148,6 +205,7 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
       sunShadows?.dispose()
       sunShadows = null
       air?.dispose()
+      air = null
       environment?.dispose()
       post?.dispose()
       post = null
@@ -168,31 +226,50 @@ function createEnvironment({ renderer, scene, weather }) {
   around.add(dome)
   const pos = dome.geometry.attributes.position, tint = new Float32Array(pos.count * 3)
   dome.geometry.setAttribute('color', new THREE.BufferAttribute(tint, 3))
-  const zenith = new THREE.Color(), horizon = new THREE.Color(), soil = new THREE.Color(), mixed = new THREE.Color()
+  const zenith = new THREE.Color(), horizon = new THREE.Color(), soil = new THREE.Color(), mixed = new THREE.Color(), sunGlow = new THREE.Color()
   let key = '', target = null, at = performance.now()
   return {
     photos,
     update() {
       const t = performance.now(), dt = min(0.25, (t - at) / 1000)
       at = t
-      photos.update({ hours: weather.time, kind: weather.kind, sun: weather.sunDirection, level: weather.ambient.intensity * 0.45, dt })
+      const wet = (weather.wetness ?? 0) * (1 - (weather.snow ?? 0))
+      const alt = weather.sunDirection?.y ?? 0.5
+      const golden = (1 - min(1, max(0, (alt + 0.04) / 0.34))) * (1 - (weather.night ?? 0))
+      const envGain = 0.43 + 0.09 * golden + 0.1 * wet + 0.06 * (weather.night ?? 0)
+      photos.update({
+        hours: weather.time,
+        kind: weather.kind,
+        sun: weather.sunDirection,
+        level: max(0.08, weather.ambient.intensity * envGain),
+        flash: weather.flash ?? 0,
+        dt,
+      })
       if (photos.texture) {
         scene.environment = photos.texture
         scene.environmentRotation.copy(photos.rotation)
         scene.environmentIntensity = photos.intensity
         return
       }
-      const now = round(weather.night * 30) + weather.kind + round((weather.cover ?? 0) * 6) + (weather.flash > 0.2 ? 'f' : '')
+      const sunStep = round((weather.sunDirection?.y ?? 0) * 8)
+      const now = round(weather.night * 30) + weather.kind + round((weather.cover ?? 0) * 6) + sunStep + (weather.flash > 0.2 ? 'f' : '')
       if (now === key) return
       key = now
       const level = weather.ambient.intensity
-      zenith.copy(weather.ambient.color).multiplyScalar(level * 0.8)
-      horizon.copy(scene.fog?.color ?? zenith).multiplyScalar(0.55 + 0.45 * level)
-      soil.copy(weather.ambient.groundColor).multiplyScalar(level * 0.22)
+      const sx = weather.sunDirection?.x ?? 0, sy = weather.sunDirection?.y ?? 1, sz = weather.sunDirection?.z ?? 0
+      zenith.copy(weather.ambient.color).multiplyScalar(level * 0.78)
+      horizon.copy(scene.fog?.color ?? zenith).multiplyScalar(0.58 + 0.42 * level)
+      soil.copy(weather.ambient.groundColor).multiplyScalar(level * 0.28)
+      sunGlow.setRGB(1, 0.62, 0.34).multiplyScalar(golden * 0.65 * max(0.25, level))
       for (let i = 0; i < pos.count; i++) {
-        const up = pos.getY(i) / 10
-        if (up >= 0) mixed.copy(horizon).lerp(zenith, sqrt(up))
-        else mixed.copy(horizon).lerp(soil, min(1, -up * 5))
+        const vx = pos.getX(i) / 10, up = pos.getY(i) / 10, vz = pos.getZ(i) / 10
+        if (up >= 0) {
+          mixed.copy(horizon).lerp(zenith, sqrt(up))
+          if (golden > 0.01) {
+            const sd = max(0, vx * sx + up * sy + vz * sz)
+            mixed.addScaledVector(sunGlow, sd * sd * (1 - up) * (1 - up))
+          }
+        } else mixed.copy(horizon).lerp(soil, min(1, -up * 5))
         tint[3 * i] = mixed.r; tint[3 * i + 1] = mixed.g; tint[3 * i + 2] = mixed.b
       }
       dome.geometry.attributes.color.needsUpdate = true
@@ -200,7 +277,7 @@ function createEnvironment({ renderer, scene, weather }) {
       target?.dispose()
       target = next
       scene.environment = next.texture
-      scene.environmentIntensity = 0.5
+      scene.environmentIntensity = 0.48 + 0.14 * wet + 0.08 * golden
     },
     dispose() {
       photos.dispose()
