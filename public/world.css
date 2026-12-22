@@ -225,6 +225,10 @@
 @media (prefers-reduced-motion: reduce) {
   #rw-callout, #rw-gadget.ready, #rw-mult.max, #rw-shift.redline i { animation: none; }
 }
+/* Skip live canvas backdrop blur on low/software WebGL to avoid extra compositor readbacks. */
+#roam-world.low-gfx :is(#rw-street, #rw-status, #rw-goal, #rw-dash, #rw-map, #rw-callout, #rw-customizer) {
+  backdrop-filter: none;
+}
 #rw-map {
   position: absolute;
   bottom: 2.8rem;

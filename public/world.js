@@ -318,6 +318,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const fame = storage ? createReputation(storage) : createReputation()
   let hotPeak = 0, wasHot = 0
   root.id = 'roam-world'
+  if (low) root.classList.add('low-gfx')
   root.innerHTML = `<canvas id="rw-view"></canvas><div id="rw-cam" hidden><i></i><b>● REC</b><span id="rw-stamp"></span></div>
     <div id="rw-top"><div id="rw-street"><small id="rw-suburb"></small><strong id="rw-name"></strong></div>
       <div id="rw-goal" hidden><div class="rw-goal-head"><small id="rw-goal-title"></small><b id="rw-goal-pay"></b></div><strong id="rw-goal-text"></strong><div class="rw-goal-row"><span id="rw-goal-meta"></span><span id="rw-goal-clock"></span></div><div id="rw-goal-bar"><div></div></div></div>
@@ -1171,6 +1172,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const streetMult = createStreetMultiplier()
   const speedBlitz = createSpeedBlitz({ rng: random })
   const jackpots = createJackpotTracker()
+  const isFunRoadEdge = (e) => e.kind >= 1 && e.kind <= 6 && !(e.flags & F.tunnel)
+  const funRoad = (x, z, r) => city.nearestRoad(x, z, r, isFunRoadEdge)
   const blitzGroup = new THREE.Group()
   const blitzPylonGeo = new THREE.BoxGeometry(0.45, 7.6, 0.45)
   const blitzBarGeo = new THREE.BoxGeometry(14.4, 0.55, 0.45)
@@ -2568,8 +2571,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (job.hunt) hunters.raise(job.hunt)
     // A story drive names its chapter (saga.js chapterOf), so the soundstage says the chapter's intro line.
     cue('job-start', { id: job.id, mission: job.story ? mission : undefined })
-    $('goal').hidden = false
-    $('goal-title').textContent = job.title ?? job.name
+    setHidden('goalHidden', hud.goal, false)
+    setText('goalTitle', hud.goalTitle, job.title ?? job.name)
+    hudMemo.goalText = hudMemo.goalMeta = null
     goalCard({ pay: job.story ? '' : job.racers || job.race ? (job.pay ? 'Purse ' + money(job.pay) : '') : job.pay ? money(job.pay) : '' })
     music?.track?.(job.kind === 'dash' ? 0 : job.heat || job.kind === 'stop' ? 2 : 1)
   }
@@ -2651,7 +2655,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     clearStrip()
     job = null
     $('route').hidden = true
-    $('goal').hidden = true
+    setHidden('goalHidden', hud.goal, true)
+    hudMemo.goalTitle = hudMemo.goalText = hudMemo.goalMeta = null
     beacon.visible = false
     if (story) {
       completed = won
@@ -2706,9 +2711,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     dashCar.position.set(racer.x,ground(racer.x,racer.z)+.07,racer.z)
     dashCar.rotation.y = -racer.h
     dashCar.userData.update({speed:racer.speed,steer:0,lights:weather?.night>.3,time:clock,dt})
-    $('goal-text').textContent = t < 0 ? 'Ready  •  ' + Math.ceil(-t) : t < .75 ? 'GO!' :
-      distance >= racer.distance ? '1 / 2   •   Leading' : '2 / 2   •   Chase'
-    $('goal-meta').textContent = max(0,dash.length-round(distance))+' m  ·  '+max(0,t).toFixed(2)+' s'
+    setText('goalText', hud.goalText, t < 0 ? 'Ready  •  ' + Math.ceil(-t) : t < .75 ? 'GO!' :
+      distance >= racer.distance ? '1 / 2   •   Leading' : '2 / 2   •   Chase')
+    setText('goalMeta', hud.goalMeta, max(0,dash.length-round(distance))+' m  ·  '+max(0,t).toFixed(2)+' s')
     if (distance >= dash.length || t >= job.limit) {
       const finish = distance >= dash.length && dash.insideGate(car)
       const seconds = max(0, t - (finish ? clamp((distance-dash.length)/max(1,car.speed),0,dt) : 0))
@@ -2984,8 +2989,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       job.progress = job.time / job.limit
       if (chase.heat === 0 && job.time > 3) return end(true)
     }
-    $('goal-text').textContent = text
-    $('goal-meta').textContent = meta.replace(/\s+·\s+\d+:\d\d$/, '')
+    setText('goalText', hud.goalText, text)
+    setText('goalMeta', hud.goalMeta, meta.replace(/\s+·\s+\d+:\d\d$/, ''))
     goalCard({ left: job.limit ? left : null, progress: job.progress })
     if (left <= 0) end(false, 'Out of time')
   }
@@ -6717,8 +6722,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
     // Escalating Street Multiplier, Cash Drops, Speed Blitz Gates & Jackpot Callouts (streetFun.js).
     const holdFun = racing() || !!mission || !!bust
-    const funRoad = (x, z, r) => city.nearestRoad(x, z, r, (e) => e.kind >= 1 && e.kind <= 6 && !(e.flags & F.tunnel))
-    if (streetMult.tick(dt)?.type === 'mult-lost') hudMemo.multTxt = null
+    if (!holdFun && streetMult.tick(dt)?.type === 'mult-lost') hudMemo.multTxt = null
     for (const ev of cashDrops.frame(dt, car, { hold: holdFun, findRoad: funRoad })) {
       if (ev.type === 'drop-hit') {
         const m = streetMult.hit('drop', ev.total)

@@ -236,7 +236,16 @@ test('world.js, CSS, and HTML wire callouts, FX pools, disposal, memoized HUD, a
     'hudMemo',
     'hitStopLeft',
     'id="rw-hint" hidden',
+    "if (!holdFun && streetMult.tick(dt)?.type === 'mult-lost')",
+    "setHidden('goalHidden', hud.goal, false)",
+    "setHidden('goalHidden', hud.goal, true)",
+    'isFunRoadEdge',
+    "root.classList.add('low-gfx')",
   ]) assert.ok(world.includes(needle), `world.js missing ${needle}`)
+  assert.ok(!world.includes("$('goal').hidden"), 'no raw $(\'goal\').hidden writes bypassing hudMemo')
+  assert.ok(!world.includes("$('goal-title').textContent"), 'no raw $(\'goal-title\').textContent writes bypassing hudMemo')
+  assert.ok(!world.includes("$('goal-text').textContent"), 'no raw $(\'goal-text\').textContent writes bypassing hudMemo')
+  assert.ok(!world.includes("$('goal-meta').textContent"), 'no raw $(\'goal-meta\').textContent writes bypassing hudMemo')
 
   // Disposal in leave().
   const leaveIdx = world.indexOf('function leave(failed = false)')
@@ -251,6 +260,7 @@ test('world.js, CSS, and HTML wire callouts, FX pools, disposal, memoized HUD, a
   assert.match(worldCss, /@keyframes rw-ready-pulse/)
   assert.match(worldCss, /#rw-shift/)
   assert.match(worldCss, /#rw-mult\.max/)
+  assert.match(worldCss, /#roam-world\.low-gfx/)
   assert.match(styleCss, /backdrop-filter:\s*blur/)
   assert.match(styleCss, /label\s*\{/)
   assert.match(styleCss, /em\s*\{/)
