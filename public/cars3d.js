@@ -113,7 +113,7 @@ class Soup {
 // The lamps' material: lit like the rest of the car (a glossy lens, chrome reflectors), glowing
 // where lampInfo.x says the lamp is on. One material, one draw, as before.
 function lampMaterial() {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.2, metalness: 0 })
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0 })
   m.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 lampInfo;\nvarying vec2 vLamp;')
@@ -121,10 +121,9 @@ function lampMaterial() {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vLamp;')
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = mix(metalnessFactor, 1.0, vLamp.y);')
-      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.12, vLamp.y);')
-      // A white lamp may burn out to white; a coloured one is kept dim enough that tone mapping
-      // leaves it red or amber rather than salmon.
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  vec3 lampC = pow(diffuseColor.rgb, vec3(1.8));\n  float lampW = min(lampC.r, min(lampC.g, lampC.b)) / max(max(lampC.r, max(lampC.g, lampC.b)), 1e-3);\n  totalEmissiveRadiance += lampC * vLamp.x * mix(1.1, 3.2, lampW);')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 0.08, vLamp.y);')
+      // Crisp DRL/headlamp white vs deep saturated crimson/amber lenses kept safe under ACES tone mapping.
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  vec3 lampC = pow(diffuseColor.rgb, vec3(1.9));\n  float lampMax = max(max(lampC.r, max(lampC.g, lampC.b)), 1e-3);\n  float lampW = min(lampC.r, min(lampC.g, lampC.b)) / lampMax;\n  float lampLens = mix(0.9, 1.08, smoothstep(0.0, 1.0, vLamp.y));\n  totalEmissiveRadiance += lampC * vLamp.x * mix(1.32, 2.95, lampW) * lampLens;')
   }
   m.customProgramCacheKey = () => 'car-lamps'
   return m
@@ -1911,6 +1910,19 @@ export function buildCar(build = {}, opts = {}) {
     ? [-1, 1].map((s) => [s * (hw + 0.02), st.sill + 0.02, 0.04, st.ra + st.arch + 0.16, s])
     : st.exhaust.flatMap(([x, y]) => (pipes === 1 ? [[x - 0.062, y, 0.036], [x + 0.062, y, 0.036]] : [[x, y, pipes === 2 ? 0.064 : 0.042]]))
   const flames = []
+  const flameOrigins = []
+  const recordFlame = (start, tag, bx, by, bz) => {
+    flames.push([start, tag])
+    const pArr = fx.pos
+    const b = start * 3
+    flameOrigins.push([
+      start, tag,
+      pArr[b], pArr[b + 1], pArr[b + 2],
+      pArr[b + 3], pArr[b + 4], pArr[b + 5],
+      pArr[b + 6], pArr[b + 7], pArr[b + 8],
+      bx, by, bz,
+    ])
+  }
   if (full)
     for (const [x, y, rad, along, side] of tips) {
       if (side) {
@@ -1926,7 +1938,7 @@ export function buildCar(build = {}, opts = {}) {
           for (let k = 0; k < 5; k++) {
             const a0 = (k / 5) * Math.PI * 2, a1 = ((k + 1) / 5) * Math.PI * 2, start = fx.pos.length / 3
             fx.tri([x1, y + lift + flare * Math.sin(a0), along + flare * Math.cos(a0)], [x1, y + lift + flare * Math.sin(a1), along + flare * Math.cos(a1)], [x1 + side * len, y + lift, along], BLACK)
-            flames.push([start, tag])
+            recordFlame(start, tag, x1, y + lift, -along)
           }
         continue
       }
@@ -1951,7 +1963,7 @@ export function buildCar(build = {}, opts = {}) {
         for (let k = 0; k < 5; k++) {
           const a0 = (k / 5) * Math.PI * 2, a1 = ((k + 1) / 5) * Math.PI * 2, start = fx.pos.length / 3
           fx.tri([x + flare * Math.cos(a0), y + lift + flare * Math.sin(a0), u - 0.03], [x + flare * Math.cos(a1), y + lift + flare * Math.sin(a1), u - 0.03], [x, y + lift, u - len], BLACK)
-          flames.push([start, tag])
+          recordFlame(start, tag, x, y + lift, -(u - 0.03))
         }
     }
 
@@ -2103,7 +2115,8 @@ export function buildCar(build = {}, opts = {}) {
   }
   const HEAD_BROKEN = C('#3a4048'), TAIL_BROKEN = C('#2a0a0e')
   const state = {
-    spin: 0, head: null, tail: null, left: null, right: null, flame: null, siren: false, phase: 0, steer: 0, indL: null, indR: null,
+    spin: 0, head: null, tail: null, left: null, right: null, flame: null, flameKey: '', siren: false, phase: 0, steer: 0, indL: null, indR: null,
+    brakeHeat: 0, brakeGlowQ: -1, haloLQ: -1, haloRQ: -1,
     broken: { head: [false, false, false], tail: [false, false, false] },
     // Wheels in place() order (front right, front left, rear right, rear left): toe and lean in radians.
     splay: [0, 0, 0, 0], tilt: [0, 0, 0, 0], shimmy: [0, 0, 0, 0], dentSplay: [0, 0, 0, 0], dents: null,
@@ -2217,9 +2230,23 @@ void main() {
   }
   const hslTmp = new THREE.Color(), compCol = glowColor ? [1 - glowColor[0] * 0.7, 1 - glowColor[1] * 0.7, 1 - glowColor[2] * 0.7] : [1, 1, 1]
   let glowDirtyKey = ''
-  const SIREN_GLOW = C('#2f8dff').map((x) => x * 0.55), FLAME = C('#2aa6ff'), CORE = C('#dff8ff')
+  const SIREN_GLOW = C('#2f8dff').map((x) => x * 0.68), SIREN_CORE = C('#bce6ff').map((x) => x * 0.55)
+  const FLAME = C('#2aa6ff'), CORE = C('#dff8ff')
+  const SURGE_FLAME = C('#7e5cff'), SURGE_CORE = C('#c7fbff')
+  const POP_FLAME = C('#ff7b1a'), POP_CORE = C('#fff0b5')
+  function paintHalo(tag, power) {
+    const list = fx.tags[tag]
+    if (!fxMesh || !list) return
+    const a = fxMesh.geometry.attributes.color
+    const r = SIREN_GLOW[0] * power + SIREN_CORE[0] * power * power * 0.45
+    const g = SIREN_GLOW[1] * power + SIREN_CORE[1] * power * power * 0.45
+    const b = SIREN_GLOW[2] * power + SIREN_CORE[2] * power * power * 0.45
+    for (const i of list) a.setXYZ(i, r, g, b)
+    a.needsUpdate = true
+  }
   function update(s = {}) {
     const speed = Number(s.speed) || 0, steer = Math.max(-1, Math.min(1, Number(s.steer) || 0)), time = Number(s.time) || 0
+    const dt = Number.isFinite(s.dt) && s.dt > 0 ? Math.min(0.25, s.dt) : 0
     state.spin = Number.isFinite(s.dt) ? (state.spin + (speed * s.dt) / r) % (Math.PI * 2) : ((speed * time) / r) % (Math.PI * 2)
     place(steer)
     const lean = Math.min(Math.abs(speed) / 30, 1)
@@ -2233,45 +2260,93 @@ void main() {
     const indL = !!((s.hazard || signal < 0) && blink), indR = !!((s.hazard || signal > 0) && blink)
     if (indL !== state.indL) paintTag(lampMesh, lamps, 'indL', (state.indL = indL) ? IND_ON : IND_OFF, !!indL)
     if (indR !== state.indR) paintTag(lampMesh, lamps, 'indR', (state.indR = indR) ? IND_ON : IND_OFF, !!indR)
-    chassis.rotation.x = s.brake ? -0.012 * Math.min(Math.abs(speed) / 8, 1) : s.boost ? 0.012 : 0
+    chassis.rotation.x = s.brake ? -0.014 * Math.min(Math.abs(speed) / 8, 1) : (s.boost || s.surge) ? 0.014 : 0
     const head = s.lights ? 1 : 0, tailLamp = s.brake ? 2 : s.lights ? 1 : 0
     if (head !== state.head || tailLamp !== state.tail) lampsNow((state.head = head), (state.tail = tailLamp))
-    // Two quick flashes a side, like a rotating pair.
-    const beat = Math.floor(time * 12) % 8
+    // Glowing heated brake calipers/rotors under heavy braking (zero extra draws/triangles).
+    if (brakes) {
+      if (Number.isFinite(s.brakeHeat)) state.brakeHeat = Math.max(0, Math.min(1, s.brakeHeat))
+      else if (dt > 0) {
+        if (s.brake && Math.abs(speed) > 8) state.brakeHeat = Math.min(1, state.brakeHeat + dt * (0.45 + Math.abs(speed) * 0.025))
+        else state.brakeHeat = Math.max(0, state.brakeHeat - dt * (0.18 + Math.min(0.22, Math.abs(speed) * 0.004)))
+      }
+      const bq = Math.round(state.brakeHeat * 24)
+      if (bq !== state.brakeGlowQ) {
+        state.brakeGlowQ = bq
+        const h0 = bq / 24
+        const mat = brakes.material
+        if (h0 <= 0.05) {
+          mat.emissive.setRGB(0, 0, 0)
+          mat.emissiveIntensity = 0
+        } else {
+          const hot = Math.min(1, (h0 - 0.05) / 0.95)
+          mat.emissive.setRGB(hot, hot * hot * 0.34, hot * hot * hot * 0.08)
+          mat.emissiveIntensity = 0.25 + hot * 1.1
+        }
+      }
+    }
+    // Two crisp flashes a side with smooth additive halo decay (authentic KSS blue/white LED bar).
+    const beatF = (time * 12) % 8, beat = Math.floor(beatF), frac = beatF - beat
     const left = !!s.siren && (beat === 0 || beat === 2), right = !!s.siren && (beat === 4 || beat === 6)
+    const decayL = !s.siren ? 0 : left ? 1 - frac * 0.28 : beat === 1 || beat === 3 ? Math.max(0, 0.52 * (1 - frac * 1.25)) : 0
+    const decayR = !s.siren ? 0 : right ? 1 - frac * 0.28 : beat === 5 || beat === 7 ? Math.max(0, 0.52 * (1 - frac * 1.25)) : 0
     state.siren = !!s.siren
     state.phase = left ? -1 : right ? 1 : 0
     const off = stealth || covert ? STROBE_OFF : SIREN_OFF
-    if (left !== state.left) {
-      paintTag(lampMesh, lamps, 'sirenL', (state.left = left) ? SIREN_ON : off, !!left)
-      paintTag(fxMesh, fx, 'haloL', left ? SIREN_GLOW : BLACK)
-    }
-    if (right !== state.right) {
-      paintTag(lampMesh, lamps, 'sirenR', (state.right = right) ? SIREN_ON : off, !!right)
-      paintTag(fxMesh, fx, 'haloR', right ? SIREN_GLOW : BLACK)
-    }
-    const flame = s.boost ? 1 + (Math.floor(time * 30) % 3) : 0
-    if (flame !== state.flame && flames.length) {
-      state.flame = flame
-      const a = fxMesh.geometry.attributes.color, k = flame ? 0.7 + flame * 0.1 : 0
-      for (const [start, tag] of flames) {
-        const c = tag === 'core' ? CORE : FLAME
-        a.setXYZ(start, c[0] * k, c[1] * k, c[2] * k)
-        a.setXYZ(start + 1, c[0] * k, c[1] * k, c[2] * k)
+    if (left !== state.left) paintTag(lampMesh, lamps, 'sirenL', (state.left = left) ? SIREN_ON : off, !!left)
+    if (right !== state.right) paintTag(lampMesh, lamps, 'sirenR', (state.right = right) ? SIREN_ON : off, !!right)
+    const hLQ = Math.round(decayL * 16), hRQ = Math.round(decayR * 16)
+    if (hLQ !== state.haloLQ) { state.haloLQ = hLQ; paintHalo('haloL', hLQ / 16) }
+    if (hRQ !== state.haloRQ) { state.haloRQ = hRQ; paintHalo('haloR', hRQ / 16) }
+    // Dynamic boost, overdrive surge & exhaust backfire pop flames (stretches pooled fx tips cleanly).
+    const backfire = Number(s.backfire) > 0.05 ? Math.min(1, Number(s.backfire)) : 0
+    const surging = !!s.surge
+    const boosting = !!s.boost
+    const flameMode = boosting ? (surging ? 3 : 1) : backfire > 0 ? 2 : 0
+    const pulseTick = flameMode === 0 ? 0 : Math.floor(time * 42)
+    const bfQ = backfire > 0 ? Math.round(backfire * 10) : 0
+    const flameKey = `${flameMode}|${pulseTick}|${bfQ}`
+    if (flameKey !== state.flameKey && flameOrigins.length) {
+      state.flameKey = flameKey
+      state.flame = flameMode ? 1 + (pulseTick % 3) : 0
+      const posAttr = fxMesh.geometry.attributes.position
+      const colAttr = fxMesh.geometry.attributes.color
+      const flicker = flameMode === 0 ? 0 : 0.78 + 0.24 * Math.sin(time * 47.0) + 0.16 * Math.sin(time * 79.0)
+      const lenScale = flameMode === 3 ? 1.25 + 0.35 * flicker : flameMode === 1 ? 0.92 + 0.38 * flicker : flameMode === 2 ? 0.55 + 0.55 * (bfQ / 10) : 1
+      const flareScale = flameMode === 3 ? 1.2 : flameMode === 2 ? 0.9 + 0.45 * (bfQ / 10) : 1
+      const bright = flameMode === 3 ? 0.95 + 0.28 * flicker : flameMode === 1 ? 0.78 + 0.24 * flicker : flameMode === 2 ? (0.85 + 0.35 * flicker) * (bfQ / 10) : 0
+      for (const fo of flameOrigins) {
+        const [start, tag, x0, y0, z0, x1, y1, z1, x2, y2, z2, ox, oy, oz] = fo
+        if (flameMode === 0) {
+          posAttr.setXYZ(start, x0, y0, z0)
+          posAttr.setXYZ(start + 1, x1, y1, z1)
+          posAttr.setXYZ(start + 2, x2, y2, z2)
+          colAttr.setXYZ(start, 0, 0, 0)
+          colAttr.setXYZ(start + 1, 0, 0, 0)
+        } else {
+          posAttr.setXYZ(start, ox + (x0 - ox) * flareScale, oy + (y0 - oy) * flareScale, oz + (z0 - oz) * flareScale)
+          posAttr.setXYZ(start + 1, ox + (x1 - ox) * flareScale, oy + (y1 - oy) * flareScale, oz + (z1 - oz) * flareScale)
+          posAttr.setXYZ(start + 2, ox + (x2 - ox) * lenScale, oy + (y2 - oy) * lenScale, oz + (z2 - oz) * lenScale)
+          const c = flameMode === 3 ? (tag === 'core' ? SURGE_CORE : SURGE_FLAME) : flameMode === 2 ? (tag === 'core' ? POP_CORE : POP_FLAME) : (tag === 'core' ? CORE : FLAME)
+          colAttr.setXYZ(start, c[0] * bright, c[1] * bright, c[2] * bright)
+          colAttr.setXYZ(start + 1, c[0] * bright, c[1] * bright, c[2] * bright)
+        }
       }
-      a.needsUpdate = true
+      posAttr.needsUpdate = true
+      colAttr.needsUpdate = true
     }
-    // Dynamic underglow modes (solid, pulse, breathe, rainbow, split) + boost/drift flare.
+    // Dynamic underglow modes (solid, pulse, breathe, rainbow, split) + boost/drift/surge flare.
     if (glowMeta.length && glowColor && fxMesh) {
       const mode = s.glowMode ?? 'solid'
-      const flare = (s.boost ? 0.55 : 0) + (s.drift ? 0.35 : 0) + (s.lights ? 0.18 : 0)
-      const qTime = mode === 'solid' ? 0 : Math.floor(time * 24)
-      const key = `${mode}|${qTime}|${flare.toFixed(2)}`
+      const flare = (s.boost ? 0.55 : 0) + (s.surge ? 0.42 : 0) + (s.drift ? 0.35 : 0) + (s.lights ? 0.18 : 0)
+      const animated = mode !== 'solid' || !!s.surge
+      const qTime = animated ? Math.floor(time * 48) : 0
+      const key = `${mode}|${qTime}|${flare.toFixed(2)}|${s.surge ? 1 : 0}`
       if (key !== glowDirtyKey) {
         glowDirtyKey = key
         const a = fxMesh.geometry.attributes.color
         let mul = 1 + flare, r = glowColor[0], g = glowColor[1], bl = glowColor[2]
-        if (mode === 'pulse') mul *= 0.45 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(time * 8), 2)
+        if (mode === 'pulse') mul *= 0.42 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(time * 8), 2)
         else if (mode === 'breathe') mul *= 0.35 + 0.8 * (0.5 + 0.5 * Math.sin(time * 2.4))
         else if (mode === 'rainbow') {
           hslTmp.setHSL((time * 0.28) % 1, 1, 0.52)
@@ -2279,17 +2354,19 @@ void main() {
           mul *= 1.1
         }
         for (const [idx, pwr, uFrac, xFrac] of glowMeta) {
+          const surgeWave = s.surge ? 0.85 + 0.35 * Math.sin(time * 16 - uFrac * 5.2) : 1
+          const k = pwr * mul * surgeWave
           if (glowZone === 5 && xFrac > 0.02) {
-            a.setXYZ(idx, compCol[0] * pwr * mul, compCol[1] * pwr * mul, compCol[2] * pwr * mul)
+            a.setXYZ(idx, compCol[0] * k, compCol[1] * k, compCol[2] * k)
           } else if (mode === 'split' && uFrac < 0) {
             const mix = Math.min(1, -uFrac * 1.4)
             a.setXYZ(
               idx,
-              (r * (1 - mix) + compCol[0] * mix) * pwr * mul,
-              (g * (1 - mix) + compCol[1] * mix) * pwr * mul,
-              (bl * (1 - mix) + compCol[2] * mix) * pwr * mul,
+              (r * (1 - mix) + compCol[0] * mix) * k,
+              (g * (1 - mix) + compCol[1] * mix) * k,
+              (bl * (1 - mix) + compCol[2] * mix) * k,
             )
-          } else a.setXYZ(idx, r * pwr * mul, g * pwr * mul, bl * pwr * mul)
+          } else a.setXYZ(idx, r * k, g * k, bl * k)
         }
         a.needsUpdate = true
       }

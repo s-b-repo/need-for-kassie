@@ -96,7 +96,7 @@ import { cookie as lowBeamCookie, createBeams, SPREAD as BEAM_SPREAD } from './b
 import { gridStatus, SHED_MODES, PROVINCES, PROVINCE_CODES, formatPlate, createTolls, pitstopFor, loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS, compassOf, applySpeedLimiter } from './saFeatures.js'
 import { createUpgrades } from './upgrades.js'
 import { GADGETS, gadgetById, createTacticalStore, createTacticalRuntime, armourHud } from './tactical.js'
-import { createCashDrops, hootEffect } from './streetFun.js'
+import { createCashDrops, hootEffect, createSpeedBlitz, createStreetMultiplier, createJackpotTracker, escapeBonus } from './streetFun.js'
 
 const { sin, cos, hypot, abs, min, max, floor, atan2, PI, sqrt, round } = Math
 const el = (tag, cls, text) => {
@@ -321,7 +321,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   root.innerHTML = `<canvas id="rw-view"></canvas><div id="rw-cam" hidden><i></i><b>● REC</b><span id="rw-stamp"></span></div>
     <div id="rw-top"><div id="rw-street"><small id="rw-suburb"></small><strong id="rw-name"></strong></div>
       <div id="rw-goal" hidden><div class="rw-goal-head"><small id="rw-goal-title"></small><b id="rw-goal-pay"></b></div><strong id="rw-goal-text"></strong><div class="rw-goal-row"><span id="rw-goal-meta"></span><span id="rw-goal-clock"></span></div><div id="rw-goal-bar"><div></div></div></div>
-      <div id="rw-status"><span id="rw-clock"></span><span id="rw-cash"></span><div id="rw-heat" aria-label="Heat"></div><span id="rw-fame"></span><span id="rw-bounty"></span><span id="rw-turf"></span><span id="rw-grid"></span><div id="rw-hustle" hidden><b id="rw-hustle-score"></b><span id="rw-hustle-line"></span><i id="rw-hustle-bar"></i></div><div id="rw-docket" hidden><small id="rw-docket-title"></small><b id="rw-docket-pips"></b><div><i id="rw-docket-bar"></i></div></div></div></div>
+      <div id="rw-status"><span id="rw-clock"></span><span id="rw-cash"></span><div id="rw-heat" aria-label="Heat"></div><span id="rw-mult" hidden></span><span id="rw-fame"></span><span id="rw-bounty"></span><span id="rw-turf"></span><span id="rw-grid"></span><div id="rw-hustle" hidden><b id="rw-hustle-score"></b><span id="rw-hustle-line"></span><i id="rw-hustle-bar"></i></div><div id="rw-docket" hidden><small id="rw-docket-title"></small><b id="rw-docket-pips"></b><div><i id="rw-docket-bar"></i></div></div></div></div>
     <div id="rw-route" hidden><span>↑</span></div>
     <div id="rw-rec" hidden>REC</div>
     <div id="rw-gps" hidden><b id="rw-gps-sign"></b><span><strong id="rw-gps-dist"></strong><small id="rw-gps-name"></small></span><p id="rw-gps-line"></p></div>
@@ -332,9 +332,11 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       <button id="rw-gadget" type="button" title="Tactical gadget (1)" aria-label="Tactical gadget"></button>
       <div id="rw-bars"><label>Boost</label><div><i id="rw-tank"></i></div><label>Body</label><div><i id="rw-body"></i></div><label>Armour</label><div><i id="rw-armour"></i></div><label>Slow</label><div><i id="rw-slow"></i></div></div>
       <div id="rw-speed"><strong>0</strong><small>km/h</small><em id="rw-limit"></em></div>
+      <div id="rw-shift"><i></i></div>
     </div>
     <div id="rw-signal" hidden></div>
     <div id="rw-offer" hidden></div>
+    <div id="rw-callout" hidden aria-live="polite"><small id="rw-callout-sub"></small><strong id="rw-callout-main"></strong></div>
     <div id="rw-toast" aria-live="polite"></div><div id="rw-flash"></div><div id="rw-result" hidden aria-live="polite"></div>
     <aside id="rw-customizer" hidden aria-label="Live car customizer"></aside>
     <div id="rw-hint" hidden>W A S D drive · Space handbrake · Shift boost · 1 tactical gadget · F3 live editor · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · I carry · 4 walk in · U online · Y callout · F2 telemetry · F9 record · Tab map · R recover · Esc menu</div>
@@ -1096,6 +1098,167 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   dropGroup.add(dropBeam, dropRing)
   dropGroup.visible = false
   scene.add(dropGroup)
+  // Pooled rear-tyre drift smoke puffs (reuses smokeGeo, zero per-frame allocations, disposed in leave()).
+  const driftSmoke = Array.from({ length: low ? 12 : 28 }, () => {
+    const m = new THREE.Mesh(
+      smokeGeo,
+      new THREE.MeshBasicMaterial({ color: 0xe6e8ec, transparent: true, opacity: 0, depthWrite: false }),
+    )
+    m.visible = false
+    scene.add(m)
+    return { m, age: 0, life: 0, vx: 0, vy: 0, vz: 0, base: 0.35 }
+  })
+  let driftSmokeIn = 0
+  let driftSmokeCursor = 0
+  const emitDriftSmoke = (side) => {
+    const slot = driftSmoke[driftSmokeCursor++ % driftSmoke.length]
+    const sh = sin(car.h), ch = cos(car.h)
+    const rx = ch * (body.track * 0.48) * side
+    const rz = sh * (body.track * 0.48) * side
+    const bx = car.x - sh * (body.rear || body.length * 0.3) + rx + (random() - 0.5) * 0.25
+    const bz = car.z + ch * (body.rear || body.length * 0.3) + rz + (random() - 0.5) * 0.25
+    slot.m.position.set(bx, car.y + 0.22, bz)
+    slot.base = 0.28 + random() * 0.22
+    slot.m.scale.setScalar(slot.base)
+    slot.m.visible = true
+    slot.age = 0
+    slot.life = 0.72 + random() * 0.36
+    slot.vx = (random() - 0.5) * 1.4 - car.vx * 0.08
+    slot.vy = 0.65 + random() * 0.75
+    slot.vz = (random() - 0.5) * 1.4 - car.vz * 0.08
+  }
+  // Pooled exhaust backfire pop flashes (zero per-frame allocations, disposed in leave()).
+  const backfireGeo = new THREE.SphereGeometry(0.16, 6, 5)
+  const backfirePool = Array.from({ length: 8 }, () => {
+    const m = new THREE.Mesh(
+      backfireGeo,
+      new THREE.MeshBasicMaterial({ color: 0xffa638, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }),
+    )
+    m.visible = false
+    scene.add(m)
+    return { m, age: 0, life: 0, vx: 0, vy: 0, vz: 0 }
+  })
+  let backfireCursor = 0
+  let exhaustPop = 0
+  let prevGear = 0
+  let prevBoost = false
+  let prevThrottle = false
+  const emitBackfireFlash = (power = 1) => {
+    const sh = sin(car.h), ch = cos(car.h)
+    const anchors = mesh.userData.anchors?.exhaust
+    const count = anchors?.length ? min(2, anchors.length) : 1
+    for (let i = 0; i < count; i++) {
+      const slot = backfirePool[backfireCursor++ % backfirePool.length]
+      const ax = anchors?.[i]?.x ?? 0
+      const ay = anchors?.[i]?.y ?? 0.28
+      const az = anchors?.[i]?.z ?? body.length * 0.52
+      // Convert car-local anchor (x right, -z forward) into world space.
+      const wx = car.x + ax * ch - az * sh
+      const wy = car.y + 0.07 + ay
+      const wz = car.z + ax * sh + az * ch
+      slot.m.position.set(wx, wy, wz)
+      slot.m.scale.setScalar((0.75 + random() * 0.45) * power)
+      slot.m.material.color.setHex(car.surge > 0 ? 0x9bdcff : random() < 0.35 ? 0xffe49a : 0xff7b1a)
+      slot.m.visible = true
+      slot.age = 0
+      slot.life = 0.12 + random() * 0.08
+      slot.vx = -sh * (4 + random() * 3) + car.vx * 0.55
+      slot.vy = (random() - 0.3) * 0.9
+      slot.vz = ch * (4 + random() * 3) + car.vz * 0.55
+    }
+  }
+  // Dynamic Speed Blitz checkpoint gates + Street Multiplier + Jackpots (streetFun.js).
+  const streetMult = createStreetMultiplier()
+  const speedBlitz = createSpeedBlitz({ rng: random })
+  const jackpots = createJackpotTracker()
+  const blitzGroup = new THREE.Group()
+  const blitzPylonGeo = new THREE.BoxGeometry(0.45, 7.6, 0.45)
+  const blitzBarGeo = new THREE.BoxGeometry(14.4, 0.55, 0.45)
+  const blitzStripGeo = new THREE.PlaneGeometry(13.6, 1.35).rotateX(-PI / 2)
+  const blitzPylonMat = new THREE.MeshBasicMaterial({ color: 0x38d6ff, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+  const blitzBarMat = new THREE.MeshBasicMaterial({ color: 0xffd147, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+  const blitzStripMat = new THREE.MeshBasicMaterial({ color: 0x45ffd0, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false })
+  const blitzPylonL = new THREE.Mesh(blitzPylonGeo, blitzPylonMat)
+  blitzPylonL.position.set(-7, 3.8, 0)
+  const blitzPylonR = new THREE.Mesh(blitzPylonGeo, blitzPylonMat)
+  blitzPylonR.position.set(7, 3.8, 0)
+  const blitzBar = new THREE.Mesh(blitzBarGeo, blitzBarMat)
+  blitzBar.position.set(0, 7.6, 0)
+  const blitzStrip = new THREE.Mesh(blitzStripGeo, blitzStripMat)
+  blitzStrip.position.set(0, 0.19, 0)
+  blitzGroup.add(blitzPylonL, blitzPylonR, blitzBar, blitzStrip)
+  blitzGroup.visible = false
+  scene.add(blitzGroup)
+  // Punchy micro-shake, subtle hit-stop, and Arcade Callout Banner (#rw-callout).
+  let hitStopLeft = 0
+  let calloutUntil = 0
+  const calloutEl = $('callout')
+  const calloutSubEl = $('callout-sub')
+  const calloutMainEl = $('callout-main')
+  const punch = (strength = 0.4, stopSec = 0) => {
+    shake = min(1, shake + strength)
+    if (stopSec > 0 && !racing()) hitStopLeft = max(hitStopLeft, stopSec)
+  }
+  const showCallout = (title, sub = '', tone = 'gold', duration = 2.1) => {
+    if (!calloutEl || !title) return
+    calloutMainEl.textContent = title
+    calloutSubEl.textContent = sub
+    calloutEl.className = tone
+    calloutEl.hidden = false
+    // Restart CSS pop animation cleanly only when a new callout fires.
+    calloutEl.style.animation = 'none'
+    void calloutEl.offsetWidth
+    calloutEl.style.animation = ''
+    calloutUntil = clock + duration
+  }
+  // Cached HUD element references + memoized previous values to avoid redundant DOM/layout writes.
+  const hud = {
+    dash: $('dash'),
+    speedNum: $('speed').firstChild,
+    speedUnit: $('speed').children[1],
+    shift: $('shift'),
+    shiftBar: $('shift').firstChild,
+    tank: $('tank'),
+    body: $('body'),
+    slow: $('slow'),
+    armour: $('armour'),
+    armourBadge: $('armour-badge'),
+    glassBadge: $('glass-badge'),
+    tyreBadge: $('tyre-badge'),
+    gadget: $('gadget'),
+    clock: $('clock'),
+    cash: $('cash'),
+    heat: $('heat'),
+    mult: $('mult'),
+    fame: $('fame'),
+    bounty: $('bounty'),
+    turf: $('turf'),
+    goal: $('goal'),
+    goalTitle: $('goal-title'),
+    goalText: $('goal-text'),
+    goalMeta: $('goal-meta'),
+    hustle: $('hustle'),
+    hustleScore: $('hustle-score'),
+    hustleLine: $('hustle-line'),
+    hustleBar: $('hustle-bar'),
+    docket: $('docket'),
+    docketTitle: $('docket-title'),
+    docketPips: $('docket-pips'),
+    docketBar: $('docket-bar'),
+    stamp: $('stamp'),
+    telemetry: $('telemetry'),
+    cam: $('cam'),
+    flash: $('flash'),
+    toast: $('toast'),
+  }
+  const hudMemo = {}
+  const setText = (k, node, val) => { if (node && hudMemo[k] !== val) { hudMemo[k] = val; node.textContent = val } }
+  const setCls = (k, node, val) => { if (node && hudMemo[k] !== val) { hudMemo[k] = val; node.className = val } }
+  const setHidden = (k, node, val) => { if (node && hudMemo[k] !== val) { hudMemo[k] = val; node.hidden = val } }
+  const setScaleX = (k, node, frac) => {
+    const q = round(max(0, min(1, frac)) * 200) / 200
+    if (node && hudMemo[k] !== q) { hudMemo[k] = q; node.style.transform = `scaleX(${q})` }
+  }
   const playToneFX = (kind) => {
     if (!audio || !sound()) return
     try {
@@ -1162,6 +1325,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     tacPulseAge = 0.001
     tacPulseKind = r.id
     cue('radio')
+    const tone = r.id === 'emp' ? 'blue' : r.id === 'overdrive' ? 'fire' : r.id === 'flipper' ? 'gold' : 'mint'
+    const sub = r.id === 'emp'
+      ? `${r.affected} car${r.affected === 1 ? '' : 's'} stalled${r.synergy ? ' · ' + r.synergy : ''}`
+      : r.id === 'flipper'
+        ? `Plate ${r.plate}${r.starsDropped > 0 ? ` · -${r.starsDropped}★` : ''}${r.synergy ? ' · ' + r.synergy : ''}`
+        : (r.synergy || r.comboTag || r.name)
+    showCallout(r.callout || r.name, sub, tone, 2.2)
+    punch(r.id === 'emp' ? 0.5 : r.id === 'overdrive' ? 0.34 : 0.2, r.id === 'emp' ? 0.06 : 0)
     if (r.id === 'jammer') say(`Radio jammer live · ${r.duration}s (KSS dispatch blocked)`, 4)
     else if (r.id === 'emp') say(`EMP pulse! ${r.affected} pursuit car${r.affected === 1 ? '' : 's'} stalled`, 4)
     else if (r.id === 'smoke') say(`Smoke screen deployed · sight cut to 20 m (${r.duration}s)`, 4)
@@ -1173,31 +1344,26 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
   const renderDefenseHud = () => {
     const def = armourHud(build, s, car.damage, car.flat)
-    const armEl = $('armour')
-    if (armEl) {
-      armEl.style.transform = `scaleX(${def.barFill})`
-      armEl.className = def.tier === 2 ? 'max' : def.tier === 1 ? 'mid' : ''
-    }
-    const ab = $('armour-badge'), gb = $('glass-badge'), tb = $('tyre-badge')
-    if (ab) { ab.textContent = def.badge; ab.className = def.tier > 0 ? 'on' : '' }
-    if (gb) { gb.textContent = def.glassLabel; gb.className = def.glassLabel === 'BP' ? 'on' : '' }
-    if (tb) { tb.textContent = def.casingLabel; tb.className = def.flatLeft > 0 ? 'flat' : def.spikeProof ? 'proof' : '' }
-    const btn = $('gadget')
+    setScaleX('armBar', hud.armour, def.barFill)
+    setCls('armCls', hud.armour, def.tier === 2 ? 'max' : def.tier === 1 ? 'mid' : '')
+    setText('abTxt', hud.armourBadge, def.badge)
+    setCls('abCls', hud.armourBadge, def.tier > 0 ? 'on' : '')
+    setText('gbTxt', hud.glassBadge, def.glassLabel)
+    setCls('gbCls', hud.glassBadge, def.glassLabel === 'BP' ? 'on' : '')
+    setText('tbTxt', hud.tyreBadge, def.casingLabel)
+    setCls('tbCls', hud.tyreBadge, def.flatLeft > 0 ? 'flat' : def.spikeProof ? 'proof' : '')
+    const btn = hud.gadget
     if (btn) {
       const st = tactical.status()
-      if (st.state === 'off') {
-        btn.textContent = 'TECH [F3]'
-        btn.className = 'off'
-      } else if (st.state === 'active') {
-        btn.textContent = `${st.badge} ${Math.ceil(st.activeLeft)}s`
-        btn.className = 'active'
-      } else if (st.state === 'cooldown') {
-        btn.textContent = `${st.badge} ${Math.ceil(st.cooldownLeft)}s`
-        btn.className = 'cool'
-      } else {
-        btn.textContent = `${st.badge} [1]`
-        btn.className = 'ready'
-      }
+      let txt, cls
+      if (st.state === 'off') { txt = 'TECH [F3]'; cls = 'off' }
+      else if (st.state === 'active') { txt = `${st.badge} ${Math.ceil(st.activeLeft)}s`; cls = 'active' }
+      else if (st.state === 'cooldown') { txt = `${st.badge} ${Math.ceil(st.cooldownLeft)}s`; cls = 'cool' }
+      else { txt = `${st.badge} [1]`; cls = 'ready' }
+      setText('gTxt', btn, txt)
+      setCls('gCls', btn, cls)
+      const pct = st.progressPct ?? round((st.pct ?? 0) * 100)
+      if (hudMemo.gPct !== pct) { hudMemo.gPct = pct; btn.style.setProperty('--g-pct', `${pct}%`) }
     }
   }
   $('gadget').onclick = (e) => { e.stopPropagation(); triggerGadget() }
@@ -3751,6 +3917,15 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       cue('escaped')
       noted('escaped', { peak: hotPeak })
       guild.progressGoal('escapes', 1)
+      const eb = escapeBonus(hotPeak, { mult: streetMult.mult, clean: !wreck && !chase.busted })
+      if (eb.cash > 0) {
+        streetMult.hit('escape', 0)
+        tactical.reduceCooldown(eb.cooldownCut)
+        pay(eb.cash, eb.label)
+        showCallout(eb.label, `+${money(eb.cash)} · -${eb.cooldownCut}s tech`, eb.stars >= 5 ? 'purple' : 'mint', 2.8)
+        playToneFX('streak')
+        punch(0.32, 0.06)
+      }
       for (const n of takedowns.escaped()) if (n.type === 'bounty' && n.cash > 0) { stage.event('bounty'); pay(round(n.cash), `Bounty banked  ·  ${n.count} takedown${n.count === 1 ? '' : 's'}`) }
       filed('escaped', { peak: hotPeak })
     }
@@ -4414,11 +4589,15 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         rv.duelAt = clock
         const payout = rv.challenged ? 2500 : 1500
         rv.challenged = false
-        pay(payout, 'Street duel passed')
+        const m = streetMult.hit('duel', payout)
+        tactical.reduceCooldown(4)
+        pay(m.scaledCash, 'Street duel passed')
         guild.progressGoal('duels', 1)
         playToneFX('drop')
         cue('street-duel')
-        say(`Outran a roaming street racer · +${money(payout)}`, 4)
+        showCallout('DUEL WON', `+${money(m.scaledCash)} · ×${m.mult} · -4s tech`, 'gold', 2.2)
+        punch(0.28, 0)
+        say(`Outran a roaming street racer · +${money(m.scaledCash)}`, 4)
       }
     }
   }
@@ -4987,6 +5166,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       const streak = e.streak > 1 ? '  ·  x' + e.streak : ''
       say((e.name === 'thread' ? 'Threaded the gap' : 'Near miss') + streak, 1.6)
       cue(e.name, { side: e.side, streak: e.streak })
+      const jp = jackpots.noteCloseCall(e.streak)
+      if (jp) {
+        const m = streetMult.hit('close', jp.cash)
+        pay(m.scaledCash, jp.label)
+        showCallout(jp.label, `+${money(m.scaledCash)} · ×${m.mult}`, 'blue', 2.0)
+        playToneFX('drop')
+        punch(0.22, 0)
+      }
     }
   }
   // The hustle meter's lasting tricks: slip (heading against travel), air, and the opposing lanes. The street
@@ -5053,6 +5240,10 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       hustleOnly('takedown', { kind: n.kind })
       noted('takedown', { kind: n.kind })
       stage.event('takedown')
+      const m = streetMult.hit('takedown', 0)
+      tactical.reduceCooldown(8)
+      showCallout('TAKEDOWN!', `${UNIT_NAMES[n.kind] ?? 'Unit'}${n.streak > 1 ? ` · ×${n.streak}` : ''} · ×${m.mult} · -8s tech`, 'fire', 2.3)
+      punch(0.68, 0.11)
       say(`Takedown: ${UNIT_NAMES[n.kind] ?? 'unit'}  ·  bounty ${money(round(n.held))}` + (n.streak > 1 ? `  ·  ${n.streak} in a row` : ''), 3)
       if (w && clock - shotAt > 8) { shot = { car: w.car, t: 1.6, a: car.h + PI * 0.7 }; shotAt = clock }
     }
@@ -5537,7 +5728,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
         traffic.stops.push({ id: 'kss-block', x: chase.block.cx, y: chase.block.y, z: chase.block.cz, radius: 9 })
       }
       else if (n === 'spiked') { thump(8); bump(6) }
-      else if (n === 'rammed-block') { bump(9); noted('rammed-block'); filed('rammed-block') }
+      else if (n === 'rammed-block') {
+        bump(9); noted('rammed-block'); filed('rammed-block')
+        const m = streetMult.hit('roadblock', 1200)
+        tactical.reduceCooldown(5)
+        pay(m.scaledCash, 'Roadblock shredded')
+        showCallout('ROADBLOCK SHRED', `+${money(m.scaledCash)} · ×${m.mult} · -5s tech`, 'fire', 2.2)
+        punch(0.58, 0.085)
+      }
       else if (n === 'rammed-unit') filed('rammed-unit')
     }
     // A star on its own needs no words: the HUD shows it. Any other notice that lands with it wins.
@@ -5892,6 +6090,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       dot(car.x + (cd.x - car.x) / k, car.z + (cd.z - car.z) / k, 6.5, '#071222')
       dot(car.x + (cd.x - car.x) / k, car.z + (cd.z - car.z) / k, 4.8, '#ffd147')
     }
+    if (speedBlitz.active) {
+      const bg = speedBlitz.active
+      const dx = (bg.x - car.x) * scale, dz = (bg.z - car.z) * scale
+      const u = dx * cos(car.h) + dz * sin(car.h), v = dz * cos(car.h) - dx * sin(car.h)
+      const k = max(1, abs(u) / 103, -v / 130, v / 76)
+      dot(car.x + (bg.x - car.x) / k, car.z + (bg.z - car.z) / k, 6.5, '#071222')
+      dot(car.x + (bg.x - car.x) / k, car.z + (bg.z - car.z) / k, 4.6, '#38d6ff')
+    }
     if (job?.route) {
       const pts = job.route.points
       g.lineJoin = 'round'
@@ -6032,7 +6238,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const fx = sin(car.h), fz = -cos(car.h), speed = car.speed, cy = car.y
     shake = max(0, shake - dt * 2.2)
     const jx = (random() - 0.5) * shake * 0.5, jy = (random() - 0.5) * shake * 0.4
-    let fov = 60 + (controls.camFov ?? 0) + min(18, speed * 0.25) + (car.fire ? 6 : 0) + (car.surge > 0 ? 9 : 0)
+    let fov = 60 + (controls.camFov ?? 0) + min(20, speed * 0.27) + (car.fire ? 7.5 : 0) + (car.surge > 0 ? 9 : 0) + (car.surge > 0 && speed > 28 ? 2.5 : 0) + (abs(car.slide ?? 0) > 0.35 && speed > 14 ? 2.5 : 0)
     if (cam === 1) {
       // Dashcam: a wide lens fixed to the cabin, with body roll and road buzz.
       camPos.set(car.x + fx * 0.35, cy + min(1.9, body.height * 0.78) + jy + sin(clock * 31) * 0.004 * min(1, speed / 20), car.z + fz * 0.35)
@@ -6070,14 +6276,14 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const tf = nightOut?.feel.filter ?? ''
     if (tf !== tripFilter) { tripFilter = tf; renderer.domElement.style.filter = tf }
     if (abs(camera.fov - fov) > 0.05) {
-      camera.fov += (fov - camera.fov) * min(1, dt * 5)
+      camera.fov += (fov - camera.fov) * min(1, dt * (fov > camera.fov ? 6.5 : 4.5))
       camera.updateProjectionMatrix()
     }
     mesh.visible = cam !== 1
-    $('cam').hidden = cam !== 1
-    if (cam === 1 && (!$('stamp').textContent || (tick & 7) === 0)) {
+    setHidden('camHidden', hud.cam, cam !== 1)
+    if (cam === 1 && (!hudMemo.stamp || (tick & 7) === 0)) {
       const [lat, lon] = proj.geo(car.x, car.z)
-      $('stamp').textContent = `${clockOf(hours)}:${String(floor(clock % 60)).padStart(2, '0')}   ${round(speed * 3.6)} km/h   S${abs(lat).toFixed(5)} E${lon.toFixed(5)}${terrain.flat ? '' : '   ' + round(terrain.sea(car.y)) + ' m'}`
+      setText('stamp', hud.stamp, `${clockOf(hours)}:${String(floor(clock % 60)).padStart(2, '0')}   ${round(speed * 3.6)} km/h   S${abs(lat).toFixed(5)} E${lon.toFixed(5)}${terrain.flat ? '' : '   ' + round(terrain.sea(car.y)) + ' m'}`)
     }
   }
   function frame(now) {
@@ -6102,7 +6308,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (sm.changed) stage.event(sm.changed === 'on' ? 'slowmo-on' : 'slowmo-off')
     if (shot && (shot.t -= dt) <= 0) shot = null
     const realDt = dt
-    dt *= shot ? min(sm.scale, 0.3) : sm.scale
+    if (hitStopLeft > 0) hitStopLeft = max(0, hitStopLeft - realDt)
+    dt *= shot ? min(sm.scale, 0.3) : hitStopLeft > 0 ? min(sm.scale, 0.28) : sm.scale
     root.classList.toggle('slowmo', sm.on || !!shot)
     clock += dt
     // No movement before GO. Only count the live fraction of the final countdown frame.
@@ -6180,7 +6387,19 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     mesh.rotation.set(lean.pitch, -car.h, lean.roll, 'YXZ')
     mount.position.copy(mesh.position)
     mount.rotation.copy(mesh.rotation)
-    mesh.userData.update?.({ speed: car.speed, steer: car.steer, brake: car.brake, boost: car.fire, drift: abs(car.slide ?? 0) > 0.25, glowMode: controls.glowMode, lights: night > 0.3 || blackout, hazard: wreck > 0 || !!bust || worse.dead, time: clock, dt })
+    const hardDrift = !car.air && abs(car.slide ?? 0) > 0.25 && car.speed > 10
+    const throttleNow = down('KeyW', 'ArrowUp')
+    const upshift = car.gear > prevGear && prevGear > 0 && car.speed > 10
+    const liftPop = prevThrottle && !throttleNow && (car.rpm ?? 0) > 0.72 && car.speed > 14
+    const boostKick = !!car.fire && !prevBoost
+    if ((upshift || liftPop || boostKick) && !paused && dt > 0) {
+      exhaustPop = max(exhaustPop, boostKick ? 1 : upshift ? 0.92 : 0.75)
+      emitBackfireFlash(boostKick ? 1.25 : 1)
+    } else if (dt > 0) exhaustPop = max(0, exhaustPop - dt * 5.2)
+    prevGear = car.gear ?? 0
+    prevBoost = !!car.fire
+    prevThrottle = throttleNow
+    mesh.userData.update?.({ speed: car.speed, steer: car.steer, brake: car.brake, boost: car.fire, surge: (car.surge ?? 0) > 0, backfire: exhaustPop, drift: hardDrift, glowMode: controls.glowMode, lights: night > 0.3 || blackout, hazard: wreck > 0 || !!bust || worse.dead, time: clock, dt })
     // Dynamic road glow beneath the car (full perimeter, sideways rails, front lip, rear diffuser, or split side).
     const gHex = GLOW_COLOURS[build.glow]
     const zone = build.glowZone ?? 0
@@ -6416,11 +6635,15 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const t4 = performance.now(), mixk = 0.05
     perf.tiles += (t1 - t0 - perf.tiles) * mixk; perf.sim += (t2 - t1 - perf.sim) * mixk; perf.scene += (t3 - t2 - perf.scene) * mixk; perf.draw += (t4 - t3 - perf.draw) * mixk
     $('loading').hidden = true
-    // Heads-up display.
-    $('speed').firstChild.textContent = round(car.speed * 3.6)
-    // The gear the automatic box is in, beside the unit.
+    // Memoized Heads-up Display: only write DOM nodes when quantized values actually change.
+    const kmh = round(car.speed * 3.6)
+    setText('speed', hud.speedNum, String(kmh))
     const gear = car.gear < 0 ? 'R' : car.gear > 0 ? car.gear : 'N'
-    if (gear !== shownGear) { shownGear = gear; $('speed').children[1].textContent = 'km/h  ·  ' + gear }
+    if (gear !== shownGear) { shownGear = gear; setText('gearUnit', hud.speedUnit, 'km/h  ·  ' + gear) }
+    setCls('dashCls', hud.dash, (car.surge ?? 0) > 0 ? 'surging' : car.fire ? 'boosting' : '')
+    const rpmFrac = clamp(car.rpm ?? 0, 0, 1)
+    setScaleX('shiftBar', hud.shiftBar, rpmFrac)
+    setCls('shiftCls', hud.shift, rpmFrac > 0.86 ? 'redline' : '')
     if (tacPulseAge > 0) {
       tacPulseAge += realDt
       const maxAge = tacPulseKind === 'emp' ? 0.9 : 1.1
@@ -6444,7 +6667,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       tacRing.material.opacity = 0
     }
     // Smoke Screen 3D billowing plume behind the player car.
-    if (tactical.status().id === 'smoke' && tactical.status().state === 'active') {
+    const tacSt = tactical.status()
+    if (tacSt.id === 'smoke' && tacSt.state === 'active') {
       smokeSpawnIn -= dt
       if (smokeSpawnIn <= 0) { smokeSpawnIn = 0.08; emitSmokePuff() }
     }
@@ -6459,17 +6683,59 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       sp.m.scale.setScalar(0.9 + p * 3.8)
       sp.m.material.opacity = (1 - p) * 0.48
     }
-    // Cash Drop Beacon events + 3D golden light pillar.
-    for (const ev of cashDrops.frame(dt, car, { hold: racing() || !!mission || !!bust, findRoad: (x, z, r) => city.nearestRoad(x, z, r, (e) => e.kind >= 1 && e.kind <= 6 && !(e.flags & F.tunnel)) })) {
+    // Rear-tyre drift smoke puffs when sliding hard.
+    if (hardDrift && dt > 0) {
+      driftSmokeIn -= dt
+      if (driftSmokeIn <= 0) {
+        driftSmokeIn = low ? 0.08 : 0.045
+        emitDriftSmoke(-1)
+        emitDriftSmoke(1)
+      }
+    }
+    for (const dp of driftSmoke) {
+      if (dp.life <= 0) continue
+      dp.age += dt
+      if (dp.age >= dp.life) { dp.life = 0; dp.m.visible = false; continue }
+      const p = dp.age / dp.life
+      dp.m.position.x += dp.vx * dt
+      dp.m.position.y += dp.vy * dt
+      dp.m.position.z += dp.vz * dt
+      dp.m.scale.setScalar(dp.base + p * 1.45)
+      dp.m.material.opacity = (1 - p) * (1 - p) * 0.36
+    }
+    // Exhaust backfire flash bursts.
+    for (const bp of backfirePool) {
+      if (bp.life <= 0) continue
+      bp.age += dt
+      if (bp.age >= bp.life) { bp.life = 0; bp.m.visible = false; continue }
+      const p = bp.age / bp.life
+      bp.m.position.x += bp.vx * dt
+      bp.m.position.y += bp.vy * dt
+      bp.m.position.z += bp.vz * dt
+      bp.m.scale.multiplyScalar(1 - dt * 2.5)
+      bp.m.material.opacity = (1 - p) * 0.88
+    }
+    // Escalating Street Multiplier, Cash Drops, Speed Blitz Gates & Jackpot Callouts (streetFun.js).
+    const holdFun = racing() || !!mission || !!bust
+    const funRoad = (x, z, r) => city.nearestRoad(x, z, r, (e) => e.kind >= 1 && e.kind <= 6 && !(e.flags & F.tunnel))
+    if (streetMult.tick(dt)?.type === 'mult-lost') hudMemo.multTxt = null
+    for (const ev of cashDrops.frame(dt, car, { hold: holdFun, findRoad: funRoad })) {
       if (ev.type === 'drop-hit') {
-        pay(ev.total, ev.isStreak ? `Stash drop ×${ev.streak} hot streak` : 'Stash drop')
+        const m = streetMult.hit('drop', ev.total)
+        const reward = m.scaledCash
+        pay(reward, ev.isStreak ? `Stash drop ×${ev.streak} hot streak` : 'Stash drop')
         car.tank = 1
         car.damage = max(0, car.damage - 0.25)
         wear.repair(0.25)
         bump(4)
         hustleOnly('thread')
         playToneFX(ev.isStreak ? 'streak' : 'drop')
-        say(ev.isStreak ? `HOT STREAK ×${ev.streak}! +${money(ev.total)} · full boost & patch` : `Stash drop! +${money(ev.total)} · full boost & patch`, 4)
+        if (ev.isStreak) {
+          tactical.reduceCooldown(6)
+          showCallout(`HOT STREAK ×${ev.streak}`, `+${money(reward)} · ×${m.mult} · full boost`, 'gold', 2.5)
+          punch(0.42, 0.07)
+        } else showCallout('STASH DROP', `+${money(reward)} · ×${m.mult}`, 'mint', 2.0)
+        say(ev.isStreak ? `HOT STREAK ×${ev.streak}! +${money(reward)} · full boost & patch` : `Stash drop! +${money(reward)} · full boost & patch`, 4)
       }
     }
     if (cashDrops.active) {
@@ -6480,65 +6746,115 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       dropRing.scale.setScalar(0.95 + 0.16 * sin(clock * 5))
       dropBeam.material.opacity = 0.18 + 0.1 * sin(clock * 4)
     } else dropGroup.visible = false
-    $('tank').style.transform = `scaleX(${car.tank})`
-    $('body').style.transform = `scaleX(${1 - car.damage})`
-    $('body').className = car.damage > 0.65 ? 'bad' : ''
-    $('slow').style.transform = `scaleX(${slowmo.state.meter})`
-    $('slow').className = slowmo.state.on ? 'on' : slowmo.state.meter >= 0.2 ? 'ready' : ''
+    for (const ev of speedBlitz.frame(dt, car, { hold: holdFun, findRoad: funRoad, mult: streetMult.mult })) {
+      if (ev.type === 'blitz-spawn') say(`Speed Blitz gate ahead · hit ${ev.gate.targetKmh} km/h!`, 3.2)
+      else if (ev.type === 'blitz-clear') {
+        const m = streetMult.hit('blitz', 0)
+        tactical.reduceCooldown(5)
+        car.tank = min(worse.cap, car.tank + 0.45)
+        pay(ev.total, ev.label)
+        playToneFX('streak')
+        showCallout(ev.label, `${ev.speedKmh} km/h · +${money(ev.total)} · ×${m.mult} · -5s tech`, 'blue', 2.4)
+        punch(0.44, 0.07)
+        say(`${ev.label}! ${ev.speedKmh}/${ev.targetKmh} km/h · +${money(ev.total)}`, 4)
+      } else if (ev.type === 'blitz-slow') {
+        showCallout('TOO SLOW', `${ev.speedKmh} / ${ev.targetKmh} km/h`, 'purple', 1.6)
+      }
+    }
+    if (speedBlitz.active) {
+      const bg = speedBlitz.active
+      blitzGroup.visible = true
+      blitzGroup.position.set(bg.x, bg.y, bg.z)
+      blitzGroup.rotation.y = -bg.h
+      const pulse = 0.65 + 0.35 * sin(clock * 7)
+      blitzPylonMat.opacity = 0.58 + 0.28 * pulse
+      blitzBarMat.opacity = 0.68 + 0.24 * pulse
+      blitzStripMat.opacity = 0.28 + 0.2 * pulse
+    } else blitzGroup.visible = false
+    for (const jp of jackpots.frame(dt, car, { hold: holdFun })) {
+      const m = streetMult.hit(jp.kind, jp.cash)
+      pay(m.scaledCash, jp.label)
+      playToneFX('drop')
+      showCallout(jp.label, `+${money(m.scaledCash)} · ×${m.mult}`, jp.kind === 'air' ? 'blue' : 'gold', 2.0)
+      punch(0.24, 0)
+    }
+    if (calloutUntil && clock > calloutUntil) {
+      calloutUntil = 0
+      setHidden('calloutHidden', calloutEl, true)
+    } else if (calloutUntil && calloutEl) {
+      hudMemo.calloutHidden = false
+    }
+    setScaleX('tank', hud.tank, car.tank)
+    setScaleX('body', hud.body, 1 - car.damage)
+    setCls('bodyCls', hud.body, car.damage > 0.65 ? 'bad' : '')
+    setScaleX('slow', hud.slow, slowmo.state.meter)
+    setCls('slowCls', hud.slow, slowmo.state.on ? 'on' : slowmo.state.meter >= 0.2 ? 'ready' : '')
     if ((tick & 3) === 0) renderDefenseHud()
-    if (!$('clock').textContent || (tick & 7) === 0) {
-      $('clock').textContent = clockOf(hours) + '  ·  ' + (weather?.kind ?? 'clear')
-      $('cash').textContent = (earned ? '+' + money(earned) : '') + (fined ? '  −' + money(fined) : '')
+    if (!hudMemo.clock || (tick & 7) === 0) {
+      setText('clock', hud.clock, clockOf(hours) + '  ·  ' + (weather?.kind ?? 'clear'))
+      setText('cash', hud.cash, (earned ? '+' + money(earned) : '') + (fined ? '  −' + money(fined) : ''))
+      // Escalating Street Multiplier badge.
+      const ms = streetMult.status()
+      setHidden('multHidden', hud.mult, !ms.active)
+      if (ms.active) {
+        setText('multTxt', hud.mult, `STREET ×${ms.mult}  ·  ${Math.ceil(ms.secondsLeft)}s`)
+        setCls('multCls', hud.mult, ms.mult >= 5 ? 'max' : ms.mult >= 3 ? 'hot' : '')
+      }
       // Up to eight stars: offences give the first five, time on the run the rest.
       const level = clamp(Math.ceil(chase.heat), 0, 8)
       const jammedNow = (chase.jammed ?? 0) > 0
-      $('heat').className = jammedNow ? 'on jammed' : level ? (level > 5 ? 'on high' : 'on') : ''
+      setCls('heatCls', hud.heat, jammedNow ? 'on jammed' : level ? (level > 5 ? 'on high' : 'on') : '')
       // The next star fills as time in sight builds the pursuit's meter (roam.js chase.meter); not while
       // the stars are fading after the car was lost.
       const meter = !jammedNow && level >= 1 && level < 8 && level === floor(chase.heat) ? clamp(chase.meter ?? 0, 0, 1) : 0
-      if (jammedNow) $('heat').textContent = '★'.repeat(level) + '☆'.repeat(max(0, 8 - level)) + ' JAM'
-      else if (meter > 0.02) {
-        const next = el('span', 'next', '★')
-        next.style.setProperty('--m', round(meter * 100) + '%')
-        $('heat').replaceChildren('★'.repeat(level), next, '☆'.repeat(7 - level))
-      } else $('heat').textContent = '★'.repeat(level) + '☆'.repeat(max(0, 8 - level))
-      $('fame').textContent = fame.level ? fame.title : ''
-      $('bounty').textContent = takedowns.state.held ? 'Bounty ' + money(round(takedowns.state.held)) : ''
+      const mPct = round(meter * 100)
+      const heatKey = jammedNow ? `j${level}` : meter > 0.02 ? `m${level}:${mPct}` : `s${level}`
+      if (heatKey !== hudMemo.heatKey) {
+        hudMemo.heatKey = heatKey
+        if (jammedNow) hud.heat.textContent = '★'.repeat(level) + '☆'.repeat(max(0, 8 - level)) + ' JAM'
+        else if (meter > 0.02) {
+          const next = el('span', 'next', '★')
+          next.style.setProperty('--m', mPct + '%')
+          hud.heat.replaceChildren('★'.repeat(level), next, '☆'.repeat(7 - level))
+        } else hud.heat.textContent = '★'.repeat(level) + '☆'.repeat(max(0, 8 - level))
+      }
+      setText('fame', hud.fame, fame.level ? fame.title : '')
+      setText('bounty', hud.bounty, takedowns.state.held ? 'Bounty ' + money(round(takedowns.state.held)) : '')
       // Whose ground the car is on, and whether their people are after it.
       const turf = netSquad ? NET[netSquad.network] : netAt ? NET[netAt.network] : null
-      $('turf').textContent = turf ? (netSquad ? turf.name + ' are after you' : turf.name + ' ground') : ''
-      if (turf) $('turf').style.color = turf.colour
-      $('turf').classList.toggle('hostile', !!(netSquad || netAt?.hostile))
+      setText('turf', hud.turf, turf ? (netSquad ? turf.name + ' are after you' : turf.name + ' ground') : '')
+      if (turf && hudMemo.turfCol !== turf.colour) { hudMemo.turfCol = turf.colour; hud.turf.style.color = turf.colour }
+      const isHostile = !!(netSquad || netAt?.hostile)
+      if (hudMemo.turfHostile !== isHostile) { hudMemo.turfHostile = isHostile; hud.turf.classList.toggle('hostile', isHostile) }
       // A strip run in progress takes the goal panel, when no job has it.
       const run = !job && zones.state.active
       if (run) {
         const unit = run.kind === 'drift' ? ' pts' : ' km/h'
-        $('goal').hidden = false
-        $('goal-title').textContent = STRIP[run.kind] + '  ·  ' + stripName(run.name)
-        $('goal-text').textContent = round(run.score) + unit
-        $('goal-meta').textContent = '★'.repeat(run.stars) + '☆'.repeat(3 - run.stars) + (run.stars < 3 ? '  ·  next ' + run.par[run.stars] + unit : '') + '  ·  ' + round(run.progress * 100) + ' %'
+        setHidden('goalHidden', hud.goal, false)
+        setText('goalTitle', hud.goalTitle, STRIP[run.kind] + '  ·  ' + stripName(run.name))
+        setText('goalText', hud.goalText, round(run.score) + unit)
+        setText('goalMeta', hud.goalMeta, '★'.repeat(run.stars) + '☆'.repeat(3 - run.stars) + (run.stars < 3 ? '  ·  next ' + run.par[run.stars] + unit : '') + '  ·  ' + round(run.progress * 100) + ' %')
         stripShown = true
-      } else if (stripShown) { stripShown = false; if (!job) $('goal').hidden = true }
+      } else if (stripShown) { stripShown = false; if (!job) setHidden('goalHidden', hud.goal, true) }
       // The hustle: the open combo's points and multiplier, its newest trick, and the time left to chain.
       const hs = hustle.state, showHustle = hs.live || clock < hustleCaptionUntil
-      $('hustle').hidden = !showHustle
+      setHidden('hustleHidden', hud.hustle, !showHustle)
       if (showHustle) {
-        // Points count up while a trick lasts (pending); the trick in progress names itself.
-        $('hustle-score').textContent = hs.live ? round(hs.score + (hs.pending ?? 0)).toLocaleString('en-ZA') + '  ×' + hs.mult : ''
-        $('hustle-line').textContent = clock < hustleCaptionUntil ? hustleCaption : HUSTLING[hs.doing] ?? hs.title ?? ''
-        $('hustle-bar').style.transform = `scaleX(${hs.live ? clamp(hs.left, 0, 1) : 0})`
+        setText('hustleScore', hud.hustleScore, hs.live ? round(hs.score + (hs.pending ?? 0)).toLocaleString('en-ZA') + '  ×' + hs.mult : '')
+        setText('hustleLine', hud.hustleLine, clock < hustleCaptionUntil ? hustleCaption : HUSTLING[hs.doing] ?? hs.title ?? '')
+        setScaleX('hustleBar', hud.hustleBar, hs.live ? clamp(hs.left, 0, 1) : 0)
       }
       // The docket (wanted.js): its rank, a pip per level and the bar to the next one. Shown once there is one.
-      $('docket').hidden = !docket.points
+      setHidden('docketHidden', hud.docket, !docket.points)
       if (docket.points) {
-        $('docket-title').textContent = 'Docket: ' + docket.title
-        $('docket-pips').textContent = '◆'.repeat(docket.level) + '◇'.repeat(5 - docket.level)
-        $('docket-bar').style.transform = `scaleX(${docket.level >= 5 ? 1 : docket.bar})`
+        setText('docketTitle', hud.docketTitle, 'Docket: ' + docket.title)
+        setText('docketPips', hud.docketPips, '◆'.repeat(docket.level) + '◇'.repeat(5 - docket.level))
+        setScaleX('docketBar', hud.docketBar, docket.level >= 5 ? 1 : docket.bar)
       }
     }
     offerLine()
-    if (toastUntil && clock > toastUntil) { $('toast').textContent = ''; toastUntil = 0 }
-    if (flash > 0.01) { flash *= 0.9; $('flash').style.opacity = flash } else if (flash) { flash = 0; $('flash').style.opacity = 0 }
+    if (toastUntil && clock > toastUntil) { hud.toast.textContent = ''; toastUntil = 0 }
+    if (flash > 0.01) { flash *= 0.9; hud.flash.style.opacity = flash } else if (flash) { flash = 0; hud.flash.style.opacity = 0 }
     if ((tick === 1 || low || (tick & 3) === 0) && !mapOpen) drawMap()
     soundFrame()
     music?.(sound() && musicEnabled() && !stage.chasing, clamp(car.speed / 45 + (chase.heat ? 0.4 : 0), 0, 1))
@@ -6592,9 +6908,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     beam.map?.dispose()
     tailGlow.geometry.dispose(); tailGlow.material.map.dispose(); tailGlow.material.dispose()
     for (const gp of [underGlow, sideGlowL, sideGlowR, frontGlow, rearGlow, tacRing, dropBeam, dropRing]) { gp.geometry.dispose(); gp.material.dispose() }
+    for (const res of [blitzPylonGeo, blitzBarGeo, blitzStripGeo, blitzPylonMat, blitzBarMat, blitzStripMat]) res.dispose()
     for (const sp of tacSmoke) { scene.remove(sp.m); sp.m.material.dispose() }
+    for (const dp of driftSmoke) { scene.remove(dp.m); dp.m.material.dispose() }
+    for (const bp of backfirePool) { scene.remove(bp.m); bp.m.material.dispose() }
     smokeGeo.dispose()
-    scene.remove(dropGroup)
+    backfireGeo.dispose()
+    scene.remove(dropGroup, blitzGroup)
     glowTex.dispose()
     mesh.userData.dispose?.()
     clearStrip()
