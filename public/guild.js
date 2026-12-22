@@ -289,7 +289,7 @@ export function createGuild(storage = null, opts = {}) {
     return { ok: true, guild: snapshot() }
   }
 
-  function join({ guildId, name, tag, motto = '', colour, memberId, memberName } = {}) {
+  function join({ guildId, name, tag, motto = '', colour, memberId, memberName, members: roster, inviterId, inviterName, inviterRank } = {}) {
     const gid = cleanGuildId(guildId)
     if (!gid) return { ok: false, error: 'invalid-guild-id' }
     const cleanName = cleanText(name, 24)
@@ -302,6 +302,29 @@ export function createGuild(storage = null, opts = {}) {
     const ts = now()
 
     const members = new Map()
+    const addMember = (rawId, raw) => {
+      if (members.size >= maxMembers - 1) return
+      const mid = cleanPeerId(rawId)
+      if (!mid || mid === mId || members.has(mid)) return
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || hasBadKeys(raw)) return
+      if (rankIndex(raw.rank) === -1) return
+      members.set(mid, {
+        id: mid,
+        name: cleanText(raw.name, 24) || 'Driver',
+        rank: raw.rank,
+        joinedAt: Number.isSafeInteger(raw.joinedAt) && raw.joinedAt >= 0 ? raw.joinedAt : ts,
+      })
+    }
+    if (Array.isArray(roster)) {
+      for (const m of roster) if (m && typeof m === 'object' && !Array.isArray(m)) addMember(m.id, m)
+    } else if (roster && typeof roster === 'object') {
+      for (const k of Object.keys(roster)) addMember(k, roster[k])
+    }
+    const invId = cleanPeerId(inviterId)
+    if (invId && invId !== mId && !members.has(invId) && members.size < maxMembers - 1) {
+      const rank = rankIndex(inviterRank) >= rankIndex('enforcer') ? inviterRank : 'enforcer'
+      members.set(invId, { id: invId, name: cleanText(inviterName, 24) || 'Driver', rank, joinedAt: ts })
+    }
     members.set(mId, { id: mId, name: mName, rank: 'runner', joinedAt: ts })
     state = {
       id: gid,

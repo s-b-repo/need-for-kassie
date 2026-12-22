@@ -48,7 +48,8 @@ export const CHOPPER_MODELS = { kss: 'heli-kss', army: 'heli-army' }
 export const FIRM_MODELS = { cashvan: 'cashvan' }
 const KIND = { trim: 0, paint: 1, glass: 2, decal: 3, lamp: 4 }
 
-let pack = null, pending = null
+let pack = null, pending = null, tries = 0
+const MAX_TRIES = 3
 
 // ---- the pack --------------------------------------------------------------------------------
 // Every prop's faces split three ways over one set of vertex attributes: shell (trim, paint and
@@ -102,6 +103,7 @@ export function readUnits(meta, buffer) {
 export function useUnits(meta, buffer) {
   pack = readUnits(meta, buffer)
   pending = Promise.resolve(true)
+  tries = 0
   return pack
 }
 export function unitsReady() {
@@ -110,6 +112,8 @@ export function unitsReady() {
 export function loadUnits({ base = new URL('./assets/', import.meta.url), query = '' } = {}) {
   if (pending) return pending
   if (typeof fetch === 'undefined' || typeof document === 'undefined') return (pending = Promise.resolve(false))
+  if (tries >= MAX_TRIES) return Promise.resolve(false)
+  tries++
   pending = (async () => {
     try {
       const [meta, data] = await Promise.all(['json', 'bin'].map(async (ext) => {
@@ -120,6 +124,7 @@ export function loadUnits({ base = new URL('./assets/', import.meta.url), query 
       pack = readUnits(meta, data)
       return true
     } catch (e) {
+      pending = null
       console.warn('units3d: no unit models', e)
       return false
     }

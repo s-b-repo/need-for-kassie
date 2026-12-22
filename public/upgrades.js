@@ -55,7 +55,7 @@ export const PARTS = Object.keys(parts).filter((k) => k !== 'vehicle')
 // before career.js lists it) is priced as a mid-range car.
 // The reward cars (model.js 13 to 16) are never sold; their parts are priced as if they were, by what
 // they would be worth.
-export const WORTH = { 13: 95000, 14: 600000, 15: 900000, 16: 320000 }
+export const WORTH = { 13: 95000, 14: 600000, 15: 900000, 16: 320000, 17: 95000, 18: 480000, 19: 165000, 20: 1650000 }
 export const classOf = (car) => 1 + Math.sqrt(Math.max(0, carPrices[car] ?? WORTH[car] ?? 40000) / 40000)
 const round50 = (n) => Math.round(n / 50) * 50
 const memory = () => {
@@ -83,15 +83,26 @@ export function createUpgrades(storage = memory()) {
     try { storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, owned })) } catch {}
   }
   const list = (part, level) => {
+    if (!Object.prototype.hasOwnProperty.call(PRICES, part)) return Infinity
     const p = PRICES[part]
-    return Array.isArray(p) ? p[level] ?? 0 : p
+    if (Array.isArray(p)) {
+      if (!Number.isInteger(level) || level < 0 || level >= p.length) return Infinity
+      const v = p[level]
+      return Number.isFinite(v) && v >= 0 ? v : Infinity
+    }
+    return Number.isFinite(p) && p >= 0 ? p : Infinity
   }
-  // Free: the option the car left the factory with, and any option with no price.
-  const free = (car, part, level) => list(part, level) === 0 || (factory[car]?.[part] ?? 0) === level
+  // Free: the option the car left the factory with, and any option priced 0.
+  const free = (car, part, level) => {
+    const base = list(part, level)
+    return Number.isFinite(base) && (base === 0 || (factory[car]?.[part] ?? 0) === level)
+  }
   const shop = {
     cost(car, part, level) {
       if (!validCar(car) || !validPart(part, level)) return Infinity
-      return free(car, part, level) ? 0 : round50(list(part, level) * classOf(car))
+      const base = list(part, level)
+      if (!Number.isFinite(base)) return Infinity
+      return free(car, part, level) ? 0 : round50(base * classOf(car))
     },
     owns(car, part, level) {
       if (!validCar(car) || !validPart(part, level)) return false
@@ -104,6 +115,7 @@ export function createUpgrades(storage = memory()) {
       if (!validCar(car) || !validPart(part, level)) return { ok: false, reason: 'part' }
       if (shop.owns(car, part, level)) return { ok: false, reason: 'owned' }
       const paid = shop.cost(car, part, level)
+      if (!Number.isFinite(paid)) return { ok: false, reason: 'part' }
       if (!wallet?.spend?.(paid, shop.label(car, part, level))) return { ok: false, reason: 'cash' }
       ;((owned[car] ??= {})[part] ??= []).push(level)
       save()

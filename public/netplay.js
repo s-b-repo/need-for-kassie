@@ -53,12 +53,40 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
     f.tokens--
     return true
   }
-  const forget = () => { for (const o of others.list()) others.message({ type: 'mesh-leave', id: o.id }); states.clear(); fire.clear() }
+  const forget = () => {
+    for (const o of others.list()) others.message({ type: 'mesh-leave', id: o.id })
+    states.clear()
+    fire.clear()
+    askedBy.clear()
+    const oldPanel = panel
+    panel = null
+    dance = null
+    oldPanel?.close?.()
+    invites.cancel?.()
+    pvp = false
+    emote = 'none'
+    shots = []
+    was = null
+    jumped = false
+    sendIn = 0
+  }
   const onMessage = (m) => {
     if (m?.type === 'mesh-left') return forget()
+    if (!active()) return
     others.message(m)
     if (m?.type === 'mesh-world' && typeof m.me === 'string') me = m.me
-    if (m?.type === 'mesh-leave' || m?.type === 'mesh-kicked') { states.delete(m.id); fire.delete(m.id) }
+    if (m?.type === 'mesh-leave' || m?.type === 'mesh-kicked') {
+      states.delete(m.id)
+      fire.delete(m.id)
+      askedBy.delete(m.id)
+      if (dance?.peer === m.id) {
+        const oldPanel = panel
+        panel = null
+        dance = null
+        oldPanel?.close?.()
+      }
+      if (invites.to === m.id) invites.cancel?.()
+    }
     if (m?.type !== 'mesh-car' || typeof m.id !== 'string' || !m.u) return
     states.set(m.id, m.u)
     // Their shots at this car: this game traces them, so only a real hit counts.
@@ -114,8 +142,13 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
       car = c
       others.frame({ dt, night, clock, ground, from: c })
       // A jump since the last frame (the reset key, a tow, a drive's start): the referees are told.
-      if (c && was && hypot(c.x - was.x, c.z - was.z) > JUMP) jumped = true
-      if (c) was = { x: c.x, z: c.z }
+      if (active()) {
+        if (c && was && hypot(c.x - was.x, c.z - was.z) > JUMP) jumped = true
+        if (c) was = { x: c.x, z: c.z }
+      } else {
+        was = null
+        jumped = false
+      }
       if (dance && !panel && Date.now() > dance.ends) dance = null
       if (!c || !active() || (sendIn -= dt) > 0) return
       sendIn = SEND_EVERY
@@ -145,6 +178,7 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
         return true
       }
       if (e.code === 'Digit0') {
+        if (dance) { say('Already in a dance-off', 2); return true }
         // Whoever asked us most recently and is still around, else the nearest driver.
         const list = others.list().filter((x) => x.age < 3000)
         const asker = [...askedBy].filter(([, at]) => Date.now() - at < 60000).sort((a, b) => b[1] - a[1]).map(([id]) => list.find((x) => x.id === id)).find(Boolean)
@@ -165,8 +199,8 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
       }
       return out
     },
-    shot(aimed) { if (pvp && Number.isFinite(aimed) && shots.length < SHOTS) shots.push(aimed) },
-    pose: (clock) => (emote === 'none' ? null : emotePose(emote, clock)),
+    shot(aimed) { if (active() && pvp && Number.isFinite(aimed) && shots.length < SHOTS) shots.push(aimed) },
+    pose: (clock) => (!active() || emote === 'none' ? null : emotePose(emote, clock)),
     dispose() { panel?.close(); panel = null; online.off(onMessage); others.dispose() },
   }
 }

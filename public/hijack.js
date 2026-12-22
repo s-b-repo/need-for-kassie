@@ -38,34 +38,35 @@ export function createHijack({ random = Math.random } = {}) {
     get time() { return left },
     clear() { state = 'none'; block = null; people = []; t = 0; left = 0 },
     // A try starts now, whatever the dice say (frame rolls them; a test or a scripted scene calls this).
-    begin(car, glass = 0) {
+    begin(car, glass = 0, open = false) {
       // The car comes in at an angle across the nose, three to four metres ahead.
       const fx = Math.sin(car.h), fz = -Math.cos(car.h), side = random() < 0.5 ? 1 : -1
       block = { x: car.x + fx * 4.6 + Math.cos(car.h) * side * 0.6, z: car.z + fz * 4.6 + Math.sin(car.h) * side * 0.6, h: car.h + side * 0.9 }
       start = { x: car.x, z: car.z }
       state = 'boxing'
       t = 0
-      left = BOX + REACH + (glass === 1 ? LAMINATED : 0)
+      left = BOX + REACH + (!open && glass === 1 ? LAMINATED : 0)
       return { name: 'hijack-start', x: block.x, z: block.z, h: block.h }
     },
-    frame(dt, car, { danger = 0, night = 0, glass = 0, armour = 0 } = {}) {
+    frame(dt, car, { danger = 0, night = 0, glass = 0, armour = 0, open = false } = {}) {
       const news = []
       dt = Math.max(0, Math.min(0.25, +dt || 0))
+      const speed = Math.abs(car.speed ?? 0)
       cool = Math.max(0, cool - dt)
       if (state === 'none') {
-        if (car.speed > 1.2) { stopped = 0; rolled = false; return news }
+        if (speed > 1.2) { stopped = 0; rolled = false; return news }
         stopped += dt
         if (stopped < STOP || rolled || cool > 0 || !(danger > 0)) return news
         rolled = true
         const p = Math.min(0.6, BASE * danger * (night > 0.6 ? NIGHT : 1))
         if (random() >= p) return news
-        news.push(jack.begin(car, glass))
+        news.push(jack.begin(car, glass, open))
         return news
       }
       t += dt
       left = Math.max(0, left - dt)
       // Driving off: past the blocking car or back the way it came, at speed.
-      if (car.speed > AWAY && Math.hypot(car.x - start.x, car.z - start.z) > 6) {
+      if (speed > AWAY && Math.hypot(car.x - start.x, car.z - start.z) > 6) {
         news.push({ name: 'hijack-escaped' })
         cool = WAIT
         jack.clear()
@@ -98,7 +99,7 @@ export function createHijack({ random = Math.random } = {}) {
         }
         if (left <= 0 && arrived) {
           cool = WAIT
-          if (glass >= 2 || (glass >= 1 && armour >= 0.5)) news.push({ name: 'hijack-held' })
+          if (!open && (glass >= 2 || (glass >= 1 && armour >= 0.5))) news.push({ name: 'hijack-held' })
           else news.push({ name: 'hijacked' })
           jack.clear()
         }

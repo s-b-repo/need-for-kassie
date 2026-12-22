@@ -195,7 +195,7 @@ export function createTraps({ random = Math.random } = {}) {
         // A chase or a long time out of range ends it. Passing it slowly leaves it set for the next car.
         if (heat > 0 || (idle += dt) > 120 || d > 900) { traps.clear(); return news }
         if (d < TRAP.range) {
-          const lim = road?.e?.speed ?? limit
+          const lim = limit > 0 ? limit : road?.e?.speed
           if (car.speed > lim * TRAP.over + TRAP.slack) {
             state = 'flagged'
             flagged = 0
@@ -210,7 +210,9 @@ export function createTraps({ random = Math.random } = {}) {
           const fine = 500 + 15 * over
           ticket = { fine, over, bribe: Math.max(100, round50(fine * 0.4)) }
           news.push({ name: 'trap-stopped', fine, bribe: ticket.bribe })
-        } else if (flagged > TRAP.grace || d > TRAP.reach + 150 || heat > 0) {
+        } else if (heat > 0) {
+          traps.clear()
+        } else if (flagged > TRAP.grace || d > TRAP.reach + 150) {
           news.push({ name: 'trap-evaded' })
           traps.clear()
         }
@@ -221,17 +223,27 @@ export function createTraps({ random = Math.random } = {}) {
       return news
     },
     // The driver's answer once stopped. A cooldrink is cheap and usually taken; refused, the fine doubles.
-    settle(choice, random2 = random) {
+    // Pass optional opts ({ cash, pay, defer }) so the host can confirm cash spend before clearing the trap.
+    settle(choice, random2 = random, opts = null) {
       if (state !== 'stopped' || !ticket) return null
       const t = ticket
-      traps.clear()
-      if (choice !== 'bribe') return { outcome: 'paid', paid: t.fine }
+      if (choice === 'bribe' && opts?.cash !== undefined && opts.cash < t.bribe) return null
+      const commit = () => { if (ticket === t) traps.clear() }
+      const finish = (res) => {
+        if (opts?.defer) return { ...res, commit }
+        commit()
+        return res
+      }
+      if (choice !== 'bribe') return finish({ outcome: 'paid', paid: t.fine })
       const bribe = t.bribe
       const o = { can: true, price: bribe, chance: ODDS.trap, sting: 0.04 }
       const outcome = attempt(o, random2)
-      if (outcome === 'accepted') return { outcome: 'bribed', paid: bribe }
-      if (outcome === 'sting') return { outcome: 'sting', paid: 0 }
-      return { outcome: 'refused', paid: t.fine * 2 }
+      if (outcome === 'accepted') {
+        if (typeof opts?.pay === 'function' && !opts.pay(bribe)) return { outcome: 'unpaid', paid: 0 }
+        return finish({ outcome: 'bribed', paid: bribe })
+      }
+      if (outcome === 'sting') return finish({ outcome: 'sting', paid: 0 })
+      return finish({ outcome: 'refused', paid: t.fine * 2 })
     },
   }
   return traps

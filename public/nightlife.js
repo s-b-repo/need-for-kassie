@@ -154,7 +154,7 @@ export function createNightlife({ root = globalThis.document?.body, storage = nu
   const stops = createStops({ random })
   const places = index(placesOf(shops, venues))
   const crews = new Map() // rank index -> createStreetCrew()
-  let t = 0, open = null, ctxNow = {}, near = null, told = null, checkIn = 0, marksIn = 0, prevDir = 0
+  let t = 0, open = null, pausing = false, ctxNow = {}, near = null, told = null, checkIn = 0, marksIn = 0, prevDir = 0
   const lagged = [] // [time, dir] for the drink's late steering
   const rating = () => { try { return localStorage.getItem('kassie-voice-rating') || 'strong' } catch { return 'strong' } }
   const day = () => new Date().getDay()
@@ -190,7 +190,7 @@ export function createNightlife({ root = globalThis.document?.body, storage = nu
       for (const e of blood.step(dt / HOUR)) inv.start(e)
       const drunk = drunkEffect(blood, EFFECTS.drunk)
       night.feel = feelOf(drunk ? [...inv.effects(), drunk] : inv.effects(), t)
-      if (open) return
+      if (pausing) return
       const car = ctx.car
       if (!car) return
       if ((checkIn -= dt) <= 0) {
@@ -225,7 +225,7 @@ export function createNightlife({ root = globalThis.document?.body, storage = nu
       }
     },
     key(e) {
-      if (open) return false
+      if (pausing) return false
       if (e.code === 'KeyI') { inventory(); return true }
       if (e.code === 'Digit4' && near) { interact(near); return true }
       return false
@@ -238,7 +238,7 @@ export function createNightlife({ root = globalThis.document?.body, storage = nu
       if (r.text) say(r.text, 5)
       return r
     },
-    dispose() { open?.close?.(); open = null },
+    dispose() { open?.close?.(); open = null; pausing = false },
   }
   function crewNear(car) {
     let best = null
@@ -248,8 +248,12 @@ export function createNightlife({ root = globalThis.document?.body, storage = nu
     })
     return best
   }
-  function hold1(o) { open = o; hold(true) }
-  function release() { open = null; hold(false) }
+  function advance(minutes) {
+    if (minutes > 0) for (const e of blood.step(minutes / 60)) inv.start(e)
+    later(minutes)
+  }
+  function hold1(o) { if (open && !pausing) open.close?.(); open = o; pausing = true; hold(true) }
+  function release() { open = null; pausing = false; hold(false) }
   function interact(p) {
     if (p.crew) return tip(p.crew)
     if (p.kind in KINDS) return venue(p)
@@ -263,6 +267,7 @@ export function createNightlife({ root = globalThis.document?.body, storage = nu
       onEffect: (id) => inv.start(id),
       onItem: (id) => inv.add(id, 1, ctxNow.vehicle ?? 0) > 0,
       onCharge: (law) => { filed('charge', { law }); const l = lawOf(law); if (l?.fine) fine(l.fine, 'KSS fine') },
+      // venueUI.js already calls blood.step() for every order/action/dance inside the venue.
       onClose: (r) => { later(r?.minutes ?? 0); release() },
     })
   }
@@ -304,9 +309,10 @@ export function createNightlife({ root = globalThis.document?.body, storage = nu
       root, inv, vehicle: ctxNow.vehicle ?? 0,
       ctx: () => ({ hidden: !!ctxNow.hidden, boost: ctxNow.boost ?? 1, broken: ctxNow.broken ?? 0, chase: ctxNow.heat ?? 0, wheel: !!ctxNow.wheel, parked: !!ctxNow.parked, tracked: !!ctxNow.tracked, blue: !!ctxNow.blue }),
       onUse: (res) => { if (res.event) use(res.event); if (res.text) say(res.text, 3) },
-      onClose: () => { open = null },
+      onClose: () => { if (open === panel) { open = null; pausing = false } },
     })
     open = panel
+    pausing = false
   }
   function stop(kind) {
     const has = (id) => inv.has(id)
@@ -329,7 +335,7 @@ export function createNightlife({ root = globalThis.document?.body, storage = nu
       if (!r.done) return show(r)
       if (r.line) voice(r.line)
       const words = r.text ?? ''
-      panel.show(words + (r.go === false ? ' Charged, and out on bail by the morning.' : ''), [{ label: 'Drive on', pick: () => { panel.close(); if (s.player) voice(s.player); later(r.go === false ? 8 * 60 : 5); release() } }])
+      panel.show(words + (r.go === false ? ' Charged, and out on bail by the morning.' : ''), [{ label: 'Drive on', pick: () => { panel.close(); if (s.player) voice(s.player); advance(r.go === false ? 8 * 60 : 5); release() } }])
     }
     show(s.open)
   }

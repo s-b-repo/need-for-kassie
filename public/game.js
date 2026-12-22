@@ -303,6 +303,7 @@ const earnedBy = (i) => {
   const c = crime.car(i)
   return c && !c.reached ? '  •  or earn it: ' + c.crew + ' ' + c.title : ''
 }
+let previewGadget = driveControls.gadget
 function update() {
   const v = shown()
   $('name').textContent = vehicles[v.vehicle].name
@@ -381,15 +382,17 @@ function update() {
   const lightSwatches =
     swatchRow('glow', 1) +
     `<div class="row">Glow pattern<button data-glowmode="1" aria-label="Glow pattern"><b>‹</b>${GLOW_MODE_LABELS[driveControls.glowMode] ?? 'Solid'}<b>›</b></button></div>`
-  const curGadget = gadgetById(driveControls.gadget)
+  if (!tacticalShop.owns(previewGadget) && previewGadget === driveControls.gadget && !GADGETS.some((g) => g.id === previewGadget)) previewGadget = 'none'
+  const curGadget = gadgetById(previewGadget)
   const gadgetOwned = tacticalShop.owns(curGadget.id)
+  const gadgetEquipped = driveControls.gadget === curGadget.id && gadgetOwned
   const gadgetPrice = gadgetOwned ? 'Owned' : money(curGadget.price)
   const gadgetAction = !gadgetOwned && curGadget.price > 0
     ? `<div class="row"><span>${curGadget.name}<small class="badge">${gadgetPrice}</small></span><button data-buygadget="${curGadget.id}">Buy &amp; fit</button></div>`
     : ''
   const techBlock =
     `<span class="head">Unique tactical ability &amp; spike protection</span>` +
-    `<div class="row">Gadget · Key 1<button data-gadget="1" aria-label="Tactical gadget"><b>‹</b>${curGadget.name}${gadgetOwned ? '' : ' · ' + money(curGadget.price)}<b>›</b></button></div>` +
+    `<div class="row">Gadget · Key 1<button data-gadget="1" aria-label="Tactical gadget"><b>‹</b>${curGadget.name}${gadgetEquipped ? '' : gadgetOwned ? ' · Owned' : ' · ' + money(curGadget.price)}<b>›</b></button></div>` +
     `<p class="tactical-desc">${curGadget.desc}</p>` +
     gadgetAction +
     `<div class="row">Plate province<button data-prov="1" aria-label="Plate province"><b>‹</b>${driveControls.plateProv} · ${PROVINCES[driveControls.plateProv]}<b>›</b></button></div>`
@@ -447,17 +450,21 @@ $('parts').onclick = (e) => {
     return
   }
   if (btn.dataset.gadget) {
-    const idx = GADGETS.findIndex((g) => g.id === driveControls.gadget)
+    const idx = GADGETS.findIndex((g) => g.id === previewGadget)
     const step = e.target.textContent === '‹' ? -1 : 1
     const next = GADGETS[((idx < 0 ? 0 : idx) + step + GADGETS.length) % GADGETS.length]
-    driveControls.gadget = next.id
-    saveControls(acctStorage, driveControls)
+    previewGadget = next.id
+    if (tacticalShop.owns(next.id)) {
+      driveControls.gadget = next.id
+      saveControls(acctStorage, driveControls)
+    }
     update()
     return
   }
   if (btn.dataset.buygadget) {
     const res = tacticalShop.buy(btn.dataset.buygadget, wallet)
     if (res.ok) {
+      previewGadget = btn.dataset.buygadget
       driveControls.gadget = btn.dataset.buygadget
       saveControls(acctStorage, driveControls)
       beep(1040)
@@ -1179,6 +1186,7 @@ async function explore(mission = null, after = null, drive = ride(), race = null
           save()
         }
         driveControls = loadControls(acctStorage)
+        previewGadget = driveControls.gadget
       },
       race,
       mission,
@@ -1372,10 +1380,12 @@ window.onkeydown = (e) => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
   if (mode === 'garage' && $('overlay').hidden && /^Digit[1-9]$/.test(e.code))
     selectCar(drivable[Number(e.code.slice(-1)) - 1])
-  if (e.code === 'KeyO' && !e.repeat) $('next-track').click()
-  if (e.code === 'KeyP' && !e.repeat) $('music').click()
-  if (e.code === 'KeyM' && !e.repeat) $('audio').click()
-  if (e.code === 'KeyF' && !e.repeat) $('full').click()
+  if (!gated && !(roaming && !$('panel').hidden)) {
+    if (e.code === 'KeyO' && !e.repeat) $('next-track').click()
+    if (e.code === 'KeyP' && !e.repeat) $('music').click()
+    if (e.code === 'KeyM' && !e.repeat) $('audio').click()
+    if (e.code === 'KeyF' && !e.repeat) $('full').click()
+  }
   if (!['online', 'solo'].includes(mode) || paused) return
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault()
   if (!e.repeat && (e.code === 'KeyW' || e.code === 'ArrowUp')) launchKey = performance.now() - start

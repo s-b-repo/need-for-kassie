@@ -47,6 +47,17 @@ export const BUILDS = {
   backup: { vehicle: 16, paint: 7, glow: 0, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1, tyres: 0, boost: 0, tint: 2, armour: 2, glass: 2 },
   sweep: { vehicle: 6, paint: 7, glow: 4, graphics: 0, rims: 0, finish: 0, wing: 0, engine: 1, tyres: 0, boost: 0 },
 }
+// Matches cars3d.js bodies half-extents (kept inline so bluelights.js stays pure for Node tests).
+export const BODY_EXTENTS = {
+  6: { hl: 2.0, hw: 0.875 },
+  7: { hl: 2.2, hw: 0.925 },
+  8: { hl: 2.65, hw: 0.925 },
+  16: { hl: 2.7, hw: 0.95 },
+  18: { hl: 2.59, hw: 0.96 },
+}
+const DEFAULT_EXTENT = { hl: 2.2, hw: 0.95 }
+const ROLE_TOUGH = { lead: 14, sweep: 14, escort: 14, tactical: 24 }
+const extentFor = (role) => BODY_EXTENTS[BUILDS[role]?.vehicle] ?? DEFAULT_EXTENT
 // Invented departments and offices only.
 export const TIERS = {
   deputy: {
@@ -56,7 +67,7 @@ export const TIERS = {
     roles: ['lead', 'principal', 'escort'],
     dossier: 6500,
     trip: 3200,
-    tough: 14,
+    tough: 18,
   },
   minister: {
     id: 'minister',
@@ -89,21 +100,27 @@ export const TIERS = {
 export const TIER_ORDER = ['deputy', 'minister', 'cabinet', 'state']
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 
-// The points of an edge in the direction of travel from `node` (a node key).
-function along(e, key) {
-  const p = e.pts, n = p.length / 2, out = []
-  if (e.a === key) for (let i = 0; i < n; i++) out.push(p[2 * i], p[2 * i + 1])
-  else for (let i = n - 1; i >= 0; i--) out.push(p[2 * i], p[2 * i + 1])
-  return out
+// The points and road heights of an edge in the direction of travel from `node` (a node key).
+function along(e, key, city) {
+  const p = e.pts, n = p.length / 2, pts = [], ys = []
+  const yAt = (i) => {
+    const seg = Math.min(i, Math.max(0, n - 2))
+    const t = i === n - 1 && n > 1 ? 1 : 0
+    return city?.roadY ? city.roadY(e, seg, t, p[2 * i], p[2 * i + 1]) : city?.terrain?.height?.(p[2 * i], p[2 * i + 1]) ?? 0
+  }
+  if (e.a === key) for (let i = 0; i < n; i++) { pts.push(p[2 * i], p[2 * i + 1]); ys.push(yAt(i)) }
+  else for (let i = n - 1; i >= 0; i--) { pts.push(p[2 * i], p[2 * i + 1]); ys.push(yAt(i)) }
+  return { pts, ys }
 }
 const heading = (ax, az, bx, bz) => Math.atan2(bx - ax, -(bz - az))
 
 export function createBlueLights(city, { random = Math.random } = {}) {
   let wait = EVERY[0] + random() * (EVERY[1] - EVERY[0])
-  let path = null // { xs, zs, cum, edge, node, h }
+  let path = null // { xs, zs, ys, cum, edge, node, h }
   let tier = TIERS.minister
   let tripLimit = TRIP
-  let s = 0, v = 0, gone = 0, blocked = 0, hoot = 0, drafted = false, told = false, rammed = 0
+  let s = 0, v = 0, gone = 0, blocked = 0, hoot = 0, drafted = false, told = false
+  let rammed = tier.roles.map(() => 0)
   // Damage the player has done by ramming, per car (tier.roles order). A car at 1 is broken: the
   // convoy stops around it and leaves once the player does.
   let hurt = tier.roles.map(() => 0)
@@ -119,6 +136,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     draft: false,
     clearAhead: null,
     plough: null,
+    blockedBy: null,
     get on() { return !!path },
     get tier() { return tier.id },
     get title() { return tier.title },
@@ -140,10 +158,18 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     clear() {
       path = null
       cars.length = 0
-      vip.siren = vip.clearAhead = vip.plough = null
+      vip.siren = vip.clearAhead = vip.plough = vip.blockedBy = null
       vip.draft = false
+      tier = TIERS.minister
+      tripLimit = TRIP
+      s = v = gone = blocked = hoot = 0
+      rammed = tier.roles.map(() => 0)
+      hurt = tier.roles.map(() => 0)
+      brokenAge = 0
+      toldBroken = false
       dossierHold = 0
       dossierTaken = false
+      drafted = told = false
       wait = EVERY[0] + random() * (EVERY[1] - EVERY[0])
     },
     // Start a convoy on the main road the player is on, BEHIND metres back. Returns true when it could.
@@ -160,9 +186,9 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       }
       const goFwd = r.e.flags & ONEWAY ? true : forward
       const from = goFwd ? r.e.a : r.e.b
-      const xs = [], zs = [], ks = [], ow = []
-      const pts = along(r.e, from)
-      for (let i = 0; i < pts.length; i += 2) { xs.push(pts[i]); zs.push(pts[i + 1]); ks.push(r.e.kind); ow.push(!!(r.e.flags & ONEWAY)) }
+      const xs = [], zs = [], ys = [], ks = [], ow = []
+      const first = along(r.e, from, city)
+      for (let i = 0; i < first.pts.length; i += 2) { xs.push(first.pts[i]); zs.push(first.pts[i + 1]); ys.push(first.ys[i / 2]); ks.push(r.e.kind); ow.push(!!(r.e.flags & ONEWAY)) }
       let behind = goFwd ? r.s : r.e.len - r.s, key = from, edge = r.e, guard = 0
       while (behind < minBack && guard++ < 28) {
         const node = city.nodes.get(key)
@@ -172,16 +198,16 @@ export function createBlueLights(city, { random = Math.random } = {}) {
         for (const e of node.edges) {
           if (e === edge || e.a === e.b || e.kind > MAIN || e.dead) continue
           if (e.flags & ONEWAY && e.b !== key) continue
-          const p = along(e, e.a === key ? e.b : e.a), n = p.length
+          const res = along(e, e.a === key ? e.b : e.a, city), p = res.pts, n = p.length
           if (n < 4) continue
           const turn = Math.abs(wrap(h - heading(p[n - 4], p[n - 3], p[n - 2], p[n - 1])))
           if (turn > 1.2) continue
           const sc = -turn - (e.kind <= 1 ? 0 : 0.15)
-          if (sc > score) { score = sc; best = { e, p } }
+          if (sc > score) { score = sc; best = { e, p, ys: res.ys } }
         }
         if (!best) break
         const n = best.p.length
-        for (let i = n - 4; i >= 0; i -= 2) { xs.unshift(best.p[i]); zs.unshift(best.p[i + 1]); ks.unshift(best.e.kind); ow.unshift(!!(best.e.flags & ONEWAY)) }
+        for (let i = n - 4; i >= 0; i -= 2) { xs.unshift(best.p[i]); zs.unshift(best.p[i + 1]); ys.unshift(best.ys[i / 2]); ks.unshift(best.e.kind); ow.unshift(!!(best.e.flags & ONEWAY)) }
         behind += best.e.len
         edge = best.e
         key = best.e.a === key ? best.e.b : best.e.a
@@ -193,24 +219,26 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       const cum = [0]
       for (let i = 1; i < xs.length; i++) cum.push(cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]))
       const at = cum[cum.length - 1] - (goFwd ? r.e.len - r.s : r.s)
-      path = { xs, zs, cum, ks, ow, edge: r.e, node: goFwd ? r.e.b : r.e.a }
+      path = { xs, zs, ys, cum, ks, ow, edge: r.e, node: goFwd ? r.e.b : r.e.a }
       s = opts.ahead ? Math.min(cum[cum.length - 1] - 4, Math.max(GAP * (roles.length - 1) + 12, at + opts.ahead)) : Math.max(GAP * (roles.length - 1) + 20, at - BEHIND)
       v = SPEED.main
-      gone = blocked = hoot = rammed = 0
+      gone = blocked = hoot = 0
+      rammed = roles.map(() => 0)
       hurt = roles.map(() => 0)
       brokenAge = 0
       toldBroken = false
       dossierHold = 0
       dossierTaken = false
       drafted = told = false
+      vip.blockedBy = null
       extend()
       return true
     },
-    frame(dt, car, heat = 0) {
+    frame(dt, car, heat = 0, opts = {}) {
       dt = Math.max(0, Math.min(0.25, +dt || 0))
       const news = []
       if (!path) {
-        if (heat > 0) return news
+        if (heat > 0 || opts?.hold) return news
         if ((wait -= dt) > 0) return news
         if (!vip.spawn(car, pickRandomTier())) { wait = 6; return news }
       }
@@ -221,11 +249,36 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       const ahead = point(s + 40)
       const bend = Math.abs(wrap(ahead.h - lead.h))
       let want = bend > 0.6 ? SPEED.turn : lead.kind <= 1 ? SPEED.fast : SPEED.main
+      let blockedBy = null
+      if (opts?.blockers?.length) {
+        const fx = Math.sin(lead.h), fz = -Math.cos(lead.h), rx = Math.cos(lead.h), rz = Math.sin(lead.h)
+        const reach = Math.max(16, v * 1.4)
+        let closest = Infinity
+        for (const b of opts.blockers) {
+          if (!b || !Number.isFinite(b.x) || !Number.isFinite(b.z)) continue
+          if (b.y !== undefined && Number.isFinite(lead.y) && Math.abs(b.y - lead.y) > 3) continue
+          const bx = b.x - lead.x, bz = b.z - lead.z
+          const lon = bx * fx + bz * fz, lat = bx * rx + bz * rz
+          const rad = b.radius ?? 3.5
+          if (lon > 0 && lon < reach && Math.abs(lat) < rad && lon < closest) {
+            closest = lon
+            blockedBy = b
+          }
+        }
+      }
+      vip.blockedBy = blockedBy
       const dx = car.x - lead.x, dz = car.z - lead.z, d = Math.hypot(dx, dz)
       const inFront = d < 30 && Math.sin(lead.h) * dx - Math.cos(lead.h) * dz > 2 && Math.abs(Math.cos(lead.h) * dx + Math.sin(lead.h) * dz) < 3.5
       // Somebody in the way is not waited for: the lead car comes on, a little faster than they go.
       if (inFront) want = Math.min(want, Math.max(car.speed + SHOVE.closing, 8))
-      // A broken car stops the convoy dead around it.
+      // Roadblocks, unrest or wrecks directly ahead stop the convoy instead of letting it pass through.
+      if (blockedBy) {
+        want = 0
+        if (Math.hypot(blockedBy.x - lead.x, blockedBy.z - lead.z) < (blockedBy.radius ?? 3.5) + 4) v = 0
+      }
+      // A broken car or a dead end stops the convoy dead.
+      const atEnd = path.cum[path.cum.length - 1] > 0 && s >= path.cum[path.cum.length - 1] - 2
+      if (atEnd) { want = 0; v = 0 }
       const brokenAt = hurt.findIndex((h) => h >= 1)
       if (brokenAt >= 0) {
         want = 0
@@ -235,24 +288,26 @@ export function createBlueLights(city, { random = Math.random } = {}) {
           news.push({ name: 'vip-broken', role: roles[brokenAt], dossier: tier.dossier, tier: tier.id, title: tier.title })
         }
       }
-      v += Math.max(-9 * dt, Math.min(4 * dt, want - v))
+      const decel = blockedBy ? 24 : 9
+      v += Math.max(-decel * dt, Math.min(4 * dt, want - v))
       s += v * dt
       gone += v * dt
       // Lay out the cars behind the lead one.
       cars.length = 0
       roles.forEach((role, i) => {
         const p = point(s - i * GAP)
-        cars.push({ x: p.x, z: p.z, h: p.h, speed: v, role, build: BUILDS[role], hurt: hurt[i], broken: hurt[i] >= 1 })
+        cars.push({ x: p.x, y: p.y, z: p.z, h: p.h, speed: v, role, build: BUILDS[role], hurt: hurt[i], broken: hurt[i] >= 1 })
       })
-      vip.siren = { x: lead.x, z: lead.z, distance: d }
-      vip.clearAhead = { x: lead.x, z: lead.z, h: lead.h, reach: tier.id === 'cabinet' ? 120 : 90 }
-      vip.plough = { x: lead.x, z: lead.z, h: lead.h, width: SHOVE.width, reach: tier.id === 'cabinet' ? 60 : SHOVE.reach }
+      const big = tier.id === 'cabinet' || tier.id === 'state'
+      vip.siren = { x: lead.x, y: lead.y, z: lead.z, distance: d }
+      vip.clearAhead = { x: lead.x, y: lead.y, z: lead.z, h: lead.h, reach: big ? 120 : 90 }
+      vip.plough = { x: lead.x, y: lead.y, z: lead.z, h: lead.h, width: SHOVE.width, reach: big ? 60 : SHOVE.reach }
       if (!told && d < 260) {
         told = true
         news.push({ name: 'vip-coming', tier: tier.id, title: tier.title, minister: tier.minister, count: roles.length })
       }
       // In the way: the lead car hoots, and after a while it is an offence.
-      if (brokenAt < 0 && inFront && v < want + 6 && car.speed < SPEED.main - 4) {
+      if (brokenAt < 0 && !blockedBy && inFront && v < want + 6 && car.speed < SPEED.main - 4) {
         blocked += dt
         if ((hoot -= dt) <= 0) { hoot = 2.5; news.push({ name: 'vip-hoot' }) }
         if (blocked > 7) { blocked = -20; news.push({ name: 'vip-obstructed' }) }
@@ -260,7 +315,8 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       // Stopping beside a broken convoy for 3 s scoops the minister's blackmail dossier.
       if (brokenAt >= 0 && !dossierTaken) {
         const p = vip.principal ?? cars[brokenAt]
-        const pd = p ? Math.hypot(car.x - p.x, car.z - p.z) : Infinity
+        const sameY = !p || !Number.isFinite(car.y) || !Number.isFinite(p.y) || Math.abs(car.y - p.y) <= 3
+        const pd = p && sameY ? Math.hypot(car.x - p.x, car.z - p.z) : Infinity
         if (pd < 20 && Math.abs(car.speed ?? 0) < 12) {
           dossierHold += dt
           if (dossierHold >= 3) {
@@ -274,7 +330,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       const tx = car.x - tail.x, tz = car.z - tail.z, td = Math.hypot(tx, tz)
       vip.draft = td < 35 && car.speed > 22 && Math.cos(wrap(car.h - tail.h)) > 0.94 && -(Math.sin(tail.h) * tx - Math.cos(tail.h) * tz) > 3
       if (vip.draft && !drafted) { drafted = true; news.push({ name: 'vip-draft', tier: tier.id }) }
-      rammed = Math.max(0, rammed - dt)
+      for (let i = 0; i < rammed.length; i++) rammed[i] = Math.max(0, rammed[i] - dt)
       if (gone > tripLimit || d > 1100 || (brokenAge > 0 && (d > 320 || brokenAge > 45))) {
         news.push({ name: 'vip-gone', tier: tier.id })
         vip.clear()
@@ -285,19 +341,24 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     // (the player ahead of it and slower): { shove: true, push: [dvx, dvz], spin, damage, news 'vip-shoved' },
     // to add to the player's velocity and yaw rate; no offence, the player was in the way. Or the player
     // hit the convoy: { role, rel, damage, broken, news 'vip-rammed' }. Null when nothing touches, or too gently.
-    contact(x, z, vx = 0, vz = 0) {
-      if (!path || rammed > 0) return null
+    contact(x, z, vx = 0, vz = 0, opts = {}) {
+      if (!path) return null
       const roles = tier.roles
+      const phl = opts?.hl ?? 2.25, phw = opts?.hw ?? 0.95
+      const hasY = opts?.y !== undefined && Number.isFinite(opts.y)
       for (let ci = 0; ci < cars.length; ci++) {
+        if ((rammed[ci] ?? 0) > 0) continue
         const c = cars[ci]
+        if (hasY && Number.isFinite(c.y) && Math.abs(opts.y - c.y) > 2.5) continue
+        const ext = extentFor(c.role)
         const dx = x - c.x, dz = z - c.z
         const lon = Math.sin(c.h) * dx - Math.cos(c.h) * dz, lat = Math.cos(c.h) * dx + Math.sin(c.h) * dz
-        if (Math.abs(lon) > 4.4 || Math.abs(lat) > 1.9) continue
+        if (Math.abs(lon) > ext.hl + phl || Math.abs(lat) > ext.hw + phw) continue
         const fx = Math.sin(c.h), fz = -Math.cos(c.h), closing = c.speed - (vx * fx + vz * fz)
-        if (lon > 0 && closing > 1 && c.speed > 5) {
+        if (lon > 1.0 && Math.abs(lat) < 1.6 && closing > 1 && c.speed > 5) {
           // To the side the player is on, or to the left kerb when dead ahead (South Africa drives on the left).
           const side = lat > 0.3 ? 1 : -1, rx = Math.cos(c.h) * side, rz = Math.sin(c.h) * side
-          rammed = 1.2
+          rammed[ci] = 1.2
           return {
             role: c.role, rel: closing, shove: true,
             push: [rx * SHOVE.side + fx * closing * 0.6, rz * SHOVE.side + fz * closing * 0.6],
@@ -306,28 +367,43 @@ export function createBlueLights(city, { random = Math.random } = {}) {
         }
         const rel = Math.hypot(vx - Math.sin(c.h) * c.speed, vz + Math.cos(c.h) * c.speed)
         if (rel < 3) continue // a gentle touch: keep checking the other cars, do not end the search
-        rammed = 1.5
-        const tough = roles[ci] === 'principal' || roles[ci] === 'backup' ? tier.tough : 14
+        rammed[ci] = 1.5
+        const role = roles[ci]
+        const tough = role === 'principal' || role === 'backup' ? tier.tough : role === 'tactical' ? Math.max(24, tier.tough) : ROLE_TOUGH[role] ?? 14
         hurt[ci] = Math.min(1, hurt[ci] + rel / tough)
         return { role: c.role, rel, damage: hurt[ci], broken: hurt[ci] >= 1, news: { name: 'vip-rammed', role: c.role } }
       }
       return null
     },
   }
-  // A traffic car at (x, z) in the lead car's way: where to push it, off the carriageway onto the verge
-  // on its side of the convoy's line ({ x, z, h, side }), or null when it is not in the way.
-  vip.shove = (x, z) => {
+  // A traffic car at (x, z, y) in the lead car's way or alongside the convoy: where to push it, off
+  // the carriageway onto the verge on its side of the convoy's line ({ x, z, h, side }), or null.
+  vip.shove = (x, z, y) => {
     const p = vip.plough
     if (!p) return null
+    const hasY = y !== undefined && Number.isFinite(y)
+    if (hasY && Number.isFinite(p.y) && Math.abs(y - p.y) > 3) return null
     const dx = x - p.x, dz = z - p.z
     const lon = Math.sin(p.h) * dx - Math.cos(p.h) * dz, lat = Math.cos(p.h) * dx + Math.sin(p.h) * dz
-    if (lon < 2 || lon > p.reach || Math.abs(lat) > p.width) return null
-    const road = city.nearestRoad(x, z, 15)
+    let hit = lon >= 2 && lon <= p.reach && Math.abs(lat) <= p.width
+    let refH = p.h, refLat = lat
+    if (!hit && Math.abs(lat) >= 1.2 && Math.abs(lat) <= p.width && lon <= 2 && lon >= -(cars.length - 1) * GAP - 3) hit = true
+    if (!hit) {
+      for (const c of cars) {
+        if (hasY && Number.isFinite(c.y) && Math.abs(y - c.y) > 3) continue
+        const ext = extentFor(c.role)
+        const cdx = x - c.x, cdz = z - c.z
+        const clon = Math.sin(c.h) * cdx - Math.cos(c.h) * cdz, clat = Math.cos(c.h) * cdx + Math.sin(c.h) * cdz
+        if (Math.abs(clon) <= ext.hl + 0.25 && Math.abs(clat) <= p.width) { hit = true; refH = c.h; refLat = clat; break }
+      }
+    }
+    if (!hit) return null
+    const road = city.nearestRoad(x, z, 15, undefined, hasY ? y : undefined)
     if (!road) return null
     // The road's own right-hand normal, turned to point the way the car is to go.
-    const side = lat > 0.3 ? 1 : -1
+    const side = refLat > 0.3 ? 1 : -1
     let nx = Math.cos(road.h), nz = Math.sin(road.h)
-    if (nx * Math.cos(p.h) + nz * Math.sin(p.h) < 0) { nx = -nx; nz = -nz }
+    if (nx * Math.cos(refH) + nz * Math.sin(refH) < 0) { nx = -nx; nz = -nz }
     const out = road.e.width / 2 + SHOVE.verge
     return { x: road.x + nx * side * out, z: road.z + nz * side * out, h: road.h, side }
   }
@@ -344,18 +420,18 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       for (const e of node.edges) {
         if (e === path.edge || e.kind > MAIN || e.dead) continue
         if (e.flags & ONEWAY && e.a !== node.key) continue
-        const p = along(e, node.key)
+        const res = along(e, node.key, city), p = res.pts
         if (p.length < 4) continue
         const turn = Math.abs(wrap(heading(p[0], p[1], p[2], p[3]) - h))
         if (turn > 1.9) continue
         const sc = -turn - (e.kind <= 1 ? 0 : 0.15)
-        if (sc > score) { score = sc; best = { e, p } }
+        if (sc > score) { score = sc; best = { e, p, ys: res.ys } }
       }
       if (!best) break
       for (let i = 2; i < best.p.length; i += 2) {
         const x = best.p[i], z = best.p[i + 1], k = path.xs.length - 1
         path.cum.push(path.cum[k] + Math.hypot(x - path.xs[k], z - path.zs[k]))
-        path.xs.push(x); path.zs.push(z)
+        path.xs.push(x); path.zs.push(z); path.ys.push(best.ys[i / 2])
         path.ks.push(best.e.kind); path.ow.push(!!(best.e.flags & ONEWAY))
       }
       path.edge = best.e
@@ -363,19 +439,20 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     }
     // A dead end of the main roads: the convoy stops at it and leaves once the player is away.
     const end = path.cum[path.cum.length - 1]
-    if (s > end - 2) s = end - 2
+    if (s >= end - 2) { s = end - 2; v = 0 }
   }
   // A point `at` metres along the path, in the fast lane (left of the centre line on a two-way road).
   function point(at) {
-    const { xs, zs, cum } = path
+    const { xs, zs, ys, cum } = path
     at = Math.max(0, Math.min(cum[cum.length - 1], at))
     let i = 1
     while (i < cum.length - 1 && cum[i] < at) i++
     const t = (at - cum[i - 1]) / (cum[i] - cum[i - 1] || 1)
     const h = heading(xs[i - 1], zs[i - 1], xs[i], zs[i])
     const x = xs[i - 1] + (xs[i] - xs[i - 1]) * t, z = zs[i - 1] + (zs[i] - zs[i - 1]) * t
+    const y = ys ? ys[i - 1] + (ys[i] - ys[i - 1]) * t : 0
     const off = path.ow[i] ? 0 : -1.7
-    return { x: x + Math.cos(h) * off, z: z + Math.sin(h) * off, h, kind: path.ks[i] }
+    return { x: x + Math.cos(h) * off, y, z: z + Math.sin(h) * off, h, kind: path.ks[i] }
   }
   return vip
 }

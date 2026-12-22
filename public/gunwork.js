@@ -84,11 +84,13 @@ export function pathOf(points) {
 }
 
 export function createGunwork({
-  scene = null, root = null, storage, sparks = null, walkers = null, traffic = null, chase = null, hunters = null, cases = null,
-  say = () => {}, cue = () => {}, raise = () => {}, offence = () => {}, filed = () => {}, pay = () => {}, hurt = () => {},
+  scene = null, root = null, storage, sparks = null, walkers = null, traffic = null, chase = null, hunters = null, cases = null, city = null,
+  say = () => {}, cue = () => {}, raise = () => {}, offence = () => {}, filed = null, pay = () => {}, hurt = () => {},
   glass = () => 0, armour = () => 0, ground = () => 0, nearestRoad = () => null, route = async () => null,
   owns = () => false, enabled = () => true, extra = () => [], onShot = () => {}, pocket = () => {}, low = false, random = Math.random,
 } = {}) {
+  const file = typeof filed === 'function' ? filed : null
+  const surfOut = {}
   const gun = createGun({ storage, random })
   const fx = createGunFx(scene, { sparks, random })
   let aimU = 0.5, wait = 0, time = 0, car = null, ctxNow = {}, offerIn = OFFER[0] + random() * (OFFER[1] - OFFER[0]), offer = null
@@ -96,7 +98,7 @@ export function createGunwork({
   // Targets hit, by id, with what they were then: traffic slots and walkers' places are reused by others,
   // whose wear must start clean (gun.forget).
   const marked = new Map()
-  const sigOf = (i) => traffic.kind[i] + ':' + (traffic.tint?.[i] ?? '')
+  const sigOf = (i) => traffic.kind[i] + ':' + (traffic.tint?.[i] ?? '') + ':' + (traffic.ids?.[i] ?? '')
   const unitIds = new WeakMap()
   let unitSeq = 0
   const idOfUnit = (u) => { if (!unitIds.has(u)) unitIds.set(u, 'u' + ++unitSeq); return unitIds.get(u) }
@@ -124,7 +126,7 @@ export function createGunwork({
     for (const [list, kind] of [[chase?.units ?? [], 'unit'], [hunters?.units ?? [], 'hunter']])
       for (const u of list) {
         const uc = u.car
-        if (!uc || u.gone || !near(uc.x, uc.z)) continue
+        if (!uc || u.gone || u.role === 3 || !near(uc.x, uc.z)) continue
         out.push({ id: idOfUnit(u), u, x: uc.x, z: uc.z, h: uc.h, length: 4.8, width: 1.9, kind, unit: kind === 'unit' && !u.firm, armour: HEAVY.has(u.kind) ? 0.6 : 0.1, tyres: u.kind === 'rhino' || u.kind === 'military' ? 'solid' : 'normal' })
       }
     if (convoy)
@@ -223,7 +225,7 @@ export function createGunwork({
     fx.shot({ from: muzzle, to, hit: kind ?? (hit ? 'metal' : null) })
     // The docket, the investigation, the chase.
     // (world.js filed() tells the investigation too.)
-    for (const c of res.charges ?? []) filed(c)
+    for (const c of res.charges ?? []) file?.(c)
     // The heat a shot adds, then the floor it sets (raise() adds to the stars there are, so the floor last).
     if (res.heat > 0) raise(res.heat, 6)
     if (res.least > floor(chase?.heat ?? 0)) raise(res.least, res.least)
@@ -318,13 +320,18 @@ export function createGunwork({
     convoy = { path, vehicles, alarm: false, over: false, engaged: false, away: 0 }
     for (const v of vehicles) placeVehicle(v, 0)
     say('The Kluis van is on its round ahead of you, with its escort. Green on the map. Disable the escort first', 6)
-    cases?.note?.('hot-job')
+    if (file) file('hot-job')
+    else cases?.note?.('hot-job')
     return 'started'
   }
   function placeVehicle(v, dt) {
     const p = convoy.path.at(v.s)
     v.x = p.x; v.z = p.z; v.h = p.h
-    const y = ground(p.x, p.z)
+    const hint = Number.isFinite(v.y) ? v.y + 2.5 : Number.isFinite(car?.y) ? car.y + 2.5 : Infinity
+    const res = city?.surface ? city.surface(p.x, p.z, hint, surfOut) : null
+    const sy = typeof res === 'number' ? res : (res?.y ?? surfOut.y)
+    const y = city?.surface && Number.isFinite(sy) ? sy : ground(p.x, p.z)
+    v.y = y
     v.mesh.position.set(p.x, y + 0.02, p.z)
     v.mesh.rotation.set(0, -p.h, 0, 'YXZ')
     v.mesh.userData.update?.({ speed: v.v, steer: 0, lights: (ctxNow.night ?? 0) > 0.3, siren: v.role === 'van' && convoy.alarm && !convoy.over, hazard: v.disabled, time, dt })
@@ -390,7 +397,7 @@ export function createGunwork({
           convoy.alarm = true
           cue('holdup-alarm')
           raise(n.heat ?? 2, 5)
-          filed('offence', { level: 3 })
+          file?.('offence', { level: 3 })
           say('The van’s alarm is on. KSS knows', 4)
         } else if (n.type === 'holdup-stopped') {
           cue('holdup-guard-giveup')
@@ -456,7 +463,7 @@ export function createGunwork({
       for (const n of gun.frame(step)) if (n.type === 'reload') cue('gun-reload')
       fx.frame(step)
       if (hud) {
-        const show = gun.owned && !ctx.racing && !ctx.story
+        const show = gun.owned && !ctx.racing && !ctx.story && !ctx.bust
         hud.style.display = show ? '' : 'none'
         if (show) hud.textContent = gun.reloading ? 'PISTOL  ·  RELOADING' : `PISTOL  ${gun.mag} / ${gun.ammo - gun.mag}`
       }
@@ -477,6 +484,7 @@ export function createGunwork({
       if (offer && time > offer.until) { cases?.close?.(offer.id); offer = null }
       if (free && !convoy && !offer && (offerIn -= step) <= 0) { offerIn = AGAIN[0] + random() * (AGAIN[1] - AGAIN[0]); offerJob() }
       if (ctx.racing || ctx.story) { if (convoy) { job = null; clearConvoy() } return }
+      if (ctx.bust) return
       holdupFrame(step)
     },
     dispose() {

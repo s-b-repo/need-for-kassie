@@ -104,7 +104,7 @@ export function createTolls(world) {
     gates,
     get paid() { return paid },
     get dodged() { return dodged },
-    frame(clock, car, { drafting = false, platesSwapped = false, chasing = false } = {}) {
+    frame(clock, car, { drafting = false, platesSwapped = false, chasing = false, paidOk = true, deferred = false } = {}) {
       const news = []
       if (!gates.length) return news
       for (const g of gates) {
@@ -119,8 +119,15 @@ export function createTolls(world) {
           dodged++
           news.push({ name: 'toll-dodged', gantry: g.name, fee: g.fee, kmh: round(kmh) })
         } else {
-          paid += g.fee
-          news.push({ name: 'toll-paid', gantry: g.name, fee: g.fee })
+          let committed = false
+          const commit = () => {
+            if (!committed) {
+              committed = true
+              paid += g.fee
+            }
+          }
+          if (!deferred && paidOk) commit()
+          news.push({ name: 'toll-paid', gantry: g.name, fee: g.fee, paid: committed, commit })
         }
       }
       return news
@@ -173,7 +180,11 @@ export const CONTROL_DEFAULTS = {
 
 export function sanitiseControls(raw = {}) {
   const s = raw && typeof raw === 'object' ? raw : {}
-  const num = (v, allowed, fb) => (allowed.includes(Number(v)) ? Number(v) : fb)
+  const num = (v, allowed, fb) => {
+    if (v === null || v === undefined || v === '' || typeof v === 'boolean') return fb
+    const n = Number(v)
+    return allowed.includes(n) ? n : fb
+  }
   return {
     assist: num(s.assist, [0, 0.5, 1], CONTROL_DEFAULTS.assist),
     steerSens: num(s.steerSens, [0.7, 1, 1.3], CONTROL_DEFAULTS.steerSens),

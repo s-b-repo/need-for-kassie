@@ -1283,7 +1283,7 @@ export class Traffic {
         if (f > 0 && f < 14 + v * 2.2 && abs(dx * -fz + dz * fx) < r) gap = min(gap, f - 2.6 - r)
       }
       if (player && !(abs((player.y ?? this.y[i]) - this.y[i]) > 3)) { const g0 = gap; ahead(px, pz, 2); if (gap < g0) playerGap = gap }
-      for (const st of this.stops) if (abs(st.x - this.x[i]) < 120 && abs(st.z - this.z[i]) < 120) ahead(st.x, st.z, st.radius)
+      for (const st of this.stops) if ((st.y === undefined || abs(st.y - this.y[i]) <= 3) && abs(st.x - this.x[i]) < 120 && abs(st.z - this.z[i]) < 120) ahead(st.x, st.z, st.radius)
       const node = city.nodes.get(d > 0 ? e.b : e.a)
       if (node) {
         const ways = node.edges.length
@@ -1376,20 +1376,22 @@ export class Traffic {
         if (this.hold[i] > 0) {
           this.hold[i] -= dt
           want = 0
-          this.v[i] = 0
-          aim = max(aim, kerb)
+          if (this.verge[i] <= 0) {
+            this.v[i] = 0
+            aim = max(aim, kerb)
+          }
         } else if (this.halt[i] >= 0) {
           const to = (this.halt[i] - s) * d
-          aim = max(aim, kerb)
+          if (this.verge[i] <= 0) aim = max(aim, kerb)
           if (to <= 0.4 || (to < 3 && v < 1)) {
             this.halt[i] = -1
             this.hold[i] = 3 + 5 * this.random()
             this.due[i] = 25 + 50 * this.random()
-            this.v[i] = 0
+            if (this.verge[i] <= 0) this.v[i] = 0
             want = 0
             if (player && hypot(this.x[i] - px, this.z[i] - pz) < 45) this.honks.length < 8 && this.honks.push({ x: this.x[i], z: this.z[i], kind: 'rank' })
           } else want = min(want, sqrt(max(0, 2 * 7 * to)))
-        } else if ((this.due[i] -= dt) <= 0) {
+        } else if (this.verge[i] <= 0 && (this.due[i] -= dt) <= 0) {
           const brake = max(9, (v * v) / 14) + 2
           if (e.kind >= 2 && e.kind <= 7 && !(e.flags & (F.bridge | F.tunnel | F.link | F.roundabout)) && v > 4 && left > brake + 25 && (d > 0 ? s : e.len - s) > 15) {
             this.halt[i] = s + d * brake
@@ -1402,7 +1404,7 @@ export class Traffic {
         } else if (this.stuck[i] > 0) this.stuck[i] = 0
         else if (this.stuck[i] < 0) this.stuck[i] = min(0, this.stuck[i] + dt)
       }
-      const sway = this.verge[i] > 0 ? 6 : taxi ? 2.6 : plan ? plan.rate : 1.5 // shoved off the road: fast
+      const sway = this.verge[i] > 0 ? 10 : taxi ? 2.6 : plan ? plan.rate : 1.5 // shoved off the road: fast
       // Wander inside the lane: a few centimetres, or half a lane for a driver who has been drinking.
       if (dv && dv.weave > 0.1 && this.verge[i] <= 0) aim += wander(dv, this.time)
       const offBefore = this.off[i]
@@ -1465,7 +1467,7 @@ export class Traffic {
   // A slow, side-on touch is a scrape, not a crash: c slides along the other car, slowed a little and
   // scuffed down that side (scraped: { side, harm } this call, harm after armour); the other car drives on.
   // touched: the traffic cars c touched this call, crash or scrape.
-  contact(c, mass = 1, armour = 0, tough = 1, dt = 1 / 60) {
+  contact(c, mass = 1, armour = 0, tough = 1, dt = 1 / 60, rigid = false) {
     let worst = 0
     this.lastHarm = 0 // the damage this call added to c in crashes, after armour
     this.scraped = null
@@ -1486,12 +1488,36 @@ export class Traffic {
       them.w = loose ? this.spin[i] : 0
       them.hw = b.hw; them.hl = trafficLength[k] / 2; them.mass = b.mass; them.tough = b.tough
       them.damage = this.harm[i]; them.dents = this.dents[i]
+      const origMeX = me.x, origMeZ = me.z, origMeVx = me.vx, origMeVz = me.vz, origMeW = me.w, origMeDamage = me.damage, origMeDents = me.dents
+      const origThemX = them.x, origThemZ = them.z
       const touch = overlap(me, them)
       if (!touch) continue
       touched.push(i)
       const sc = scrape(me, them, touch)
       if (sc) {
         const k = min(1, RUB * dt), keep = sc.keep ** k, h = sc.harm * k * (1 - armour)
+        if (rigid) {
+          // Rigid probe (e.g. VIP convoy): push and knock the traffic car aside instead of moving me.
+          const push = touch.depth + 0.02, [nx, nz] = touch.normal
+          them.x += nx * push
+          them.z += nz * push
+          this.x[i] = them.x; this.z[i] = them.z
+          if (sc.harm > 0) {
+            this.harm[i] = min(1, this.harm[i] + sc.harm * k)
+            dent(them, sc.side === 'right' ? 'left' : 'right', sc.harm * k, 0)
+            this.dents[i] = them.dents ?? null
+          }
+          const sidePush = max(3, sc.closing + 1.5)
+          this.knock(i, them.vx + nx * sidePush, them.vz + nz * sidePush, (sc.side === 'right' ? 1 : -1) * 0.6)
+          if (this.harm[i] >= 1 && !this.wrecked[i]) {
+            this.wrecked[i] = 1
+            this.timer[i] = 120
+            this.wrecks++
+          }
+          this.struck = i
+          if (sc.closing > worst) worst = sc.closing
+          continue
+        }
         me.x += sc.push[0]; me.z += sc.push[1]; me.vx *= keep; me.vz *= keep
         if (h > 0) { me.damage = min(1, me.damage + h); dent(me, sc.side, h, 0) }
         this.scraped = { side: sc.side, harm: (this.scraped?.harm ?? 0) + h }
@@ -1499,12 +1525,33 @@ export class Traffic {
       }
       const r = collide(me, them)
       if (!r) continue
-      const harm = hit(me, r.a, { armour })
+      const harm = rigid ? 0 : hit(me, r.a, { armour })
       hit(them, r.b)
+      if (rigid) {
+        them.x -= r.a.px
+        them.z -= r.a.pz
+        me.x = origMeX; me.z = origMeZ; me.vx = origMeVx; me.vz = origMeVz; me.w = origMeW
+        me.damage = origMeDamage; me.dents = origMeDents
+      }
       this.lastHarm += harm
       this.x[i] = them.x; this.z[i] = them.z
       this.harm[i] = them.damage; this.dents[i] = them.dents ?? null
-      if (r.rel <= 0.3) continue
+      if (r.rel <= 0.3) {
+        if (rigid && touch.depth > 0) {
+          const [nx, nz] = touch.normal
+          this.knock(i, them.vx + nx * 2, them.vz + nz * 2, them.w)
+        } else if (!this.state[i] && this.edge[i]) {
+          const e = this.edge[i], h = this.h[i], dx = them.x - origThemX, dz = them.z - origThemZ
+          this.s[i] = clamp(this.s[i] + this.dir[i] * (dx * sin(h) - dz * cos(h)), 0, e.len)
+          this.off[i] -= dx * cos(h) + dz * sin(h)
+        }
+        if (this.harm[i] >= 1 && !this.wrecked[i]) {
+          this.wrecked[i] = 1
+          this.timer[i] = 120
+          this.wrecks++
+        }
+        continue
+      }
       this.knock(i, them.vx, them.vz, them.w)
       if (them.damage >= 1 && !this.wrecked[i]) {
         // Wrecked: it stays where it ends up, hazards on, until the player is well away.
@@ -1635,8 +1682,10 @@ export class Pursuit {
   clear() {
     this.heat = this.meter = 0
     this.units.length = 0
-    this.unseen = this.held = this.blind = 0
+    this.wrecks.length = 0
+    this.unseen = this.held = this.blind = this.jammed = 0
     this.crashGrace = 0
+    this.seen = false
     this.busted = false
     this.block = this.stinger = null
     this.blockIn = 12
@@ -1780,6 +1829,10 @@ export class Pursuit {
         this.escaped++
       }
       this.meter = 0
+      this.seen = false
+      this.jammed = this.heat > 0 ? max(0, this.jammed - dt) : 0
+      this.blind = this.heat > 0 ? max(0, this.blind - dt) : 0
+      this.crashGrace = this.heat > 0 ? max(0, this.crashGrace - dt) : 0
       this.block = this.stinger = null
       if (air.on) { air.on = air.military = false; this.news.push('air-off') }
       if (this.units.length) this.units = this.units.filter((u) => u.role !== 3 && hypot(u.car.x - player.x, u.car.z - player.z) < 260)
@@ -1915,6 +1968,8 @@ export class Pursuit {
       // A unit never outruns the player's car's own top speed on the straight, however many
       // stars: pace buys acceleration and cornering, not a higher ceiling than the player has.
       drive(c, k, { ...unit, top: min(unit.top * pace, spec?.top ?? Infinity), acc: unit.acc * (pace + 0.08) }, env, city)
+      // Keep moving units from ghosting through parked roadblock vehicles or wrecks.
+      this.separate(u)
       // Units and the player crash as two boxes (impacts.js), each taking its share.
       this.crash(u, player, dt)
       // Must exceed the ahead-spawn ring (480-750 m), or newly spawned units vanish on frame 1.
@@ -2082,6 +2137,41 @@ export class Pursuit {
     if ((c.damage ?? 0) >= 1 && !u.gone) { u.wreckSaid = true; this.news.push('unit-wrecked') }
     return r
   }
+  // Keep moving units from ghosting through parked roadblock vehicles or wrecks on the same level.
+  separate(u) {
+    const c = u.car, ub = builtFor(u), a = (this.sa ??= {}), b = (this.sb ??= {})
+    const fill = (dst, car, built) => {
+      dst.x = car.x; dst.z = car.z; dst.h = car.h
+      dst.vx = car.vx; dst.vz = car.vz; dst.w = car.w ?? 0
+      dst.hw = built.hw; dst.hl = built.hl; dst.mass = built.mass; dst.tough = built.tough
+    }
+    const pushAway = (other, built, fixed) => {
+      const oc = other.car
+      if (!oc || abs((oc.y ?? c.y) - c.y) > 2.5 || abs(oc.x - c.x) > 8 || abs(oc.z - c.z) > 8) return
+      fill(a, c, ub)
+      fill(b, oc, built)
+      if (fixed) b.mass = 1e6
+      const r = collide(a, b)
+      if (!r) return
+      if (fixed) {
+        c.x += r.a.px - r.b.px
+        c.z += r.a.pz - r.b.pz
+        c.vx += r.a.dvx
+        c.vz += r.a.dvz
+        c.w = (c.w ?? 0) + r.a.dw
+        c.speed = hypot(c.vx, c.vz)
+      } else {
+        c.x += r.a.px; c.z += r.a.pz
+        c.vx += r.a.dvx; c.vz += r.a.dvz; c.w = (c.w ?? 0) + r.a.dw
+        c.speed = hypot(c.vx, c.vz)
+        oc.x += r.b.px; oc.z += r.b.pz
+        oc.vx += r.b.dvx; oc.vz += r.b.dvz; oc.w = (oc.w ?? 0) + r.b.dw
+        oc.speed = hypot(oc.vx, oc.vz)
+      }
+    }
+    for (const v of this.units) if (v !== u && v.role === 3 && !v.gone) pushAway(v, builtFor(v), true)
+    for (const w of this.wrecks) pushAway(w, builtFor(w), false)
+  }
   // The two as boxes for impacts.js: [the player, the unit].
   boxes(u, player) {
     const c = u.car, built = builtFor(u), a = (this.pa ??= {}), b = (this.pb ??= {})
@@ -2113,7 +2203,7 @@ export class Pursuit {
       const give = u.hard ? 1.25 : min(0.95, 0.5 * heavy)
       player.vx += nx * rel * give; player.vz += nz * rel * give
       if (rel > 6) player.damage = min(1, player.damage + (rel - 6) * 0.006 * (u.hard ? 3 : heavy) * (1 - this.armour))
-      this.crashGrace = 3
+      if (rel > 3 && this.crashGrace <= 0.2) this.crashGrace = 3
       u.rammed = rel
       if (u.role === 3 && !u.hard && rel > 7 && this.block && !this.block.rammed) {
         this.block.rammed = true

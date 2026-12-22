@@ -52,7 +52,7 @@ export const REPAIR = 0.01 // damage a workshop takes off per second
 export function coolChase(chase, dt, factor = COOL) {
   const level = Math.min(8, Math.floor(chase.heat))
   if (level < 1) return
-  chase.unseen = Math.max(chase.unseen, 8 + Math.min(level, 5) + 0.01)
+  chase.unseen = Math.max(Number.isFinite(chase.unseen) ? chase.unseen : 0, 8 + Math.min(level, 5) + 0.01)
   chase.heat = Math.max(0.5, chase.heat - (dt * (factor - 1)) / (4 + 1.5 * level))
 }
 

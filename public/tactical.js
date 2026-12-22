@@ -153,6 +153,7 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
       cooldownLeft = g.cooldown
       let affected = 0
       let starsDropped = 0
+      let escaped = false
       let plate = null
 
       if (g.id === 'jammer') {
@@ -160,16 +161,18 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
         if (hunters) hunters.jammed = max(hunters.jammed ?? 0, g.duration)
       } else if (g.id === 'emp') {
         if (chase) chase.blind = max(chase.blind ?? 0, g.duration)
+        if (hunters) hunters.blind = max(hunters.blind ?? 0, g.duration)
         for (const group of [chase, hunters]) {
           for (const u of group?.units ?? []) {
             if (!u?.car || !car || u.role === 3) continue
+            if (Number.isFinite(u.car.y) && Number.isFinite(car.y) && Math.abs(u.car.y - car.y) > 3) continue
             if (hypot(u.car.x - car.x, u.car.z - car.z) <= radius) {
               u.car.vx *= 0.12
               u.car.vz *= 0.12
               u.car.speed *= 0.12
               u.stuck = 0
               u.backing = 0
-              u.emp = max(u.emp ?? 0, 5)
+              u.emp = max(u.emp ?? 0, g.duration)
               affected++
             }
           }
@@ -179,11 +182,12 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
         if (hunters) hunters.blind = max(hunters.blind ?? 0, g.duration)
       } else if (g.id === 'flipper') {
         if (chase && (chase.heat ?? 0) > 0) {
-          const drop = chase.seen ? 0.8 : 1.5
           const before = chase.heat
+          const drop = before >= 7 ? 0.5 : chase.seen ? 0.8 : 1.5
           chase.heat = max(0, chase.heat - drop)
           chase.meter = 0
           starsDropped = Number((before - chase.heat).toFixed(2))
+          escaped = before > 0 && chase.heat === 0
         }
         plate = spoofPlate(controls?.plateText ?? '')
         if (controls) controls.plateText = plate
@@ -203,16 +207,18 @@ export function createTacticalRuntime(getGadgetId = () => 'none') {
         cooldown: g.cooldown,
         affected,
         starsDropped,
+        escaped,
         plate,
       }
     },
     status() {
+      if (activeLeft > 0) {
+        const a = gadgetById(activeId)
+        return { id: a.id, name: a.name, short: a.short, badge: a.badge, state: 'active', activeLeft, cooldownLeft, duration: a.duration, cooldown: a.cooldown, pct: a.duration ? Math.min(1, activeLeft / a.duration) : 0 }
+      }
       const g = gadgetById(getGadgetId())
       if (g.id === 'none') {
         return { id: 'none', name: g.name, short: g.short, badge: g.badge, state: 'off', activeLeft: 0, cooldownLeft: 0, duration: 0, cooldown: 0, pct: 0 }
-      }
-      if (activeLeft > 0) {
-        return { id: activeId || g.id, name: g.name, short: g.short, badge: g.badge, state: 'active', activeLeft, cooldownLeft, duration: g.duration, cooldown: g.cooldown, pct: g.duration ? activeLeft / g.duration : 0 }
       }
       if (cooldownLeft > 0) {
         return { id: g.id, name: g.name, short: g.short, badge: g.badge, state: 'cooldown', activeLeft: 0, cooldownLeft, duration: g.duration, cooldown: g.cooldown, pct: g.cooldown ? 1 - cooldownLeft / g.cooldown : 0 }

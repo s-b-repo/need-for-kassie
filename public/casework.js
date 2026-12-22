@@ -137,7 +137,7 @@ export function createCasework({
     phone = createPhone({ root, inbox, onReply: reply, onRead: read, enabled })
   const trail = createTrail()
   // The tail on the road, and one leaving it (dropping back after the tail ends, or handing over).
-  let tail = null, leaving = [], waiting = null
+  let tail = null, leaving = [], waiting = null, swapPending = false, ctxNow = {}
   let stopped = 0, lostFor = 0, sP = 0, lastH = null, turns = [], seen = 0, followedNow = false
   let overheardIn = 30, slowFor = 0, time = 0, call = null, level = 0
 
@@ -173,18 +173,26 @@ export function createCasework({
       phone?.notify(n.message)
       if (sound()) buzz(audio)
     } else if (n.type === 'tail-start') {
+      swapPending = false
       retire(tail, true)
       tail = null
       spawn(n.car)
     } else if (n.type === 'tail-swap') {
-      // The new car joins from behind; the old one turns off when it is close behind it (see frame).
+      // Keep the old tail until the replacement can actually spawn on a long enough trail.
+      if (trail.end - trail.start < 120) {
+        waiting = n.car
+        swapPending = true
+        return
+      }
       const old = tail
+      swapPending = false
       tail = null
       spawn(n.car)
       if (old) { old.handover = true; leaving.push(old) }
     } else if (n.type === 'tail-end') {
       waiting = null
-      retire(tail, n.why === 'race')
+      swapPending = false
+      retire(tail, n.why === 'race' || n.why === 'story' || n.why === 'bust' || !!ctxNow.story || !!ctxNow.bust)
       tail = null
     } else if (n.type === 'tail-made') {
       say('Sbu: “' + n.line + '”', 4)
@@ -234,7 +242,7 @@ export function createCasework({
     text(from, body, replies = null, onAnswer = null) {
       const message = { id: 'x' + ++extraSeq, from, text: body, at: Date.now(), weird: false, read: false, ...(replies ? { replies } : {}) }
       extra.push(message)
-      if (extra.length > 20) extra.shift()
+      if (extra.length > 20) { const dropped = extra.shift(); if (dropped) answers.delete(dropped.id) }
       if (onAnswer) answers.set(message.id, onAnswer)
       phone?.notify(message)
       if (sound()) buzz(audio)
@@ -243,6 +251,7 @@ export function createCasework({
     frame(dt, ctx = {}) {
       const step = clamp(+dt || 0, 0, 0.1)
       if (!step) return
+      ctxNow = ctx
       time += step
       level = ctx.level ?? 0
       const car = ctx.car
@@ -257,14 +266,21 @@ export function createCasework({
         tail = null
         if (old || waiting) handle(inv.lost())
         waiting = null
+        swapPending = false
         retire(old, true)
         for (const t of leaving) retire(t, true)
         leaving = []
       }
       sP = trail.here(car.x, car.z)
       const cruising = speed > 3 && !ctx.heat && !ctx.racing && !ctx.story && !ctx.bust
-      handle(inv.frame(step, { docket: ctx.level ?? 0, marked: ctx.marked ?? 0, cruising, chase: (ctx.heat ?? 0) > 0, race: !!ctx.racing, story: !!ctx.story }))
-      if (waiting && !tail) spawn(waiting)
+      handle(inv.frame(step, { docket: ctx.level ?? 0, marked: ctx.marked ?? 0, cruising, chase: (ctx.heat ?? 0) > 0, race: !!ctx.racing, story: !!ctx.story || !!ctx.bust }))
+      if (waiting && (swapPending || !tail) && trail.end - trail.start >= 120) {
+        const old = swapPending ? tail : null
+        swapPending = false
+        tail = null
+        spawn(waiting)
+        if (old && tail) { old.handover = true; leaving.push(old) }
+      }
       // The tail: keep its gap, take his turns, and see whether he has made it.
       if (tail) {
         if ((tail.regap -= step) <= 0) { tail.gap = 60 + random() * 90; tail.regap = 40 + random() * 30 }
@@ -346,6 +362,8 @@ export function createCasework({
       say('Dispatcher: “' + r.line + '”', 6)
     },
     dispose() {
+      waiting = null
+      swapPending = false
       retire(tail, true)
       tail = null
       for (const t of leaving) retire(t, true)

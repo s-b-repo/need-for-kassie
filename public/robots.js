@@ -110,7 +110,8 @@ export function createRobots(city) {
       }
       // Forget people well behind the car.
       for (const [k, p] of people) if (Math.hypot(p.x - car.x, p.z - car.z) > 160 && p.state === 'kerb') people.delete(k)
-      const stopped = here && car.speed < 0.6
+      const speed = Math.abs(car.speed ?? 0)
+      const stopped = here && speed < 0.6
       wait = stopped ? wait + dt : 0
       const fresh = stopped && stopKey !== here.key
       if (stopped && wait > WAIT && fresh) {
@@ -122,13 +123,13 @@ export function createRobots(city) {
         const chance = p?.hotspot ? Math.min(0.9, GRAB * (1 + 1.5 * d)) : GRAB * 0.5 * d
         if (p && chance > 0 && night > NIGHT && !grab && random() < chance) grab = { t: 0, reach: 3.2 }
       }
-      if (!here || car.speed > 3) stopKey = here && car.speed <= 3 ? stopKey : null
+      if (!here || speed > 3) stopKey = here && speed <= 3 ? stopKey : null
       // The driver's window: the right-hand side of the car, a metre out.
       const wx = car.x + Math.cos(car.h) * 1.6, wz = car.z + Math.sin(car.h) * 1.6
       for (const p of people.values()) {
         if (p.state === 'walking') {
           const dx = wx - p.x, dz = wz - p.z, d = Math.hypot(dx, dz)
-          if (car.speed > 3) { p.state = 'back'; continue }
+          if (speed > 3) { p.state = 'back'; continue }
           p.h = Math.atan2(dx, -dz)
           if (d < 0.4) {
             p.state = 'window'
@@ -138,10 +139,10 @@ export function createRobots(city) {
           } else { p.x += (dx / d) * Math.min(d, WALK * dt); p.z += (dz / d) * Math.min(d, WALK * dt) }
         } else if (p.state === 'window') {
           p.x = wx; p.z = wz
-          if (car.speed > 1.5) { p.state = 'back'; if (asked === p) { asked = null; news.push({ name: 'robot-ignored', kind: p.kind }) } }
+          if (speed > 1.5) { p.state = 'back'; if (asked === p) { asked = null; news.push({ name: 'robot-ignored', kind: p.kind }) } }
           else if ((p.timer -= dt) <= 0) { p.state = 'back'; if (asked === p) asked = null }
         } else if (p.state === 'thanks') {
-          if ((p.timer -= dt) <= 0 || car.speed > 1.5) p.state = 'back'
+          if ((p.timer -= dt) <= 0 || speed > 1.5) p.state = 'back'
         } else if (p.state === 'back') {
           const dx = p.hx - p.x, dz = p.hz - p.z, d = Math.hypot(dx, dz)
           p.h = Math.atan2(dx, -dz)
@@ -152,7 +153,7 @@ export function createRobots(city) {
       // The smash-and-grab plays out over a few seconds; driving off in time ends it.
       if (grab) {
         grab.t += dt
-        if (car.speed > 3 && grab.t < grab.reach) { news.push({ name: 'robot-grab-escaped' }); grab = null }
+        if (speed > 3 && grab.t < grab.reach) { news.push({ name: 'robot-grab-escaped' }); grab = null }
         else if (grab.t >= grab.reach) {
           const level = Math.max(0, Math.min(2, Math.floor(+glass || 0)))
           const held = !open && (level >= 2 || (level === 1 && random() < 0.5))
