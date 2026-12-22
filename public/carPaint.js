@@ -309,9 +309,23 @@ roughnessFactor = mix(roughnessFactor, 0.7, coatCrack);`
 const FRAGMENT = /* glsl */ `
 {
   float coatPaint = min(vCoat, 1.0), coatGlass = saturate(vCoat - 1.0);
+  float coatWet = saturate((uCoatGain - 1.0) * 1.15);
+  float coatDist = length(vViewPosition);
+  // Uniform control-flow rain-bead derivatives (legal across all WebGL2/Metal/ANGLE drivers).
+  vec3 coatBeadN = normal;
+  if (uCoatGain > 1.08) {
+    float bN = coatNoise(vGrimeP * 54.0);
+    vec3 bDx = dFdx(vViewPosition), bDy = dFdy(vViewPosition);
+    vec3 bR1 = cross(bDy, coatBeadN), bR2 = cross(coatBeadN, bDx);
+    float bDet = dot(bDx, bR1);
+    float beadFade = (1.0 - smoothstep(4.0, 12.0, coatDist)) * coatWet * (1.0 - smoothstep(0.55, 0.85, coatGrime)) * (0.35 + 0.65 * saturate(vGrimeUp));
+    if (abs(bDet) > 1e-6 && beadFade > 0.005) {
+      vec3 bGrad = sign(bDet) * (dFdx(bN) * bR1 + dFdy(bN) * bR2);
+      coatBeadN = normalize(abs(bDet) * coatBeadN - bGrad * (0.045 * beadFade));
+    }
+  }
   if (coatPaint > 0.01) {
-    vec3 coatN = normal;
-    float coatWet = saturate((uCoatGain - 1.0) * 1.15);
+    vec3 coatN = coatBeadN;
     #ifdef COAT_STRENGTH
     float coatStr = float(COAT_STRENGTH);
     #else
@@ -319,19 +333,6 @@ const FRAGMENT = /* glsl */ `
     #endif
     float coatEff = mix(coatStr, 1.0, coatGlass);
     float coatMatte = smoothstep(0.1, 0.55, coatEff);
-    // Subtle close-range rain-bead surface micro-normal perturbation when wet (uniform branch keeps dFdx/dFdy legal).
-    float coatDist = length(vViewPosition);
-    if (uCoatGain > 1.08) {
-      float bN = coatNoise(vGrimeP * 54.0);
-      vec3 bDx = dFdx(vViewPosition), bDy = dFdy(vViewPosition);
-      vec3 bR1 = cross(bDy, coatN), bR2 = cross(coatN, bDx);
-      float bDet = dot(bDx, bR1);
-      float beadFade = (1.0 - smoothstep(4.0, 12.0, coatDist)) * coatWet * (1.0 - smoothstep(0.55, 0.85, coatGrime)) * (0.35 + 0.65 * saturate(vGrimeUp));
-      if (abs(bDet) > 1e-6 && beadFade > 0.005) {
-        vec3 bGrad = sign(bDet) * (dFdx(bN) * bR1 + dFdy(bN) * bR2);
-        coatN = normalize(abs(bDet) * coatN - bGrad * (0.045 * beadFade));
-      }
-    }
     float coatNV = saturate(dot(coatN, geometryViewDir));
     // Dielectric Fresnel: low head-on (keeps dark/obsidian paint deep & rich), razor crisp at grazing angles.
     float coatF0 = mix(mix(0.045, 0.14, clamp(coatStr - 1.0, 0.0, 1.0)), 0.065, coatGlass);

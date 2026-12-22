@@ -529,7 +529,7 @@ export function applySurfaces(scene,materials,uniforms,neon=null){
         .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(gRoofRough,.9,uSnow*.85);')
         .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{ vec3 fdpx=dFdx(-vViewPosition), fdpy=dFdy(-vViewPosition); vec3 fr1=cross(fdpy,normal), fr2=cross(normal,fdpx); float fdet=dot(fdpx,fr1); if(abs(fdet)>1e-6){ vec3 fgrad=sign(fdet)*(dFdx(gRoofBump)*fr1+dFdy(gRoofBump)*fr2); normal=normalize(abs(fdet)*normal-fgrad); } }')
       if(name==='roads')s.fragmentShader=s.fragmentShader
-        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,gRoadRough,.88);')
+        .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=gRoadRough;')
         .replace('#include <normal_fragment_maps>','#include <normal_fragment_maps>\n{ vec3 rdpx=dFdx(-vViewPosition), rdpy=dFdy(-vViewPosition); vec3 rr1=cross(rdpy,normal), rr2=cross(normal,rdpx); float rdet=dot(rdpx,rr1); if(abs(rdet)>1e-6){ vec3 rgrad=sign(rdet)*(dFdx(roadBump)*rr1+dFdy(roadBump)*rr2); normal=normalize(abs(rdet)*normal-rgrad); } }')
         .replace('#include <emissivemap_fragment>','#include <emissivemap_fragment>\nfloat rFres=pow(max(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),0.),3.6); totalEmissiveRadiance+=uSkyTint*(pool*.68+oilSpot*.18*uWet)*(1.-uSnow)*rFres+diffuseColor.rgb*paint*(.09*uNight+.03*(1.-uNight)*uWet);')
       if(name==='land'||name==='ground')s.fragmentShader=s.fragmentShader

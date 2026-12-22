@@ -63,9 +63,10 @@ export function calibrateLookOptions(options = {}, weather = null, { effects = 2
   const ultra = effects >= 3 && !software
 
   // Crisp daylight keeps bloom selective (prevents sunlit white car blowout); night/wet/flash sing.
-  const baseBloom = options.bloom ?? (0.35 + 0.4 * night)
+  // Explicit 0 inputs stay 0 so callers/photo modes can disable individual effects cleanly.
+  const rawBloom = options.bloom ?? (0.35 + 0.4 * night)
   const bloomScale = 0.62 + 0.38 * night + 0.14 * golden + 0.12 * wetness + 0.22 * flash
-  const bloom = min(ultra ? 0.92 : 0.88, max(0.08, baseBloom * bloomScale * (ultra ? 0.92 : 1)))
+  const bloom = rawBloom > 0 ? min(ultra ? 0.92 : 0.88, max(0.08, rawBloom * bloomScale * (ultra ? 0.92 : 1))) : 0
 
   // Midday hard Highveld sun gets slightly crisper contact AO; thick overcast/fog softens it.
   const rawShade = software ? 0 : (options.shade ?? (effects > 1 ? 0.85 : 0))
@@ -75,8 +76,10 @@ export function calibrateLookOptions(options = {}, weather = null, { effects = 2
 
   // Subtle dynamic vignette & cleaner daylight film grain (sensor grain lifts naturally at night).
   const rush = min(ultra ? 0.085 : 0.075, max(0, options.rush ?? 0))
-  const vignette = min(0.56, max(0.14, (options.vignette ?? 0.26) + 0.04 * golden + 0.05 * night + rush * 0.7))
-  const grain = min(0.055, max(0.004, (options.grain ?? 0.014) * (0.72 + 0.34 * night + 0.1 * flash)))
+  const rawVignette = options.vignette ?? 0.26
+  const vignette = rawVignette > 0 ? min(0.56, max(0.14, rawVignette + 0.04 * golden + 0.05 * night + rush * 0.7)) : 0
+  const rawGrain = options.grain ?? 0.014
+  const grain = rawGrain > 0 ? min(0.055, max(0.004, rawGrain * (0.72 + 0.34 * night + 0.1 * flash))) : 0
 
   return { ...options, plain: false, ultra, shade, bloom, rush, vignette, grain, night }
 }

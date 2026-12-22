@@ -73,6 +73,7 @@ test('look.js: software WebGL detection and weather-adaptive bloom/AO/vignette c
   const ultraDay = calibrateLookOptions({ bloom: 0.35, shade: 0.85, rush: 0.06, night: 0 }, { night: 0, wetness: 0, snow: 0, cover: 0.2, flash: 0, sunDirection: sunVector(12) }, { effects: 3 })
   const soft = calibrateLookOptions({ bloom: 0.5, shade: 0.85, night: 0 }, { night: 0, wetness: 0, snow: 0, cover: 0.2, flash: 0, sunDirection: sunVector(12) }, { effects: 3, software: true })
   const plain = calibrateLookOptions({ bloom: 0.5, shade: 0.85, lens: 0.4, rush: 0.05, grain: 0.03, vignette: 0.5, night: 1 }, null, { effects: 0 })
+  const zeroes = calibrateLookOptions({ bloom: 0, shade: 0, vignette: 0, grain: 0, night: 0 }, { night: 0, wetness: 1, snow: 0, cover: 0.2, flash: 1, sunDirection: sunVector(12) }, { effects: 2 })
 
   assert.ok(day.bloom < 0.25, `day bloom stays selective (${day.bloom})`)
   assert.ok(night.bloom > day.bloom * 2.5, 'night bloom sings for lights/neon')
@@ -85,6 +86,9 @@ test('look.js: software WebGL detection and weather-adaptive bloom/AO/vignette c
   assert.equal(plain.plain, true)
   assert.equal(plain.shade, 0)
   assert.equal(plain.lens, 0)
+  assert.equal(zeroes.bloom, 0, 'explicit bloom: 0 preserved')
+  assert.equal(zeroes.vignette, 0, 'explicit vignette: 0 preserved')
+  assert.equal(zeroes.grain, 0, 'explicit grain: 0 preserved')
 
   // Keeper contract remains intact.
   const k = createKeeper(2)
@@ -96,6 +100,8 @@ test('weather.js: calibrated Gauteng exposure, shadow bias, golden-hour warmth, 
   assert.ok(src.includes('venusBand'), 'anti-solar twilight arch present')
   assert.ok(src.includes('silver'), 'cloud silver-lining scatter present')
   assert.ok(src.includes('branchPath'), 'secondary forked lightning branch present')
+  assert.ok(src.includes('forkTaper'), 'forked lightning jitter tapers from branch root')
+  assert.ok(!src.includes('float warp = fbm('), 'cloud warp uses 2-octave value noise (14 total calls/px < 15)')
   assert.ok(!src.includes('for (int i = 0; i < 5; i++)'), 'fbm kept at 4 octaves for FPS')
 
   const scene = new THREE.Scene()
@@ -163,6 +169,7 @@ test('surfaces.js: 512x512 cached detail/turf textures, pool hook for neon.js, d
     if (name === 'roads') {
       assert.match(s.fragmentShader, /\bfloat\s+pool\s*=/, 'neon.js pool regex contract preserved')
       assert.ok(s.fragmentShader.includes('dryRoadRough') && s.fragmentShader.includes('oilSpot'), 'dry/damp/puddle roughness & oil spot present')
+      assert.ok(s.fragmentShader.includes('roughnessFactor=gRoadRough;'), 'puddles keep crisp 0.048 mirror roughness')
       assert.ok(s.fragmentShader.includes('abs(rdet)>1e-6'), 'road bump determinant NaN-guarded')
     }
     if (name === 'walls') {
@@ -193,6 +200,7 @@ test('carPaint.js: dual-lobe clearcoat, matte/chrome bounds, uniform-flow wet de
     checkBalancedIfdefs(s.fragmentShader, 'carPaint frag ifdef')
     assert.ok(s.fragmentShader.includes('saturate(1.0 - 0.55 * min(coatAmount, 1.25))'), 'diffuse conservation clamped against negative values on wet chrome')
     assert.ok(s.fragmentShader.includes('if (uCoatGain > 1.08)'), 'rain-bead derivatives run inside uniform branch')
+    assert.ok(s.fragmentShader.indexOf('if (uCoatGain > 1.08)') < s.fragmentShader.indexOf('if (coatPaint > 0.01)'), 'rain-bead derivatives run outside non-uniform vCoat branch')
     assert.ok(s.fragmentShader.includes('lobeTight') && s.fragmentShader.includes('lobeSoft'), 'dual-lobe clearcoat active')
     assert.ok(s.fragmentShader.includes('flakeHue'), 'metallic micro-flake shimmer active')
     m.dispose()
@@ -212,6 +220,7 @@ test('flora.js: #ifdef FLORA_SHADED scoping, crown gradient, backlit translucenc
   checkBalancedIfdefs(ls.vertexShader, 'flora mat vert ifdef')
   checkBalancedIfdefs(ls.fragmentShader, 'flora mat frag ifdef')
   assert.ok(ls.vertexShader.includes('vFloraRad') && ls.fragmentShader.includes('vFloraRad'))
+  assert.ok(ls.fragmentShader.includes('min(fAO * fGrad * fTint, vec3(1.22))'), 'sunlit crown multiplier capped against bloom blowout')
   assert.ok(ls.fragmentShader.includes('fBack') && ls.fragmentShader.includes('#if NUM_DIR_LIGHTS > 0'))
 
   const ds = depthShader()

@@ -501,7 +501,7 @@ export function createFlora({ anisotropy = 4, seed = 7411, worker = false } = {}
       if (shaded) {
         shader.fragmentShader = shader.fragmentShader
           .replace('#include <common>', '#include <common>\nvarying float vFloraRise;\nvarying float vFloraHue;\nvarying float vFloraRad;')
-          .replace('#include <map_fragment>', '#include <map_fragment>\nfloat fCrown = smoothstep(0.16, 0.92, vFloraRise);\nfloat fAO = mix(0.62, 1.1, fCrown) * mix(0.84, 1.06, vFloraRad);\nvec3 fGrad = mix(vec3(0.82, 0.89, 0.96), vec3(1.1, 1.05, 0.91), fCrown);\nfloat fSat = fract(vFloraHue * 7.13);\nvec3 fTint = mix(vec3(0.9, 0.97, 0.94), vec3(1.09, 1.02, 0.9), vFloraHue) * (0.9 + 0.2 * fSat);\ndiffuseColor.rgb *= fAO * fGrad * fTint;')
+          .replace('#include <map_fragment>', '#include <map_fragment>\nfloat fCrown = smoothstep(0.16, 0.92, vFloraRise);\nfloat fAO = mix(0.62, 1.04, fCrown) * mix(0.84, 1.04, vFloraRad);\nvec3 fGrad = mix(vec3(0.82, 0.89, 0.96), vec3(1.06, 1.03, 0.93), fCrown);\nfloat fSat = fract(vFloraHue * 7.13);\nvec3 fTint = mix(vec3(0.92, 0.98, 0.95), vec3(1.06, 1.01, 0.92), vFloraHue) * (0.92 + 0.14 * fSat);\ndiffuseColor.rgb *= min(fAO * fGrad * fTint, vec3(1.22));')
           .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n#if NUM_DIR_LIGHTS > 0\n{\n  float fBack = pow(max(dot(-geometryViewDir, directionalLights[0].direction), 0.0), 3.0);\n  float fEdge = smoothstep(0.22, 0.95, vFloraRise) * smoothstep(0.18, 0.85, vFloraRad);\n  reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * fBack * fEdge * 0.42;\n}\n#endif')
       }
     }

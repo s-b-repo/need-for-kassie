@@ -117,7 +117,8 @@ void main() {
   float dens = 0.0;
   if (d.y > -0.03) {
     vec2 uv = d.xz / (d.y + 0.165) * 1.06 + uScroll;
-    float warp = fbm(uv * 1.15 - uScroll * 0.35);
+    // Lightweight 2-octave domain warp (14 total value() calls/px, fewer than the old 15-call 5-octave fbm).
+    float warp = value(uv * 1.15 - uScroll * 0.35) * 0.67 + value(uv * 2.35 + 11.4 - uScroll * 0.7) * 0.33;
     float f = fbm(uv + (warp - 0.5) * 0.28) * 0.72 + fbm(uv * 2.85 + 31.0) * 0.28;
     float edge = mix(0.74, 0.13, uCover);
     dens = smoothstep(edge, edge + 0.26, f) * smoothstep(-0.01, 0.125, d.y);
@@ -141,7 +142,8 @@ void main() {
     float w = 0.0022 + 0.004 * y;
     float mainS = smoothstep(w, 0.0, abs(a - path * (1.2 - y)));
     float forkY = 0.32;
-    float branchPath = path * (1.2 - y) + (forkY - y) * 0.38 + (value(vec2(y * 64.0, 7.0 + uTime)) - 0.5) * 0.024;
+    float forkTaper = smoothstep(forkY, forkY - 0.06, y);
+    float branchPath = path * (1.2 - y) + (forkY - y) * 0.38 + (value(vec2(y * 64.0, 7.0 + uTime)) - 0.5) * 0.024 * forkTaper;
     float branch = smoothstep(w * 0.65, 0.0, abs(a - branchPath)) * smoothstep(forkY, forkY - 0.02, y) * smoothstep(0.05, 0.14, y);
     float stroke = max(mainS, branch * 0.72) * smoothstep(0.46, 0.38, y) * step(0.0, d.y);
     col += vec3(0.84, 0.91, 1.0) * stroke * uBolt * 20.0;
