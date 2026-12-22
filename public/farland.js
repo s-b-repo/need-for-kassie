@@ -71,6 +71,7 @@ export function createFarland({ scene, terrain, low = false } = {}) {
     uFogColor: { value: new THREE.Color(0xb9cfe0) },
     uFog: { value: new THREE.Vector3(300, 2600, 0) }, // near, far, density (exp2 fog when > 0)
     uEdge: { value: 1800 },
+    uEdgeFog: { value: 0.2 },
     uNatural: { value: 0.00016 }, // the weather's own fog density, before world.js thickens it at the tiles' edge
     uDebug: { value: 0 }, // 1: draw it plain red, to see where it is
   }
@@ -97,27 +98,22 @@ export function createFarland({ scene, terrain, low = false } = {}) {
         uniform vec3 uFogColor;
         uniform vec3 uFog;
         uniform float uEdge;
+        uniform float uEdgeFog;
         uniform float uDebug;
         uniform float uNatural;
         float sceneFog(float d) {
-          if (uFog.z > 0.0) return 1.0 - exp(-uFog.z * uFog.z * d * d);
+          if (uFog.z > 0.0) { float fd = uFog.z * d; return 1.0 - exp(-fd * fd); }
           return smoothstep(uFog.x, uFog.y, d);
         }`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
-        // Aerial perspective by how far above the eye a point stands. Land at or below the horizon
-        // line takes the scene's fog, thick at the tiles' edge (world.js hides the streaming there),
-        // so the seam does not show. Ridges rising above the line fade in over the first few
-        // kilometres past the tiles, then take the weather's own visibility: clear on a fine day,
-        // gone in rain or mist.
-        float edge = sceneFog(uEdge);
+        // Aerial perspective by how far above the eye a point stands.
+        float edge = uEdgeFog;
         float low = vFarDist < uEdge ? sceneFog(vFarDist) : edge + (max(edge, 0.95) - edge) * (1.0 - exp(-(vFarDist - uEdge) / 4000.0));
         float across = length(vFarWorld.xz - cameraPosition.xz);
         float above = smoothstep(-0.008, 0.02, (vFarWorld.y - cameraPosition.y) / max(across, 1.0));
-        float seen = max(0.3, 1.0 - exp(-pow(uNatural * vFarDist * 0.3, 2.0)));
+        float natD = uNatural * vFarDist * 0.3;
+        float seen = max(0.3, 1.0 - exp(-natD * natD));
         seen = max(seen, edge * (1.0 - smoothstep(uEdge, 2.5 * uEdge, vFarDist)));
-        // Past the tiles the low land turns from the fog's blue to the grey, slightly warm haze of
-        // distant veld and suburbs, and lets a little of its own colour through: a band of pure fog
-        // blue there read as a sea.
         float clear = 1.0 - smoothstep(0.0003, 0.0009, uNatural);
         float out_ = smoothstep(uEdge, 2.5 * uEdge, vFarDist) * clear;
         low = mix(low, min(low, 0.82), out_);
@@ -141,6 +137,9 @@ export function createFarland({ scene, terrain, low = false } = {}) {
   scene?.add(mesh)
 
   let cx = NaN, cz = NaN
+  let lastBx0 = NaN, lastBz0 = NaN, lastBx1 = NaN, lastBz1 = NaN, lastEx = NaN, lastEz = NaN
+  let lastFogR = NaN, lastFogG = NaN, lastFogB = NaN, lastFogX = NaN, lastFogY = NaN, lastFogZ = NaN, lastNat = NaN, lastEdge = NaN
+  const smoothstep = (e0, e1, x) => { const t = min(1, max(0, (x - e0) / (e1 - e0 || 1e-6))); return t * t * (3 - 2 * t) }
   const build = (x, z) => {
     cx = round(x / spacing) * spacing
     cz = round(z / spacing) * spacing
@@ -159,17 +158,34 @@ export function createFarland({ scene, terrain, low = false } = {}) {
     update({ x, z, box, density }) {
       if (terrain?.flat) { mesh.visible = false; return }
       if (!(abs(x - cx) < RECENTRE && abs(z - cz) < RECENTRE)) build(x, z)
-      if (box) {
-        uniforms.uBox.value.set(box[0], box[1], box[2], box[3])
-        // The farthest a tile corner can be from the car: there the near ground's fog ends.
-        uniforms.uEdge.value = max(hypot(box[0] - x, box[1] - z), hypot(box[2] - x, box[1] - z), hypot(box[0] - x, box[3] - z), hypot(box[2] - x, box[3] - z))
+      let edgeChanged = false
+      if (box && (box[0] !== lastBx0 || box[1] !== lastBz0 || box[2] !== lastBx1 || box[3] !== lastBz1 || !(abs(x - lastEx) <= 1) || !(abs(z - lastEz) <= 1))) {
+        lastBx0 = box[0]; lastBz0 = box[1]; lastBx1 = box[2]; lastBz1 = box[3]; lastEx = x; lastEz = z
+        uniforms.uBox.value.set(lastBx0, lastBz0, lastBx1, lastBz1)
+        const dx0 = lastBx0 - x, dz0 = lastBz0 - z, dx1 = lastBx1 - x, dz1 = lastBz1 - z
+        const eMax2 = max(dx0 * dx0 + dz0 * dz0, dx1 * dx1 + dz0 * dz0, dx0 * dx0 + dz1 * dz1, dx1 * dx1 + dz1 * dz1)
+        const edge = Math.sqrt(eMax2)
+        if (!(abs(edge - lastEdge) <= 0.5)) { uniforms.uEdge.value = lastEdge = edge; edgeChanged = true }
       }
       const fog = scene?.fog
       if (fog) {
-        uniforms.uFogColor.value.copy(fog.color)
-        if (fog.isFogExp2) uniforms.uFog.value.set(0, 0, fog.density)
-        else uniforms.uFog.value.set(fog.near, fog.far, 0)
-        uniforms.uNatural.value = density ?? (fog.isFogExp2 ? fog.density : 2 / max(1, fog.far))
+        const fc = fog.color
+        if (!(abs(fc.r - lastFogR) <= 1e-4 && abs(fc.g - lastFogG) <= 1e-4 && abs(fc.b - lastFogB) <= 1e-4)) {
+          uniforms.uFogColor.value.copy(fc)
+          lastFogR = fc.r; lastFogG = fc.g; lastFogB = fc.b
+        }
+        const fx = fog.isFogExp2 ? 0 : fog.near, fy = fog.isFogExp2 ? 0 : fog.far, fz = fog.isFogExp2 ? fog.density : 0
+        const nat = density ?? (fog.isFogExp2 ? fog.density : 2 / max(1, fog.far))
+        const fogChanged = !(abs(fx - lastFogX) <= 1e-4 && abs(fy - lastFogY) <= 1e-4 && abs(fz - lastFogZ) <= 1e-6)
+        if (fogChanged) {
+          uniforms.uFog.value.set(fx, fy, fz)
+          lastFogX = fx; lastFogY = fy; lastFogZ = fz
+        }
+        if (!(abs(nat - lastNat) <= 1e-6)) { uniforms.uNatural.value = lastNat = nat }
+        if (fogChanged || edgeChanged) {
+          const e = uniforms.uEdge.value
+          uniforms.uEdgeFog.value = fz > 0 ? 1 - Math.exp(-(fz * e) * (fz * e)) : smoothstep(fx, fy, e)
+        }
       }
     },
     dispose() {
