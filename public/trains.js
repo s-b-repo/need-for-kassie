@@ -305,7 +305,7 @@ export function createTrains({ scene = null, city = null, ground = () => 0, low 
       }
       if (any) drawn++
     }
-    for (const k of [0, 1]) for (const m of [meshes[k].cab, meshes[k].mid]) m.instanceMatrix.needsUpdate = true
+    for (const k of [0, 1]) for (const m of [meshes[k].cab, meshes[k].mid]) if (m.count) m.instanceMatrix.needsUpdate = true
   }
 
   // The routes passing within 12 m of (x, z), and how far along each.

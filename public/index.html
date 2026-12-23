@@ -8,9 +8,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="story.css" />
+    <link rel="stylesheet" href="loading.css" />
   </head>
   <body>
     <main>
+      <div id="boot" aria-hidden="true"><img src="/mark.svg" alt="" />Need for Kassie<div class="ld-bar"></div></div>
       <output id="now-playing" aria-live="polite" hidden></output>
       <section id="garage">
         <canvas id="bay" width="1600" height="900"></canvas>
@@ -22,7 +24,7 @@
           </nav>
           <div class="tools">
             <button id="cash" title="Wallet" aria-label="Wallet"></button>
-            <button id="music" title="Music (P)" aria-label="Music">
+            <button id="music" title="Menu music (P)" aria-label="Menu music">
               <svg viewBox="0 0 24 24">
                 <path d="M9 17V5L21 3V15M9 9L21 7" />
                 <ellipse cx="6" cy="17" rx="3" ry="2.5" />

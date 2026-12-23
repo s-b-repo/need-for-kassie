@@ -101,7 +101,7 @@ function taxi(b, p, wheel) {
   <path d="M878 159L914 165 925 184 893 185Z" fill="#2d4454"/><path d="M887 164L911 168 919 178 895 178Z" fill="#e0ffff"/>
   <path d="M886 249L936 236 940 248 884 265ZM911 205L929 198 933 218 912 223Z" fill="#0a1220"/>
   <path d="M298 48L321 61 327 94 306 96Z" fill="white" opacity=".45"/>
-  ${b.wing === 2 ? '<path d="M45 63L84 45L297 47 353 62 328 89 50 78Z" fill="#101928"/><path d="M46 64L319 73 352 63 320 79Z" fill="#7f93a7"/><path d="M312 68L355 59 343 87 316 96Z" fill="#0b111d"/>' : b.wing ? '<path d="M57 69L324 72 313 88 61 83Z" fill="#101928"/>' : ''}
+  ${(b.wing === 2 || b.wing === 4) ? '<path d="M45 63L84 45L297 47 353 62 328 89 50 78Z" fill="#101928"/><path d="M46 64L319 73 352 63 320 79Z" fill="#7f93a7"/><path d="M312 68L355 59 343 87 316 96Z" fill="#0b111d"/>' : b.wing ? '<path d="M57 69L324 72 313 88 61 83Z" fill="#101928"/>' : ''}
   <path d="M133 91L240 93" stroke="#ea2825" stroke-width="5"/>
   ${patrol?`<path fill="#102654" d="M58 203L314 218V230L57 214ZM342 204L778 160L757 187L342 231Z"/>
    <path d="M341 222L766 176M58 208L317 224" stroke="#ffce29" stroke-width="5"/>
@@ -259,7 +259,7 @@ export function rearVehicle(g, b, x, y, scale, lean, fire, brake) {
     }
   }
   if (b.wing) {
-    const wing = b.wing === 2
+    const wing = (b.wing === 2 || b.wing === 4)
     const wy = (truck?-100:stealth?-89:top) + (wing ? -4 : 4)
     if (wing) for (const s of [-1, 1]) box('#0d0e17', s * 66 - 4, wy, 8, 19)
     const w = wing ? rally?131:119 : taxi||truck ? 104 : 94
@@ -391,7 +391,7 @@ function hatch(b, p, wheel) {
   <path d="M660 122L678 112 708 113 717 125Z" fill="${p}"/>
   <path d="M867 152L909 158 918 183 884 181Z" fill="#222738"/><path d="M876 157L907 161 911 173 886 173Z" fill="#d2ffff"/>
   <path d="M881 212L924 200 931 251 875 268Z" fill="#0d1523"/><path d="M884 218L925 208 926 213 884 224Z" fill="#e72037"/>
-  ${b.wing === 2 ? '<path d="M121 81L135 38H155L146 85ZM300 94L324 44 347 56 332 99Z" fill="#070d18"/><path d="M64 30L144 20 400 34 367 66 73 47Z" fill="#152133"/><path d="M66 32L366 45 399 34 367 51Z" fill="#859aab"/><path d="M350 39L405 25 393 62 356 73Z" fill="#080e1c"/>' : b.wing ? '<path d="M82 61L391 66 368 93 92 80Z" fill="#101927"/><path d="M84 61L388 66 369 73Z" fill="#a1afc2"/>' : ''}
+  ${(b.wing === 2 || b.wing === 4) ? '<path d="M121 81L135 38H155L146 85ZM300 94L324 44 347 56 332 99Z" fill="#070d18"/><path d="M64 30L144 20 400 34 367 66 73 47Z" fill="#152133"/><path d="M66 32L366 45 399 34 367 51Z" fill="#859aab"/><path d="M350 39L405 25 393 62 356 73Z" fill="#080e1c"/>' : b.wing ? '<path d="M82 61L391 66 368 93 92 80Z" fill="#101927"/><path d="M84 61L388 66 369 73Z" fill="#a1afc2"/>' : ''}
   <path d="M172 84L286 85" stroke="#f41325" stroke-width="5"/>
   ${b.vehicle===6?`<path d="M354 212L784 149 765 169 344 238ZM57 184L350 206 344 227 54 206Z" fill="#173376"/>
    ${join(12,i=>`<path d="M${363+i*33} ${220-i*5} l15 -2 -2 8 -15 2Z" fill="#ffcb31"/>`)}
@@ -487,12 +487,15 @@ function bakkie(b,p,wheel){
   <path d="M878 136L906 147 917 158 892 155Z" fill="#dcffff"/>
   <path d="M895 213L934 199 937 236 892 256Z" fill="#0b1220"/>
   ${b.wing?'<path d="M36 161L332 181 337 192 28 172Z" fill="#151f29"/>':''}
-  ${b.wing===2?'<path d="M57 168L71 129 85 130 77 170ZM276 184L286 143 303 144 295 185Z" fill="#101624"/><path d="M23 113L74 109 374 132 326 151 31 133Z" fill="#121d2d"/><path d="M27 115L342 141 357 136" stroke="#7f8999" stroke-width="3" fill="none"/>':''}
+  ${(b.wing===2||b.wing===4)?'<path d="M57 168L71 129 85 130 77 170ZM276 184L286 143 303 144 295 185Z" fill="#101624"/><path d="M23 113L74 109 374 132 326 151 31 133Z" fill="#121d2d"/><path d="M27 115L342 141 357 136" stroke="#7f8999" stroke-width="3" fill="none"/>':''}
   ${patrol ? roofBar(368,19,2,.82) : ''}
   `
 }
 
+// The black of a ministerial car (bluelights.js BUILDS, `official`).
+export const OFFICIAL='#111419'
 export function vehiclePaint(b){
+ if(b.official)return OFFICIAL
  const p=paints[b.paint]
  if(b.vehicle!==7)return p
  return '#'+p.slice(1).match(/../g).map(v=>(15+Math.floor(parseInt(v,16)*.18)).toString(16).padStart(2,'0')).join('')

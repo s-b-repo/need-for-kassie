@@ -265,7 +265,7 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
     for(let i=0;i<count;i++) selected.add(slots[i])
   }
   const base=new THREE.Matrix4(), tmp=new THREE.Matrix4(), local=new THREE.Matrix4()
-  const lamps=new THREE.Color(), tail=new THREE.Color(), amber=new THREE.Color(1,.5,.04)
+  const lamps=new THREE.Color(), tail=new THREE.Color(), amber=new THREE.Color(1,.5,.04), unlit=new THREE.Color(.3,.32,.34)
   const phase=new Map(), poolState=[]
   // Cache parked transforms so stationary/unchanged parked sets skip all matrix math & uploads.
   const pkIdx=new Int32Array(limit), pkX=new Float64Array(limit), pkY=new Float64Array(limit), pkZ=new Float64Array(limit)
@@ -343,7 +343,8 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
         spin=state.spin
         braking=state.braking>clock||speed<.25
       }
-      tail.setRGB(braking?1:.26+.57*dusk,braking?.067:.008,.008)
+      const dark=dusk>0&&!!t.drv?.[i]?.dark // a drinker who forgot the lights (drivers.js)
+      tail.setRGB(braking?1:dark?.2:.26+.57*dusk,braking?.067:.008,.008)
       const axles=data.axles, halfTrack=data.track*.5, rad=data.radius
       for(let si=0;si<2;si++){
         const s=si?1:-1
@@ -359,7 +360,7 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
           le[4]=0; le[5]=l[4]; le[6]=0; le[7]=0
           le[8]=0; le[9]=0; le[10]=.018; le[11]=0
           le[12]=s*l[0]; le[13]=l[1]; le[14]=l[2]; le[15]=1
-          place(lenses,tmp.multiplyMatrices(base,local),hazard||turn===s?amber:j?tail:lamps)
+          place(lenses,tmp.multiplyMatrices(base,local),hazard||turn===s?amber:j?tail:dark?unlit:lamps)
         }
       }
       le[0]=data.width*2.06; le[1]=0; le[2]=0; le[3]=0
@@ -367,8 +368,8 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
       le[8]=0; le[9]=0; le[10]=trafficLength[k]*1.65; le[11]=0
       le[12]=0; le[13]=.041; le[14]=0; le[15]=1
       place(shadows,tmp.multiplyMatrices(base,local))
-      if(dusk>0){
-        le[0]=6.4; le[5]=1; le[10]=16; le[12]=0; le[13]=.047; le[14]=data.head[2]-8.6
+      if(dusk>0&&(!dark||braking)){
+        le[0]=dark?0:6.4; le[5]=1; le[10]=16; le[12]=0; le[13]=.047; le[14]=data.head[2]-8.6
         place(pools,tmp.multiplyMatrices(base,local))
         le[0]=data.width*1.35; le[5]=1; le[10]=braking?3.4:2.4; le[12]=0; le[13]=.046; le[14]=data.tail[2]+(braking?1.5:1.05)
         place(braking?brakes:tails,tmp.multiplyMatrices(base,local))

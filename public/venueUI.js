@@ -53,7 +53,7 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
   Object.assign($('.sign').style, { background: colours[0], color: colours[1] })
   $('.sign').textContent = k.sign
   $('.where').textContent = suburb
-  let closed = false, busy = false
+  let closed = false, busy = false, raided = false
   const say = (r) => { $('.text').textContent = r.text ?? ''; if (r.line) voice(r.line) }
   const state = () => {
     const im = blood ? impair(blood.bac) : null
@@ -83,17 +83,17 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
     b.focus()
   }
   async function order(id) {
-    if (busy || closed) return
+    if (busy || closed || raided) return
     const r = visit.order(id)
     if (r.ok && blood) for (const e of blood.step((r.minutes ?? 0) / 60)) onEffect(e)
     if (r.fade) { voice(r.line); await fade(r.text); $('.text').textContent = '' } else say(r)
     if (r.effect) onEffect(r.effect)
     if (r.give && onItem(r.give) === false) $('.text').textContent = 'No room in the car for it. They keep your money anyway.'
-    if (r.raid) { onCharge(r.law); leaveOnly('Go with them'); return }
+    if (r.raid) { raided = true; onCharge(r.law); leaveOnly('Go with them'); return }
     state()
   }
   function tip(n) {
-    if (busy || closed) return
+    if (busy || closed || raided) return
     const r = visit.tip(n)
     if (r?.ok && blood) for (const e of blood.step((r.minutes ?? 2) / 60)) onEffect(e)
     say(r); state()
@@ -122,7 +122,7 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
   }
   let dancedOnce = false
   function dance() {
-    if (busy || closed || dancedOnce) return
+    if (busy || closed || raided || dancedOnce) return
     const d = visit.dance()
     if (!d) return
     // Six minutes on the floor: the drinks keep working (venues.js dance() adds them to the visit).

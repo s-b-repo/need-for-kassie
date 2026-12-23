@@ -494,8 +494,8 @@ test('robots and hijack use Math.abs(car.speed), and hijack honors open window',
 
 // ---------- upgrades.js ----------
 
-test('upgrades: missing PRICES or out-of-range level returns Infinity, and WORTH covers 17..20', () => {
-  for (const id of [17, 18, 19, 20]) {
+test('upgrades: missing PRICES or out-of-range level returns Infinity, and WORTH covers 17..21', () => {
+  for (const id of [17, 18, 19, 20, 21]) {
     assert.equal(WORTH[id], carPrices[id], `WORTH[${id}] matches career prices`)
   }
   const shop = createUpgrades(store())

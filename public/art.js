@@ -618,11 +618,11 @@ function rear(b, x, y, scale, lean, fire, brake) {
     for (let s of [-1, 1])
       poly('#121526', s * 72, -47, s * 115, -44, s * 87, -39, s * 104, -38, s * 67, -31)
   if (b.wing) {
-    let h = b.wing === 2 ? -117 : -94
+    let h = (b.wing === 2 || b.wing === 4) ? -117 : -94
     for (let x of [-76, 70]) rect('#090a15', x, h, 8, -86 - h)
     rect('#070913', -125, h, 250, 9)
     rect('#c5cde5', -125, h, 250, 1.5)
-    if (b.wing === 2) for (let x of [-128, 123]) rect('#121524', x, h - 4, 6, 19)
+    if ((b.wing === 2 || b.wing === 4)) for (let x of [-128, 123]) rect('#121524', x, h - 4, 6, 19)
   }
   poly('#100b16', -122, -83, 122, -83, 117, -53, -117, -53)
   for (let s of [-1, 1]) {

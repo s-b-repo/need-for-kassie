@@ -69,6 +69,7 @@ const REFRESH = 4 * 60e3, MEMBER_IDLE = 90e3, REPORT_MS = 10 * 60e3
 // Answers to strangers' HELLOs that are not sessions yet are capped on their own (HALF_OPEN), and all
 // HELLOs share one budget, so a few hosts cannot hold every slot. A peer holds at most PER_PEER links.
 const HALF_OPEN = 32, PER_PEER = 4
+export const BUILD_MS = 5000 // how often an unchanged build is sent again
 export const NEAR = 600, MID = 2500, FAR_MS = 200, DISTANT_MS = 1000, GOOD_RTT = 120
 const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/, ROOM_RE = /^[A-Z0-9]{4,12}$/
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
@@ -122,6 +123,7 @@ export class Mesh extends EventEmitter {
     this.voted = new Map() // peer -> the 'you' address it last told us (one vote each)
     this.where = new Map() // member -> { x, z } from its last state, to pace what we send it
     this.sentAt = new Map() // member -> when our last state went to it
+    this.builds = new Map() // member -> { look, at, n }: the build it was last sent, when and how often
     this.seenHello = new Map()
     this.helloLimits = new Map()
     this.helloAll = bucket(40, 80)
@@ -576,12 +578,23 @@ export class Mesh extends EventEmitter {
     if (!this.world) return 0
     let n = 0
     const t = this.now(), urgent = Array.isArray(update.shots) && update.shots.length
+    const builds = (this.builds ??= new Map())
+    const { build, ...bare } = update, look = build ? JSON.stringify(build) : ''
     for (const id of this.world.members) {
       const w = this.where.get(id)
       const d = w && Number.isFinite(update.x) ? Math.hypot(w.x - update.x, w.z - update.z) : 0
-      const gap = urgent && d < NEAR ? 0 : update.invite === id ? 0 : d < NEAR ? 0 : d < MID ? FAR_MS : DISTANT_MS
+      // Word of a reset goes to everyone at once: a referee who misses it sees a teleport.
+      const gap = update.recover ? 0 : urgent && d < NEAR ? 0 : update.invite === id ? 0 : d < NEAR ? 0 : d < MID ? FAR_MS : DISTANT_MS
       if (gap && t - (this.sentAt.get(id) ?? -Infinity) < gap) continue
-      if (this.to(id, { k: 'state', u: update })) { n++; this.sentAt.set(id, t) }
+      // The build is most of a state's bytes and hardly ever changes: it goes with the first few states to a
+      // member, whenever it changes, and once every BUILD_MS in case one was lost.
+      const had = builds.get(id)
+      const full = !had || had.look !== look || had.n < 3 || t - had.at > BUILD_MS || update.recover
+      if (this.to(id, { k: 'state', u: full ? update : bare })) {
+        n++
+        this.sentAt.set(id, t)
+        if (full) builds.set(id, { look, at: t, n: had?.look === look ? had.n + 1 : 1 })
+      }
     }
     return n
   }
@@ -591,6 +604,7 @@ export class Mesh extends EventEmitter {
     this.referee.forget(peer)
     this.where.delete(peer)
     this.sentAt.delete(peer)
+    this.builds.delete(peer)
     this.reports.delete(peer)
     for (const [subject, by] of this.reports) { by.delete(peer); if (!by.size) this.reports.delete(subject) }
     if (why === 'leave') this.emit('leave', peer)

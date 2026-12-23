@@ -10,7 +10,8 @@
 //     hurt(blow)  a hit from another player's shot: carDamage.js wear.hit (world.js worn)
 //     glass() / armour()   the player's glass part and armour
 //     make(build, opts)  optional: the car builder for the others' cars (meshcars.js; cars3d.js buildCar by default)
-//   net.frame(dt, { car, night, clock, ground })   car { x, y, z, h, vx, vz, air, length, width }
+//   net.frame(dt, { car, night, clock, ground, stuck })   stuck: against a wall with the wheels turning (visions.js)
+//                       car { x, y, z, h, vx, vz, air, length, width }
 //   net.key(e)       true when it used the key: KeyU online on or off (game.js asks for consent the first
 //                    time), Digit5-8 a car dance (again to stop), Digit9 shooting between players on or off,
 //                    Digit0 a dance-off (with whoever asked, else the nearest player; both must ask)
@@ -18,6 +19,7 @@
 //                    or offline without leaving free roam. Without them the hook counts as online.
 //   net.targets()    other players' cars as gunplay targets ({ player: true }), only those it is fair to shoot
 //   net.shot(aimed)  gunwork fired: the angle goes out with the next state, for the others to trace
+//   net.moved()      the car was reset or towed: the next state says so
 //   net.pose(clock)  this car's own dance (dance.js emotePose) for the host to add to its mesh
 //   net.marks        [{ x, z, colour }] the other players, for the minimap
 //   net.online, net.count, net.dispose()
@@ -25,6 +27,7 @@ import { createMeshCars, stateOf } from './meshcars.js'
 import { EMOTES, emotePose, createInvites, createDanceOff, readDance } from './dance.js'
 import { openDanceOff } from './danceUI.js'
 import { fairGame, struck, SHOTS } from './gunplay.js'
+import { streetName } from './taal.js'
 
 export const SEND_EVERY = 0.05 // seconds: the bridge passes at most 20 states a second
 export const INVITE_REACH = 40 // metres: a dance-off with a player this close
@@ -34,15 +37,60 @@ export const FIRE = [5, 8] // another player's traced shots: at most 5 a second,
 export const SCORE_FOR = 20 // seconds the final dance-off score keeps going out after the chart ends
 const { hypot, min } = Math
 
-const NONE = { online: false, count: 0, marks: [], frame() {}, key: () => false, targets: () => [], shot() {}, pose: () => null, dispose() {} }
+const NONE = { online: false, count: 0, marks: [], frame() {}, key: () => false, targets: () => [], shot() {}, moved() {}, pose: () => null, dispose() {} }
+
+// The nearest drivers, in the corner: street name (taal.js), how far, and how good the line to them is.
+export const quality = (rtt, relayed = false) => (rtt == null ? 'wait' : rtt + (relayed ? 60 : 0) < 90 ? 'good' : rtt + (relayed ? 60 : 0) < 200 ? 'fair' : 'poor')
+function createBoard(root) {
+  const none = { show() {}, dispose() {} }
+  if (!root?.append || !globalThis.document?.createElement) return none
+  const host = document.createElement('div')
+  const shadow = host.attachShadow?.({ mode: 'open' })
+  if (!shadow) return none
+  shadow.innerHTML = `<style>
+.b { position: fixed; right: 16px; top: 168px; z-index: 12; pointer-events: none; min-width: 196px; padding: 9px 12px; border-radius: 12px; background: rgba(10,14,20,.66);
+  border: 1px solid rgba(255,255,255,.12); color: #e9eef5; font: 600 13px/1.6 system-ui, sans-serif }
+.b[hidden] { display: none }
+h4 { margin: 0 0 3px; font: 800 11px/1.4 system-ui, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: #ffcf3a }
+p { margin: 0; display: grid; grid-template-columns: 9px 1fr auto; gap: 8px; align-items: center }
+i { width: 9px; height: 9px; border-radius: 50%; background: #7b8798 } .good { background: #31eac4 } .fair { background: #ffcf3a } .poor { background: #ff5d5d }
+small { color: #aeb9c8; font-weight: 500 }
+@media (max-width: 800px), (max-height: 520px) { .b { display: none } }
+</style><div class="b" hidden></div>`
+  root.append(host)
+  const box = shadow.querySelector('.b')
+  let was = ''
+  return {
+    show(list) {
+      const near = [...list].sort((a, b) => a.d - b.d).slice(0, 5)
+      const rows = near.map((o) => [quality(o.rtt, o.relayed), o.name, (o.d < 1000 ? Math.round(o.d / 10) * 10 + ' m' : (o.d / 1000).toFixed(1) + ' km') + (o.rtt == null ? '' : ' · ' + o.rtt + ' ms')])
+      const text = list.length + JSON.stringify(rows)
+      if (text === was) return
+      was = text
+      box.hidden = !rows.length
+      const head = document.createElement('h4')
+      head.textContent = 'In the kasi · ' + (list.length + 1)
+      box.replaceChildren(head, ...rows.map(([q, name, far]) => {
+        const p = document.createElement('p'), i = document.createElement('i'), n = document.createElement('span'), s = document.createElement('small')
+        i.className = q; n.textContent = name; s.textContent = far
+        p.append(i, n, s)
+        return p
+      }))
+    },
+    dispose() { host.remove() },
+  }
+}
 
 export function createNetplay({ scene, root = globalThis.document?.body, online = null, build = () => ({}), say = () => {}, cue = () => {}, hurt = () => {},
-  glass = () => 0, armour = () => 0, detail = 2, now, make } = {}) {
+  glass = () => 0, armour = () => 0, detail = 2, now, make, names = true } = {}) {
   if (!online) return NONE
-  const others = createMeshCars({ scene, detail, ...(now ? { now } : {}), ...(make ? { build: make } : {}) })
+  const others = createMeshCars({ scene, detail, ...(names ? { tag: streetName } : {}), ...(now ? { now } : {}), ...(make ? { build: make } : {}) })
   const invites = createInvites()
   const states = new Map() // peer id -> their last state
-  let me = null, emote = 'none', pvp = false, sendIn = 0, shots = [], car = null, dance = null, askedBy = new Map(), panel = null, was = null, jumped = false
+  const pings = new Map() // peer id -> { rtt, relayed }, from the bridge's status every 3 s
+  const board = createBoard(root)
+  let boardIn = 0, joinedAt = Date.now()
+  let me = null, emote = 'none', pvp = false, sendIn = 0, shots = [], car = null, dance = null, askedBy = new Map(), walked = new Set(), panel = null, was = null, jumped = false
   const fire = new Map() // peer -> { tokens, at }: how many of their shots may still be traced
   const active = () => online.active !== false
   const allowShot = (peer) => {
@@ -58,6 +106,7 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
     states.clear()
     fire.clear()
     askedBy.clear()
+    walked.clear()
     const oldPanel = panel
     panel = null
     dance = null
@@ -71,8 +120,14 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
     sendIn = 0
   }
   const onMessage = (m) => {
-    if (m?.type === 'mesh-left') return forget()
+    if (m?.type === 'mesh-left') { board.show([]); pings.clear(); return forget() }
     if (!active()) return
+    if (m?.type === 'mesh-status') { pings.clear(); for (const p of m.peers ?? []) if (p?.id) pings.set(p.id, p) }
+    if (m?.type === 'mesh-world') joinedAt = Date.now()
+    // Somebody new (not the crowd that was there when we joined), or somebody gone.
+    if (m?.type === 'mesh-join' && typeof m.id === 'string' && Date.now() - joinedAt > 5000) say(streetName(m.id) + ' is in the kasi', 3)
+    if (m?.type === 'mesh-leave' && states.has(m.id)) say(streetName(m.id) + ' has gone home', 3)
+    if (m?.type === 'mesh-kicked' && typeof m.id === 'string') say(streetName(m.id) + ' was removed for cheating', 4)
     others.message(m)
     if (m?.type === 'mesh-world' && typeof m.me === 'string') me = m.me
     if (m?.type === 'mesh-leave' || m?.type === 'mesh-kicked') {
@@ -98,7 +153,8 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
       }
     // Asked to a dance-off: say so once a minute; started when both have asked.
     const d = readDance(m.u)
-    if (me && d.invite === me && !dance && (Date.now() - (askedBy.get(m.id) ?? 0)) > 60000) {
+    if (d.invite !== me) walked.delete(m.id)
+    if (me && d.invite === me && !dance && !walked.has(m.id) && (Date.now() - (askedBy.get(m.id) ?? 0)) > 60000) {
       askedBy.set(m.id, Date.now())
       say('A driver wants a dance-off. Press 0 near them to accept', 5)
     }
@@ -123,6 +179,7 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
     const ends = Date.now() + (off.end + SCORE_FOR) * 1000
     dance = { peer, off, ends }
     askedBy.delete(peer)
+    walked.delete(peer)
     cue('dance-start')
     panel = openDanceOff({
       root, off, title: 'Dance-off', rival: 'the other driver', event: cue,
@@ -130,7 +187,8 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
       onDone: (r) => {
         panel = null
         say(r ? `Dance-off: ${r.score} to ${r.rival}. ${r.won ? 'You win' : r.draw ? 'A draw' : 'They win'}` : 'You walked off the floor', 5)
-        if (!r) dance = null
+        // Walked off: their game still names us for a while, and that is not a new invite.
+        if (!r) { dance = null; walked.add(peer) }
       },
     })
   }
@@ -138,8 +196,12 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
     get online() { return active() },
     get count() { return others.count },
     get marks() { return others.list().filter((o) => o.age < 3000).map((o) => ({ x: o.x, z: o.z, colour: o.pvp ? '#ff5d5d' : '#9fe8ff' })) },
-    frame(dt, { car: c, night = 0, clock = 0, ground = null } = {}) {
+    frame(dt, { car: c, night = 0, clock = 0, ground = null, stuck = false } = {}) {
       car = c
+      if ((boardIn -= dt) <= 0) {
+        boardIn = 0.5
+        board.show(active() && c ? others.list().filter((o) => o.age < 3000).map((o) => ({ name: streetName(o.id), d: hypot(o.x - c.x, o.z - c.z), rtt: pings.get(o.id)?.rtt ?? null, relayed: !!pings.get(o.id)?.relayed, pvp: o.pvp })) : [])
+      }
       others.frame({ dt, night, clock, ground, from: c })
       // A jump since the last frame (the reset key, a tow, a drive's start): the referees are told.
       if (active()) {
@@ -154,7 +216,7 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
       sendIn = SEND_EVERY
       const score = dance ? dance.off.score : null
       // While dancing, keep naming the partner: the other game may not have seen the invite yet.
-      const st = stateOf(c, build(), { emote, invite: dance ? dance.peer : invites.to, ...(score !== null ? { dscore: score } : {}) }, { pvp, shots })
+      const st = stateOf(c, build(), { emote: stuck ? 'rev' : emote, invite: dance ? dance.peer : invites.to, ...(score !== null ? { dscore: score } : {}) }, { pvp, shots })
       if (jumped) { st.recover = true; jumped = false }
       online.send(st)
       shots = []
@@ -200,8 +262,10 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
       return out
     },
     shot(aimed) { if (active() && pvp && Number.isFinite(aimed) && shots.length < SHOTS) shots.push(aimed) },
+    // The host put the car somewhere else (the reset key, a tow), however near: the referees are told.
+    moved() { if (active()) jumped = true },
     pose: (clock) => (!active() || emote === 'none' ? null : emotePose(emote, clock)),
-    dispose() { panel?.close(); panel = null; online.off(onMessage); others.dispose() },
+    dispose() { board.dispose(); panel?.close(); panel = null; online.off(onMessage); others.dispose() },
   }
 }
 

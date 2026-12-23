@@ -22,6 +22,8 @@ import { activeStorage } from './accounts.js'
 //   inv.buy(id, n, wallet, { vehicle, price })   -> { ok, cost, reason }   wallet: { cash, spend(n, label) }
 //   inv.sell(id, n, wallet, { price })           -> { ok, paid, reason }  wallet.earn(n, label)
 //   inv.use(id, ctx)              -> { ok, text, effect?, event? }
+//       drink: grams of alcohol, later + hours: an effect that starts that many game hours from now (the
+//       host's blood model keeps both, venues.js createBlood)
 //   inv.start(effectId)           -> { ok, text, effect?, level? } an effect with no item spent (a
 //                                 venue's pre-roll or a late edible, venues.js), stacked as use()
 //                                 stacks it. Only effects this inventory times: not 'drunk'.
@@ -48,8 +50,8 @@ export const POCKET = 6
 // hot hatch, muscle saloon, supercar.
 // 13..16 are the won cars: a two-door's boot, a limousine's, a time-attack car's (the wing's
 // mounts take most of it) and an armoured double cab's covered bed, shorter than the Veld's.
-// 17..20: box-shape spinner, VIP armoured SUV, slammed double-cab, electric hyper-GT.
-export const BOOT = [24, 10, 6, 30, 8, 20, 10, 6, 28, 14, 9, 12, 3, 6, 16, 2, 26, 10, 28, 22, 4]
+// 17..20: box-shape spinner, VIP armoured SUV, slammed double-cab, electric hyper-GT. 21: sports hatch.
+export const BOOT = [24, 10, 6, 30, 8, 20, 10, 6, 28, 14, 9, 12, 3, 6, 16, 2, 26, 10, 28, 22, 4, 11]
 export const bootOf = (vehicle) => BOOT[vehicle] ?? 10
 // Most of any one item: four bankies of dagga is the personal amount (PERSONAL).
 export const PERSONAL = 4
@@ -66,6 +68,15 @@ export const ITEMS = {
     about: 'A quarter loaf with everything in it. Brings you back down to earth.' },
   cooldrink: { name: 'Cold cooldrink', short: 'Cooldrink', kind: 'food', size: 1, pocket: true, buy: 25, stack: 6, use: { event: 'slowmo-fill' },
     about: 'Ice cold. A quarter of the slow-motion meter.' },
+  // Drunk at the wheel (nightlife.js adds the grams of alcohol to the blood, or starts the effect later).
+  umqombothi: { name: 'Carton of umqombothi', short: 'Umqombothi', kind: 'food', size: 1, pocket: true, buy: 30, stack: 6, use: { drink: 26 },
+    about: 'Sorghum beer, thick and sour, shake before opening. Drinking and driving is a crime.' },
+  muffin: { name: 'Muffin with something extra', short: 'Muffin', kind: 'drug', size: 1, pocket: true, buy: 90, stack: 4, law: 'dagga', hide: 0.6, use: { later: 'mellow', hours: 0.15 },
+    about: 'Tastes like bran. Nothing happens. Nothing happens. Then it happens.' },
+  bunny: { name: 'Bunny chow', short: 'Bunny', kind: 'food', size: 1, pocket: true, buy: 70, stack: 3, use: { sober: 0.15 },
+    about: 'Half a loaf filled with curry. The strongest cure there is for a colourful evening.' },
+  gemmer: { name: 'Bottle of home-made gemmer', short: 'Gemmer', kind: 'food', size: 1, pocket: true, buy: 30, stack: 4, use: { event: 'gemmer' },
+    about: 'Ginger beer with raisins, from somebody’s ouma. A fifth of the boost tank.' },
   // Sealed and carried, not drunk at the wheel: no use, and no law against having it. stops.js's
   // thirsty officer asks has('quart') and takes one ({ take: 'quart' }).
   quart: { name: 'Quart of lager (cold)', short: 'Quart', kind: 'food', size: 1, pocket: true, buy: 35, stack: 6,
@@ -274,6 +285,8 @@ export function createInventory(storage = memory()) {
         for (const [e, a] of active) if (EFFECTS[e].drug) { a.left *= u.sober; any = true }
         return { ok: true, text: any ? 'Back down to earth' : 'Lekker', sober: true }
       }
+      if (u.drink) return { ok: true, drink: u.drink, text: it.short + ', down the hatch' }
+      if (u.later) return { ok: true, later: u.later, hours: u.hours, text: it.short + ' eaten. You feel nothing yet' }
       if (u.effect) return begin(u.effect)
       return { ok: true, event: u.event, text: it.short }
     },

@@ -72,6 +72,8 @@ function partnerAt(city, e, p) {
   if (!r) return null
   // Travelling the other way, and on the right.
   if (sin(p.h) * sin(r.h) + cos(p.h) * cos(r.h) > -0.8) return null
+  // On its own deck, higher or lower: each has its own parapet, and nothing stands between them.
+  if (abs(r.y - city.roadY(e, p.i, p.t, p.x, p.z)) > 1.5) return null
   const across = (r.x - p.x) * c + (r.z - p.z) * n
   const gap = across - w - r.e.width / 2
   // Mapped widths are estimates (lanes x 3.5 m), so on a narrow median the two carriageways can
@@ -80,6 +82,25 @@ function partnerAt(city, e, p) {
   // Of the two, the one heading more along AXIS builds the barrier and the masts.
   const mine = sin(p.h) * AXIS[0] - cos(p.h) * AXIS[1], theirs = sin(r.h) * AXIS[0] - cos(r.h) * AXIS[1]
   return { e: r.e, gap, owner: mine > theirs }
+}
+
+// Whether a piece of guardrail (a plan() wall with its way e and end heights ay, by) stands in a lane of
+// another street at its own level.
+export function inLane(city, { e: own, ax, ay, az, bx, by, bz }) {
+  for (const t of [0, 0.5, 1]) {
+    const x = ax + (bx - ax) * t, z = az + (bz - az) * t, y = ay + (by - ay) * t
+    const cx = floor(x / 25), cz = floor(z / 25)
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++)
+        for (const { e, i: k } of city.cell?.(cx + i, cz + j)?.roads ?? []) {
+          if (e === own || e.kind >= 10 || e.flags & F.tunnel) continue
+          const q = e.pts, px = q[2 * k], pz = q[2 * k + 1], dx = q[2 * k + 2] - px, dz = q[2 * k + 3] - pz, l2 = dx * dx + dz * dz
+          const s = l2 ? ((x - px) * dx + (z - pz) * dz) / l2 : -1
+          if (s < 0 || s > 1 || hypot(x - px - dx * s, z - pz - dz * s) > e.width / 2 + 0.3) continue
+          if (abs(city.roadY(e, k, s, x, z) - y) < 1.5) return true
+        }
+  }
+  return false
 }
 
 // Column-major 4 x 4: x along (ax, ay, az) at full length, y straight up, z level and square to x.
@@ -118,8 +139,11 @@ export function plan(tile, city, { low = false, gantries = [] } = {}) {
     const off = e.width / 2 + 0.6
     const a = along(e, k * RUN, cur), ax = a.x - cos(a.h) * off, az = a.z - sin(a.h) * off, ay = roadY(e, a, ax, az)
     const b = along(e, k * RUN + RUN, cur), bx = b.x - cos(b.h) * off, bz = b.z - sin(b.h) * off, by = roadY(e, b, bx, bz)
-    add('guardrail', runMatrix(ax, ay, az, bx, by, bz))
-    walls.push({ ax, az, bx, bz, y: min(ay, by), top: 0.76, r: 0.12 })
+    // Open where a slip road leaves or joins: a rail there would stand across its lane.
+    const wall = { ax, az, bx, bz, y: min(ay, by), top: 0.76, r: 0.12, e, ay, by }
+    if (inLane(city, wall)) return
+    wall.item = add('guardrail', runMatrix(ax, ay, az, bx, by, bz))
+    walls.push(wall)
   }
 
   for (const e of tile.edges) {
@@ -497,6 +521,18 @@ export function createHighway({ scene = null, low = false, proj = null, n1 = nul
     tiles.set(tile, entry)
     file(entry, true)
     boardsFor(entry)
+    // Tiles come in any order: a neighbour planned before this one could not see this one's slip roads.
+    for (const [t, other] of tiles) {
+      if (t === tile || abs(t.tx - tile.tx) > 1 || abs(t.ty - tile.ty) > 1) continue
+      const x0 = tile.tx * TILE - 20, x1 = x0 + TILE + 40, z1 = -tile.ty * TILE + 20, z0 = z1 - TILE - 40
+      const out = new Set(other.plan.walls.filter((w) => w.item && w.ax > x0 && w.ax < x1 && w.az > z0 && w.az < z1 && inLane(city, w)))
+      if (!out.size) continue
+      const items = new Set([...out].map((w) => w.item))
+      file(other, false)
+      other.plan.walls = other.plan.walls.filter((w) => !out.has(w))
+      other.plan.items.guardrail = other.plan.items.guardrail.filter((it) => !items.has(it))
+      file(other, true)
+    }
     stale = true
   }
   function dropBoards(entry) {

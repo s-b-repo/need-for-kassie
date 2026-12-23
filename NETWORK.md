@@ -1,4 +1,35 @@
-# Online play without a server
+# Online play and networking
+
+There are two ways to play with other people:
+
+- **[Peer races](#peer-races):** race one friend directly, with an invite.
+- **[Online worlds](#online-worlds):** share free roam with up to 70 players, with no game server.
+
+The last section lists [what the game fetches online](#what-the-game-fetches-online) by itself.
+
+## Peer races
+
+### Connect to a friend
+
+1. Run a copy on each computer. Use the same version. Each player sets up their car and chooses **Peer race → Pair drivers**.
+2. The host picks the course in the garage, selects a reachable IPv4 address in the pairing panel, then clicks **Host race**. Use the LAN or private VPN address that connects you to the other player.
+3. Click **Copy invite**. Send the entire NFK1 invite privately over a trusted authenticated channel. It includes the address and a secret. Share only with your intended opponent. It expires after three minutes or the first successful pairing. Closing the panel cancels hosting.
+4. The guest clicks **Join race**, pastes the invite and chooses **Connect & race**. The countdown starts automatically. Keep both race windows active. Focus loss clears held keys. Press the accelerator again after refocusing.
+5. Choose **New pairing** after a race for a fresh invite. If disconnected, return to the garage and pair again.
+
+For local testing, open the full launcher URL in two browser windows and host on 127.0.0.1. Only the focused window receives physical keyboard input. For two human players, use two computers.
+
+One computer temporarily listens on a random TCP port on the chosen address. No central matchmaking, relay, port mapping or NAT traversal is provided. Firewalls, isolated Wi-Fi clients and NAT can prevent connections. Try a shared LAN or an already configured private VPN. A loopback invite only works on the same computer. Each player learns the other's network address. Keep the local launcher URL private as well.
+
+### Security
+
+The Node launcher's HTTP and WebSocket interface is loopback-only. Its WebSocket requires the matching origin and a per-launch random capability. This local leg is plaintext. The inter-computer leg uses Node's TLS implementation and OpenSSL. Both ends limit TLS to 1.3, X25519MLKEM768 and TLS_AES_256_GCM_SHA384. The client checks the negotiated group before sending its invite secret. The hybrid group combines X25519 with ML-KEM-768 for post-quantum key establishment. TLS provides authenticated record encryption. See [OpenSSL hybrid groups](https://docs.openssl.org/3.5/man3/SSL_CTX_set1_curves/), [Node TLS options](https://nodejs.org/api/tls.html), [NIST FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) and [TLS 1.3 record protection](https://www.rfc-editor.org/rfc/rfc8446.html#section-5.2).
+
+Each host session makes an ephemeral self-signed P-256 certificate in memory. The client uses the SHA-256 fingerprint in the trusted invite in place of public CA validation. It checks that fingerprint before releasing the random 256-bit bearer secret over TLS. The host authenticates possession of that secret and closes the listener on admission. Anyone with a leaked invite could join first. Anyone able to substitute a whole invite could redirect you. Certificate signatures remain classical. There is no quantum hardware, post-quantum signature, persistent identity, independent security audit, endpoint protection or anti-cheat. Peers report their own movement and finish time. Only race with trusted people.
+
+Drivers simulate locally. The host measures a ping and adjusts the start delay by half a round trip. Each side targets roughly 30 snapshots per second, subject to rendering speed, with TCP_NODELAY and up to 140 ms of position prediction. TLS over TCP may stall during packet loss. Timing and latency have only been tested on loopback. Background tab throttling can disrupt a race.
+
+## Online worlds
 
 Need for Kassie can put players into shared worlds with no game server. Players find each other on
 the public BitTorrent DHT and then talk directly over encrypted UDP. Where two players cannot reach
@@ -8,7 +39,7 @@ anti-cheat referee in `public/anticheat.js` and the tests in `tests/net.test.mjs
 Going online is opt-in. Joining publishes this machine's public IP address on the DHT, as any
 BitTorrent client does. The bridge refuses to start until the page sends `consent: true`.
 
-## How a player joins a world
+### How a player joins a world
 
 1. **DNS.** The bootstrap routers (`router.bittorrent.com`, `dht.transmissionbt.com`,
    `router.utorrent.com`) are looked up over HTTPS at Cloudflare, Google and Quad9. An address is used
@@ -30,7 +61,7 @@ BitTorrent client does. The bridge refuses to start until the page sends `consen
    of them directly, or by an introduction in which both sides send at once to open their routers, or
    through a relay. (`net/mesh.mjs`)
 
-## Layers of protection
+### Layers of protection
 
 | Layer | What it stops |
 | --- | --- |
@@ -53,19 +84,25 @@ The bridge, not the page, stamps the sequence number and time on the player's ow
 strips unknown fields, keeps only the model's own build parts, and refuses builds the game would not
 allow. A state the 20-a-second limit skips passes its shots on to the next one.
 
-## Seventy players
+### Seventy players
 
 - **Paced sends.** Sending every state to all 69 others would be about 1,400 packets a second.
   `mesh.send()` sends at full rate to members within 600 m of the car, every 200 ms to those within
   2.5 km, and once a second to the rest. A member whose position is not known yet counts as near, and a
   state carrying shots or a dance-off invite goes out at once to whom it concerns.
+- **Builds.** A car's build is most of a state. It goes with the first three states to a member, when it changes,
+  with a reset, and every 5 s; the other states leave it out. The referee and the page keep the last one.
+- **Smoothing.** `public/meshcars.js` places each state at the time it was sent and draws the car 70 ms to 1.3 s
+  behind, as little as that line's spacing and jitter allow, on a curve through the states.
+- **Reconnecting.** `public/game.js` joins again when a world that had drivers has been empty for 30 s, then waits
+  twice as long before each further try.
 - **Staying alive.** Each player sends a fresh signed record to its sessions every 4 minutes, because
   records expire after 10. A member nobody has heard from for 90 s has left, with or without a `bye`.
 - **Rebuilds.** Another player's car is rebuilt at most once every 3 s (`public/meshcars.js`), however
   often its build changes.
 - **Shots.** Another player's traced shots are limited to 5 a second, 8 at once (`public/netplay.js`).
 
-## Anti-cheat
+### Anti-cheat
 
 Every player referees every other player's car from the states it receives (`public/anticheat.js`):
 - The checks: claimed speed over the build's top speed; real ground covered over the last 2 s of the
@@ -88,7 +125,7 @@ Every player referees every other player's car from the states it receives (`pub
 The referee catches what physics rules out. It cannot catch a skilled player with a slightly better
 car, or a group of colluding cheaters who make up most of a world.
 
-## Using it from the game
+### Using it from the game
 
 `net/bridge.mjs` gives play.mjs a `MeshPeer` with the same shape as `Peer` (peer.mjs). Its header
 lists the page's messages: `mesh-join` (needs `consent: true`), `mesh-state`, `mesh-leave` and
@@ -99,7 +136,7 @@ In the game, U in free roam goes online or offline without leaving the drive (`p
 with game.js's `online` hook: `send`, `on`, `off`, `active`, `toggle()`). The first time, game.js asks
 for consent over the running world; "Not now" and × close only the question.
 
-## Files on the player's machine
+### Files on the player's machine
 
 | File | What |
 | --- | --- |
@@ -108,7 +145,7 @@ for consent over the running world; "Not now" and × close only the question.
 The player's key is made fresh, in memory, each time they go online (about a second of proof of work),
 and never saved. Builds before 2026-12-19 kept one in `mesh-identity.json` there; it is no longer read.
 
-## Testing
+### Testing
 
 `node --test tests/net.test.mjs` runs everything on 127.0.0.1:
 - a private DHT swarm stands in for the public one;
@@ -121,9 +158,26 @@ and never saved. Builds before 2026-12-19 kept one in `mesh-identity.json` there
 
 It takes about 20 seconds and touches no outside network.
 
-## Limits
+### Limits
 
 - IPv4 only for now.
 - Players behind symmetric NATs on both ends need a relay. Relays exist only where some player has
   opted in to relaying and has a reachable address.
 - The DHT is public: anyone can see that an address is looking up or announcing the lobby key.
+
+## What the game fetches online
+
+The page itself talks only to the local launcher (`play.mjs`), and its Content-Security-Policy allows nothing else. The launcher fetches two things and checks them before the page sees them (`online.mjs`). It sends a fixed User-Agent (`need-for-kassie-game`), no cookies and nothing about the player.
+
+- **Version.** At start it reads this project's GitHub releases (`api.github.com/repos/s-b-repo/need-for-kassie/releases`). It compares the highest `vMAJOR.MINOR.PATCH` release with `version` in `package.json`, and the start screen says whether this copy is up to date. The `map-…` releases hold the tile pack and are not versions.
+- **Adverts.** The paid billboard adverts come from `https://cybersec.org.za/need-for-kassie/ads/sponsors.json`, in the format described at the top of `public/adslots.js`, with WebP pictures beside it. Limits:
+  - at most 8 adverts, 64 KB for the list and 2 MB for each picture;
+  - only real WebP pictures, at most 4096 × 2048 by their header, are accepted. An advert may also have a `tall` 2:3 picture, at most 1024 × 1536, for the bus shelter panels and wall posters;
+  - the places an advert may book are `billboard`, `board`, `roadside`, `rank`, `shelter` and `wall` (the last two need the tall picture);
+  - no redirects are followed.
+
+  If that list can't be fetched, the game uses `public/assets/sponsors.json`; when that is empty, every board keeps the game's own invented adverts.
+
+  View counts (a random id for the run, the day, and views and seconds per advert) are kept in `data/ads`. They are sent on only when the list names an `https://cybersec.org.za/` address for them. A player can stop them being sent with `localStorage['kassie-ads-report'] = 'off'`.
+
+Run `sh run.sh --offline`, or set `KASSIE_OFFLINE=1`, and the game uses no network at all apart from peer races. Online worlds are off with `--offline` too, and otherwise start only after the player agrees.

@@ -209,6 +209,7 @@ test('every story route can be driven in time, starting the right way round', as
     assert.ok(r.won, `${id}: ${r.why}`)
     assert.ok(r.time < 0.7 * m.limit, `${id}: ${r.time} s of ${m.limit}`)
     assert.ok(r.damage < 0.5, `${id}: damage ${r.damage}`)
+    assert.ok(r.recovers <= 2, `${id}: put back on the road ${r.recovers} times`)
   }
 })
 

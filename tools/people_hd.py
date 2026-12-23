@@ -8,6 +8,12 @@
 # lofted about three times as finely (so the nose, lips and brow read in a close-up) and hands with
 # four fingers. Only the cut scenes (public/cutscene.js) draw it: a handful of people, seen close.
 #
+# --ultra writes people4.bin/json: the same people again for the street within a few metres of the camera
+# (public/walkers.js), every loft drawn through its rings as a smooth curve with twice the sides, so no
+# facets show, and 'look' (four bytes a vertex) telling the shader what it is painting:
+#   [feature, a, b, c]  feature 0 cloth or plain skin: a lips, b cheeks, c eyelids (weights, faces only);
+#   1 an eye: a across it, b up it (0..255, 128 the middle);  2 a brow;  3 hair;  4 a shoe, bag or strap.
+#
 # Output (default public/assets/): people3.bin/json, in the layout of people2 (tools/street_extras.py),
 # so public/walkers.js draws them with the same pose shader: limbs straight down, joints on z = 0,
 # facing the game's +z. part: 0 top, 1 trousers or skirt, 2 skin, 3 hair, shoes and eyes.
@@ -22,26 +28,74 @@ import bpy, bmesh, sys, os, json, math
 from mathutils import Vector, Matrix
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import people_face
+
 argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
 OUT = argv[argv.index('--out') + 1] if '--out' in argv else os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'public', 'assets')
 ONLY = argv[argv.index('--only') + 1] if '--only' in argv else None
-CAST = '--cast' in argv
-PACK = 'people3c' if CAST else 'people3'
+ULTRA = '--ultra' in argv
+CAST = '--cast' in argv or ULTRA
+PACK = 'people4' if ULTRA else 'people3c' if CAST else 'people3'
+EYE, BROW, HAIR, GEAR = 1, 2, 3, 4
 
 TOP, LEGS, SKIN, DARK = 0, 1, 2, 3
 JOINTS = {'hip': 0.86, 'knee': 0.47, 'shoulder': 1.38, 'elbow': 1.10, 'legX': 0.10}
 NECK = 1.47
-TRIANGLES = (2500, 4800) if CAST else (1500, 2700)
+TRIANGLES = (15000, 52000) if ULTRA else (2500, 4800) if CAST else (1500, 2700)
 g = lambda x, s: math.exp(-(x / s) ** 2)
 wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi
 # Blender: x to the figure's side, −y forward (the game's +z), z up.
 FORWARD = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
 
 
+def smooth_rings(rings, n):
+    # n rings for every given one, on a curve through them that never overshoots (monotone cubic), so a
+    # waistband stays a waistband and a calf becomes round.
+    R = np.array(rings, float)
+    if len(R) < 3 or n < 2:
+        return [tuple(r) for r in R]
+    t = np.concatenate([[0], np.cumsum(np.maximum(1e-4, np.linalg.norm(np.diff(R, axis=0), axis=1)))])
+    h = np.diff(t)[:, None]
+    d = np.diff(R, axis=0) / h
+    m = np.zeros_like(R)
+    m[0], m[-1] = d[0], d[-1]
+    w1, w2 = 2 * h[1:] + h[:-1], h[1:] + 2 * h[:-1]
+    same = d[:-1] * d[1:] > 0
+    with np.errstate(divide='ignore', invalid='ignore'):
+        m[1:-1] = np.where(same, (w1 + w2) / (w1 / d[:-1] + w2 / d[1:]), 0)
+    out = []
+    for i in range(len(R) - 1):
+        for k in range(n):
+            s = k / n
+            a, b = (1 + 2 * s) * (1 - s) ** 2, s * (1 - s) ** 2
+            c, e = s * s * (3 - 2 * s), s * s * (s - 1)
+            out.append(tuple(a * R[i] + b * h[i] * m[i] + c * R[i + 1] + e * h[i] * m[i + 1]))
+    return out + [tuple(R[-1])]
+
+
+def between(angles):
+    # The angles with one more in the middle of each gap, all the way round.
+    out = []
+    for i, a in enumerate(angles):
+        b = angles[(i + 1) % len(angles)]
+        out += [a, a + ((b - a) % (2 * math.pi)) / 2]
+    return out
+
+
 class Builder:
     def __init__(self):
         self.bm = bmesh.new()
         self.layer = self.bm.faces.layers.int.new('code')
+        self.look = self.bm.verts.layers.float_vector.new('look')
+        self.kind = self.bm.verts.layers.int.new('kind')
+
+    # Everything made since vertex number 'start' is this feature.
+    def mark(self, start, kind):
+        self.bm.verts.ensure_lookup_table()
+        for i in range(start, len(self.bm.verts)):
+            if not self.bm.verts[i][self.kind]:
+                self.bm.verts[i][self.kind] = kind
 
     def face(self, verts, code):
         f = self.bm.faces.new(verts)
@@ -51,8 +105,14 @@ class Builder:
     # rings: (height, centre x, centre forward, radius x, radius forward), bottom up. angles: where
     # round each ring the vertices sit, measured from +x towards forward; by default evenly with one
     # vertex dead ahead. push(z, a): how far to move a vertex out along the ring's normal.
-    def loft(self, rings, sides, code, cap_top=True, cap_bottom=True, frame=None, angles=None, push=None):
+    def loft(self, rings, sides, code, cap_top=True, cap_bottom=True, frame=None, angles=None, push=None, fine=True):
         angles = angles or [math.pi / 2 + 2 * math.pi * k / sides for k in range(sides)]
+        if rings[0][0] > rings[-1][0]:
+            # Listed from the top down, as arms and legs are: turned over, or they come out inside out.
+            rings, cap_top, cap_bottom = rings[::-1], cap_bottom, cap_top
+        if ULTRA and fine:
+            angles = between(angles)
+            rings = smooth_rings(rings, 2)
         loops = []
         for z, cx, cf, rx, rf in rings:
             loop = []
@@ -81,7 +141,7 @@ class Builder:
 
     # A small ellipsoid: radii (side, forward, up), at centre, its forward axis turned to point at angle a.
     def blob(self, centre, radii, a, code, segs=(6, 4)):
-        u, v = segs
+        u, v = (segs[0] * 3, segs[1] * 3) if ULTRA else segs
         rot = Matrix.Rotation(a - math.pi / 2, 4, 'Z')
         rows = []
         for i in range(1, v):
@@ -90,10 +150,13 @@ class Builder:
             for k in range(u):
                 p = 2 * math.pi * k / u
                 co = Vector((radii[0] * math.sin(t) * math.cos(p), -radii[1] * math.sin(t) * math.sin(p), radii[2] * math.cos(t)))
-                ring.append(self.bm.verts.new(Vector(centre) + rot @ co))
+                w = self.bm.verts.new(Vector(centre) + rot @ co)
+                w[self.look] = Vector((0.5 + 0.5 * math.sin(t) * math.cos(p), 0.5 + 0.5 * math.cos(t), 0))
+                ring.append(w)
             rows.append(ring)
         top = self.bm.verts.new(Vector(centre) + Vector((0, 0, radii[2])))
         bottom = self.bm.verts.new(Vector(centre) - Vector((0, 0, radii[2])))
+        top[self.look], bottom[self.look] = Vector((0.5, 1, 0)), Vector((0.5, 0, 0))
         for k in range(u):
             j = (k + 1) % u
             self.face((top, rows[0][j], rows[0][k]), code)
@@ -157,6 +220,109 @@ def face_push(z, a, look):
     return p
 
 
+def is_woman(f):
+    return bool(f.get('bust') or f.get('bust_lobe'))
+
+
+def close_head(b, f, hs, look):
+    # people4: the sculpted head and its hair (tools/people_face.py).
+    style = f.get('hair', 'short')
+    face = people_face.Face(look, f.get('neck', 1.0), is_woman(f), f.get('scale', 1) < 0.9, f['shoulder'], f['chest'])
+    edge = {'bald': (0.02, 0.12), 'grey': (0.02, 0.8), 'short': (0.03, 0.95), 'long': (0.006, 0.95), 'braids': (0.006, 0.95), 'bun': (0.008, 0.95), 'locs': (0.012, 0.95)}
+    people_face.build_head(b, face, hs, NECK, SKIN, edge.get(style, (0.02, 0.85)), Vector)
+    start = len(b.bm.verts)
+    s = people_face.Scalp(face, hs, NECK, Vector)
+    line, chest = people_face.hairline, f['chest'] + f.get('bust', 0) * 0.6
+    straight = style in ('long', 'bun', 'braids')
+    if style == 'short':
+        s.cover(b, DARK, lambda t: 0.0015 + 0.009 * min(1, t * 3), low=lambda d: line(d, 1.706, 1.64, 1.60), bumps=0.0012)
+    if style in ('grey', 'cap'):
+        s.cover(b, DARK, lambda t: 0.001 + 0.002 * min(1, t * 3), low=lambda d: line(d, 1.71, 1.64, 1.59))
+    if style in ('bun', 'braids'):
+        s.cover(b, DARK, lambda t: 0.002 + 0.007 * min(1, t * 4), low=lambda d: line(d, 1.706, 1.63, 1.565), bumps=0.0008)
+    if style == 'bun':
+        p = s.at(np.array([math.pi]), np.array([1.735]))[0]
+        for r, up, back in ((0.034, 0.016, 0.006), (0.027, 0.036, 0.004), (0.019, 0.048, 0.002)):
+            b.blob(s.put(p + np.array([0, 0.012 - back, up])), (r * hs, r * hs, r * 0.72 * hs), math.pi / 2, DARK, (8, 5))
+    if style == 'braids':
+        rng = np.random.default_rng(11)
+        for k in range(46):
+            d = -math.pi + 2 * math.pi * (k + 0.5) / 46
+            if abs(d) < 1.12:
+                continue
+            ahead = abs(d) < 1.5
+            s.rope(b, s.fall(d, 1.665 + 0.02 * rng.random(), (1.33 if ahead else 1.24) + 0.03 * rng.random(), 22, chest + f.get('bust_lobe', 0) * 0.3, out=0.012 + 0.004 * (k % 2), wave=0.002, phase=k * 1.3), 0.0058, DARK, 6, plait=0.2)
+    if style == 'locs':
+        s.cover(b, DARK, lambda t: 0.003 + 0.013 * min(1, t * 3), low=lambda d: line(d, 1.706, 1.625, 1.57), bumps=0.008, steps=18)
+        rng = np.random.default_rng(7)
+        for k in range(30):
+            d = -math.pi + 2 * math.pi * (k + 0.5) / 30
+            if abs(d) < 1.15:
+                continue
+            s.rope(b, s.fall(d, 1.68, (1.42 if abs(d) < 1.5 else 1.36) + 0.05 * rng.random(), 12, chest, out=0.016, wave=0.004, phase=k * 2.1), 0.0085 + 0.002 * rng.random(), DARK, 6, plait=0.1, taper=0.7)
+    if style == 'long':
+        s.cover(b, DARK, lambda t: 0.002 + 0.011 * min(1, t * 3), low=lambda d: line(d, 1.706, 1.60, 1.56), bumps=0.0006, steps=18)
+        ends = lambda u: 0.03 * abs(2 * u - 1) ** 2
+        s.sheet(b, np.linspace(1.5, 2 * math.pi - 1.5, 34) * 1.0, 1.70, 1.24, chest, DARK, thick=0.02, n=24, ends=ends)
+        for q in (-1, 1):
+            s.sheet(b, q * np.linspace(0.98, 1.49, 11), 1.69, 1.30, chest + f.get('bust_lobe', 0) * 0.45, DARK, thick=0.014, n=24, lumps=0.003)
+    if style == 'afro':
+        s.cover(b, DARK, lambda t: 0.004 + 0.05 * math.sin(math.pi / 2 * min(1, t * 2.2 + 0.1)), low=lambda d: line(d, 1.70, 1.612, 1.56), bumps=0.007, steps=20)
+    if style in ('short', 'grey', 'cap', 'bun', 'braids', 'locs', 'long', 'afro'):
+        b.bm.verts.ensure_lookup_table()
+        for v in list(b.bm.verts)[start:]:
+            v[b.look] = Vector((1 if straight else 0, v[b.look].y if style != 'afro' else v[b.look].y * 0.25, 0))
+        b.mark(start, HAIR)
+    start = len(b.bm.verts)
+    if style == 'cap':
+        s.cover(b, TOP, lambda t: 0.010 + 0.007 * min(1, t * 3), low=lambda d: 1.69 - 0.014 * people_face.smooth(0.9, 2.6, np.abs(d)), steps=12)
+        peak(b, s, 0.009, 0.075)
+    if style == 'beanie':
+        s.cover(b, TOP, lambda t: 0.012 + 0.012 * t, low=lambda d: 1.684 - 0.03 * people_face.smooth(0.7, 1.5, np.abs(d)), steps=14, bumps=0.0015)
+    if style == 'doek':
+        s.cover(b, TOP, lambda t: 0.013 + 0.03 * math.sin(math.pi * min(1, t * 0.8)), low=lambda d: 1.696 - 0.06 * people_face.smooth(0.8, 2.0, np.abs(d)), bumps=0.006, steps=16)
+        p = s.at(np.array([0.0]), np.array([1.715]))[0]
+        for x, r in ((0, 0.018), (-0.026, 0.015), (0.026, 0.015)):
+            b.blob(s.put(p + np.array([x, 0.016, 0.012])), (r * 1.3 * hs, r * hs, r * hs), math.pi / 2, TOP, (7, 4))
+    if style == 'hardhat':
+        s.cover(b, TOP, lambda t: 0.018 + 0.012 * min(1, t * 2), low=lambda d: 1.694 - 0.008 * people_face.smooth(0.8, 2.0, np.abs(d)), steps=12)
+        peak(b, s, 0.016, 0.05, all_round=0.012)
+    if style == 'hat':
+        H = lambda z: NECK + (z - NECK) * hs
+        b.loft([(H(1.698), 0, 0, 0.155 * hs, 0.17 * hs), (H(1.703), 0, 0, 0.158 * hs, 0.173 * hs), (H(1.707), 0, 0, 0.15 * hs, 0.165 * hs)], 24, DARK)
+        b.loft([(H(1.70), 0, -0.002, 0.09 * hs, 0.114 * hs), (H(1.76), 0, -0.002, 0.085 * hs, 0.106 * hs), (H(1.795), 0, -0.002, 0.074 * hs, 0.092 * hs), (H(1.80), 0, -0.002, 0.05 * hs, 0.065 * hs)], 24, DARK, cap_bottom=False)
+        b.mark(start, GEAR)
+    if style == 'hoodup':
+        sm = people_face.smooth
+        low = lambda d: 1.708 - 0.236 * sm(0.62, 1.05, np.abs(d))
+        s.cover(b, TOP, lambda t: 0.02 + 0.016 * math.sin(math.pi * min(1, t + 0.1)), low=low, steps=20, bumps=0.002, by_angle=lambda d: 0.55 + 0.55 * float(sm(0.6, 1.6, abs(d))))
+        rows = b.loft([(1.385, 0, -0.012, 0.135, 0.1), (1.42, 0, -0.014, 0.118, 0.094), (1.45, 0, -0.014, 0.1, 0.09), (1.485, 0, -0.014, 0.092, 0.095), (1.52, 0, -0.012, 0.09, 0.1)], 28, TOP, cap_top=False, cap_bottom=False)
+        dip(rows, 1.40, 1.52, 0.07, 0.8)
+
+
+def peak(b, s, out, reach, all_round=0.0):
+    # The peak of a cap: a curved plate from the brow of the crown forward.
+    d = np.linspace(-1.25, 1.25, 19)
+    root = s.at(d, np.full(19, 1.692))
+    rows = []
+    for t in (0, 0.35, 0.7, 1):
+        for lift in ((0.0015,) if t < 1 else (0.0015, -0.0015)):
+            f = reach * t * np.cos(d * 0.9) ** 1.2 + all_round
+            p = root * 1.0
+            p[:, 0] += np.sin(d) * (out + 0.1 * f); p[:, 1] += np.cos(d) * out + f
+            p[:, 2] += lift - 0.10 * f - 0.9 * (p[:, 0] ** 2) * t
+            rows.append([b.bm.verts.new(s.put(q)) for q in p])
+    low = []
+    for t in (0.7, 0.35, 0):
+        f = reach * t * np.cos(d * 0.9) ** 1.2 + all_round
+        p = root * 1.0
+        p[:, 0] += np.sin(d) * (out + 0.1 * f); p[:, 1] += np.cos(d) * out + f
+        p[:, 2] += -0.0015 - 0.10 * f - 0.9 * (p[:, 0] ** 2) * t
+        low.append([b.bm.verts.new(s.put(q)) for q in p])
+    rows = rows + low
+    people_face.grid(b, rows[::-1], TOP, close=False)
+
+
 def head(b, look, hs):
     # hs scales the head about the neck (a child's head is bigger for its body).
     H = lambda z: NECK + (z - NECK) * hs
@@ -165,7 +331,17 @@ def head(b, look, hs):
     for z, cf, rx, rf in skull[:-1]:
         rings.append((H(z), 0, cf * hs, rx * hs, rf * hs))
     push = lambda zz, a: face_push(NECK + (zz - NECK) / hs, a, look) * hs
+    start = len(b.bm.verts)
     b.loft(rings + [(H(skull[-1][0]), 0, skull[-1][1] * hs, skull[-1][2] * hs, skull[-1][3] * hs)], 0, SKIN, cap_bottom=False, angles=CAST_ANGLES if CAST else HEAD_ANGLES, push=push)
+    # Where the lips, cheeks and eyelids are, for the shader's make-up.
+    b.bm.verts.ensure_lookup_table()
+    for v in list(b.bm.verts)[start:]:
+        z = NECK + (v.co.z - NECK) / hs
+        d = wrap(math.atan2(-v.co.y - 0.012 * hs, v.co.x) - math.pi / 2)
+        lip = max(g(z - 1.5605, 0.0068), g(z - 1.546, 0.0068)) * min(1, max(0, (0.36 - abs(d)) / 0.12))
+        cheek = g(abs(d) - 0.8, 0.3) * g(z - 1.6, 0.02)
+        lid = g(abs(d) - 0.42, 0.2) * g(z - 1.638, 0.009)
+        v[b.look] = Vector((lip, cheek, lid))
 
 
 def surface(z, a, hs, look, out=0.0, radial=False):
@@ -187,9 +363,13 @@ def surface(z, a, hs, look, out=0.0, radial=False):
 def features(b, look, hs):
     for side in (-1, 1):
         a = math.pi / 2 - side * 0.4
+        start = len(b.bm.verts)
         # Eyes: dark ovals set into the sockets; eyebrows a slim dark bar above them.
-        b.blob(surface(1.628, a, hs, look, -0.001), (0.0125 * hs, 0.0055 * hs, 0.0068 * hs), a, DARK, (6, 3))
+        b.blob(surface(1.628, a, hs, look, -0.001), ((0.0145 if ULTRA else 0.0125) * hs, 0.0055 * hs, (0.0074 if ULTRA else 0.0068) * hs), a, DARK, (6, 3))
+        b.mark(start, EYE)
+        start = len(b.bm.verts)
         b.blob(surface(1.65, math.pi / 2 - side * 0.42, hs, look, 0.0015), (0.019 * hs, 0.004 * hs, 0.0042 * hs), math.pi / 2 - side * 0.42, DARK, (5, 3))
+        b.mark(start, BROW)
         # Ears: a flattened oval standing off each side, a little behind the middle.
         ea = math.pi / 2 - side * 1.75
         b.blob(surface(1.618, ea, hs, look, 0.004), (0.022 * hs, 0.007 * hs, 0.028 * hs), ea - side * 0.25, SKIN, (6, 4))
@@ -205,12 +385,15 @@ def cover(b, hs, look, code, thick, low=None, bumps=0.0, steps=5, by_angle=None)
     # A shell over the skull from a hairline (by angle) up to the crown. by_angle(a) scales its
     # thickness round the head (a hood is thin at the face and full behind).
     low = low or hairline
-    n = len(HEAD_ANGLES)
+    if ULTRA:
+        steps = steps * 3 - 2
+    ring_angles = between(between(HEAD_ANGLES)) if ULTRA else HEAD_ANGLES
+    n = len(ring_angles)
     rows = []
     for i in range(steps):
         t = i / (steps - 1)
         row = []
-        for a in HEAD_ANGLES:
+        for a in ring_angles:
             z0 = low(a)
             z = z0 + (1.762 - z0) * (1 - (1 - t) ** 1.6)
             lump = bumps * (0.5 + 0.5 * math.sin(a * 7 + z * 90) * math.cos(a * 5 - z * 70))
@@ -375,6 +558,34 @@ def soft_weights(f, P, part, limb):
     return np.clip(out, 0, 1)
 
 
+def dip(rows, low, high, drop, wide):
+    # The front of an open collar or hood drawn down to a point, wide radians either side of ahead.
+    for loop in rows:
+        for v in loop:
+            d = abs(math.atan2(v.co.x, -v.co.y))
+            v.co.z -= drop * float(people_face.smooth(low, high, v.co.z)) * float(people_face.smooth(wide, 0.0, d))
+
+
+def neckline(b, rows, f):
+    # The front of the neck opening drawn down: a scoop on women, a crew neck on men; then a hem inside.
+    drop = 0.0 if f.get('collar') in ('shirt', 'hood') or f.get('hoodie') else 0.042 if is_woman(f) else 0.012
+    for loop in rows:
+        for v in loop:
+            up = people_face.smooth(1.385, 1.438, v.co.z)
+            front = max(0.0, -v.co.y / 0.07)
+            v.co.z -= drop * float(up) * min(1.0, front) ** 1.5
+            if drop and v.co.y < 0:
+                v.co.y -= 0.010 * float(up) * min(1.0, front) * drop / 0.042
+    last = rows[-1]
+    inner = [b.bm.verts.new(Vector((v.co.x * 0.96, v.co.y * 0.96, v.co.z - 0.006))) for v in last]
+    lip = [b.bm.verts.new(Vector((v.co.x * 0.985, v.co.y * 0.985, v.co.z + 0.0018))) for v in last]
+    n = len(last)
+    for r0, r1 in ((last, lip), (lip, inner)):
+        for k in range(n):
+            j = (k + 1) % n
+            b.face((r0[k], r1[k], r1[j], r0[j]), TOP)
+
+
 # ---- the figure ---------------------------------------------------------------------------------
 def figure(name, f):
     b = Builder()
@@ -409,6 +620,9 @@ def figure(name, f):
     SEAT = [0.82, 0.86, 0.9] if f.get('glute') else []
     trunk = refine(trunk, (SEAT[1:] if not hem else []) + ([1.16, 1.245] if f.get('bust_lobe') else []) + ([1.0, 1.085] if f.get('belly', 0) >= 0.04 else []))
     loft_body = lambda rings, code, **kw: b.loft(rings, 12, code, angles=TRUNK_ANGLES if shaped else None, push=push, **kw)
+    if ULTRA:
+        # The top ends in a neckline at the collarbones, not up the neck.
+        trunk = [r for r in trunk if r[0] < 1.45] + [(1.438, 0, -0.006, 0.088 + 0.3 * f.get('traps', 0) * sh, 0.074)]
     if f.get('crop'):
         # A crop top: bare from the waistband up to under the bust.
         # The bare part starts inside the waistband, a little narrower than the trousers there.
@@ -416,17 +630,23 @@ def figure(name, f):
         low = next(i for i, r in enumerate(trunk) if r[0] >= 0.95)
         loft_body([grow(r, 0.97) if r[0] < 1.0 else r for r in trunk[low:cut + 1]], SKIN, cap_top=False, cap_bottom=False)
         edge = trunk[cut]
-        loft_body([(edge[0] - 0.012, edge[1], edge[2], edge[3] * 1.035, edge[4] * 1.035)] + trunk[cut:], TOP, cap_top=False, cap_bottom=False)
+        trunk_rows = loft_body([(edge[0] - 0.012, edge[1], edge[2], edge[3] * 1.035, edge[4] * 1.035)] + trunk[cut:], TOP, cap_top=False, cap_bottom=False)
     else:
-        loft_body(trunk, TOP, cap_top=False, cap_bottom=False)
+        trunk_rows = loft_body(trunk, TOP, cap_top=False, cap_bottom=False)
+    if ULTRA:
+        neckline(b, trunk_rows, f)
     # A collar: a shirt's turned down, or a crew neck's ribbed edge.
     collar = f.get('collar', 'crew')
-    if collar == 'shirt':
+    if ULTRA and collar == 'shirt':
+        # Open at the throat: the stand, folded over into two points.
+        rows = b.loft([(1.425, 0, -0.007, 0.092, 0.08), (1.447, 0, -0.008, 0.078, 0.073), (1.470, 0, -0.012, 0.0675, 0.069), (1.474, 0, -0.012, 0.0695, 0.071), (1.466, 0, -0.012, 0.0745, 0.0755), (1.438, 0, -0.010, 0.098, 0.090)], 28, TOP, cap_top=False, cap_bottom=False, fine=False)
+        dip(rows, 1.425, 1.466, 0.036, 0.75)
+    elif collar == 'shirt':
         b.loft([(1.44, 0, -0.008, 0.074, 0.074), (1.475, 0, -0.012, 0.068, 0.07), (1.495, 0, -0.016, 0.06, 0.062)], 12, TOP, cap_top=False, cap_bottom=False)
     elif collar == 'hood':
         b.loft([(1.41, 0, -0.03, 0.12, 0.1), (1.45, 0, -0.05, 0.11, 0.085), (1.5, 0, -0.075, 0.08, 0.05)], 10, TOP)
     else:
-        b.loft([(1.448, 0, -0.005, 0.066, 0.068), (1.462, 0, -0.005, 0.066, 0.068)], 12, TOP, cap_top=False, cap_bottom=False)
+        ULTRA or b.loft([(1.448, 0, -0.005, 0.066, 0.068), (1.462, 0, -0.005, 0.066, 0.068)], 12, TOP, cap_top=False, cap_bottom=False)
     if f.get('hoodie'):
         # A hoodie: a ribbed band at the hem over the trousers, a pouch pocket across the front and
         # the two drawstrings hanging from the neck.
@@ -446,7 +666,7 @@ def figure(name, f):
     # Trousers to the waistband with a belt, or a skirt to its hem.
     if hem and f.get('fitted'):
         # A fitted dress: it follows the hips and the seat down to the hem.
-        loft_body(refine([(hem, 0, 0, hipw * 0.78, hd * 0.86), ((hem + 0.86) / 2, 0, 0, hipw * 0.93, hd * 0.98), (0.84, 0, -0.004, hipw * 1.03, hd * 1.05),
+        loft_body(refine([(hem, 0, 0, max(hipw * 0.86, JOINTS['legX'] + th * 0.9), hd * 0.9), ((hem + 0.86) / 2, 0, 0, hipw * 0.96, hd * 0.99), (0.84, 0, -0.004, hipw * 1.03, hd * 1.05),
                    (0.9, 0, -0.004, hipw * 1.02, hd * 1.04), grow(waist, 1.04)], [0.8, 0.87]), LEGS, cap_top=False)
     elif hem:
         loft_body([(hem, 0, 0, hipw + 0.065, hd + 0.12), ((hem + 0.86) / 2, 0, 0, hipw + 0.032, hd + 0.062), (0.86, 0, 0, hipw * 1.05, hd * 1.08), grow(waist, 1.07)], LEGS, cap_top=False)
@@ -465,15 +685,20 @@ def figure(name, f):
 
     hs = f.get('head', 1.0)
     look = f.get('look', {})
-    head(b, look, hs)
-    features(b, look, hs)
-    hair(b, f.get('hair', 'short'), hs, look)
+    if ULTRA:
+        close_head(b, f, hs, look)
+    else:
+        head(b, look, hs)
+        features(b, look, hs)
+        start = len(b.bm.verts)
+        hair(b, f.get('hair', 'short'), hs, look)
+        b.mark(start, HAIR)
 
     for s, leg, arm in ((-1, 1, 3), (1, 2, 4)):
         lx = s * JOINTS['legX']
         # The leg, with rings about the knee so it bends there, a calf and an ankle.
         bone = [
-            (0.9, lx, 0, th, th * 1.05), (0.8, lx, -0.004, th, th * 1.08), (0.62, lx, 0.004, th * 0.84, th * 0.89),
+            (0.9, lx * 0.85, 0, th * 0.72, th * 0.76), (0.8, lx, -0.004, th, th * 1.08), (0.62, lx, 0.004, th * 0.84, th * 0.89),
             (0.52, lx, 0.008, th * 0.72, th * 0.76), (0.47, lx, 0.009, th * 0.7, th * 0.74), (0.42, lx, 0.002, th * 0.66, th * 0.72),
             (0.34, lx, -0.014, cr * 1.02, cr * 1.14), (0.2, lx, -0.006, cr * 0.76, cr * 0.82), (0.1, lx, 0, cr * 0.58, cr * 0.64),
         ]
@@ -501,6 +726,12 @@ def figure(name, f):
             (1.15, x + s * 0.006, 0, ar * 0.9, ar * 0.95), (1.1, x + s * 0.008, 0, ar * 0.86, ar * 0.9), (1.05, x + s * 0.008, 0.004, ar * 0.86, ar * 0.9), (0.97, x + s * 0.008, 0.008, ar * 0.76, ar * 0.82),
             (0.9, x + s * 0.008, 0.011, ar * 0.6, ar * 0.68), (0.875, x + s * 0.008, 0.012, ar * 0.52, ar * 0.6),
         ]
+        if ULTRA:
+            # A round shoulder let into the top's, turning about the joint.
+            arm_rings[:3] = [(1.412, x - s * 0.034, 0, ar * 0.3, ar * 0.4), (1.405, x - s * 0.026, 0, ar * 0.66, ar * 0.76), (1.388, x - s * 0.014, 0, ar * 0.93, ar * 1.03), (1.355, x - s * 0.004, 0, ar * 1.04, ar * 1.12), (1.31, x + s * 0.002, 0, ar * 1.02, ar * 1.09)]
+            top_n = 5
+        else:
+            top_n = 3
         if bi or dl:
             # Muscle: the shoulder cap rounder, the biceps fuller in front, the forearm thicker.
             arm_rings = [(z, cx, cf + (bi * ar * 0.35 * g(z - 1.25, 0.05)), rx * (1 + dl * g(z - 1.39, 0.03) + bi * 0.5 * g(z - 1.25, 0.06) + bi * 0.25 * g(z - 1.0, 0.05)),
@@ -508,8 +739,8 @@ def figure(name, f):
         if f.get('sleeve', 'short') == 'long':
             b.loft([grow(r, 1.08) for r in arm_rings[:-1]] + [(0.88, x + s * 0.008, 0.012, ar * 0.72, ar * 0.8)], 8, L(arm) + TOP)
         else:
-            b.loft(arm_rings[:3] + [(1.22, x + s * 0.005, 0, ar * 1.1, ar * 1.15)], 8, L(arm) + TOP)
-            b.loft([(1.235, x + s * 0.005, 0, ar * 0.98, ar * 1.03)] + arm_rings[4:], 8, L(arm) + SKIN, cap_top=False)
+            b.loft(arm_rings[:top_n] + [(1.22, x + s * 0.005, 0, ar * 1.1, ar * 1.15)], 8, L(arm) + TOP)
+            b.loft([(1.235, x + s * 0.005, 0, ar * 0.98, ar * 1.03)] + arm_rings[top_n + 1:], 8, L(arm) + SKIN, cap_top=False)
         # A hand: palm and fingers in one, the thumb forward of it.
         hx = x + s * 0.008
         if CAST:
@@ -543,6 +774,8 @@ def figure(name, f):
     b.bm.to_mesh(mesh)
     b.bm.free()
     n = len(mesh.loops)
+    lk = np.zeros(len(mesh.vertices) * 3, np.float32); mesh.attributes['look'].data.foreach_get('vector', lk); lk = lk.reshape(-1, 3)
+    kd = np.zeros(len(mesh.vertices), np.int32); mesh.attributes['kind'].data.foreach_get('value', kd)
     co = np.zeros(len(mesh.vertices) * 3, np.float32); mesh.vertices.foreach_get('co', co); co = co.reshape(-1, 3)
     vi = np.zeros(n, np.int32); mesh.loops.foreach_get('vertex_index', vi)
     nrm = np.zeros(n * 3, np.float32); mesh.corner_normals.foreach_get('vector', nrm); nrm = nrm.reshape(-1, 3)
@@ -551,12 +784,19 @@ def figure(name, f):
     pos = co[vi]
     P = np.stack([pos[:, 0], pos[:, 2], -pos[:, 1]], 1)
     N = np.stack([nrm[:, 0], nrm[:, 2], -nrm[:, 1]], 1)
-    rows = np.concatenate([np.round(P, 4), np.round(N, 2), per[:, None]], 1)
+    rows = np.concatenate([np.round(P, 4), np.round(N, 2), per[:, None]] + ([kd[vi][:, None], np.round(lk[vi] * 255)] if ULTRA else []), 1)
     uniq, inverse = np.unique(rows, axis=0, return_inverse=True)
     part = (uniq[:, 6].astype(np.int32) % 4).astype(np.uint8)
     limb = (uniq[:, 6].astype(np.int32) // 4).astype(np.uint8)
     soft = soft_weights(f, uniq[:, 0:3], part, limb)
+    seen = {}
+    if ULTRA:
+        look4 = np.clip(uniq[:, 7:11], 0, 255).astype(np.uint8)
+        # Shoes, bags and straps: dark parts nothing else has claimed.
+        look4[(look4[:, 0] == 0) & (part == DARK), 0] = GEAR
+        seen['look'] = look4.reshape(-1)
     return {
+        **seen,
         'position': uniq[:, 0:3].astype(np.float32),
         'normal': np.clip(np.round(uniq[:, 3:6] * 127), -127, 127).astype(np.int8),
         'part': part,

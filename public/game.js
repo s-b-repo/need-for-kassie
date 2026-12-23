@@ -1,5 +1,6 @@
 import { isArrow, navigate } from './menuNav.js'
 import {
+  paints,
   parts,
   factory,
   vehicles,
@@ -17,12 +18,14 @@ import {
   later,
   protection,
   garageNames,
+  wingNames,
   whole,
 } from './model.js'
 import { coupe } from './coupe.js'
 import { garage, preview, draw, clock } from './art.js'
 import { radio, stationCount } from './radio.js'
 import { createSoundstage } from './soundstage.js'
+import { loadingScreen } from './loading.js'
 import { createReputation } from './reputation.js'
 import { campaign, stages as CHAPTERS } from './story.js'
 import { wallet, money, purse } from './career.js'
@@ -38,6 +41,7 @@ import { CONSENT as ADS_CONSENT, CONSENT_KEY as ADS_KEY, NETWORK_ORDER } from '.
 import { createAccounts } from './accounts.js'
 import { loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS, PROVINCES, PROVINCE_CODES } from './saFeatures.js'
 import { GADGETS, gadgetById, createTacticalStore, armourHud } from './tactical.js'
+import { SERVICES, serviceOf } from './services.js'
 
 const $ = (id) => document.getElementById(id)
 // Local profiles on this PC (accounts.js): no passwords, no online accounts — each named
@@ -117,7 +121,7 @@ const PART_NAMES = {
   glass: 'Glass', casing: 'Tyre casing',
 }
 const optionName = (k, i) => (k === 'paint' ? COLOURS[0][i] : k === 'glow' ? COLOURS[1][i] : parts[k]?.[i]) ?? String(i)
-// b is the car on the garage floor. unit is a KSS vehicle on show, which can't be driven.
+// b is the car on the garage floor. unit is a services.js vehicle on show, which can't be driven.
 // The save is only trusted as far as it checks out: a car number that is not a whole number ("length",
 // "__proto__" from a damaged save) would make b a number or Array.prototype and stop the garage loading.
 let b = (Number.isInteger(saved.car) && fleet[saved.car]) || fleet[0],
@@ -148,6 +152,12 @@ function nowPlaying(title, talk = false) {
   }
   next()
 }
+// Two switches, one key (P): the menus' music, on until it is turned off, and the car radio, off until
+// it is turned on. The loading screen belongs to the menus.
+const MENU = 3 // beat.js: the menu theme
+let tuned = MENU, menuMusic = saved.menuMusic !== false, loader = null
+const driving = () => tuned !== MENU || (mode === 'roam' && $('rw-loading')?.hidden === true)
+const musicOn = () => sound && (driving() ? music : menuMusic && !document.hidden)
 let music = saved.music === true,
   heat = saved.heat === true,
   playMusic,
@@ -155,7 +165,7 @@ let music = saved.music === true,
   launchKey,
   cue
 const best = () => records[b.vehicle] ?? (records[b.vehicle] = [])
-const shown = () => unit ?? b
+const shown = () => unit?.build ?? b
 // The car taken to a race. A locked car on the floor never leaves the garage.
 const ride = () => paidOnly(owns(b.vehicle) ? b : fleet[0])
 let sound = saved.sound !== false,
@@ -182,6 +192,7 @@ let animation,
   firstFinish,
   world = 0
 const keys = new Set()
+let leaving = false // the active profile was just deleted and the page is reloading
 function save() {
   try {
     acctStorage.setItem(GARAGE_KEY, JSON.stringify({
@@ -193,6 +204,7 @@ function save() {
       records,
       sound,
       music,
+      menuMusic,
       station,
       heat,
     }))
@@ -217,44 +229,45 @@ const icons = [
   'M2 22V12H21V5H35L42 12L50 15V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM24 8V12H38L34 8Z',
   'M2 22V13L6 4H31L41 13L49 16V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM9 7L7 13H20V7ZM23 7V13H36L30 7ZM0 0H10V2H0ZM3 2H5V4H3Z',
   'M2 22V10Q2 5 7 5H35Q39 5 42 10L49 13L50 22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM8 8V13H19V8ZM22 8V13H34V8Z',
+  'M1 22V13L4 11L10 6Q12 5 15 5H29Q31 5 33 6L41 12L48 14Q50 15 50 18V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM14 8L10 12H22V8ZM25 8V12H36L30 8Z',
 ]
 // KSS units reuse the body outlines with a light bar on the roof.
 // Later cars borrow the outline closest to their body; 18 (Indlovu V8) uses the SUV silhouette.
-const icon = (i) => (i < playable ? icons[i] : i > 8 ? icons[[2, 1, 2, 4, 2, 2, 4, 3, 2, 5, 3, 4][i - 9]] : icons[i - playable] + 'M19 0H31V2H19Z')
+const icon = (i) => (i < playable ? icons[i] : i > 8 ? icons[[2, 1, 2, 4, 2, 2, 4, 3, 2, 5, 3, 4, 6][i - 9]] : icons[i - playable] + 'M19 0H31V2H19Z')
 const FLEET_CATS = {
   all: null,
   street: [0, 1, 9, 10, 17],
-  perf: [2, 4, 11, 12, 20],
+  perf: [2, 4, 11, 12, 20, 21],
   heavy: [3, 18, 19],
   prizes: [13, 14, 15, 16],
 }
 let fleetCat = 'all', inView = ''
 let driveControls = loadControls(acctStorage)
 function strip() {
-  const baseList = unit ? [5, 6, 7, 8] : drivable
-  const allow = !unit && FLEET_CATS[fleetCat]
-  const list = allow ? baseList.filter((i) => allow.includes(i)) : baseList
+  const service = unit && serviceOf(unit)
+  const allow = FLEET_CATS[fleetCat]
+  const list = allow ? drivable.filter((i) => allow.includes(i)) : drivable
+  const card = (key, i, name, on, price = '') =>
+    `<button id="${key}" aria-label="${name}" aria-pressed="${on}"${price ? ' class="locked"' : ''}><svg viewBox="0 0 52 28"><path fill-rule="evenodd" d="${icon(i)}"/><circle cx="11" cy="22" r="4"/><circle cx="40" cy="22" r="4"/></svg><span>${name}${price ? '<small>' + price + '</small>' : ''}</span></button>`
   const was = $('fleet').querySelector('.fleet-rail')?.scrollLeft ?? 0
-  const catBar = unit ? '' : [
+  const catBar = unit ? '<button data-service="">‹ &nbsp;My cars</button>' : [
     ['all', 'All'], ['street', 'Street'], ['perf', 'Performance'], ['heavy', 'Bakkie & SUV'], ['prizes', 'Prizes'],
   ].map(([k, lbl]) => `<button data-cat="${k}" aria-pressed="${fleetCat === k}">${lbl}</button>`).join('')
   $('fleet').innerHTML =
-    `<div class="fleet-cats">${catBar}<button id="kss" aria-pressed="${!!unit}" title="Fictional Kassie Street Squad vehicles">${unit ? '‹ &nbsp;My cars' : 'KSS units'}</button><span></span><button data-scroll="-1" aria-label="Earlier cars">‹</button><button data-scroll="1" aria-label="More cars">›</button></div><div class="fleet-rail">` +
-    list
-      .map((i) => {
-        const locked = drivable.includes(i) && !owns(i)
-        return `<button id="car${i}" aria-label="${vehicles[i].name}" aria-pressed="${shown().vehicle === i}"${locked ? ' class="locked"' : ''}><svg viewBox="0 0 52 28"><path fill-rule="evenodd" d="${icon(i)}"/><circle cx="11" cy="22" r="4"/><circle cx="40" cy="22" r="4"/></svg><span>${vehicles[i].name}${locked ? '<small>' + (prize(i) ? 'Prize' : money(wallet.price(i))) + '</small>' : ''}</span></button>`
-      })
-      .join('') +
+    `<div class="fleet-cats">${catBar}${SERVICES.map((s) => `<button class="service" id="${s.id}" data-service="${s.id}" aria-pressed="${s === service}" title="On show only. Fictional.">${s.name}</button>`).join('')}<span></span><button data-scroll="-1" aria-label="Earlier cars">‹</button><button data-scroll="1" aria-label="More cars">›</button></div><div class="fleet-rail">` +
+    (service
+      ? service.units.map((u) => card(u.id, u.build.vehicle, u.name, u === unit))
+      : list.map((i) => card('car' + i, i, vehicles[i].name, b.vehicle === i, owns(i) ? '' : prize(i) ? 'Prize' : money(wallet.price(i))))
+    ).join('') +
     '</div>'
   // Keep the strip where it was, and bring a newly chosen car into view.
-  const rail = $('fleet').querySelector('.fleet-rail'), card = $('car' + shown().vehicle)
+  const rail = $('fleet').querySelector('.fleet-rail'), chosen = $(unit?.id ?? 'car' + b.vehicle)
   rail.scrollLeft = was
-  if (card && inView !== card.id + fleetCat) {
-    inView = card.id + fleetCat
-    const left = card.offsetLeft - rail.offsetLeft
-    if (left < rail.scrollLeft + 40 || left + card.offsetWidth > rail.scrollLeft + rail.clientWidth - 40)
-      rail.scrollLeft = left - (rail.clientWidth - card.offsetWidth) / 2
+  if (chosen && inView !== chosen.id + fleetCat) {
+    inView = chosen.id + fleetCat
+    const left = chosen.offsetLeft - rail.offsetLeft
+    if (left < rail.scrollLeft + 40 || left + chosen.offsetWidth > rail.scrollLeft + rail.clientWidth - 40)
+      rail.scrollLeft = left - (rail.clientWidth - chosen.offsetWidth) / 2
   }
 }
 $('fleet').addEventListener('wheel', (e) => {
@@ -270,10 +283,8 @@ function arrive() {
   update()
 }
 function selectCar(i) {
-  if (drivable.includes(i)) {
-    b = fleet[i]
-    unit = null
-  } else unit = factory[i]
+  b = fleet[i]
+  unit = null
   arrive()
 }
 $('fleet').onclick = (e) => {
@@ -289,8 +300,14 @@ $('fleet').onclick = (e) => {
     rail.scrollBy({ left: btn.dataset.scroll * rail.clientWidth * 0.8, behavior: 'smooth' })
     return
   }
-  if (btn.id === 'kss') {
-    unit = unit ? null : factory[playable]
+  if (btn.dataset.service !== undefined) {
+    unit = SERVICES.find((s) => s.id === btn.dataset.service)?.units[0] ?? null
+    arrive()
+    return
+  }
+  const next = unit && serviceOf(unit).units.find((u) => u.id === btn.id)
+  if (next) {
+    unit = next
     arrive()
   } else selectCar(Number(btn.id.slice(3)))
 }
@@ -334,10 +351,10 @@ function update() {
 }
 function redraw() {
   const v = shown()
-  $('name').textContent = vehicles[v.vehicle].name
-  $('bodytype').textContent = vehicles[v.vehicle].body
+  $('name').textContent = (unit ?? vehicles[v.vehicle]).name
+  $('bodytype').textContent = (unit ?? vehicles[v.vehicle]).body
   $('owner').textContent = unit
-    ? '   •   Fictional KSS unit'
+    ? '   •   ' + serviceOf(unit).owner
     : prize(b.vehicle)
       ? '   •   ' + rewards.label(b.vehicle, rewardState())
       : wallet.owns(b.vehicle)
@@ -350,14 +367,15 @@ function redraw() {
   // opens the rest of them one by one (crime.js).
   const options = {
     ...parts,
-    ...(b.vehicle === 0 ? { graphics: ['Clean', 'Routes', 'Club 07', 'Twin stripe', 'Mzansi flag', 'Jozi gold', 'Carbon aero', 'Kasi checker', 'Apex drift', 'Night spec'], wing: ['Stock', 'Lip', 'Roof wing'] } : {}),
-    ...(b.vehicle === 3 ? { wing: ['Stock', 'Tonneau', 'Sports bar'] } : {}),
+    ...(b.vehicle === 0 ? { graphics: ['Clean', 'Routes', 'Club 07', 'Twin stripe', 'Mzansi flag', 'Jozi gold', 'Carbon aero', 'Kasi checker', 'Apex drift', 'Night spec'] } : {}),
+    ...(wingNames[b.vehicle] ? { wing: wingNames[b.vehicle] } : {}),
     ...(b.vehicle === 4 ? { graphics: ['Clean', 'Vector', 'Number 07', 'Twin stripe', 'Mzansi flag', 'Jozi gold', 'Carbon aero', 'Kasi checker', 'Apex drift', 'Night spec'] } : {}),
     ...(garageNames[b.vehicle] ?? {}),
   }
   const s = spec(v)
-  if (!turntable?.show(v)) $('coupe').innerHTML = coupe(v)
-  $('spec').innerHTML =
+  if (!turntable?.show(v, unit?.model)) $('coupe').innerHTML = coupe(v)
+  // A unit with its own model has no garage figures: its build here is only the 2D stand-in.
+  $('spec').innerHTML = unit?.model ? '' :
     '<div>' +
     Math.round(s.top * 3.6) +
     ' <small>km/h</small></div><div>' +
@@ -438,8 +456,7 @@ function redraw() {
     )
     .join('')
   $('parts').innerHTML = unit
-    ? '<p class="unit">The Kassie Street Squad is a fictional unit. The game drives its vehicles in police heat sprints and in free roam. They can’t be bought or raced.</p>' +
-      stats
+    ? `<p class="unit">${unit.about}</p><p class="unit">${serviceOf(unit).about}</p>` + (unit.model ? '' : stats)
     : (tab === 0 ? paintSwatches : tab === 1 ? '<span class="head">Underglow, headlights, tint &amp; gloss — also editable live in-game (F3)</span>' + lightSwatches : '') +
       rows
         .map((k) => {
@@ -567,7 +584,7 @@ const soundStage = () => {
   return stage
 }
 function audioIcon() {
-  $('music').setAttribute('aria-pressed', music && sound)
+  $('music').setAttribute('aria-pressed', menuMusic && sound)
   $('audio').innerHTML =
     '<svg viewBox="0 0 24 24"><path d="M3 9H7L12 4V20L7 15H3Z ' +
     (sound ? 'M16 8Q20 12 16 16M19 5Q26 12 19 19' : 'M16 9L22 15M16 15L22 9') +
@@ -584,7 +601,8 @@ function unlock(prepare = false) {
     Object.defineProperty(audio, 'destination', { value: mix, configurable: true })
     audio.speakers = speakers
     playMusic = radio(audio, station, (title) => nowPlaying(title, true), n => { station = n; save() })
-    playMusic(music && sound)
+    playMusic.track(tuned)
+    playMusic(musicOn(), level)
     gain = audio.createGain()
     gain.gain.value = 0
     gain.connect(audio.destination)
@@ -598,7 +616,7 @@ function unlock(prepare = false) {
       o.start()
       return o
     })
-  }
+  } else if (!driving()) playMusic(musicOn(), level) // a track the browser held back until now
   audio.resume()
 }
 function engine(on, keepStage = false) {
@@ -638,11 +656,12 @@ function siren(on) {
   wail.v.gain.setTargetAtTime(sound && on ? 0.02 : 0, t, 0.08)
   if (on) wail.o.frequency.setTargetAtTime(Math.floor(t * 1.7) % 2 ? 620 : 830, t, 0.06)
 }
-// Pick the score and how hard it plays. 0 garage and sprints, 2 police heat.
+// Pick the score and how hard it plays. MENU, 0 sprints, 2 police heat.
 function tune(track, drive = 0) {
+  tuned = track
   playMusic?.track?.(track)
   level = drive
-  playMusic?.(music && sound, drive)
+  playMusic?.(musicOn(), drive)
 }
 function beep(freq = 530) {
   if (!sound || !audio) return
@@ -657,17 +676,19 @@ function beep(freq = 530) {
   o.stop(audio.currentTime + 0.25)
 }
 $('music').onclick = () => {
-  music = !music
-  if (music) sound = true
+  const on = driving() ? (music = !music) : (menuMusic = !menuMusic)
+  if (on) sound = true
   unlock()
-  playMusic?.(music && sound, level)
-  if (music && playMusic) nowPlaying(playMusic.describe())
+  playMusic?.(musicOn(), level)
+  if (on && playMusic) nowPlaying(playMusic.describe())
   else $('now-playing').hidden = true
   audioIcon()
   save()
 }
 $('next-track').onclick = () => {
+  // Picking a station in the garage turns the car radio on too.
   music = sound = true
+  if (!driving()) menuMusic = true
   unlock()
   playMusic?.(true, level)
   playMusic?.next()
@@ -678,11 +699,23 @@ $('audio').onclick = () => {
   sound = !sound
   audioIcon()
   unlock()
-  playMusic?.(music && sound, level)
+  playMusic?.(musicOn(), level)
   engine(false)
   siren(false)
   save()
   beep()
+}
+document.addEventListener('visibilitychange', () => driving() || playMusic?.(musicOn(), level))
+// The menus answer to the keyboard as well: the first key starts the sound like the first click.
+document.addEventListener('keydown', () => audio || gated || unlock())
+// Where sound needs no click first (the desktop window), the menu theme starts by itself.
+async function startMusic() {
+  if (gated || !menuMusic || !sound || !window.AudioContext) return
+  const probe = new AudioContext()
+  if (probe.state !== 'running') await new Promise((r) => { probe.onstatechange = r; setTimeout(r, 400) })
+  const free = probe.state === 'running'
+  probe.close()
+  if (free && !audio) unlock()
 }
 document.addEventListener('click', () => {
   unlock()
@@ -707,14 +740,19 @@ function clear(keepStage = false) {
   engine(false, keepStage)
   siren(false)
   if (socket.readyState === 1 && mode !== 'garage') send({ type: 'stop' })
+  clearTimeout(pauseTimer)
+  paused = 0
   quest = null
   units = []
   world++
   $('overlay').hidden = $('drive').hidden = true
   keys.clear()
-  tune(0)
+  loader?.done(true)
+  loader = null
+  tune(MENU)
 }
 function home() {
+  if (meshOn) leaveOnline() // the garage is offline: also when the map was still loading
   clear()
   story.hide()
   mode = 'garage'
@@ -878,7 +916,10 @@ function accountsPanel() {
     const id = e.currentTarget.dataset.id
     const wasActive = id === accountManager.activeId()
     accountManager.remove(id)
-    if (wasActive) location.reload()
+    if (wasActive) {
+      leaving = true // its garage must not be written back on the way out
+      location.reload()
+    }
     else accountsPanel()
   }
 }
@@ -892,10 +933,10 @@ $('controls').onclick = () =>
     'Keyboard',
     'Controls',
     '<div class="keys">' +
-      keyGroup('Driving', [['W', 'S', 'Go · brake'], ['A', 'D', 'Steer'], ['Shift', 'Boost'], ['Space', 'Handbrake (sprint: boost)'], ['C', 'Camera'], ['R', 'Recover the car'], ['L', 'Slow motion'], ['1', 'Tactical gadget'], ['2', 'Taxi hoot']]) +
+      keyGroup('Driving', [['W', 'S', 'Go · brake'], ['A', 'D', 'Steer'], ['Shift', 'Boost'], ['Space', 'Handbrake (sprint: boost)'], ['C', 'Camera'], ['R', 'Recover the car'], ['L', 'Slow motion'], ['1', 'Tactical gadget'], ['2', 'Taxi hoot'], ['3', 'Film a street scene (stopped beside it)']]) +
       keyGroup('Free roam', [['Tab', 'Map and fast travel'], ['J', 'Jobs'], ['F3', 'Car and light editor'], ['Q', 'E', 'Your contacts'], ['4', 'Walk in · buy · tip'], ['I', 'Pockets and boot'], ['U', 'Online'], ['Z', 'Pay a fine'], ['X', 'Offer a cooldrink'], ['G', 'Give at a robot']]) +
-      keyGroup('World and picture', [['V', 'Photo mode'], ['K', 'Weather'], ['T', 'Time of day'], ['B', 'Robots'], ['N', 'Map zoom'], ['H', 'Hide the hints'], ['F', 'Fullscreen']]) +
-      keyGroup('Menus and sound', [['Esc', 'Pause · back'], ['←', '→', 'Change car · move in menus'], ['1 – 9', 'Pick a car in the garage'], ['M', 'Sound'], ['P', 'Music'], ['O', 'Next track'], ['J', 'K', 'L', 'Story showdown']]) +
+      keyGroup('World and picture', [['V', 'Photo mode'], ['K', 'Weather'], ['T', 'Time of day'], ['B', 'Robots'], ['N', 'Map zoom'], ['H', 'Pause'], ['F', 'Fullscreen']]) +
+      keyGroup('Menus and sound', [['Esc', 'Pause · back'], ['←', '→', 'Change car · move in menus'], ['1 – 9', 'Pick a car in the garage'], ['M', 'Sound'], ['P', 'Menu music · car radio'], ['O', 'Next track'], ['J', 'K', 'L', 'Story showdown']]) +
       '</div><p>Press the accelerator just as GO appears for a quick launch. Hold the centre through fast bends to earn extra boost. Rivals can pass through each other. In a police heat, steer around KSS units and keep moving. A peer race pauses for both drivers, three times a race.</p>' +
       '<p class="credit">Free-roam streets and buildings: map data © OpenStreetMap contributors, ODbL 1.0. 3D rendering: three.js, MIT licence. The Kassie Street Squad and all people in the story are fictional.</p>',
   )
@@ -948,6 +989,7 @@ function failed(error) {
   $('reason').textContent = error
 }
 socket.onclose = () => {
+  if (meshOn) { leaveOnline(); meshPill('Offline · the local launcher stopped') }
   if (mode === 'pair' || mode === 'online') failed('Local launcher stopped.')
 }
 socket.onmessage = (e) => {
@@ -1121,9 +1163,26 @@ const cleanI2pUi = (v) => {
   const n = Number(String(v ?? '').trim())
   return Number.isInteger(n) && n >= 1024 && n <= 65535 ? String(n) : ''
 }
+// The line dropped (sleep, a new Wi-Fi network): everybody goes quiet at once. If a world that had drivers in it
+// is empty for half a minute, look for one again, waiting longer each time. Leaving by hand stops it.
+let meshHad = false, meshAlone = 0, meshTries = 0
+function meshKeep(members) {
+  if (members > 0) { meshHad = true; meshAlone = 0; meshTries = 0; return }
+  if (!meshHad) return
+  meshAlone ||= Date.now()
+  if (Date.now() - meshAlone < 30000 * 2 ** Math.min(meshTries, 4)) return
+  meshTries++
+  meshAlone = Date.now()
+  meshPill('Online · line dropped, looking for drivers again…')
+  meshJoin()
+}
+function meshJoin() {
+  send({ type: 'mesh-join', consent: true, ...(meshRoom.length >= 4 ? { room: meshRoom } : {}), ...(meshI2pPort ? { i2pPort: Number(meshI2pPort) } : {}) })
+}
 function meshMessage(m) {
   for (const fn of meshListeners) try { fn(m) } catch {}
   if (!meshOn) return
+  if (m.type === 'mesh-status' && m.online) meshKeep(m.members.length)
   if (m.type === 'mesh-world') {
     const tag = m.room ? ` [${m.room}]` : ''
     const i2pTag = m.i2p?.status === 'ready' ? ' · I2P' : ''
@@ -1139,13 +1198,19 @@ function meshMessage(m) {
 }
 // stay: already in free roam (the U key there, netplay.js): go online without starting it again.
 function joinOnline(stay = false, room = meshRoom, i2pPort = meshI2pPort) {
+  if (socket.readyState !== 1) {
+    if (stay) return meshPill('Online needs the running launcher')
+    return failed('Online needs the running launcher. Open the address it printed.')
+  }
   meshRoom = String(room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12)
   meshI2pPort = cleanI2pUi(i2pPort)
   try { acctStorage.setItem('need-for-kassie:room:1', meshRoom) } catch {}
   try { acctStorage.setItem('need-for-kassie:i2p-port:1', meshI2pPort) } catch {}
   meshOn = true
   meshPill(meshRoom ? `Online [${meshRoom}] · connecting…` : 'Online · finding drivers near you…')
-  send({ type: 'mesh-join', consent: true, ...(meshRoom.length >= 4 ? { room: meshRoom } : {}), ...(meshI2pPort ? { i2pPort: Number(meshI2pPort) } : {}) })
+  meshHad = false
+  meshAlone = meshTries = 0
+  meshJoin()
   clearInterval(meshPoll)
   meshPoll = setInterval(() => meshOn && send({ type: 'mesh-status' }), 3000)
   if (!stay) explore()
@@ -1194,21 +1259,35 @@ async function explore(mission = null, after = null, drive = ride(), race = null
   const token = world
   mode = 'roam'
   modal('Gauteng  /  1:1 streets', 'Loading map…', '<p>Reading street and building tiles.</p>')
+  // The loading screen stands over that dialog, which still holds Esc and Close until the world is there.
+  const screen = (loader = loadingScreen(document.querySelector('main'), {
+    place: race ? tracks[race.track].city : 'Gauteng  /  1:1 streets',
+    title: race ? tracks[race.track].name : mission ? 'Story' : 'Free roam',
+    path: icon(drive.vehicle), paint: paints[drive.paint], chased: !!(race?.heat || mission),
+    onBack: () => $('close').click(),
+  }))
   // The world covers the page with its own section. Drop this dialog as soon as that appears.
   const cover = () => {
-    if (token === world && mode === 'roam' && $('roam-world'))
+    if (token === world && mode === 'roam' && $('roam-world')) {
       $('overlay').hidden = $('garage').hidden = true
+      screen.lock()
+    }
   }
   const watch = new MutationObserver(cover)
   watch.observe(document.querySelector('main'), { childList: true })
   let closed = false,
     loaded = false
   try {
+    await screen.step('Starting the engine', 0.08)
     const { openWorld } = await import('./world.js')
-    if (token !== world || mode !== 'roam') return watch.disconnect()
+    const cancelled = () => token !== world || mode !== 'roam'
+    if (cancelled()) return watch.disconnect()
     loaded = true
     story.hide()
     await openWorld({
+      cancelled,
+      progress: screen.step,
+      opened: () => screen.done(),
       build: { ...drive },
       // Per-profile storage (accounts.js): free roam's saves stay with this profile.
       storage: acctStorage,
@@ -1258,7 +1337,8 @@ async function explore(mission = null, after = null, drive = ride(), race = null
         after(result ?? {})
       },
     })
-    if (!closed) { cover(); watch.disconnect() }
+    if (!closed) cover()
+    watch.disconnect()
   } catch (e) {
     watch.disconnect()
     if (closed || token !== world) return
@@ -1401,9 +1481,9 @@ function back() {
 $('close').onclick = back
 window.onblur = () => keys.clear()
 // Keep the garage save (builds, records, settings) current when the page goes away.
-window.addEventListener('pagehide', () => save())
+window.addEventListener('pagehide', () => leaving || save())
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) save()
+  if (document.hidden && !leaving) save()
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && mode === 'solo' && !paused) pause()
@@ -1544,7 +1624,7 @@ function frame(now) {
       const slice = Math.min(dt, 1 / 120)
       step(self, track, d, input, slice)
       if (units.length) pursue(units, self, track, d, slice)
-      if (!net) pacer(rival, track, slice, pace)
+      if (!net) pacer(rival, track, slice, pace, other)
       dt -= slice
     }
     if (net) {
@@ -1577,7 +1657,7 @@ function frame(now) {
     if (self.hit && !wasHit) stage?.event('crash', { strength: 5 })
     wasHit = !!self.hit
     const drive = Math.round(clamp(self.v / 80 + (self.fire ? 0.25 : 0), 0, 1) * 4) / 4
-    if (drive !== level && !self.done) playMusic?.(music && sound, (level = drive))
+    if (drive !== level && !self.done) playMusic?.(musicOn(), (level = drive))
   }
   const message =
     elapsed < 0.9 || self.done
@@ -1602,7 +1682,11 @@ const story = campaign({
     explore(mission, (r) => story.finish(!!r.completed, r.seconds, r.busted ? { busted: true, stars: r.stars ?? 0, top: r.top ?? 8, world: true } : null), fleet[vehicle] ? paidOnly(fleet[vehicle]) : ride()),
   exit: home,
   // Cut-scene lines are voiced through the sound stage; it returns the clip's length so the line holds.
-  voice: (id) => soundStage()?.scene?.(id),
+  voice: (id) => {
+    const seconds = soundStage()?.scene?.(id)
+    if (seconds) playMusic?.duck(seconds)
+    return seconds
+  },
 })
 // Read-only snapshot for the scripted browser checks in tests/play.py.
 window.kassieProbe = () => ({
@@ -1623,6 +1707,9 @@ route()
 document.fonts.ready.then(() => garage($('bay')))
 if (gated) ageGate()
 else adsQuestion()
+startMusic()
+$('boot').classList.add('out')
+setTimeout(() => $('boot').remove(), 600)
 
 // This copy's version, and whether a newer one is out on the project's GitHub releases: play.mjs asks
 // GitHub once at start (online.mjs) and answers /version.json. Asked again while its check is running.

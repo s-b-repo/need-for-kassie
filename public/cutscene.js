@@ -45,6 +45,7 @@ import * as THREE from './three.module.min.js'
 import { readUnits } from './units3d.js'
 import { streetPack } from './streetPack.js'
 import { walkerDepthVertex, walkerVertex } from './walkers.js'
+import { dressPeople } from './peoplelook.js'
 
 const { PI, sin, cos, atan2, min, max, hypot, floor } = Math
 
@@ -598,10 +599,10 @@ export function loadSets(base = new URL('./assets/', import.meta.url)) {
   }))
 }
 let people = null
-// The cast pack (people_hd.py --cast: finer faces, fingers), else the street's people3.
-function loadPeople() {
+// The close-up people (people4), on a low setting or without them the lighter cast pack, else people3.
+function loadPeople(low) {
   const one = (name) => Promise.all([streetPack(name), fetch(new URL(`./assets/${name}.json`, import.meta.url)).then((r) => r.json())]).then(([pack, meta]) => ({ pack, meta }))
-  return (people ??= one('people3c').catch(() => one('people3')).catch(() => (people = null)))
+  return (people ??= (low ? one('people3c') : one('people4').catch(() => one('people3c'))).catch(() => one('people3')).catch(() => (people = null)))
 }
 
 // ---- lights -------------------------------------------------------------------------------------
@@ -768,12 +769,14 @@ function setMeshes(pack, set, texture, low) {
 }
 
 // The cast as people3 figures, posed by walkers.js's shader: one instanced draw per kind of figure.
+// Hair colour and make-up, as peoplelook.js reads them.
+const hairOf = (figure) => (figure === 'elder' || figure === 'gogo' ? 6 : ['woman', 'lady', 'braids', 'baddie', 'curvy', 'thick', 'hoodgirl'].includes(figure) ? 0.45 : 1)
 function castMeshes(people, folk, low) {
   const group = new THREE.Group(), owned = [], rows = []
   if (!people) return { group, owned, rows, pose() {} }
   const time = { value: 0 }
-  const material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true })
-  material.onBeforeCompile = (s) => { s.uniforms.uTime = time; s.vertexShader = walkerVertex(s.vertexShader) }
+  const material = dressPeople(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0, side: THREE.DoubleSide, shadowSide: THREE.BackSide }), time, walkerVertex)
+  material.color.setScalar(1.6) // the sets are lit low: lift faces out of the dark
   // Shadows from the posed figure, not the rest pose (only spot and sun lights cast them here).
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
   depth.onBeforeCompile = (s) => { s.uniforms.uTime = time; s.vertexShader = walkerDepthVertex(s.vertexShader) }
@@ -791,7 +794,8 @@ function castMeshes(people, folk, low) {
     const g = base.clone()
     const n = list.length
     for (const k of ['aGait', 'aPose']) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4).setUsage(THREE.DynamicDrawUsage))
-    for (const k of ['aTop', 'aLegs', 'aSkin']) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3))
+    for (const k of ['aTop', 'aLegs']) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3))
+    g.setAttribute('aSkin', new THREE.InstancedBufferAttribute(new Float32Array(n * 4), 4))
     const mesh = new THREE.InstancedMesh(g, material, n)
     mesh.castShadow = !low
     mesh.customDepthMaterial = depth
@@ -804,7 +808,7 @@ function castMeshes(people, folk, low) {
       mesh.setMatrixAt(i, m)
       g.attributes.aTop.setXYZ(i, ...colour.set(f.look.top).toArray())
       g.attributes.aLegs.setXYZ(i, ...colour.set(f.look.legs).toArray())
-      g.attributes.aSkin.setXYZ(i, ...colour.set(f.look.skin).toArray())
+      g.attributes.aSkin.setXYZW(i, ...colour.set(f.look.skin).toArray(), hairOf(name))
       rows.push({ who: f.who, mark: f.mark, at: f.at, extra: f.at[4] ?? {}, mesh, i, armX: told.armX ?? 0.19, seed: (hash(f.who + f.mark) % 1000) / 1000 })
     })
     group.add(mesh)
@@ -909,7 +913,7 @@ export function playCutscene({ set = 'court', lines = [], cast = {}, title = nul
   let cast3d = { pose() {}, rows: [] }
   let texture = null
   const ready = (async () => {
-    const [pack, folks] = await Promise.all([S.prop ? loadSets().catch(() => null) : null, loadPeople()])
+    const [pack, folks] = await Promise.all([S.prop ? loadSets().catch(() => null) : null, loadPeople(low)])
     if (gone) return
     if (S.prop && pack) {
       texture = atlas()

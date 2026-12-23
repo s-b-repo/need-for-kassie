@@ -50,7 +50,7 @@ export const KINDS = {
   tavern: {
     name: 'Tavern', sign: 'TAVERN', sub: 'COLD ONES · BRAAI · MUSIC', adult: false,
     hours: DAYS([10, 24], [10, 26], [10, 26], [10, 22]), door: 0, markup: 0.8, bouncer: 0.25,
-    menu: ['quart', 'dumpie', 'cider', 'brandy', 'cooldrink', 'kota', 'wors', 'takeaway'],
+    menu: ['quart', 'dumpie', 'cider', 'brandy', 'umqombothi', 'cooldrink', 'kota', 'wors', 'magwinya', 'mogodu', 'takeaway'],
   },
   pub: {
     name: 'Pub', sign: 'PUB & GRILL', sub: 'SPORT ON THE BIG SCREEN', adult: false,
@@ -66,7 +66,7 @@ export const KINDS = {
     name: 'Cannabis club', sign: 'CANNABIS CLUB', sub: 'MEMBERS ONLY · 18+', adult: false,
     // the opening hours most of the chain's Gauteng branches publish
     hours: DAYS([9, 19], [9, 19], [9, 19], [9, 17]), door: 0, membership: 150, markup: 1, bouncer: 0.3,
-    menu: ['preroll', 'edible', 'tea', 'munchies', 'water', 'bankie'],
+    menu: ['preroll', 'edible', 'tea', 'munchies', 'water', 'bankie', 'spacemuffin'],
   },
   strip: {
     name: "Gentlemen's club", sign: "GENTLEMEN'S CLUB", sub: '18+ · DANCERS NIGHTLY', adult: true,
@@ -96,6 +96,10 @@ export const MENU = {
   cocktail: { name: 'Cocktail of the night', kind: 'drink', base: 75, grams: grams(45, 0.40), minutes: 15 },
   champagne: { name: 'Bottle of bubbly for the table', kind: 'drink', base: 900, grams: grams(250, 0.12), minutes: 40 },
   cooldrink: { name: 'Cooldrink', kind: 'soft', base: 18, minutes: 5 },
+  umqombothi: { name: 'Umqombothi from the calabash', kind: 'drink', base: 20, grams: grams(1000, 0.03), minutes: 25 },
+  magwinya: { name: 'Magwinya and polony', kind: 'food', base: 20, minutes: 8, food: 0.2 },
+  mogodu: { name: 'Mogodu and pap', kind: 'food', base: 75, minutes: 25, food: 0.4 },
+  spacemuffin: { name: 'Muffin with something extra, to take away', kind: 'item', base: 90, minutes: 2, give: 'muffin' },
   takeaway: { name: 'Quart to take away (sealed)', kind: 'item', base: 45, minutes: 2, give: 'quart' },
   // A member's bag to take home (inventory.js 'dagga': private use is legal; over four is a charge).
   bankie: { name: 'A bankie to take home', kind: 'item', base: 120, minutes: 2, give: 'dagga' },

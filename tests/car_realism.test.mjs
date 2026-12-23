@@ -75,3 +75,24 @@ test('the shared keys and the sky glow name things that exist', () => {
   assert.ok(!src('look.js').includes('mixed.addScaledVector'))
   assert.ok(src('world.js').includes('quickTiers[quickTierIdx % quickTiers.length].toUpperCase()'))
 })
+
+test('the flanks are sculpted, and the windows are framed in gloss black', () => {
+  for (let vehicle = 0; vehicle < bodies.length; vehicle++) {
+    const car = buildCar({ ...factory[vehicle], vehicle, kit: 0, front: 0, armour: 0, graphics: 0 })
+    const { position: p, coat, color } = car.getObjectByName('body').geometry.attributes
+    // Half width of the painted door by height, near the middle of the car.
+    const at = new Map()
+    let framed = 0
+    for (let i = 0; i < p.count; i++) {
+      if (coat.getX(i) !== 1) continue
+      if (color.getX(i) < 0.012 && color.getY(i) < 0.012 && Math.abs(p.getX(i)) > 0.4 && p.getY(i) > bodies[vehicle].height * 0.65) framed++
+      if (Math.abs(p.getZ(i)) > 0.6 || p.getX(i) < bodies[vehicle].width * 0.44) continue
+      const y = Math.round(p.getY(i) * 50) / 50
+      at.set(y, Math.max(at.get(y) ?? 0, p.getX(i)))
+    }
+    const wide = [...at.values()]
+    assert.ok(Math.max(...wide) - Math.min(...wide) > 0.015, `vehicle ${vehicle}: a flat door`)
+    assert.ok(framed > 20, `vehicle ${vehicle}: ${framed} frame corners`)
+    car.userData.dispose()
+  }
+})

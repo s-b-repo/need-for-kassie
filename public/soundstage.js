@@ -120,6 +120,7 @@ export const EVENTS = {
   'gun-bailed': { me: 'sbu-gun-bailed', meSay: 0.7, wait: 4 },
   'gun-down': { sfx: 'crowd-scream', gain: 0.7, wait: 2 },
   'shots-fired': { cue: 'kss-shots', via: RADIO, rank: 2, wait: 20 },
+  // 'crook-down': a criminal (crimes.js) stopped for good by Sbu. The air talks about it, and counts: see event().
   // Hold-ups (holdups.js): the crew or the guards beside the car, and the cash firm's control on the scanner.
   'holdup-taunt': { cue: 'holdup-crew-taunt', rank: 1, wait: 10 },
   'holdup-crew-giveup': { cue: 'holdup-crew-giveup', rank: 2 },
@@ -161,6 +162,7 @@ export const EVENTS = {
   'rep-up': { sfx: 'cash', gain: 0.6, cue: 'rep-up', rank: 2 },
   'rep-down': { cue: 'rep-down', rank: 1 },
   'market-bought': { sfx: 'cash', cue: 'market-bought', rank: 2 },
+  'shop-bought': { sfx: 'cash' }, // over an ordinary counter: the till only
   'market-refused': { cue: 'market-refused', rank: 1 },
   'scanner-on': { sfx: 'radio-on' },
   'scanner-off': { sfx: 'radio-off' },
@@ -175,6 +177,8 @@ export const EVENTS = {
   'robot-grab-escaped': { sfx: 'skid', gain: 0.6, me: 'player-chase', meSay: 0.3 },
   // A minister's convoy (bluelights.js).
   'vip-coming': { cue: 'vip-hailer', via: HAILER, here: true, rank: 2, wait: 20, me: 'player-vip', meSay: 0.6 },
+  // Ministers racing at night: no escort and no loudhailer, only the engines coming.
+  'minister-race': { sfx: 'riser', gain: 0.6, wait: 20 },
   'vip-hoot': { sfx: 'airhorn', gain: 0.6, wait: 2 },
   'vip-obstructed': { cue: 'vip-obstructed', via: HAILER, here: true, rank: 2, wait: 10 },
   'vip-rammed': { sfx: 'crash-heavy', cue: 'vip-rammed', via: RADIO, rank: 2, me: 'player-vip-rammed', meSay: 0.9 },
@@ -281,10 +285,13 @@ export const SIRENS = {
   // A minister's convoy (bluelights.js): the escorts' phaser at a distance, a yelp close, and the air horn.
   vip: { far: 'siren-phaser', near: 'siren-yelp', switch: 120, level: 0.12, horn: 'airhorn' },
 }
+// The criminals finished within CROOKS seconds are one case; control calls it in CALLED seconds after the last.
+const CROOKS = 45, CALLED = 2.5
+const DRAMA = [70, 130] // seconds between the station's own quarrels, overheard from a unit that is near, or on a scanner
 const HEARD = 420 // metres at which a siren fades out
 
 const label = (line, via) =>
-  via === RADIO ? 'Scanner  ·  ' + ((line.speaker.startsWith('security') || line.speaker.startsWith('Kluis')) ? 'private security' : line.speaker.startsWith('army') ? 'Task Force Ndlovu' : 'KSS')
+  via === RADIO ? 'Scanner  ·  ' + ((line.speaker.startsWith('security') || line.speaker.startsWith('Kluis')) ? 'private security' : line.speaker.startsWith('army') ? 'Task Force Ndlovu' : /^(Constable|Sergeant|Captain) /.test(line.speaker) ? line.speaker : 'KSS')
     : line.speaker === 'police' ? 'KSS' : line.speaker === 'soldier' ? 'Task Force Ndlovu' : line.speaker.replace(/ \d+$/, '')
 
 export function createSoundstage({
@@ -459,9 +466,11 @@ export function createSoundstage({
   // Say a line of this cue. `id` asks for one particular line, whatever the rating (the sound test uses it).
   // `close` marks someone speaking at the scene (a loudhailer, an officer at the window): heard only
   // while a unit is near. Radio traffic is heard only through the scanner.
-  function speak(cue, { via, rank = 0, id, close = via === HAILER, at } = {}) {
+  // open: radio traffic heard without a scanner. A line with a next is a conversation: frame() says the answer.
+  let follow = null
+  function speak(cue, { via, rank = 0, id, close = via === HAILER, at, open = false } = {}) {
     if (gone || hushed) return null
-    if (!id && ((via === RADIO && !tuned) || (close && !near))) return null
+    if (!id && ((via === RADIO && !tuned && !open) || (close && !near))) return null
     const t = now()
     if (t < talkingUntil && rank <= talkingRank) return null // nobody talks over an equal
     const cueRecent = recentByCue.get(cue) ?? []
@@ -480,6 +489,7 @@ export function createSoundstage({
     clearTimeout(squelch)
     squelch = 0
     const guess = 1.5 + line.text.length * 0.065
+    const answer = follow = line.next ? { id: line.next, via, rank, at: t + guess + 0.2 } : null
     talkingUntil = t + guess
     talkingRank = rank
     caption(line, via, guess + 1.2)
@@ -497,6 +507,7 @@ export function createSoundstage({
       const level = Number.isFinite(at) ? clamp(1.1 - at / 120, 0.12, 1) : close && Number.isFinite(distance) ? clamp(1.15 - distance / 200, 0.2, 1) : 1
       utter({ line, via, level, buffer }, 0, via === RADIO ? 0.16 : 0)
       talkingUntil = now() + buffer.duration + 0.3
+      if (answer) answer.at = talkingUntil + 0.05
       caption(line, via, buffer.duration + 1.4)
     }).catch(() => {}) // an audio context closed mid-load: the caption is skipped, never an error in the game
     return line
@@ -590,6 +601,28 @@ export function createSoundstage({
     return seconds
   }
 
+  // Banter on the pavement (streetmoments.js bar scenes): a recorded line by id, quieter with distance, with no
+  // subtitle, because it hangs over the speaker's head. laughter goes over whoever is talking. Returns its seconds, or
+  // 0 when somebody is talking already, or undefined when it cannot be said: not recorded, or too rude for the rating.
+  function pavement(id, { distance: d = 0, over = false } = {}) {
+    if (gone || hushed || !audio || !sound()) return undefined
+    const line = lines.find((l) => l.id === id)
+    if (!line?.audio || !allowed(line, rated())) return undefined
+    if (!over && now() < talkingUntil) return 0
+    const level = clamp(1.1 - d / 50, 0.08, 1)
+    if (!over) { talkingUntil = now() + line.seconds; talkingRank = -1 } // anybody else may cut in
+    load('voice:' + id, line.file).then((buffer) => {
+      if (!buffer || gone || hushed || !sound()) return
+      const src = audio.createBufferSource(), g = audio.createGain()
+      src.buffer = buffer
+      g.gain.value = level
+      src.connect(g); g.connect(bus.voice)
+      src.onended = () => { src.disconnect?.(); g.disconnect?.() }
+      src.start()
+    }).catch(() => {})
+    return line.seconds
+  }
+
   // ---- events -------------------------------------------------------------------------------------
   function event(name, detail = {}) {
     if (gone || hushed) return
@@ -598,6 +631,11 @@ export function createSoundstage({
       return
     }
     const t = now()
+    if (name === 'crook-down') {
+      crooks = crooks.filter((c) => t - c < CROOKS)
+      crooks.push(t)
+      return
+    }
     if (name === 'crash' || name === 'pothole') {
       const s = name === 'crash' ? +detail.strength || 0 : 2.5 + 8 * (+detail.depth || 0)
       if (s < 2 || t - (lastEvent.get('crash') ?? -9) < 0.12) return
@@ -695,6 +733,27 @@ export function createSoundstage({
       else if (name === 'chase-start' && spoken) chaseCallPending = false
     }
     if (e.me && random() < (e.meSay ?? 1)) say(e.me)
+  }
+  // The police radio's gossip: the answers of a conversation, the criminals Sbu has finished, and the quarrels.
+  let crooks = [], called = 0, dramaIn = 40
+  function gossip(dt, heat) {
+    const t = now()
+    if (follow && t >= follow.at) {
+      const f = follow
+      follow = null
+      if (t < f.at + 4) { talkingUntil = min(talkingUntil, t); speak(null, f) }
+      return
+    }
+    const last = crooks.at(-1)
+    if (last > called && t - last > CALLED) {
+      // Control waits for a gap on the air, but not for ever: old news is no news.
+      if (speak('crook-down-' + min(3, crooks.filter((c) => last - c < CROOKS).length), { via: RADIO, rank: 2, open: true }) || t - last > 15) called = last
+      return
+    }
+    if (heat > 0 || !live || !(tuned || (near && distance < 60)) || (dramaIn -= dt) > 0) return
+    if (t < talkingUntil + 2) return
+    dramaIn = DRAMA[0] + random() * (DRAMA[1] - DRAMA[0])
+    speak('police-drama', { via: RADIO, open: true })
   }
   // Sbu's own line waits until whoever is talking has finished, and is dropped if that takes too long.
   function say(cue) {
@@ -794,6 +853,7 @@ export function createSoundstage({
     if (s.scanner !== undefined && !!s.scanner !== tuned) { tuned = !!s.scanner; event(tuned ? 'scanner-on' : 'scanner-off') }
     if (heat > 0 && prevHeat <= 0) event('chase-start')
     prevHeat = heat
+    gossip(dt, heat)
 
     if (heat > 0) {
       if (chaseCallPending && near) {
@@ -900,6 +960,7 @@ export function createSoundstage({
     event,
     speak,
     scene,
+    pavement,
     hush,
     play,
     get lines() { return lines },

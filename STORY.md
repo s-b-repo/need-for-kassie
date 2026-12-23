@@ -99,7 +99,7 @@ These are not chapters: they never move the chapter count, and they play as 3D c
 What happens while a chapter is played lives in `public/missionbeats.js` (styles in `public/missionbeats.css`). It draws on the same cast and choices as `saga.js`.
 
 - **Talk.** Every drive and sprint has its own lines: as it starts, on each leg, at half distance and near the end. The cast also answers what the player does: hard knocks, being seen or lost by the KSS, the Copper Kings closing in, passing and being passed, and the clock running down. `createDirector()` picks the lines. It waits for voiced lines and their subtitles, and says at most one answer every 7 seconds.
-- **Replies.** Once in every intro the player picks what Sbu says (1 or 2). Each reply is `heart` or `fire`, gets its own answer, and is saved under `need-for-kassie:saga-tone:1`. The way Sbu mostly talked adds a paragraph to the epilogue. A line can read it with `if: 'tone:heart'` or `if: 'tone:fire'`.
+- **Replies.** Once in every intro the player picks what Sbu says (1 or 2). Each reply is `heart` or `fire`, gets its own answer, and is saved under `need-for-kassie:<profile>:saga-tone:1`. The way Sbu mostly talked adds a paragraph to the epilogue. A line can read it with `if: 'tone:heart'` or `if: 'tone:fire'`.
 - **Stops.** At the stops of the rank run, Lights out and Repo men the car stands still while something is done there (passengers, paraffin, blankets, keys). Drives with the Copper Kings on the bumper have no such stops.
 - **Side goals.** Every drive has one, shown on the mission card, such as keeping the damage under 25%. It pays once per chapter.
 - **Checkpoints.** A drive lost after a stop can be carried on from that stop, with a fair share of the clock. A checkpoint lasts until the drive is won, another one is started or the page is closed.
@@ -114,7 +114,7 @@ What happens while a chapter is played lives in `public/missionbeats.js` (styles
 - Before each chapter, an intro scene plays, opening with a title card on the first chapter of an act. A won chapter plays an outro scene, then any choice it asks, then the result card.
 - To move on, press Space or Enter, or click. Esc skips the rest of a scene; a second Esc leaves Story mode.
 - If the voice rating is `strong` (pause menu, or the `localStorage` key `kassie-voice-rating`), some lines show a ruder version.
-- Saved progress is still the chapter count under `need-for-kassie:career:2`.
+- Saved progress is still the chapter count under `need-for-kassie:<profile>:career:2`, where the first profile is `p1`.
   - An old save carries on from where it stopped.
   - A save that reaches a chapter needing a choice it never made is asked that choice before the chapter starts.
 - The scripted checks can read `window.kassieStory()`. It returns `{ progress, selected, total, id, act, flags, screen, line, lines }`, where `screen` is `menu`, `scene`, `choice`, `fight`, `result` or `hidden`.

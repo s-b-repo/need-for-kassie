@@ -341,7 +341,7 @@ export function showFrontPage(root, page = {}, { onClose = null, photo = null } 
     if (['Enter', 'Escape', ' ', 'Spacebar'].includes(e.key)) {
       e.preventDefault()
       e.stopImmediatePropagation()
-      if (e.type === 'keydown') shut()
+      if (e.type === 'keydown' && !e.repeat) shut()
     }
   }
   function shut() {

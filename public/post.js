@@ -83,7 +83,7 @@ void main() {
 }`
 
 export function createPost(renderer) {
-  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 0 })
+  const composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 0, stencilBuffer: true }) // the stencil cuts the potholes open (streetExtras.js)
   const shot = new RenderPass(new THREE.Scene(), new THREE.PerspectiveCamera())
   const size = new THREE.Vector2()
   renderer.getDrawingBufferSize(size)

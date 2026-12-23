@@ -3,6 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync } from 'node:fs'
+import * as THREE from '../public/three.module.min.js'
 import { streetPack } from '../public/streetPack.js'
 
 const url = (f) => new URL(`../public/assets/${f}`, import.meta.url)
@@ -57,6 +58,14 @@ test(`the ${name} pack has twenty detailed figures on the people2 skeleton`, asy
     assert.ok(g.index.array.every((i) => i < a.position.count))
     assert.ok(a.position.array.every(Number.isFinite))
     for (const attr of Object.values(a)) assert.equal(attr.count, a.position.count)
+    // Every limb is right side out: its triangles enclose a positive volume.
+    const volume = [0, 0, 0, 0, 0], v = [0, 1, 2].map(() => new THREE.Vector3())
+    for (let i = 0; i < g.index.count; i += 3) {
+      v.forEach((p, c) => p.fromBufferAttribute(a.position, g.index.getX(i + c)))
+      const l = a.aLimb.getX(g.index.getX(i))
+      if (l) { for (const p of v) p.x -= [0, -0.1, 0.1, -entry.armX, entry.armX][l], p.y -= l < 3 ? 0.4 : 1; volume[l] += v[0].dot(v[1].cross(v[2])) / 6 }
+    }
+    assert.ok(volume.slice(1).every((x) => x > 0.0005), `${g.name} limbs inside out: ${volume.map((x) => x.toFixed(4))}`)
     assert.ok(a.aPart.array.every((i) => i <= 3) && a.aLimb.array.every((i) => i <= 4))
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
     const limbs = [0, 1, 2, 3, 4].map(() => ({ n: 0, x: 0, top: -Infinity, joint: false }))

@@ -28,6 +28,9 @@ const SUNDAY = [0.22, 0.17, 0.12, 0.08, 0.06, 0.08, 0.13, 0.2, 0.3, 0.42, 0.5, 0
 const TOWN = [0.36, 0.22, 0.16, 0.2, 0.06]
 const FREEWAY = [0.42, 0.18, 0.18, 0.08, 0.14]
 
+// The share of drivers who have been drinking, by hour.
+const DRINK = [0.012, 0.01, 0.009, 0.007, 0.005, 0.003, 0.002, 0.002, 0.002, 0.002, 0.002, 0.002, 0.002, 0.003, 0.003, 0.004, 0.005, 0.007, 0.018, 0.024, 0.032, 0.034, 0.032, 0.022]
+
 const day = (date) => new Date(date.getFullYear(), date.getMonth(), date.getDate())
 const same = (a, m, d) => a.getMonth() === m && a.getDate() === d
 const dayOfYear = (date) => floor((day(date) - new Date(date.getFullYear(), 0, 0)) / 864e5)
@@ -112,10 +115,12 @@ export function traffic(date, hour, { freeway = false } = {}) {
   if (weekend || off) { mix[4] *= 0.5; mix[2] *= 1.15 }
   if (festive(date)) { mix[4] *= 0.6; mix[3] *= 0.8 }
   const sum = mix.reduce((a, b) => a + b, 0)
-  // Drinking and driving: Friday and Saturday nights, the payday weekend and the festive season.
-  const late = h >= 21 || h < 4
-  let impaired = late ? 0.02 : 0.003
-  if (late && (wd === 5 || wd === 6 || (wd === 0 && h < 4))) impaired *= 2.5
+  // Drinking and driving. Of 26 578 JMPD arrests in 2023 to 2025, 80 to 86 % were between 18:00 and midnight, most of
+  // them from 20:00 to 23:00 (Sunday World, 5 October 2026). Weekends carry most of the country's road deaths (RTMC),
+  // so Friday and Saturday nights count for more, with the payday weekend and the festive season. The shares are ours.
+  let impaired = DRINK[h]
+  const late = h >= 18 || h < 5
+  if (late && (h >= 18 ? wd === 5 || wd === 6 : wd === 6 || wd === 0)) impaired *= 2.5
   if (late && (monthEnd(date) || festive(date) || off)) impaired *= 1.6
   return {
     density: max(0.05, min(1.25, density)),

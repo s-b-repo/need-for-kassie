@@ -11,6 +11,8 @@
 // it is hidden and its shadow is off, and the cascade lights copy it every frame.
 //
 //   const shadows = createSunShadows({ renderer, scene, camera, sun, cascades, far, size })
+//     unseen(object, material)   true for what the picture can leave out (sight.js)
+//     needless(object)          true for what no shadow map needs, its shadow being out of sight too
 //   shadows.update(towardsSun)   every frame, after the weather has moved the sun (towards the sun or moon)
 //   shadows.adopted              how many materials have been set up
 //   shadows.dispose()            restores the renderer, the materials and the sun (the single map comes back)
@@ -32,7 +34,7 @@ export const THIN = [1, 6, 12]
 // How far the lens may drift from the one a cascade was drawn for before it is redrawn out of turn.
 export const LENS_DRIFT = 0.02
 
-export function createSunShadows({ renderer, scene, camera, sun, cascades = 3, far = 480, size = 2048, stagger = STAGGER }) {
+export function createSunShadows({ renderer, scene, camera, sun, cascades = 3, far = 480, size = 2048, stagger = STAGGER, unseen = null, needless = null }) {
   const csm = new CSM({
     camera, parent: scene, cascades, maxFar: far, mode: 'practical', shadowMapSize: size,
     lightDirection: new THREE.Vector3(0, -1, 0), lightIntensity: sun.intensity, lightNear: 1, lightFar: 3000, lightMargin: 240, shadowBias: -0.0003,
@@ -92,7 +94,7 @@ export function createSunShadows({ renderer, scene, camera, sun, cascades = 3, f
   const direct = renderer.renderBufferDirect
   // A kind of thing with none of it in sight still costs a full set-up for a draw of nothing. It is let
   // through once in each pass, so its program is built while the streets load, and skipped from then on.
-  const primed = new WeakMap()
+  const primed = new WeakMap(), built = new WeakSet()
   function nothing(object, material, picture) {
     if (!object?.isInstancedMesh || object.count > 0) return false
     const was = primed.get(object) ?? primed.set(object, { picture: -1, shade: -1 }).get(object)
@@ -104,6 +106,13 @@ export function createSunShadows({ renderer, scene, camera, sun, cascades = 3, f
   renderer.renderBufferDirect = function (cam, drawn, geometry, material, object, group) {
     if (drawn === scene && material && !seen.has(material)) adopt(material)
     if ((drawn === scene || drawn === null) && material && nothing(object, material, drawn === scene)) return
+    // Behind a building (sight.js). The first draw of a material goes through all the same, so that its
+    // program is built while the streets load and not the moment it comes into view.
+    if (drawn === scene && cam === camera && unseen && material) {
+      if (!built.has(material)) built.add(material)
+      else if (unseen(object, material)) return
+    }
+    if (drawn === null && needless?.(object)) return
     return direct.call(this, cam, drawn, geometry, material, object, group)
   }
   const down = new THREE.Vector3(), lens = new THREE.Matrix4()

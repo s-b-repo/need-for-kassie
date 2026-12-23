@@ -63,7 +63,7 @@ export function openDanceOff({ root = document.body, off, title = 'Dance-off', r
   })
   const t0 = now()
   const clock = () => (now() - t0) / 1000
-  let closed = false, done = false, raf = 0
+  let closed = false, done = false, settled = false, raf = 0
   event('dance-start')
   const show = (g) => {
     if (!g) return
@@ -103,7 +103,7 @@ export function openDanceOff({ root = document.body, off, title = 'Dance-off', r
     raf = requestAnimationFrame(tick)
   }
   function finish(r) {
-    done = true
+    done = settled = true
     event(r.won ? 'dance-win' : 'dance-lose')
     $('.stage').replaceChildren(Object.assign(document.createElement('div'), { className: 'end' }))
     $('.stage').style.display = 'block'
@@ -120,6 +120,11 @@ export function openDanceOff({ root = document.body, off, title = 'Dance-off', r
     cancelAnimationFrame(raf)
     removeEventListener('keydown', key, true)
     host.remove()
+    // Closed while waiting for the other driver: scored on what they have so far.
+    if (host.result && versus && !settled) {
+      const r = host.result, theirs = Math.max(0, +versus() || 0)
+      host.result = { ...r, rival: theirs, won: r.score > theirs, draw: r.score === theirs }
+    }
     onDone(done ? host.result : null)
   }
   function key(e) {

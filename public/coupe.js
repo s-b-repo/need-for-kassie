@@ -6,7 +6,7 @@ export function coupe(b) {
     neon = lights[b.glow],
     alloy = ['#dce4eb', '#495564', '#e7b470', '#161a22', '#e4b93a', '#e8eef5', '#eceef2', '#b86842'][b.finish] ?? '#dce4eb'
   function wheel(x, y, sx, sy) {
-    const count = [6, 15, 10][b.rims]
+    const count = [6, 15, 10, 5, 20, 9, 8, 10][b.rims] ?? 6
     return `<g transform="translate(${x} ${y}) skewY(-8) scale(${sx} ${sy})">
   <circle cx="-12" r="90" fill="#04060b"/><circle r="88" fill="url(#tire)"/>
   <circle r="80" fill="none" stroke="#8893a0" stroke-opacity=".2" stroke-width="3" stroke-dasharray="1 4"/>
@@ -14,7 +14,7 @@ export function coupe(b) {
   <circle r="55" fill="url(#disc)" stroke="#12151a" stroke-width="6"/>
   <circle r="44" fill="none" stroke="#13161b" stroke-width="5" stroke-dasharray="2 5"/>
   <rect x="-53" y="-24" width="18" height="47" rx="6" fill="#fa3c1a"/>
-  ${repeat(count, (i) => `<g transform="rotate(${(i * 360) / count})"><path d="${['M-9 0L-11-65H11L9 0', 'M-4 0L-17-64H-7L6 0', 'M-4 0L-20-63H-13L6 0M-6 0L13-63H20L4 0'][b.rims]}" fill="url(#rim)" stroke="#131621" stroke-width="2"/></g>`)}
+  ${repeat(count, (i) => `<g transform="rotate(${(i * 360) / count})"><path d="${['M-9 0L-11-65H11L9 0', 'M-4 0L-17-64H-7L6 0', 'M-4 0L-20-63H-13L6 0M-6 0L13-63H20L4 0', 'M-13 0L-17-66H17L13 0', 'M-2 0L-19-64H-14L2 0M-2 0L14-64H19L2 0', 'M-6 0L6-66H24L8 0', 'M-14 0L-13-36L-19-64H19L13-36L14 0', 'M-9 0L-17-65H15L9 0'][b.rims] ?? ''}" fill="url(#rim)" stroke="#131621" stroke-width="2"/></g>`)}
   <circle r="17" fill="url(#rim)"/><circle r="10" fill="#151b25"/><path d="M-6 4L-1-4H3L-2 4Z" fill="${p}"/></g>`
   }
   const decal = [
@@ -84,7 +84,7 @@ export function coupe(b) {
  <path d="M865 150L912 160 925 182 885 177Z" fill="#152237"/><path d="M874 155L911 164 919 173 888 168Z" fill="#dbffff"/>
  <path d="M875 259L929 236 933 248 871 274ZM903 201L926 194 924 220 900 235Z" fill="#111523"/>
  ${
-   b.wing === 2
+   b.wing === 2 || b.wing === 4
      ? `<path d="M97 163L85 112 111 114 131 167ZM281 182L263 131 292 131 315 183Z" fill="#0e121c" stroke="#414554" stroke-width="3"/>
  <path d="M28 102L103 91 403 117 328 140 42 116Z" fill="#202833" stroke="#0c101b" stroke-width="3"/>
  <path d="M28 102L328 129 403 117 329 136Z" fill="#778b98"/>

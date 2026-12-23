@@ -146,6 +146,7 @@ export class MeshPeer {
     this.i2p = null
     this.seq = 0
     this.last = 0
+    this.run = 0 // goes up at every join and stop: a join that finds it changed was overtaken
   }
   async command(msg) {
     if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('mesh-')) return
@@ -161,10 +162,14 @@ export class MeshPeer {
   }
   async join(msg) {
     if (msg.consent !== true) return this.emit({ type: 'mesh-error', message: 'Going online needs the player to agree first.' })
+    const run = ++this.run
     if (!this.mesh) {
       const o = this.options
       // A fresh key each time the player goes online (about a second of proof of work): see identity().
-      this.mesh = await createMesh({ specOf, known: o.lan ? [] : loadNodes(o.nodes), ...o, identity: o.identity ?? createIdentity(), compat: o.compat })
+      const made = await createMesh({ specOf, known: o.lan ? [] : loadNodes(o.nodes), ...o, identity: o.identity ?? createIdentity(), compat: o.compat })
+      // Went offline (or asked again) while this one was being made.
+      if (run !== this.run) return void (await made.close())
+      this.mesh = made
       // Other players' states pass the same whitelist as ours before the page sees them.
       this.mesh.on('state', (id, u) => { const c = clean(u, u.seq, u.t); if (c) this.emit({ type: 'mesh-car', id, u: c }) })
       this.mesh.on('join', (id) => this.emit({ type: 'mesh-join', id }))
@@ -197,7 +202,11 @@ export class MeshPeer {
         this.i2p = null
       }
     }
-    const w = await this.mesh.joinRandom({ room })
+    if (run !== this.run) return
+    const mesh = this.mesh
+    let w
+    try { w = await mesh.joinRandom({ room }) } catch (e) { if (run !== this.run) return; throw e }
+    if (run !== this.run) return
     // The world knows its shared start pose; the page also learns this machine's map stamp.
     const start = this.mesh.world?.start
     if (w.created) this.emit({ type: 'mesh-start', start }) // a created world's creator is told the start
@@ -227,13 +236,16 @@ export class MeshPeer {
     // Too soon after the last one: this state is skipped, but its shots wait for the next (at most 4).
     if (t - this.last < RATE) {
       if (Array.isArray(u?.shots) && u.shots.length) this.held = (this.held ?? []).concat(u.shots).slice(-4)
+      this.recover ||= u?.recover === true // and so does word of a reset
       return
     }
+    if (this.recover && u && typeof u === 'object') u = { ...u, recover: true }
     const shots = this.held?.length ? this.held.concat(Array.isArray(u?.shots) ? u.shots : []).slice(-4) : u?.shots
     this.held = null
     const s = clean(shots === u?.shots ? u : { ...u, shots }, ++this.seq, t)
     if (!s) return
     this.last = t
+    this.recover = false
     this.mesh.send(s)
   }
   status() {
@@ -243,6 +255,8 @@ export class MeshPeer {
       i2p: this.i2p?.stats() ?? { status: 'off', host: '127.0.0.1', port: null } })
   }
   async stop() {
+    this.run++
+    this.recover = false
     this.i2p?.stop()
     this.i2p = null
     const m = this.mesh

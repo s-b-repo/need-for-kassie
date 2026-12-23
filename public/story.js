@@ -424,7 +424,8 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       else if(s.roam){hide();roam(s.roam,s.vehicle??null)}
       // The chapter itself is handed over as well, so the driver can name it in a voice line. It is the
       // chapter object from stages, unresolved: game.js compares it with the last one for the epilogue.
-      else{hide();race(s.track,s.police??0,s.pace,base)}
+      // The KSS raids the first race (saga.js court): a bust there goes to court.
+      else{hide();race(s.track,s.police??(base.id===court.from?court.raid:0),s.pace,base)}
     }
     if(again)return begin()
     const opening=acts.find(a=>a.from===selected)

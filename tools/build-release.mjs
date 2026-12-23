@@ -24,6 +24,11 @@ const includeElectron = args.includes('--include-electron')
 const outRoot = resolve(root, flagVal('out', 'data/releases'))
 
 const BASE_MEMBERS = [
+  'run.sh',
+  'run.bat',
+  'Need-for-Kassie.desktop',
+  'launch.mjs',
+  'open.mjs',
   'Play.sh',
   'Launch-Linux.sh',
   'Launch-Windows.bat',
@@ -34,8 +39,14 @@ const BASE_MEMBERS = [
   'package.json',
   'package-lock.json',
   'README.md',
+  'GUIDE.md',
+  'CHANGELOG.md',
   'MAP.md',
-  'INSTALL.md',
+  'NETWORK.md',
+  'NOTICE.md',
+  'STORY.md',
+  'PLAN.md',
+  'ADVERTISING.md',
   'public',
   'net',
   'node_modules/ws',
@@ -44,6 +55,7 @@ const BASE_MEMBERS = [
   'desktop/package.json',
   'desktop/package-lock.json',
   'tools/get-map.sh',
+  'tools/get-map.mjs',
   'tools/ad-collector.mjs',
 ]
 
@@ -79,7 +91,7 @@ async function buildOne(target) {
     if (!existsSync(src)) continue
     cpSync(src, join(stageDir, rel), { recursive: true, filter: shouldCopy })
   }
-  for (const sh of ['Play.sh', 'Launch-Linux.sh', 'Launch-macOS.command', 'tools/get-map.sh']) {
+  for (const sh of ['run.sh', 'Need-for-Kassie.desktop', 'Play.sh', 'Launch-Linux.sh', 'Launch-macOS.command', 'tools/get-map.sh']) {
     const p = join(stageDir, sh)
     if (existsSync(p)) try { chmodSync(p, 0o755) } catch {}
   }
@@ -101,11 +113,11 @@ async function buildOne(target) {
       '100% fictional Gauteng street-racing & syndicate game.',
       '',
       'Requirements: Node.js 24+ (with OpenSSL 3.5+ for encrypted P2P multiplayer).',
-      'Map pack: If public/map/tiles.pack is absent, run "sh tools/get-map.sh" or place tiles.pack in public/map/.',
+      'Map pack: if it is not included, the first start downloads it (about 150 MB).',
       '',
       'Launch:',
-      '  Windows : double-click Launch-Windows.bat (or run: node play.mjs --window)',
-      '  Linux   : run ./Launch-Linux.sh or ./Play.sh',
+      '  Windows : double-click run.bat',
+      '  Linux   : double-click Need-for-Kassie.desktop, or run: sh run.sh',
       '  macOS   : double-click Launch-macOS.command (if Gatekeeper warns, run: xattr -dr com.apple.quarantine .)',
       '',
       'Notes: Unsigned builds show OS warnings on first launch (Windows SmartScreen / macOS Gatekeeper).',

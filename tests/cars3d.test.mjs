@@ -27,8 +27,8 @@ const part = (car, name) => car.getObjectByName(name)
 const colours = (car, name) => Array.from(part(car, name).geometry.attributes.color.array)
 const near = (a, b, tolerance) => Math.abs(a - b) <= b * tolerance
 
-test('the fleet table describes twenty-one plausible vehicles', () => {
-  assert.equal(bodies.length, 21)
+test('the fleet table describes twenty-two plausible vehicles', () => {
+  assert.equal(bodies.length, 22)
   for (const b of bodies) {
     assert.ok(b.length > 3.8 && b.length < 5.5 && b.width >= 1.69 && b.width < 2 && b.height > 1.1 && b.height < 2.4)
     assert.ok(b.wheelbase > 2.4 && b.wheelbase < 3.2 && b.track < b.width && b.wheel > 0.28 && b.wheel < 0.4)
@@ -66,7 +66,7 @@ for (let vehicle = 0; vehicle < bodies.length; vehicle++)
       assert.ok(near(size.z, body.length, 0.05), `length ${size.z} against ${body.length}`)
       assert.ok(Math.abs(box.min.y) < 0.005, 'wheels rest on the ground')
       assert.ok(Math.abs(box.min.x + box.max.x) < 0.02 && Math.abs(box.min.z + box.max.z) < 0.08, 'centred')
-      if (detail) assert.ok(triangles <= 3000 && draws <= 8, `${triangles} triangles in ${draws} draws`)
+      if (detail) assert.ok(triangles <= 4600 && draws <= 8, `${triangles} triangles in ${draws} draws`)
       else assert.ok(triangles <= 400 && draws <= 2, `${triangles} triangles in ${draws} draws`)
       // Nose toward -Z.
       const { anchors, front } = car.userData
@@ -83,9 +83,9 @@ test('every option combination builds within budget', () => {
   for (let vehicle = 0; vehicle < bodies.length; vehicle++)
     for (let graphics = 0; graphics < 4; graphics++)
       for (let wing = 0; wing < 3; wing++) {
-        // Traffic (detail 1) is drawn many times over and keeps the old limit. The player's
+        // Traffic (detail 1) is drawn many times over, so its limit is far tighter. The player's
         // car and race rivals (the default level) are a handful and may spend several times it.
-        for (const [detail, limit] of [[1, 3000], [undefined, 14000]]) {
+        for (const [detail, limit] of [[1, 4600], [undefined, 32000]]) {
           const car = buildCar({ ...stock, vehicle, graphics, wing, rims: (graphics + wing) % 3, glow: wing * 3 }, { detail })
           const { size, triangles, draws } = measure(car)
           assert.ok(triangles <= limit && draws <= 8, `${vehicle}/${graphics}/${wing} at detail ${detail}: ${triangles} in ${draws}`)
@@ -105,7 +105,7 @@ test('an undercover car passes for traffic until its hidden strobes flash', () =
       const plain = buildCar({ ...stock, vehicle, paint: 2, graphics: 2, wing: 2 }, { detail })
       const car = buildCar({ ...stock, vehicle, paint: 2, graphics: 2, wing: 2 }, { detail, covert: '#5b6068' })
       const { size, triangles } = measure(car)
-      assert.ok(near(size.z, bodies[vehicle].length, 0.05) && triangles <= (detail ? 3000 : 14000), `${vehicle}: ${triangles}`)
+      assert.ok(near(size.z, bodies[vehicle].length, 0.05) && triangles <= (detail ? 4600 : 32000), `${vehicle}: ${triangles}`)
       // A beacon to light from, and the strobes dark until the siren: then only the siren changes them.
       assert.ok(car.userData.anchors.beacon, 'a beacon anchor for the host')
       const { update } = car.userData

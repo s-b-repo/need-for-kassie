@@ -19,10 +19,31 @@ export const FACE = 256
 // pictures a second on a fast machine, one every couple of seconds on one that is already short of time.
 export const pace = (dt) => (dt < 0.02 ? 1 : dt < 0.03 ? 2 : dt < 0.045 ? 4 : 6)
 
+// Not-a-number fails both comparisons, so it is dropped with the infinities.
+const SIEVE = /* glsl */ `
+uniform sampler2D uRaw;
+float plain(float v) { return v >= 0.0 && v < 6.0e4 ? v : 0.0; }
+void main() {
+  vec4 c = texelFetch(uRaw, ivec2(gl_FragCoord.xy), 0);
+  gl_FragColor = vec4(plain(c.r), plain(c.g), plain(c.b), 1.0);
+}`
+
 export function createStreetMirror({ renderer, scene, near = 0.4, far = 320 }) {
   const cube = new THREE.WebGLCubeRenderTarget(FACE, { type: THREE.HalfFloatType, generateMipmaps: false })
   const eye = new THREE.CubeCamera(near, far, cube)
   const pmrem = new THREE.PMREMGenerator(renderer)
+  // Each face is drawn here first and copied into the cube with anything that is not a plain brightness left
+  // out. One such pixel would be spread over the whole cube by the filtering, and turn every car black; the
+  // cars in the next picture would then keep it going long after its source was out of sight.
+  const raw = new THREE.WebGLRenderTarget(FACE, FACE, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false })
+  const sieve = new THREE.ShaderMaterial({
+    uniforms: { uRaw: { value: raw.texture } },
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: SIEVE, depthTest: false, depthWrite: false, toneMapped: false, blending: THREE.NoBlending,
+  })
+  const sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), sieve), copy = new THREE.Scene(), flat = new THREE.Camera()
+  sheet.frustumCulled = false
+  copy.add(sheet)
   const worn = new Set(), out = []
   let target = null, step = 0, wait = 0, smooth = 0.016
 
@@ -65,9 +86,11 @@ export function createStreetMirror({ renderer, scene, near = 0.4, far = 320 }) {
       for (const o of hide) o.traverse((c) => { if ((c.isMesh || c.isSprite || c.isPoints || c.isLine) && c.layers.mask) out.push([c, c.layers.mask]) })
       for (const [c] of out) c.layers.mask = 0
       try {
-        renderer.setRenderTarget(cube, step)
+        renderer.setRenderTarget(raw)
         renderer.clear()
         renderer.render(scene, eye.children[step])
+        renderer.setRenderTarget(cube, step)
+        renderer.render(copy, flat)
       } finally {
         for (const [c, mask] of out) c.layers.mask = mask
         renderer.setRenderTarget(was)
@@ -80,6 +103,9 @@ export function createStreetMirror({ renderer, scene, near = 0.4, far = 320 }) {
       target?.dispose()
       target = null
       cube.dispose()
+      raw.dispose()
+      sieve.dispose()
+      sheet.geometry.dispose()
       pmrem.dispose()
     },
   }

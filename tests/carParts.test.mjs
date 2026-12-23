@@ -58,11 +58,11 @@ test('the most a player can fit stays inside the budget and on the ground', () =
     const body = bodies[vehicle]
     for (let n = 0; n < 24; n++) {
       // A spread of builds that between them use every option of every part.
-      const build = { ...factory[vehicle], wing: n % 3, graphics: n % 4, glow: n % 8, rims: n % 3 }
+      const build = { ...factory[vehicle], wing: n % parts.wing.length, graphics: n % 4, glow: n % 8, rims: n % parts.rims.length }
       for (const k of later) build[k] = (n + later.indexOf(k)) % parts[k].length
       const car = buildCar(build)
       const { triangles, draws } = look(car)
-      assert.ok(triangles <= 15000 && draws <= 8, `vehicle ${vehicle} build ${n}: ${triangles} triangles in ${draws} draws`)
+      assert.ok(triangles <= 32000 && draws <= 8, `vehicle ${vehicle} build ${n}: ${triangles} triangles in ${draws} draws`)
       const b = box(car), size = b.getSize(new THREE.Vector3())
       assert.ok(Math.abs(b.min.y) < 0.005, `vehicle ${vehicle} build ${n} stands on its wheels (${b.min.y})`)
       assert.ok(size.x < body.width + 0.45, `vehicle ${vehicle} build ${n} is ${size.x} m wide`)

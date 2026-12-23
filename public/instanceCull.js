@@ -10,6 +10,7 @@
 // know (the street mirror) still draws them all.
 //
 //   const cull = createInstanceCull({ scene, camera, sunLights: () => cascade lights, near first })
+//   sight (optional, sight.js): leaves out of the picture what stands behind a building
 //   cull.add(mesh, { slack })   mesh stays its owner's: count, matrices, colours and attributes are read from it
 //   cull.enabled = false        draws everything again, for comparison
 //   cull.dispose()
@@ -19,11 +20,10 @@ const GONE = 255 // a free slot
 
 // Which run each of `n` instances goes in: the first of `volumes` that holds it, or one past the last.
 // A volume is six planes [a, b, c, d] with the inside positive, or null to leave it out.
-export function classify(out, n, matrices, centre, radius, volumes) {
-  const inside = (planes, x, y, z, r) => {
-    for (const p of planes) if (p[0] * x + p[1] * y + p[2] * z + p[3] < -r) return false
-    return true
-  }
+// hidden(x, y, z, r): whether something covers the instance in the volume numbered `picture`.
+// needless(x, y, z, r, k): whether its shadow would not be seen either, so that map k can do without it.
+export function classify(out, n, matrices, centre, radius, volumes, hidden = null, picture = 1, needless = null) {
+  const kinds = volumes.length
   for (let i = 0, o = 0; i < n; i++, o += 16) {
     const m = matrices
     const sx = m[o] * m[o] + m[o + 1] * m[o + 1] + m[o + 2] * m[o + 2]
@@ -36,8 +36,17 @@ export function classify(out, n, matrices, centre, radius, volumes) {
     const z = m[o + 2] * centre.x + m[o + 6] * centre.y + m[o + 10] * centre.z + m[o + 14]
     const r = radius * Math.sqrt(s)
     let k = 0
-    while (k < volumes.length && !(volumes[k] && inside(volumes[k], x, y, z, r))) k++
-    out[i] = k
+    for (; k < kinds; k++) {
+      const planes = volumes[k]
+      if (!planes) continue
+      let j = 0
+      for (; j < planes.length; j++) {
+        const p = planes[j]
+        if (p[0] * x + p[1] * y + p[2] * z + p[3] < -r) break
+      }
+      if (j === planes.length && !(k === picture && hidden?.(x, y, z, r))) break // inside every plane, and in sight
+    }
+    out[i] = k < kinds && k !== picture && needless?.(x, y, z, r, k) ? kinds : k
   }
   return out
 }
@@ -47,13 +56,18 @@ const planesOf = (frustum, into) => {
   return into
 }
 
-export function createInstanceCull({ scene, camera, sunLights = () => [] }) {
+export function createInstanceCull({ scene, camera, sunLights = () => [], sight = null }) {
   const entries = new Map()
   const frustum = new THREE.Frustum(), clip = new THREE.Matrix4()
   const sixPlanes = () => Array.from({ length: 6 }, () => [0, 0, 0, 0])
   // The passes in the order of their runs: the near map, the picture, the middle map, the far map.
   const PICTURE = 1, passes = Array.from({ length: 4 }, () => ({ camera: null, planes: sixPlanes(), known: false }))
-  const volumes = [], picture = []
+  const volumes = [], picture = [], down = new THREE.Vector3(), aim = new THREE.Vector3()
+  // A thing smaller than a dot of a wide map leaves no shadow there worth the drawing. The near map takes them all.
+  const dots = passes.map(() => 0)
+  const needless = sight && ((x, y, z, r, k) => (k > PICTURE && r < dots[k] * 1.25) || sight.hidesShade(x, y, z, r, k ? 6 : 0))
+  const next = new Int32Array(passes.length + 1)
+  let place = new Int32Array(1024) // where each instance goes in the sorted copy
   let enabled = true
   const runOf = (cam) => passes.findIndex((p) => p.known && p.camera === cam)
 
@@ -115,25 +129,32 @@ export function createInstanceCull({ scene, camera, sunLights = () => [] }) {
     }
     for (const k of e.own) { from.push(mesh.geometry.attributes[k]); to.push(shown.geometry.attributes[k]) }
     const ball = mesh.geometry.boundingSphere
-    classify(kind, n, mesh.instanceMatrix.array, ball.center, ball.radius * e.slack, mesh.castShadow ? volumes : picture)
+    classify(kind, n, mesh.instanceMatrix.array, ball.center, ball.radius * e.slack, mesh.castShadow ? volumes : picture, sight?.enabled ? sight.hidesBall : null, PICTURE, sight?.enabled ? needless : null)
     let stamp = 0
     for (const a of from) stamp += a.version
     let same = stamp === e.stamp && n === e.n
     for (let i = 0; same && i < n; i++) same = kind[i] === was[i]
     if (same) return
     e.stamp = stamp; e.n = n
+    if (place.length < n) place = new Int32Array(n * 2)
     was.set(kind.subarray(0, n))
+    // Counted first, then each put straight in its place: one walk over the instances, not one per run.
+    const runs = e.ends.length
+    next.fill(0)
+    for (let i = 0; i < n; i++) if (kind[i] < runs) next[kind[i]]++
     let k = 0
-    for (let want = 0; want < e.ends.length; want++) {
+    for (let want = 0; want < runs; want++) {
+      const many = next[want]
+      next[want] = k
+      e.ends[want] = k += many
+    }
+    for (let i = 0; i < n; i++) place[i] = kind[i] < runs ? next[kind[i]]++ : -1
+    for (let j = 0; j < from.length; j++) {
+      const size = from[j].itemSize, a = from[j].array, b = to[j].array
       for (let i = 0; i < n; i++) {
-        if (kind[i] !== want) continue
-        for (let j = 0; j < from.length; j++) {
-          const size = from[j].itemSize, a = from[j].array, b = to[j].array
-          for (let c = 0, p = i * size, q = k * size; c < size; c++) b[q + c] = a[p + c]
-        }
-        k++
+        if (place[i] < 0) continue
+        for (let c = 0, p = i * size, q = place[i] * size; c < size; c++) b[q + c] = a[p + c]
       }
-      e.ends[want] = k
     }
     for (const a of to) { a.clearUpdateRanges(); a.addUpdateRange(0, k * a.itemSize); a.needsUpdate = true }
   }
@@ -146,13 +167,17 @@ export function createInstanceCull({ scene, camera, sunLights = () => [] }) {
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     planesOf(frustum.setFromProjectionMatrix(clip), passes[PICTURE].planes)
     passes[PICTURE].known = true
+    const lights = sunLights()
+    if (lights[0]) down.setFromMatrixPosition(lights[0].target.matrixWorld).sub(aim.setFromMatrixPosition(lights[0].matrixWorld)).normalize()
+    sight?.look(down)
     // Only of maps about to be drawn: a map that waits its turn must keep the matrix it was drawn with.
-    sunLights().forEach((light, i) => {
+    lights.forEach((light, i) => {
       const p = passes[i ? i + 1 : 0], shadow = light.shadow
       if (!p || !shadow || !(shadow.autoUpdate || shadow.needsUpdate)) return
       shadow.updateMatrices(light)
       p.camera = shadow.camera
       p.known = true
+      dots[passes.indexOf(p)] = (shadow.camera.right - shadow.camera.left) / shadow.mapSize.x
       planesOf(shadow.getFrustum(), p.planes)
     })
     passes.forEach((p, i) => { volumes[i] = p.known ? p.planes : null; picture[i] = i === PICTURE ? p.planes : null })

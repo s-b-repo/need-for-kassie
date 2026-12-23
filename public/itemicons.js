@@ -54,6 +54,54 @@ const ICONS = {
       disc(g, x + r * 0.3, y - r * 0.38, 2, '#f3dcb8')
     }
   },
+  umqombothi(g) {
+    // A tall carton with a gable top and a clay-pot mark.
+    g.fillStyle = '#c96a2c'
+    g.fillRect(30, 34, 40, 52)
+    g.beginPath()
+    g.moveTo(30, 34); g.lineTo(38, 18); g.lineTo(62, 18); g.lineTo(70, 34)
+    g.closePath()
+    fill(g, '#e08a45')
+    g.fillStyle = '#f7e6c8'
+    g.fillRect(38, 12, 24, 7)
+    disc(g, 50, 61, 14, '#f7e6c8')
+    disc(g, 50, 63, 9, '#6b3a1c')
+    g.fillStyle = '#6b3a1c'
+    g.fillRect(43, 50, 14, 5)
+  },
+  muffin(g) {
+    g.beginPath()
+    g.moveTo(28, 52); g.lineTo(72, 52); g.lineTo(65, 86); g.lineTo(35, 86)
+    g.closePath()
+    fill(g, '#e7c9a0')
+    g.strokeStyle = '#b98f5e'
+    for (const x of [40, 50, 60]) { g.beginPath(); g.moveTo(x, 54); g.lineTo(x, 84); line(g, '#b98f5e', 2) }
+    for (const [x, y, r] of [[36, 46, 13], [50, 38, 17], [64, 46, 13]]) disc(g, x, y, r, '#8a5a2e')
+    for (const [x, y] of [[42, 36], [55, 31], [61, 45], [35, 47], [50, 45]]) disc(g, x, y, 2.6, '#7fae45')
+  },
+  bunny(g) {
+    // A hollowed half loaf, curry to the brim, its plug leaning on it.
+    round(g, 22, 40, 50, 44, 6)
+    fill(g, '#d99a4e')
+    line(g, '#a86c2c', 3)
+    g.beginPath()
+    g.ellipse(47, 42, 21, 8, 0, 0, TAU)
+    fill(g, '#b5431b')
+    for (const [x, y] of [[38, 41], [48, 39], [57, 43]]) disc(g, x, y, 4, '#e0b050')
+    round(g, 64, 58, 20, 26, 4)
+    fill(g, '#f0d6a6')
+    line(g, '#a86c2c', 2.5)
+  },
+  gemmer(g) {
+    round(g, 34, 36, 32, 50, 8)
+    fill(g, '#d9a441')
+    line(g, '#9b6d1f', 2.5)
+    g.fillStyle = '#d9a441'
+    g.fillRect(43, 18, 14, 20)
+    g.fillStyle = '#3f8f4f'
+    g.fillRect(41, 12, 18, 9)
+    for (const [x, y] of [[42, 50], [55, 47], [50, 60], [58, 68], [43, 72]]) disc(g, x, y, 3, '#5a3310')
+  },
   kota(g) {
     // A quarter loaf, chips and a slice of polony out of the top.
     g.fillStyle = '#f2c24f'

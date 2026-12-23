@@ -39,7 +39,12 @@ export function radio(context, initial, announce, saveStation) {
     const token = ++generation
     playing = !playing
     if (!playing) return player.pause()
-    player.play().catch(() => {
+    player.play().catch((error) => {
+      // The browser wants a click or a key first: the next play() tries again.
+      if (error?.name === 'NotAllowedError') {
+        if (token === generation) playing = false
+        return
+      }
       // A media format unavailable on this platform must not silence the score.
       if (token === generation) select(0)
     })
@@ -48,6 +53,13 @@ export function radio(context, initial, announce, saveStation) {
   play.next = () => {
     live(false)
     select((station + 1) % stationCount)
+  }
+  let quiet
+  play.duck = (seconds) => {
+    live.duck(seconds)
+    player.volume = .15
+    clearTimeout(quiet)
+    quiet = setTimeout(() => player.volume = .48, seconds * 1000)
   }
   play.describe = describe
   play.track = live.track

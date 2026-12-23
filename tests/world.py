@@ -76,7 +76,9 @@ try:
         page.goto(url)
         page.click("#roam")
         page.click("#race")
+        page.wait_for_selector("#loader [role=progressbar]")
         world()
+        page.wait_for_selector("#loader", state="detached")
         capture("Streets")
         page.keyboard.press("j")
         capture("Jobs")
@@ -205,7 +207,7 @@ try:
         page.reload()
         assert js("kassieProbe().cash") == 40 + earned
         # Unlock just these chapters in this disposable profile.
-        js("localStorage.setItem('need-for-kassie:career:2', '4')")
+        js("localStorage.setItem('need-for-kassie:p1:career:2', '4')")
         page.reload()
         page.click("#story")
         page.click('[data-stage="2"]')
@@ -220,7 +222,7 @@ try:
         until("['scene', 'choice', 'result'].includes(window.kassieStory?.().screen)")
         scenes()
         page.wait_for_selector("#sk-next")
-        assert js("kassieProbe().cash") == 40 + earned + 9500
+        assert js("kassieProbe().cash") == 40 + earned + 9500 + 1500  # the prize and the undamaged car's side goal
         page.click("#sk-back")
         page.click("#story")
         page.click('[data-stage="4"]')
@@ -231,7 +233,7 @@ try:
         key("Escape")
         page.get_by_text("Back to story").click()
         page.wait_for_selector("#sk-next, #sk-play")
-        assert js("kassieProbe().cash") == 40 + earned + 9500
+        assert js("kassieProbe().cash") == 40 + earned + 9500 + 1500  # the prize and the undamaged car's side goal
         assert not errors, errors
         browser.close()
         print("PASS", out, flush=True)

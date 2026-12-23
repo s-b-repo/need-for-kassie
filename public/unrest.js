@@ -7,6 +7,7 @@
 //
 // World axes: X east, Z south (north is -Z), Y up, 1 unit = 1 m. Heading 0 faces north, clockwise.
 import * as THREE from './three.module.min.js'
+import { streetPack } from './streetPack.js'
 
 const CLEAR = 1.2 // metres every figure keeps beyond a car's circle
 const EPS = 0.05
@@ -89,6 +90,38 @@ function figureGeometry() {
   parts.push({ geo: box(0.2, 0.22, 0.21, 0, 1.58, 0), aPart: 2 })
   parts.push({ geo: box(0.215, 0.07, 0.225, 0, 1.7, 0.005), aPart: 3 })
   return merge(parts, { aPart: 1, aArm: 1 })
+}
+// The street's own people (people3), several builds in one geometry, one after the other
+// (userData.runs: where each one's triangles are). Turned to face −z like the figure above.
+const CROWD = ['man', 'lady', 'youth']
+function crowdGeometry(pack) {
+  const list = CROWD.map((n) => pack.find((g) => g.name === n)).filter(Boolean)
+  if (!list.length) return null
+  const n = list.reduce((t, g) => t + g.attributes.position.count, 0)
+  const out = { position: [n, 3], normal: [n, 3], color: [n, 3], uv: [n, 2], aPart: [n, 1], aArm: [n, 1] }
+  for (const k in out) out[k] = new THREE.BufferAttribute(new Float32Array(out[k][0] * out[k][1]), out[k][1])
+  out.color.array.fill(1)
+  const index = [], runs = []
+  let o = 0
+  list.forEach((g) => {
+    const { position: p, normal, aPart, aLimb } = g.attributes
+    let arm = 0, arms = 0
+    for (let i = 0; i < p.count; i++) if (aLimb.getX(i) === 4 && p.getY(i) > 1.2) { arm += p.getX(i); arms++ }
+    for (let i = 0; i < p.count; i++) {
+      out.position.setXYZ(o + i, -p.getX(i), p.getY(i), -p.getZ(i))
+      out.normal.setXYZ(o + i, -normal.getX(i), normal.getY(i), -normal.getZ(i))
+      out.aPart.setX(o + i, aPart.getX(i))
+      out.aArm.setX(o + i, aLimb.getX(i) === 3 ? arm / arms : aLimb.getX(i) === 4 ? -arm / arms : 0)
+    }
+    runs.push([index.length, g.index.count])
+    for (let i = 0; i < g.index.count; i++) index.push(o + g.index.getX(i))
+    o += p.count
+  })
+  const geo = new THREE.BufferGeometry()
+  for (const k in out) geo.setAttribute(k, out[k])
+  geo.setIndex(index)
+  geo.userData.runs = runs
+  return geo
 }
 function placardGeometry() {
   // Held in the raised right hand. The board shows one atlas cell on both faces.
@@ -326,6 +359,16 @@ export function createUnrest({ scene, lightPower = 260, lightRange = 46 } = {}) 
     decal: decalGeometry(),
     quad: new THREE.PlaneGeometry(2, 2),
   }
+  // Roadblocks set up after the people have loaded are made of them.
+  let gone = false
+  if (typeof document !== 'undefined') streetPack('people3').then((pack) => {
+    const real = gone ? null : crowdGeometry(pack)
+    for (const g of pack) g.dispose()
+    if (!real) return
+    geo.figure.dispose()
+    geo.figure = real
+    geo.placard.translate(-0.08, 0, 0)
+  }).catch(() => {})
   const board = atlas()
   const mat = {
     tyre: new THREE.MeshLambertMaterial({ color: 0x17171b, emissive: 0x2a0b02 }),
@@ -385,11 +428,11 @@ attribute vec3 aSkin;`,
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-  if (abs(aArm) > 0.5) {
+  if (abs(aArm) > 0.05) {
     // aAnim.w marks a placard holder: right arm stays up, left arm rests.
     float lift = aAnim.w > 0.5 ? (aArm > 0.0 ? 0.9 : 0.04) : aAnim.y * (0.5 + 0.5 * sin(uTime * 3.2 + aAnim.x * 6.2832 + aArm));
     float ang = lift * 2.55;
-    vec3 pivot = vec3(aArm * 0.275, 1.38, 0.0);
+    vec3 pivot = vec3(abs(aArm) > 0.9 ? aArm * 0.275 : aArm, 1.38, 0.0);
     vec3 q = transformed - pivot;
     transformed = pivot + vec3(q.x, q.y * cos(ang) - q.z * sin(ang), q.y * sin(ang) + q.z * cos(ang));
   }
@@ -677,7 +720,25 @@ attribute vec2 aCell;`,
     figureGeo.setAttribute('aShirt', new THREE.InstancedBufferAttribute(shirt, 3))
     figureGeo.setAttribute('aLegs', new THREE.InstancedBufferAttribute(legs, 3))
     figureGeo.setAttribute('aSkin', new THREE.InstancedBufferAttribute(skin, 3))
-    const figures = instanced(figureGeo, mat.figure, n, false)
+    // The whole crowd's places are kept in one mesh that is never drawn. One mesh for each build is, holding only
+    // the people who have it: every protester used to be sent all the builds, and two bodies in three were folded away.
+    const figures = new THREE.InstancedMesh(figureGeo, mat.figure, Math.max(1, n))
+    const runs = geo.figure.userData.runs ?? [null]
+    const bodies = runs.map((run, k) => {
+      const who = []
+      for (let i = 0; i < n; i++) if (Math.floor(((anim[i * 4] * 7.31) % 1) * runs.length) === k) who.push(i)
+      const g = new THREE.BufferGeometry()
+      for (const [name, a] of Object.entries(figureGeo.attributes)) {
+        if (!a.isInstancedBufferAttribute) { g.setAttribute(name, a); continue }
+        const own = new Float32Array(who.length * a.itemSize)
+        who.forEach((i, j) => own.set(a.array.subarray(i * a.itemSize, (i + 1) * a.itemSize), j * a.itemSize))
+        g.setAttribute(name, new THREE.InstancedBufferAttribute(own, a.itemSize))
+      }
+      g.setIndex(run ? new THREE.BufferAttribute(figureGeo.index.array.slice(run[0], run[0] + run[1]), 1) : figureGeo.index)
+      const mesh = instanced(g, mat.figure, who.length, false)
+      mesh.name = 'unrest-figure'
+      return { mesh, who }
+    })
     const placardGeo = geo.placard.clone()
     const hold = new Float32Array(holders.length * 4),
       cell = new Float32Array(holders.length * 2)
@@ -720,6 +781,7 @@ attribute vec2 aCell;`,
       decals.setMatrixAt(marks.length + i, m4)
     }
     for (let i = 0; i < n; i++) pose(i)
+    dress({ bodies, figures, crowd })
 
     // --- fire and smoke ---------------------------------------------------------------------------
     const particles = (list, material, order) => {
@@ -753,7 +815,7 @@ attribute vec2 aCell;`,
     // The two largest fires, far apart, carry the lights.
     const lit = [...fires].sort((a, b) => b.size - a.size)
     const spots = lit.length > 1 ? [lit[0], lit.slice(1).sort((a, b) => Math.hypot(b.x - lit[0].x, b.z - lit[0].z) - Math.hypot(a.x - lit[0].x, a.z - lit[0].z))[0]] : lit
-    store.set(id, { zone, group, y, mine, crowd, pose, fate, fires, spots, figures, placards, decals, marks, meshes: { tyres, barrierMesh, rockMesh, brickMesh, drumMesh, binMesh, smoke, flames }, own: [figureGeo, placardGeo, smoke.geometry, flames.geometry] })
+    store.set(id, { zone, group, y, mine, crowd, pose, fate, fires, spots, figures, bodies, placards, decals, marks, meshes: { tyres, barrierMesh, rockMesh, brickMesh, drumMesh, binMesh, smoke, flames }, own: [figureGeo, ...bodies.map((b) => b.mesh.geometry), placardGeo, smoke.geometry, flames.geometry] })
     syncLights()
     return id
   }
@@ -779,7 +841,7 @@ attribute vec2 aCell;`,
     const s = store.get(id)
     if (!s) return false
     scene.remove(s.group)
-    for (const mesh of [s.figures, s.placards, s.decals, ...Object.values(s.meshes)]) mesh.dispose?.()
+    for (const mesh of [s.figures, ...s.bodies.map((b) => b.mesh), s.placards, s.decals, ...Object.values(s.meshes)]) mesh.dispose?.()
     for (const g of s.own) g.dispose()
     store.delete(id)
     zones.splice(zones.indexOf(s.zone), 1)
@@ -884,9 +946,32 @@ attribute vec2 aCell;`,
     c.anim.array[i * 4 + 1] = 0
     c.anim.array[i * 4 + 2] = 0
     c.anim.needsUpdate = true
+    stillPlacard(s, i, 0)
     hits.push({ kind: 'hit', zone: s.zone.id, figure: i, by, x: c.x[i], y: s.y, z: c.z[i], vx: car.vx, vz: car.vz, speed, stays: speed >= STAY })
   }
 
+  // Pass the crowd's places and moves on to the meshes that are drawn, when they have changed.
+  function dress(s) {
+    const places = s.figures.instanceMatrix, moves = s.crowd.anim
+    if (s.placed === places.version && s.moved === moves.version) return
+    s.placed = places.version; s.moved = moves.version
+    for (const { mesh, who } of s.bodies) {
+      const m = mesh.instanceMatrix, a = mesh.geometry.attributes.aAnim
+      who.forEach((i, j) => {
+        for (let k = 0; k < 16; k++) m.array[j * 16 + k] = places.array[i * 16 + k]
+        for (let k = 0; k < 4; k++) a.array[j * 4 + k] = moves.array[i * 4 + k]
+      })
+      m.needsUpdate = a.needsUpdate = true
+    }
+  }
+  // A placard carries its own copy of its holder's bob.
+  function stillPlacard(s, i, bob) {
+    const p = s.crowd.holder[i]
+    if (!(p >= 0)) return
+    const a = s.placards.geometry.attributes.aAnim
+    a.setZ(p, bob)
+    a.needsUpdate = true
+  }
   // A knocked figure: in the air, sliding, lying still, or getting up. Returns whether it moved.
   function fallen(s, i, dt, cars) {
     const c = s.crowd
@@ -923,6 +1008,7 @@ attribute vec2 aCell;`,
       c.down[i] = c.tip[i] = c.lift[i] = c.rest[i] = c.alarm[i] = 0
       for (const k of [1, 2]) c.anim.array[i * 4 + k] = c.still[i * 4 + k]
       c.anim.needsUpdate = true
+      stillPlacard(s, i, c.still[i * 4 + 2])
       s.pose(i)
       return true
     }
@@ -1160,7 +1246,8 @@ attribute vec2 aCell;`,
       const zone = s.zone
       const far = focus ? Math.hypot(focus.x - zone.x, focus.z - zone.z) : 0
       const m = s.meshes
-      s.figures.visible = s.placards.visible = far < 380
+      for (const b of s.bodies) b.mesh.visible = far < 380
+      s.placards.visible = far < 380
       m.rockMesh.visible = m.brickMesh.visible = s.decals.visible = far < 600
       m.drumMesh.visible = m.binMesh.visible = far < 700
       let near = false
@@ -1168,6 +1255,7 @@ attribute vec2 aCell;`,
         if (Math.hypot(car.x - zone.x, car.z - zone.z) < zone.radius + 30 + Math.hypot(car.vx, car.vz) * LOOK) near = true
       if (near || !s.crowd.settled) crowdStep(s, dt, cars)
       tumble(s, dt)
+      dress(s)
       for (const f of s.spots) candidates.push({ f, zone: zone.id, y: s.y, d: focus ? Math.hypot(focus.x - f.x, focus.z - f.z) : far })
     }
     // Fire lights: nearest fires to the camera win. All pooled lights switch together so the
@@ -1201,6 +1289,7 @@ attribute vec2 aCell;`,
   }
 
   function dispose() {
+    gone = true
     clear()
     for (const g of Object.values(geo)) g.dispose()
     for (const m of Object.values(mat)) m.dispose()

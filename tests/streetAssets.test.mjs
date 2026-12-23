@@ -110,7 +110,7 @@ test('pedestrian rigs from the best pack on offer compact, clear and dispose tog
     for (const p of crowd.people) {
       const k = p.kind % rigs.length, g = rigs[k], j = used[k]++, a = g.geometry.attributes
       assert.deepEqual([...a.aTop.array.subarray(3 * j, 3 * j + 3)], p.top.map(Math.fround))
-      assert.deepEqual([...a.aSkin.array.subarray(3 * j, 3 * j + 3)], p.skin.map(Math.fround))
+      assert.deepEqual([...a.aSkin.array.subarray(4 * j, 4 * j + 4)], p.skin.map(Math.fround))
       assert.equal(a.aGait.array[4 * j + 3], Math.fround(p.seed))
       assert.equal(a.aPose.array[4 * j], Math.fround(p.act + listed[k].armX))
       g.getMatrixAt(j, m)

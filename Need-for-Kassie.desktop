@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Need for Kassie
+Comment=Double-click to play
+Exec=sh -c "exec sh \\"\\$(dirname \\"\\$1\\")/run.sh\\" --pause" sh %k
+Icon=applications-games
+Terminal=true
+Categories=Game;

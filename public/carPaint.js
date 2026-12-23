@@ -493,13 +493,15 @@ export function setCoat(gloss = 1, night = 0) {
   dark.value = night
 }
 
-const close = (a, b) => Math.abs(a - b) < 4e-3
+// Tight: linear values of near-black trim and glass sit within a few thousandths of each other.
+const close = (a, b) => Math.abs(a - b) < 1e-4
 // Sort the faces of a vertex-coloured car mesh into trim, paint and glass by colour, and add
 // the 'coat' attribute lacquer(..., { mixed: true }) reads. paint and panes: [r, g, b] arrays.
-export function coats(geometry, paint, panes = []) {
+// gloss: colours lacquered like the paint, such as gloss-black window frames.
+export function coats(geometry, paint, panes = [], gloss = []) {
   const colour = geometry.attributes.color, n = colour.count, out = new Float32Array(n)
   const is = (i, c) => close(colour.getX(i), c[0]) && close(colour.getY(i), c[1]) && close(colour.getZ(i), c[2])
-  for (let i = 0; i < n; i++) out[i] = paint && is(i, paint) ? COAT.paint : panes.some((c) => is(i, c)) ? COAT.glass : COAT.trim
+  for (let i = 0; i < n; i++) out[i] = (paint && is(i, paint)) || gloss.some((c) => is(i, c)) ? COAT.paint : panes.some((c) => is(i, c)) ? COAT.glass : COAT.trim
   geometry.setAttribute('coat', new THREE.BufferAttribute(out, 1))
   return geometry
 }

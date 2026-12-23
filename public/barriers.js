@@ -188,6 +188,20 @@ export function decode(rows, tile, names = []) {
   return { lines, points }
 }
 
+// Whether the map has a roof over a point: the canopy of a toll plaza, mapped as a building carried over the road.
+function roofed(city, x, z) {
+  for (const t of city.tiles?.values() ?? []) {
+    if (abs((t.tx + 0.5) * TILE - x) > 400 || abs(-(t.ty + 0.5) * TILE - z) > 400) continue
+    for (const b of t.buildings) {
+      if (b.made || !(b.over || b.base >= 3 || b.kind === ROOF)) continue
+      let odd = false
+      for (let p = b.pts, n = p.length / 2, i = 0, j = n - 1; i < n; j = i++) if (p[2 * i + 1] > z !== p[2 * j + 1] > z && x < ((p[2 * j] - p[2 * i]) * (z - p[2 * i + 1])) / (p[2 * j + 1] - p[2 * i + 1]) + p[2 * i]) odd = !odd
+      if (odd) return true
+    }
+  }
+  return false
+}
+
 // ---- speed cameras -------------------------------------------------------------------------------
 // One cameras.json row ([x, z, facing° or null, limit]) laid out on the city's streets: the camera
 // on the left kerb (South Africa drives on the left) of the carriageway that runs the way it
@@ -382,7 +396,7 @@ function flatten(m, s) {
 // humps: { x, y, z, h, w, kind, len, fx, fz, rx, rz }.
 // down: ids of pieces already knocked flat.
 export function plan(tile, city, decoded, { down = new Set(), prefix = '' } = {}) {
-  const items = Object.fromEntries(PROPS.map((k) => [k, []])), walls = [], blocks = [], humps = [], crossings = []
+  const items = Object.fromEntries(PROPS.map((k) => [k, []])), walls = [], blocks = [], humps = [], crossings = [], tolls = []
   const ground = (x, z) => city.terrain?.height(x, z) ?? 0
   const town = (x, z) => {
     for (let i = -1; i <= 1; i++)
@@ -555,7 +569,8 @@ export function plan(tile, city, decoded, { down = new Set(), prefix = '' } = {}
         const half = BOOTH.long / 2 - 0.6
         walls.push({ ax: x - fx * half, az: z - fz * half, bx: x + fx * half, bz: z + fz * half, y, top: 2.6, r: BOOTH.wide / 2, give: Infinity, keep: 1, kind: 'booth' })
       }
-      const y = r.y
+      const y = r.y, cover = roofed(city, r.x, r.z)
+      tolls.push({ kind: 'plaza', name: pt.name, x: r.x, y, z: r.z, h: r.h, width: w, lanes, offs: offs.sort((a, b) => a - b), oneway: !!(r.e.flags & F.oneway), roofed: cover })
       items.canopy.push({ x: r.x, z: r.z, m: stand(r.x, y, r.z, fx, fz, (w + 2 * BOOTH.wide + 0.8) / CANOPY_W) })
       continue
     }
@@ -597,11 +612,12 @@ export function plan(tile, city, decoded, { down = new Set(), prefix = '' } = {}
         const mid = (median + outer) / 2, span = median - outer, x = q.x + qx * mid, z = q.z + qz * mid
         // The readers face the traffic coming towards the gantry.
         items.tollgantry.push({ x, z, m: stand(x, q.y, z, -sin(q.h), cos(q.h), span / TOLL_SPAN) })
+        tolls.push({ kind: 'gantry', name: pt.name, x, y: q.y, z, h: q.h, span, off: -mid, width: q.e.width, lanes: max(1, q.e.lanes || round(q.e.width / 3.5)) })
         for (const off of [median, outer]) blocks.push({ x: q.x + qx * off, y: q.y, z: q.z + qz * off, r: 0.5, kind: 'tollgantry' })
       }
     }
   }
-  return { items, walls, blocks, humps, crossings }
+  return { items, walls, blocks, humps, crossings, tolls }
 
   // A bus stop on the kerb of the public road nearest its mapped point, on the point's side (the left
   // where it is mapped on the road itself). A shelter where the map says so; where it says nothing,
@@ -869,7 +885,7 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
   scene?.add(group)
   // Fence pales and gate bars are single faces: both sides are drawn.
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.1, side: THREE.DoubleSide })
-  const veilMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide })
+  const veilMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true })
   const glowMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })
   const wireMaterial = new THREE.LineBasicMaterial({ color: 0x23272b, transparent: true, opacity: 0.85 })
   const materials = [material, veilMaterial, glowMaterial, wireMaterial]
@@ -897,6 +913,7 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
   for (const name of PROPS) dress(name, STANDIN[name]())
 
   let file = data, lines = power, cams = cameras, gone = false, stale = true, lastX = 1e9, lastZ = 1e9, lastNight = NaN, totalCrossings = 0
+  let tollVersion = 0 // goes up whenever a toll gantry or plaza comes or goes
   const tiles = new Map() // tile -> { city, decoded, plan }
   const down = new Set() // ids of pieces knocked flat, kept while the game runs
   const shown = Object.fromEntries(PROPS.map((k) => [k, 0]))
@@ -952,6 +969,7 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
     }
     const entry = { city, decoded: d, segs, plan: plan(tile, city, d, { down }), wires: null }
     tiles.set(tile, entry)
+    if (entry.plan.tolls.length) tollVersion++
     filing(entry, true)
     // Power lines, and the contact wires over the railways the pack draws.
     if (lines && (lines.tiles?.[tile.id] || tile.lines?.some((l) => l.kind === 0))) powered(tile, city, entry)
@@ -1035,6 +1053,7 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
       entry.wires.geometry.dispose()
     }
     tiles.delete(tile)
+    if (entry.plan.tolls.length) tollVersion++
     if (entry.plan.crossings?.length) rebuildCrossings()
     stale = true
   }
@@ -1097,7 +1116,7 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
     const fillFrom = (p) => {
       for (let ki = 0; ki < PROPS.length; ki++) {
         const k = PROPS[ki]
-        if (MOVING.has(k)) continue
+        if (MOVING.has(k) || (api.tollModels && TOLLS.has(k))) continue
         const list = p.items[k], { meshes } = slots[k], reach = reachOf(k), cap = capOf(k)
         counts[k] += list.length
         for (let i = 0, len = list.length; i < len; i++) {
@@ -1123,7 +1142,7 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
       }
     }
   }
-  const MOVING = new Set(['railboom', 'raillamp'])
+  const MOVING = new Set(['railboom', 'raillamp']), TOLLS = new Set(['tollgantry', 'booth', 'canopy'])
   const CM = new THREE.Matrix4(), CT = new THREE.Matrix4(), CR = new THREE.Matrix4()
   let clockWas = null, booms = 0, lamps = 0
   function swing(x, z, t) {
@@ -1296,6 +1315,8 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
   // The speed cameras laid out now: [{ x, z, h, signs: [{ x, z, h }] }].
   const speedCameras = () => [...sites.values()].map(({ plan: p }) => ({ ...pick(p.items.speedcam[0]), signs: p.items.camsign.map(pick) }))
   const pick = ({ x, z, h }) => ({ x, z, h })
-  const api = { group, add, remove, update, pieces, covers, collide, walls, blocks, lend, shelters, crossings, rise, humps, counts, speedCameras, ready, dispose, trainNear: null, get loaded() { return !!file } }
+  const api = { group, add, remove, update, pieces, covers, collide, walls, blocks, lend, shelters, crossings, rise, humps, counts, speedCameras, ready, dispose, trainNear: null,
+    // The toll gantries and plazas standing now, for tollgates.js; set tollModels once it draws them.
+    tolls: () => [...tiles.values()].flatMap((e) => e.plan.tolls ?? []), tollVersion: () => tollVersion, tollModels: false, get loaded() { return !!file } }
   return api
 }

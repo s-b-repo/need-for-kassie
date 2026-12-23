@@ -2,7 +2,8 @@
 // slowly on the garage floor so every looks-only part can be seen. Drag to turn it by hand.
 //
 //   const turntable = await createTurntable(host)   null when this machine should keep the 2D art
-//   turntable.show(build)                           draws that build; false if it could not
+//   turntable.show(build, model)                    draws that build; false if it could not. model: a
+//                                                   units3d.js kind drawn instead, once its models load
 //   turntable.dispose()
 //
 // host is the element the 2D art is drawn into (#coupe). show() puts the canvas there in place of
@@ -29,9 +30,9 @@ function choice() {
 
 export async function createTurntable(host, { force = choice() } = {}) {
   if (!host || typeof document === 'undefined' || force === 'off') return null
-  let THREE, buildCar, bodies, setCoat, finish
+  let THREE, buildCar, bodies, setCoat, finish, units
   try {
-    ;[THREE, { buildCar, bodies }, { setCoat, finish }] = await Promise.all([import('./three.module.min.js'), import('./cars3d.js'), import('./carPaint.js')])
+    ;[THREE, { buildCar, bodies }, { setCoat, finish }, units] = await Promise.all([import('./three.module.min.js'), import('./cars3d.js'), import('./carPaint.js'), import('./units3d.js')])
   } catch {
     return null
   }
@@ -61,21 +62,23 @@ export async function createTurntable(host, { force = choice() } = {}) {
   renderer.setClearColor(0x000000, 0)
 
   const scene = new THREE.Scene()
-  // A studio for the lacquer to mirror: a dark room with three soft boxes overhead and a warm
-  // strip low on one side, after the garage art's sunset window.
+  // A studio for the lacquer to mirror: a dark room with soft boxes overhead and to each
+  // side, one long one behind the camera, and a warm strip at the back, after the garage art's sunset window.
   const studio = new THREE.Scene()
-  studio.add(new THREE.Mesh(new THREE.SphereGeometry(30, 24, 12), new THREE.MeshBasicMaterial({ color: 0x0b111a, side: THREE.BackSide })))
-  const panel = (w, h, colour, x, y, z) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: colour, side: THREE.DoubleSide }))
+  studio.add(new THREE.Mesh(new THREE.SphereGeometry(30, 24, 12), new THREE.MeshBasicMaterial({ color: 0x18202c, side: THREE.BackSide })))
+  // power: how much brighter than white a box burns, so that it still reads as a light in the paint.
+  const panel = (w, h, colour, x, y, z, power = 1) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(colour).multiplyScalar(power), side: THREE.DoubleSide }))
     m.position.set(x, y, z)
     m.lookAt(0, 0, 0)
     studio.add(m)
   }
-  panel(14, 3, 0xffffff, 0, 16, 0)
-  panel(10, 2.4, 0xb8cfff, -12, 9, 6)
-  panel(10, 2.4, 0xfff0dc, 12, 9, -6)
-  panel(26, 1.2, 0xff8a3c, 0, 2, -22)
-  panel(26, 0.8, 0x3a6dff, 0, 1.5, 22)
+  panel(16, 5, 0xffffff, 0, 16, 0, 3)
+  panel(14, 3, 0xb8cfff, -13, 7, 8, 3.2)
+  panel(14, 3, 0xfff0dc, 13, 7, 8, 3.2)
+  panel(26, 2, 0xff8a3c, 0, 3, -22, 2.4)
+  // One long low box behind the camera draws the line along the flanks.
+  panel(30, 2.2, 0xe6eeff, 0, 5, 22, 2)
   const pmrem = new THREE.PMREMGenerator(renderer)
   const sky = pmrem.fromScene(studio, 0.02)
   scene.environment = sky.texture
@@ -86,14 +89,14 @@ export async function createTurntable(host, { force = choice() } = {}) {
     o.material?.dispose()
   })
 
-  const key = new THREE.DirectionalLight(0xfff1dc, 1.5)
-  key.position.set(1.5, 11, 3)
+  const key = new THREE.DirectionalLight(0xfff1dc, 1.9)
+  key.position.set(2.5, 10, 5)
   key.castShadow = true
   key.shadow.mapSize.set(1024, 1024)
   Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 25 })
   key.shadow.radius = 4
   key.shadow.bias = -0.0005
-  scene.add(key, new THREE.HemisphereLight(0xbcd0ea, 0x2a2622, 0.25))
+  scene.add(key, new THREE.HemisphereLight(0xbcd0ea, 0x2a2622, 0.4))
   // The garage art is the floor: the canvas only adds the car's shadow on it.
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.42 }))
   floor.receiveShadow = true
@@ -116,8 +119,9 @@ export async function createTurntable(host, { force = choice() } = {}) {
   scene.add(turn)
 
   let car = null, shownKey = '', angle = Math.PI - 0.62, rest = 0, last = 0, frame = 0, live = true, drag = null
-  function fit(v) {
-    const body = bodies[v] ?? bodies[1]
+  let wanted = '' // the newest show(), for a model that arrives late
+  function fit(v, own) {
+    const body = own ? { length: own.hl * 2, width: own.hw * 2, height: own.height } : bodies[v] ?? bodies[1]
     // Frame the longest body the same size on screen, so a change of car reads as a change of car.
     const reach = Math.max(4.6, body.length)
     camera.position.set(0, reach * 0.34, reach * 1.72)
@@ -185,13 +189,18 @@ export async function createTurntable(host, { force = choice() } = {}) {
     live = false
   })
 
-  return {
-    show(build) {
+  const table = {
+    show(build, model = null) {
       if (!live || !build) return false
       try {
-        const k = JSON.stringify(build)
+        const ready = model && units.unitsReady()
+        const k = JSON.stringify(build) + (ready ? model : '')
+        const mine = (wanted = JSON.stringify(build) + (model ?? ''))
+        if (model && !ready)
+          units.loadUnits().then((ok) => { if (ok && live && wanted === mine && canvas.parentNode === host) table.show(build, model) })
         if (k !== shownKey) {
-          const next = buildCar(build)
+          const special = ready ? units.buildUnit(model) : null
+          const next = special ?? buildCar(build)
           next.traverse((o) => {
             if (o.isMesh && o.name !== 'fx') o.castShadow = o.name !== 'glass'
             // Glow and flames add light to the colour and leave the canvas's alpha alone, so on
@@ -213,7 +222,7 @@ export async function createTurntable(host, { force = choice() } = {}) {
           car = next
           turn.add(car)
           shownKey = k
-          fit(build.vehicle)
+          fit(build.vehicle, special?.userData.size)
           setCoat(1, 0)
         }
         if (canvas.parentNode !== host || host.childNodes.length !== 1) host.replaceChildren(canvas)
@@ -241,4 +250,5 @@ export async function createTurntable(host, { force = choice() } = {}) {
       canvas.remove()
     },
   }
+  return table
 }

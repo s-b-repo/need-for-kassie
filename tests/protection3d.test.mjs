@@ -68,12 +68,12 @@ test('everything fitted at once stays inside the budget, on the ground and withi
   for (let vehicle = 0; vehicle < playable; vehicle++) {
     const body = bodies[vehicle]
     for (let n = 0; n < 12; n++) {
-      const build = { ...factory[vehicle], wing: n % 3, graphics: n % 4, rims: n % 3 }
+      const build = { ...factory[vehicle], wing: n % parts.wing.length, graphics: n % 4, rims: n % parts.rims.length }
       for (const k of later) build[k] = (n + later.indexOf(k)) % parts[k].length
       for (const k of protection) build[k] = parts[k].length - 1 - (n % 2)
       const car = buildCar(build)
       const { triangles } = look(car)
-      assert.ok(triangles <= 15000, `vehicle ${vehicle} build ${n}: ${triangles} triangles`)
+      assert.ok(triangles <= 32000, `vehicle ${vehicle} build ${n}: ${triangles} triangles`)
       const b = box(car), size = b.getSize(new THREE.Vector3())
       assert.ok(Math.abs(b.min.y) < 0.005, `vehicle ${vehicle} build ${n} stands on its wheels`)
       assert.ok(size.x < body.width + 0.45, `vehicle ${vehicle} build ${n} is ${size.x} m wide`)

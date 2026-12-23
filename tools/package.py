@@ -8,8 +8,9 @@ parser = argparse.ArgumentParser()
 parser.add_argument("destination", type=Path)
 args = parser.parse_args()
 base = Path("Need for Kassie - Gauteng")
-members = ["Play.sh", "play.mjs", "peer.mjs", "package.json", "package-lock.json",
-           "README.md", "PLAN.md", "MAP.md", "public", "tools", "tests", "node_modules/ws",
+members = ["run.sh", "run.bat", "Need-for-Kassie.desktop", "Play.sh", "launch.mjs", "open.mjs", "play.mjs", "peer.mjs",
+           "online.mjs", "net", "package.json", "package-lock.json",
+           "README.md", "GUIDE.md", "CHANGELOG.md", "PLAN.md", "MAP.md", "NETWORK.md", "NOTICE.md", "STORY.md", "ADVERTISING.md", "public", "tools", "tests", "node_modules/ws",
            "Screenshots", "desktop/main.cjs", "desktop/icon.png", "desktop/package.json",
            "desktop/package-lock.json", "desktop/node_modules/electron/dist",
            # Licences, download addresses and hashes of the map sources. The downloads themselves stay out.

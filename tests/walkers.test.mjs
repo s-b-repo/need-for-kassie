@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import * as THREE from '../public/three.module.min.js'
 import { City } from '../public/roam.js'
 import { createWalkers, walkerPose, walkerVertex, walkerDepthVertex, strideLength, HIT_SPEED } from '../public/walkers.js'
+import { peopleVertex, peopleFragment } from '../public/peoplelook.js'
 
 // Long Street runs east along 100 m north; Side Street crosses it at x = 150 m. Both are 6.5 m wide.
 const suburb = {
@@ -113,10 +114,19 @@ test("the pose is patched into three's own shaders, for the sun's shadow pass as
   assert.equal(scene.children.length, 1)
   assert.ok(mesh.isInstancedMesh && mesh.customDepthMaterial.isMeshDepthMaterial)
   assert.equal(mesh.customDepthMaterial.depthPacking, THREE.RGBADepthPacking)
-  const a = { uniforms: {}, vertexShader: THREE.ShaderLib.lambert.vertexShader }, b = { uniforms: {}, vertexShader: THREE.ShaderLib.depth.vertexShader }
+  const a = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }, b = { uniforms: {}, vertexShader: THREE.ShaderLib.depth.vertexShader }
   mesh.material.onBeforeCompile(a)
   mesh.customDepthMaterial.onBeforeCompile(b)
-  assert.equal(a.vertexShader, lambert)
+  assert.equal(a.vertexShader, peopleVertex(walkerVertex(THREE.ShaderLib.standard.vertexShader)))
+  // WebGL 2 promises sixteen attributes and counts every one declared: three's position, normal and uv, four
+  // for the instance matrix, and ours. One more and the program does not link on many GPUs.
+  assert.equal(mesh.material.vertexColors, false)
+  assert.ok(7 + a.vertexShader.match(/^attribute /gm).length <= 16)
+  assert.ok(!a.vertexShader.includes('vColor.rgb'))
+  // The painting of skin, eyes, hair and cloth is in, once, and three's own names are left alone.
+  assert.equal(a.fragmentShader.split('float ppNoise(').length, 2)
+  for (const chunk of Object.values(THREE.ShaderChunk)) assert.ok(!/\bpp[A-Z]\w*|\bvRest\b|\bvLook\b|\bvWho\b/.test(chunk))
+  assert.throws(() => peopleFragment('void main() {}'), /no #include <common>/)
   assert.equal(b.vertexShader, depth)
   assert.equal(a.uniforms.uTime, b.uniforms.uTime)
   walkers.update(0.5, parked)
@@ -197,7 +207,7 @@ test('a car at speed along the pavement knocks someone down, who gets up and wal
   assert.ok(hit, 'the car reached somebody')
   assert.equal(who.length, 1)
   const p = who[0]
-  assert.deepEqual(Object.keys(hit).sort(), ['by', 'speed', 'x', 'y', 'z'])
+  assert.deepEqual(Object.keys(hit).sort(), ['by', 'p', 'speed', 'x', 'y', 'z'])
   assert.equal(hit.by, 0)
   assert.ok(Math.abs(hit.speed - 15) < 1e-9)
   assert.ok(Math.abs(hit.x - car.x) < 2.6 && Math.abs(hit.z - car.z) < 1.3 && hit.y > 0.5 && hit.y < 1.2)
@@ -345,7 +355,7 @@ test('what each person looks like and how they are posed follows them when other
     assert.equal(walkers.down, walkers.people.filter((p) => p.state !== 'up').length)
     for (let i = 0; i < walkers.count; i++) {
       const p = walkers.people[i]
-      for (const [name, value] of [['aTop', p.top], ['aLegs', p.legs], ['aSkin', p.skin]]) for (let c = 0; c < 3; c++) assert.equal(a[name].array[3 * i + c], Math.fround(value[c]))
+      for (const [name, value] of [['aTop', p.top], ['aLegs', p.legs], ['aSkin', p.skin]]) for (let c = 0; c < value.length; c++) assert.equal(a[name].array[value.length * i + c], Math.fround(value[c]))
       assert.deepEqual([...a.aGait.array.subarray(4 * i, 4 * i + 4)], [p.phase, p.gait, p.tilt, p.seed].map(Math.fround))
       assert.deepEqual([...a.aPose.array.subarray(4 * i, 4 * i + 4)], [p.act + 0.27, -p.head, p.limp, p.bend].map(Math.fround))
       assert.ok(p.phase >= 0 && p.phase < 1 && p.gait >= 0 && p.gait <= 2 && p.limp >= 0 && p.limp <= 1 && Math.abs(p.bend) <= 1 && Math.abs(p.head) <= 1.2)

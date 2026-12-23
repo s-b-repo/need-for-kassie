@@ -93,3 +93,45 @@ test('stateOf: what the player sends', () => {
   const u = stateOf({ x: 1, y: 2, z: 3, h: 0.5, vx: 4, vz: 5, speed: 6, air: true, secret: 1 }, { vehicle: 1 })
   assert.deepEqual(u, { x: 1, y: 2, z: 3, h: 0.5, vx: 4, vz: 5, build: { vehicle: 1 }, air: true })
 })
+
+test('an uneven line is smoothed, a clean one is drawn sooner, and a far car does not stutter', () => {
+  // A car at a steady 20 m/s, its states stamped by a clock 5 s off ours, arriving through the given delays.
+  const run = (every, lag) => {
+    let t = 100000
+    const meshes = [], others = createMeshCars({ scene: fakeScene(), build: fakeBuild(meshes), now: () => t }), queue = []
+    for (let s = 0; s < 14000; s += every) queue.push({ at: 100000 + s + lag(s), u: { t: s + 5000, x: s * 0.02, y: 0, z: 0, h: 0, vx: 20, vz: 0, build: { vehicle: 1 } } })
+    queue.sort((a, b) => a.at - b.at)
+    let seq = -1, last = null, worst = 0, behind = 0
+    for (; t < 100000 + 13000; t += 16) {
+      while (queue.length && queue[0].at <= t) { const { u } = queue.shift(); if (u.t > seq) { seq = u.t; others.message({ type: 'mesh-car', id: 'a', u }) } }
+      others.frame({ dt: 0.016 })
+      const x = meshes[0]?.position.x
+      // After it has settled: how far each frame's step is from the 0.32 m it should be.
+      if (t > 108000) { worst = Math.max(worst, Math.abs(x - last - 0.32)); behind = (t - 100000) * 0.02 - x }
+      last = x
+    }
+    return { worst, behind }
+  }
+  const jitter = (s) => 40 + ((s * 7919) % 97) * 1.2
+  const clean = run(50, () => 40), rough = run(50, jitter), far = run(1000, () => 40)
+  assert.ok(clean.worst < 0.05, 'clean: ' + clean.worst)
+  assert.ok(clean.behind < 0.02 * (40 + DELAY), 'drawn sooner than the old fixed delay: ' + clean.behind)
+  assert.ok(rough.worst < 0.12, 'jittery: ' + rough.worst)
+  assert.ok(far.worst < 0.12, 'one state a second: ' + far.worst)
+})
+
+test('a reset is a jump, not a drive through the houses; the last build stands while states come without one', () => {
+  const s = [{ at: 0, x: 0, y: 0, z: 0, h: 0, vx: 0, vz: 0 }, { at: 50, x: 300, y: 0, z: 0, h: 0, vx: 0, vz: 0 }]
+  assert.equal(sample(s, 25).x, 0)
+  assert.equal(sample(s, 50).x, 300)
+  let t = 0
+  const meshes = [], others = createMeshCars({ scene: fakeScene(), build: fakeBuild(meshes), now: () => t })
+  const u = { x: 0, y: 0, z: 0, h: 0, vx: 0, vz: 0 }
+  others.message({ type: 'mesh-car', id: 'a', u })
+  others.frame()
+  assert.equal(meshes.length, 0, 'no car until it says which')
+  others.message({ type: 'mesh-car', id: 'a', u: { ...u, build: { vehicle: 3 } } })
+  others.message({ type: 'mesh-car', id: 'a', u })
+  others.frame()
+  assert.equal(meshes[0].build.vehicle, 3)
+})

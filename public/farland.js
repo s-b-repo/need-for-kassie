@@ -25,6 +25,7 @@ const { floor, round, hypot, max, min, sqrt, abs } = Math
 export const BAND = [0.9999, 0.999995] // the depth range it is drawn in, near to far
 export const REACH = 36000
 const RECENTRE = 3000
+const BLOCKS = 4 // blocks a side
 
 // Colours (linear): Highveld grass, bush on the slopes and kloofs, bare rock on the steepest faces.
 const GRASS = [0.2, 0.19, 0.11], BUSH = [0.085, 0.1, 0.055], ROCK = [0.2, 0.18, 0.15]
@@ -134,8 +135,19 @@ export function createFarland({ scene, terrain, low = false } = {}) {
   mesh.renderOrder = 999 // after the opaque world, before the sky (1000)
   mesh.castShadow = mesh.receiveShadow = false
   mesh.visible = false // until the first grid is built
+  // Drawn in blocks, so that the land behind the camera, or behind a building (sight.js), is left out. The
+  // camera's own far plane is much nearer than the mountains, so the renderer's test cannot be used.
+  mesh.layers.mask = 0
+  const blocks = Array.from({ length: BLOCKS * BLOCKS }, () => {
+    const b = new THREE.Mesh(new THREE.BufferGeometry(), material)
+    Object.assign(b, { name: 'farland', frustumCulled: false, matrixAutoUpdate: false, renderOrder: mesh.renderOrder })
+    b.userData.still = true
+    mesh.add(b)
+    return b
+  })
   scene?.add(mesh)
 
+  const corner = new THREE.Vector3()
   let cx = NaN, cz = NaN
   let lastBx0 = NaN, lastBz0 = NaN, lastBx1 = NaN, lastBz1 = NaN, lastEx = NaN, lastEz = NaN
   let lastFogR = NaN, lastFogG = NaN, lastFogB = NaN, lastFogX = NaN, lastFogY = NaN, lastFogZ = NaN, lastNat = NaN, lastEdge = NaN
@@ -149,6 +161,20 @@ export function createFarland({ scene, terrain, low = false } = {}) {
     geometry.setAttribute('color', new THREE.BufferAttribute(g.colour, 3))
     geometry.setIndex(n * n > 65535 ? new THREE.Uint32BufferAttribute(g.index, 1) : new THREE.Uint16BufferAttribute(g.index, 1))
     mesh.visible = true
+    // The blocks share the vertices; each has its own run of the triangles.
+    const cut = (k) => round((k * (n - 1)) / BLOCKS), Index = n * n > 65535 ? Uint32Array : Uint16Array
+    blocks.forEach((b, k) => {
+      const i0 = cut(k % BLOCKS), i1 = cut((k % BLOCKS) + 1), j0 = cut(floor(k / BLOCKS)), j1 = cut(floor(k / BLOCKS) + 1)
+      const index = new Index((i1 - i0) * (j1 - j0) * 6), box = new THREE.Box3()
+      let o = 0
+      for (let j = j0; j < j1; j++) for (let c = 6 * (j * (n - 1) + i0); c < 6 * (j * (n - 1) + i1); c++) index[o++] = g.index[c]
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) box.expandByPoint(corner.fromArray(g.position, 3 * (j * n + i)))
+      b.geometry.dispose()
+      b.geometry = new THREE.BufferGeometry()
+      for (const name of ['position', 'normal', 'color']) b.geometry.setAttribute(name, geometry.attributes[name])
+      b.geometry.setIndex(new THREE.BufferAttribute(index, 1))
+      b.geometry.boundingBox = box
+    })
   }
 
   return {
@@ -191,6 +217,7 @@ export function createFarland({ scene, terrain, low = false } = {}) {
     dispose() {
       scene?.remove(mesh)
       geometry.dispose()
+      for (const b of blocks) b.geometry.dispose()
       material.dispose()
     },
   }

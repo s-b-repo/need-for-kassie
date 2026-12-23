@@ -1,7 +1,12 @@
-// The small homes of the townships and informal settlements, drawn as built things instead of
+// Gauteng's homes, from shacks to suburban houses, drawn as built things instead of
 // extruded boxes: informal shacks of mixed corrugated sheets with tyres and stones on their roofs,
 // backyard rooms, brick outbuildings and garages, and township houses (the 40 m2 subsidised house,
-// the four-room matchbox house, one with a room built on). Models: tools/dwelling_assets.py
+// the four-room matchbox house, one with a room built on, later ones with tiles or a porch), and the
+// houses of the suburbs: face-brick ranch houses, hipped tile roofs, the iron-roofed verandas of the
+// old mining suburbs, townhouses, Tuscan and flat-roofed estate houses, thatch and Cape Dutch
+// revival. The kind depends on the size of the outline and on where it stands: iron roofs round the
+// old town centres, whole blocks of townhouses or estate houses elsewhere (pickHouse). Which house
+// really stands there is not known: these are types, not portraits. Models: tools/dwelling_assets.py
 // (public/assets/dwelling-props). Which outline is which comes from the look classifier
 // (public/looks.js, public/map/looks.pack): every outline it calls shack, backyard, outbuilding or
 // township, small enough to be one (drawn() says), is drawn here; city.js leaves out its walls and
@@ -35,9 +40,10 @@ import * as THREE from './three.module.min.js'
 import { streetPack } from './streetPack.js'
 import { LOOKS, height as lookHeight } from './looks.js'
 
+const HIP = 2 // added to a hipped roof's inset (the ridge's distance from each end, a share of the length)
 const { floor, min, max, abs, hypot, sqrt, sin, cos, atan2, PI } = Math
 
-export const LOOK = { shack: LOOKS.indexOf('shack'), backyard: LOOKS.indexOf('backyard'), outbuilding: LOOKS.indexOf('outbuilding'), township: LOOKS.indexOf('township') }
+export const LOOK = { shack: LOOKS.indexOf('shack'), backyard: LOOKS.indexOf('backyard'), outbuilding: LOOKS.indexOf('outbuilding'), township: LOOKS.indexOf('township'), house: LOOKS.indexOf('house') }
 const MINE = new Set(Object.values(LOOK))
 // Each model's size as drawn in Blender ([length, depth] in metres), its wall height (to the eaves
 // at the front; the pack's heights are walls), and its roof for the far shape: front and back eave
@@ -52,11 +58,39 @@ export const MODELS = {
   town1: { size: [6.8, 6.0], wall: 2.5, roof: [1, 1, 1 + (Math.tan((8 * PI) / 180) * 3.0) / 2.5, 0] },
   town2: { size: [9.4, 7.0], wall: 2.55, roof: [1, 1, 1 + (Math.tan((8 * PI) / 180) * 3.5) / 2.55, 0] },
   town3: { size: [12.8, 7.6], wall: 2.55, roof: [1, 1, 1 + (Math.tan((8 * PI) / 180) * 3.8) / 2.55, 0] },
+  shack4: { size: [6.6, 5.0], wall: 2.3, roof: [0.9, 0.86, 1, 0.16] },
+  shack5: { size: [6.0, 4.0], wall: 2.4, roof: [1, 2.05 / 2.4, 1, 0.5] },
+  shack6: { size: [5.6, 4.4], wall: 2.35, roof: [4.6 / 2.35, 4.3 / 2.35, 4.6 / 2.35, 0.5] },
+  shack7: { size: [7.4, 4.6], wall: 2.2, roof: [1, 1, 2.7 / 2.2, 0] },
+  zozo: { size: [4.8, 3.2], wall: 2.1, roof: [1, 1, 2.5 / 2.1, 0] },
+  rooms: { size: [10.2, 3.8], wall: 2.5, roof: [1, 2.2 / 2.5, 1, 0.5] },
+  town4: { size: [7.0, 6.2], wall: 2.5, roof: [1, 1, 1 + (Math.tan((17 * PI) / 180) * 3.1) / 2.5, 0] },
+  town5: { size: [10.6, 8.2], wall: 2.6, roof: [1, 1, 1 + (Math.tan((21 * PI) / 180) * 4.5) / 2.6, HIP + 0.39] },
+  ranch: { size: [17.0, 10.0], wall: 2.7, roof: [1, 1, 1 + (Math.tan((22 * PI) / 180) * 4.6) / 2.7, 0] },
+  hip: { size: [16.0, 11.0], wall: 2.75, roof: [1, 1, 1 + (Math.tan((25 * PI) / 180) * 5.2) / 2.75, HIP + 0.31] },
+  iron: { size: [12.5, 11.0], wall: 3.1, roof: [1, 1, 1 + (Math.tan((32 * PI) / 180) * 4.8) / 3.1, HIP + 0.36] },
+  thatch: { size: [14.5, 9.5], wall: 2.4, roof: [0.95, 0.95, 1 + (Math.tan((43 * PI) / 180) * 4.6) / 2.4, 0] },
+  dutch: { size: [16.0, 9.0], wall: 2.9, roof: [1, 1, 1 + (Math.tan((36 * PI) / 180) * 4.4) / 2.9, 0] },
+  simplex: { size: [10.5, 8.0], wall: 2.6, roof: [1, 1, 1 + (Math.tan((20 * PI) / 180) * 3.7) / 2.6, 0] },
+  duplex: { size: [10.0, 8.6], wall: 5.3, roof: [1, 1, 1 + (Math.tan((22 * PI) / 180) * 4.0) / 5.3, 0] },
+  tuscan: { size: [17.5, 12.5], wall: 5.8, roof: [1, 1, 1 + (Math.tan((20 * PI) / 180) * 5.4) / 5.8, HIP + 0.35] },
+  modern: { size: [17.0, 11.5], wall: 6.0, roof: [1, 1, 1, 0] },
 }
 export const NAMES = Object.keys(MODELS)
 export const NEAR = 140 // metres: the detailed models within this of the car
 export const CAP = 420 // copies of each model at most
 export const BIGGEST = [16, 11] // longer or deeper than this, an outline is not one small home
+export const HOUSE = { most: [27, 19], least: [7, 5], fill: 0.85 } // a suburban outline a model fits: size, and share of its box
+// The old town centres (x, z, metres round them), where iron roofs and verandas are common.
+export const OLD_TOWN = [
+  [4698,22159,5200], // Johannesburg
+  [19565,-28125,4200], // Pretoria
+  [16789,24052,1800], // Germiston
+  [31987,20868,1500], // Benoni
+  [-23208,11100,1500], // Krugersdorp
+  [25783,23735,1300], // Boksburg
+  [44157,27994,1500], // Springs
+]
 
 // Colours (linear). Walls: [r, g, b, finish] with finish 0 plaster, 1 block, 2 face brick, 3 sheets.
 // South African houses: cream and ochre plaster and face brick, grey block, rusted brick, and for the
@@ -64,6 +98,15 @@ export const BIGGEST = [16, 11] // longer or deeper than this, an outline is not
 const PLASTER = [[0.8, 0.75, 0.66], [0.78, 0.7, 0.52], [0.62, 0.66, 0.7], [0.8, 0.58, 0.45], [0.6, 0.7, 0.55], [0.8, 0.8, 0.78], [0.68, 0.55, 0.6], [0.82, 0.74, 0.62]]
 const BLOCK = [0.42, 0.42, 0.4], BRICK = [0.45, 0.2, 0.12], SHEETWALL = [0.4, 0.37, 0.34]
 const ROOFS = [[0.3, 0.16, 0.09], [0.4, 0.1, 0.07], [0.38, 0.4, 0.4], [0.45, 0.47, 0.48], [0.2, 0.34, 0.2], [0.32, 0.32, 0.31], [0.16, 0.16, 0.17], [0.15, 0.22, 0.36]]
+// Suburban: concrete and clay tiles, thatch, painted iron; the walls and the woodwork.
+const TILES = [[0.3, 0.12, 0.07], [0.36, 0.16, 0.09], [0.2, 0.1, 0.07], [0.13, 0.13, 0.135], [0.2, 0.2, 0.2], [0.28, 0.21, 0.15], [0.4, 0.2, 0.12]]
+const IRON = [[0.3, 0.07, 0.05], [0.1, 0.2, 0.13], [0.42, 0.44, 0.45], [0.3, 0.32, 0.33], [0.13, 0.14, 0.15], [0.32, 0.17, 0.11]]
+const FACE = [[0.36, 0.15, 0.09], [0.29, 0.12, 0.075], [0.42, 0.23, 0.13], [0.25, 0.13, 0.09], [0.46, 0.3, 0.19]]
+const SUBURB = [[0.8, 0.76, 0.66], [0.72, 0.66, 0.54], [0.8, 0.79, 0.76], [0.62, 0.58, 0.5], [0.7, 0.6, 0.45], [0.55, 0.54, 0.51]]
+const OCHRE = [[0.68, 0.5, 0.3], [0.62, 0.43, 0.27], [0.74, 0.6, 0.4], [0.66, 0.55, 0.42]]
+const CRISP = [[0.82, 0.82, 0.8], [0.76, 0.75, 0.72], [0.5, 0.5, 0.49]]
+const WOOD = [[0.3, 0.15, 0.07], [0.2, 0.1, 0.05], [0.75, 0.75, 0.73], [0.07, 0.07, 0.075], [0.06, 0.16, 0.1]]
+const TILED = 2, THATCHED = 4, PLAINROOF = 6 // added to a roof's age: what it is covered with (0 sheet iron)
 const TRIMS = [[0.08, 0.2, 0.5], [0.08, 0.34, 0.14], [0.55, 0.08, 0.05], [0.3, 0.17, 0.08], [0.78, 0.78, 0.76], [0.05, 0.05, 0.05], [0.7, 0.45, 0.05], [0.4, 0.06, 0.2], [0.25, 0.12, 0.05]]
 
 function hash(...v) {
@@ -102,24 +145,70 @@ export function box(pts) {
 // Whether a building with this look is drawn here: one of the small-home looks, on the ground, not
 // carried over a street, and small enough to be one home.
 export function drawn(look, b, bx = b?.pts ? box(b.pts) : null) {
-  if (!MINE.has(look) || !b || b.over || (b.base ?? 0) > 0.5 || !bx) return false
+  // A landmark or a shopfront built onto the mapped wall, or an outline that has had a piece cut off, stays.
+  if (!MINE.has(look) || !b || b.over || b.replica || b.bazaar || b.trimmed || (b.base ?? 0) > 0.5 || !bx) return false
+  if (look === LOOK.house) {
+    if (bx.L > HOUSE.most[0] || bx.D > HOUSE.most[1] || bx.L < HOUSE.least[0] || bx.D < HOUSE.least[1] || b.holes?.length || b.h > 9) return false
+    const p = b.pts
+    let a = 0
+    for (let i = 0; i < p.length; i += 2) { const j = (i + 2) % p.length; a += p[i] * p[j + 1] - p[j] * p[i + 1] }
+    return abs(a) / 2 >= HOUSE.fill * bx.L * bx.D
+  }
   return bx.L <= BIGGEST[0] && bx.D <= BIGGEST[1] && bx.D >= 1.6
 }
 
 // The model for an outline: by look and length, a little at random where both would do.
 export function pickModel(look, L, u) {
-  if (look === LOOK.township) return L < 8.2 ? 'town1' : L < 11.2 ? 'town2' : 'town3'
+  if (look === LOOK.township) return L < 8.2 ? (u < 0.3 ? 'town4' : 'town1') : L < 11.2 ? (u < 0.22 ? 'town5' : 'town2') : u < 0.2 ? 'town5' : 'town3'
   if (look === LOOK.outbuilding) return L < 5 ? 'room' : u < 0.7 ? 'outbuild' : 'garage'
-  if (look === LOOK.backyard && u < 0.45 && L < 7.5) return L < 5.4 ? 'room' : 'outbuild'
-  return L < 5.4 ? 'shack1' : L < 8.2 ? 'shack2' : 'shack3'
+  if (look === LOOK.backyard) {
+    if (L >= 7.5 && u < 0.6) return 'rooms'
+    if (u < 0.45 && L < 7.5) return L < 5.4 ? 'room' : 'outbuild'
+    if (u > 0.85 && L < 6.5) return 'zozo'
+  }
+  if (L < 5.4) return u < 0.2 ? 'zozo' : u > 0.94 ? 'shack6' : 'shack1'
+  if (L < 8.2) return u < 0.2 ? 'shack4' : u < 0.28 ? 'shack5' : u > 0.93 ? 'shack6' : u > 0.7 ? 'shack7' : 'shack2'
+  return u < 0.25 ? 'shack7' : u > 0.85 ? 'shack4' : 'shack3'
+}
+
+// The model for a suburban outline: its length and depth, its height, how it is placed (old: beside an old
+// town centre; poor: in a township or settlement; block: 0..1, the same for everything within a few streets), and a number of its own.
+export function pickHouse(L, D, h, { old = false, poor = false, block = 0.5, u = 0.5 } = {}) {
+  const from = (list) => { let s = u * list.reduce((n, [, w]) => n + w, 0); for (const [name, w] of list) if ((s -= w) < 0) return name; return list[0][0] }
+  // Among shacks and four-room houses the bigger home is an extended one, not an estate mansion.
+  if (poor) return h >= 4.6 ? 'duplex' : L < 13 ? from([['town5', 5], ['simplex', 3], ['town3', 2]]) : from([['hip', 5], ['ranch', 4], ['town3', D < 11 ? 2 : 0]])
+  if (h >= 4.6) return L < 13 ? (old ? from([['duplex', 1]]) : from([['duplex', 4], ['modern', 1]])) : from([['tuscan', 5], ['modern', 4]])
+  if (old) return L < 9.5 ? from([['iron', 5], ['simplex', 2]]) : L < 19 ? from([['iron', 11], ['hip', 4], ['ranch', 3], ['dutch', 1]]) : from([['ranch', 4], ['hip', 5], ['dutch', 2]])
+  // Townhouse complexes are all one kind; so are estates, nearly.
+  if (L < 13 && block < 0.32) return block < 0.2 ? 'simplex' : 'duplex'
+  if (L >= 12 && block > 0.82) return from([['tuscan', 5], ['modern', block > 0.92 ? 7 : 1], ['hip', 2]])
+  if (L < 11) return from([['simplex', 6], ['iron', 2], ['hip', 2], ['duplex', 1]])
+  return from([['ranch', 9], ['hip', 8], ['thatch', D < 13 ? 1.2 : 0], ['dutch', D < 12 ? 0.8 : 0], ['iron', L < 16 ? 1.2 : 0], ['modern', 0.9], ['tuscan', 0.9]])
 }
 
 const pick = (list, u) => list[floor(u * list.length) % list.length]
 // The copy's wall [r, g, b, finish], roof [r, g, b, rust] and trim [r, g, b, seed] colours.
-function paints(model, look, u, v, w) {
+function paints(model, look, u, v, w, block = 0.5) {
+  if (look === LOOK.house) {
+    const complex = model === 'simplex' || model === 'duplex'
+    // A complex is one colour throughout; everyone else paints their own.
+    const c = complex ? (block * 37.7) % 1 : u, r = complex ? (block * 91.3) % 1 : w, age = 0.15 + 0.7 * v
+    const wall = model === 'ranch' ? (v < 0.75 ? [...pick(FACE, c), 2] : [...pick(SUBURB, c), 0])
+      : model === 'tuscan' ? [...pick(OCHRE, c), 0] : model === 'modern' || model === 'dutch' ? [...pick(CRISP, model === 'dutch' ? 0 : c), 0]
+      : complex && r < 0.5 ? [...pick(FACE, c), 2] : model === 'hip' && v < 0.25 ? [...pick(FACE, c), 2] : [...pick(SUBURB, c), 0]
+    const roof = model === 'thatch' || (model === 'dutch' && v < 0.35) ? [0.24, 0.19, 0.12, THATCHED + age]
+      : model === 'modern' ? [0.38, 0.37, 0.35, PLAINROOF] : model === 'iron' ? [...pick(IRON, r), 0.2 + 0.5 * v] : [...pick(TILES, r), TILED + age]
+    if (model === 'town3') return [wall, [...pick(ROOFS, w), age], [...pick(TRIMS, u), v]]
+    return [wall, roof, [...(model === 'iron' ? pick([WOOD[2], WOOD[4], [0.3, 0.05, 0.04]], w) : pick(WOOD, complex ? r : w)), v]]
+  }
+  if (model === 'town4' || model === 'town5') {
+    const wall = model === 'town5' && v < 0.3 ? [...pick(FACE, u * 5), 2] : [...pick(PLASTER, v), 0]
+    return [wall, [...pick(TILES, w), TILED + 0.2 + 0.5 * v], [...pick(TRIMS, (v * 5.3) % 1), v]]
+  }
+  if (model === 'zozo') return [[...SHEETWALL, 3], [...ROOFS[3], 0.3 + 0.3 * v], [...pick(TRIMS, w), u]]
   if (model.startsWith('shack')) return [[...SHEETWALL, 3], [...pick(ROOFS.slice(0, 4), u), 0.35 + 0.6 * v], [...pick(TRIMS, w), u]]
   let wall
-  if (model === 'outbuild' || model === 'garage') wall = v < 0.55 ? [...BRICK, 2] : v < 0.8 ? [...BLOCK, 1] : [...pick(PLASTER, u), 0]
+  if (model === 'outbuild' || model === 'garage' || model === 'rooms') wall = v < 0.55 ? [...BRICK, 2] : v < 0.8 ? [...BLOCK, 1] : [...pick(PLASTER, u), 0]
   else if (model === 'room') wall = v < 0.6 ? [...BLOCK, 1] : [...pick(PLASTER, u), 0]
   else wall = v < 0.28 ? [...BLOCK, 1] : v < 0.38 ? [...BRICK, 2] : [...pick(PLASTER, u), 0]
   const roof = look === LOOK.township ? pick(ROOFS, w) : pick(ROOFS.slice(0, 6), w)
@@ -130,6 +219,16 @@ function paints(model, look, u, v, w) {
 export function planDwellings(tile, looks = null, city = null) {
   const out = []
   if (!tile?.buildings) return out
+  // Which blocks of 260 m are township: small homes against suburban houses.
+  const cell = (x, z) => floor(x / 260) + '_' + floor(z / 260), share = new Map()
+  tile.buildings.forEach((b, i) => {
+    const look = looks?.looks ? looks.looks[i] : b.type
+    if (look !== LOOK.house && look !== LOOK.shack && look !== LOOK.backyard && look !== LOOK.township) return
+    const k = cell(b.pts[0], b.pts[1]), n = share.get(k) ?? [0, 0]
+    n[look === LOOK.house ? 1 : 0]++
+    share.set(k, n)
+  })
+  const township = (x, z) => { const n = share.get(cell(x, z)); return !!n && n[0] > 1.5 * n[1] }
   const road = (e) => e.kind < 10 && !e.lift
   tile.buildings.forEach((b, i) => {
     const look = looks?.looks ? looks.looks[i] : b.type
@@ -137,18 +236,21 @@ export function planDwellings(tile, looks = null, city = null) {
     const bx = box(b.pts)
     if (!drawn(look, b, bx)) return
     const u = hash(bx.x, bx.z, 1), v = hash(bx.x, bx.z, 2), w = hash(bx.x, bx.z, 3)
-    const model = pickModel(look, bx.L, u)
+    const house = look === LOOK.house, block = hash(floor(bx.x / 260), floor(bx.z / 260), 7)
+    const model = house ? pickHouse(bx.L, bx.D, b.h, { old: OLD_TOWN.some(([x, z, r]) => hypot(bx.x - x, bx.z - z) < r), poor: township(bx.x, bx.z), block, u }) : pickModel(look, bx.L, u)
     // The length along x; the front to the nearest street for a house, either side for the rest.
     let angle = atan2(-bx.uz, bx.ux)
     let flip = w < 0.5
-    if (look === LOOK.township && city?.nearestRoad) {
-      const r = city.nearestRoad(bx.x, bx.z, 30, road)
+    if ((house || look === LOOK.township) && city?.nearestRoad) {
+      const r = city.nearestRoad(bx.x, bx.z, house ? 45 : 30, road)
       if (r) flip = (r.x - bx.x) * -bx.uz + (r.z - bx.z) * bx.ux < 0
     }
     if (flip) angle += PI
     // city.js has already given a typed building a believable height, which collision uses too.
-    const h = min(6, max(1.8, b.type === look ? b.h : lookHeight(look, b.h ?? 3, { seed: v })))
-    const [wall, roof, trim] = paints(model, look, u, v, w)
+    let h = min(6, max(1.8, b.type === look ? b.h : lookHeight(look, b.h ?? 3, { seed: v })))
+    // The map says 3 m for most houses: a two-storey kind stands as high as its two storeys.
+    if (house) h = MODELS[model].wall > 5 ? max(h, 5.1 + 0.7 * v) : min(h, 3.4)
+    const [wall, roof, trim] = paints(model, look, u, v, w, block)
     out.push({ i, key: b.key, model, x: bx.x, y: b.g ?? 0, z: bx.z, angle, L: bx.L, D: bx.D, h, wall, roof, trim, down: !!b.down, sink: b.down ? 99 : 0, fell: 0 })
   })
   return out
@@ -205,6 +307,9 @@ varying float vDwY;
 varying float vRibU;
 varying float vRibV;
 varying vec3 vRibT;
+#ifdef DW_FAR
+varying float vDwTop;
+#endif
 `
 const FAR_V = /* glsl */ `
 attribute vec4 aCorner;
@@ -216,7 +321,8 @@ uniform vec3 uNear;
 // The far shape's corner and normal from its size and roof, in world space (the mesh sits at the origin).
 const FAR_NORMAL = /* glsl */ `
 float dwL = aSize.x, dwD = aSize.y, dwH = aSize.z;
-float eF = aShape.x * dwH, eB = aShape.y * dwH, ridge = aShape.z * dwH, rz = aShape.w * dwD;
+float dwHip = aShape.w > 1.5 ? aShape.w - 2.0 : 0.0;
+float eF = aShape.x * dwH, eB = aShape.y * dwH, ridge = aShape.z * dwH, rz = aShape.w > 1.5 ? 0.0 : aShape.w * dwD;
 int face = int(aCorner.w + 0.5);
 vec3 dwN = vec3(0.0, 0.0, 1.0);
 if (face == 1) dwN = vec3(0.0, 0.0, -1.0);
@@ -224,6 +330,7 @@ else if (face == 2 || face == 6) dwN = vec3(-1.0, 0.0, 0.0);
 else if (face == 3 || face == 7) dwN = vec3(1.0, 0.0, 0.0);
 else if (face == 4) dwN = normalize(vec3(0.0, max(dwD * 0.5 - rz, 1e-3), ridge - eF));
 else if (face == 5) dwN = normalize(vec3(0.0, max(rz + dwD * 0.5, 1e-3), eB - ridge));
+if (dwHip > 0.0 && face > 5) dwN = normalize(vec3((face == 6 ? -1.0 : 1.0) * (ridge - eF), dwHip * dwL, 0.0));
 float ca = cos(aPlace.w), sa = sin(aPlace.w);
 vec3 objectNormal = vec3(ca * dwN.x + sa * dwN.z, dwN.y, -sa * dwN.x + ca * dwN.z);
 #ifdef USE_TANGENT
@@ -232,7 +339,7 @@ vec3 objectTangent = vec3(1.0, 0.0, 0.0);
 `
 const FAR_BEGIN = /* glsl */ `
 vec3 lp;
-lp.x = aCorner.x * dwL;
+lp.x = aCorner.x * dwL * (aCorner.z > 1.5 ? 1.0 - 2.0 * dwHip : 1.0);
 lp.z = aCorner.z > 1.5 ? rz : aCorner.y * dwD;
 lp.y = aCorner.z < 0.5 ? -0.5 : (aCorner.z < 1.5 ? (aCorner.y > 0.0 ? eF : eB) : ridge);
 vDwY = lp.y;
@@ -252,6 +359,9 @@ vRoof = aRoof;
 vTrim = aTrim;
 {
 #ifdef DW_FAR
+  // A hipped roof has slopes where a gable has its end walls.
+  if (dwHip > 0.0 && aCorner.w > 5.5) vPaint = vec4(1.0, 1.0, 1.0, 3.0 / 7.0);
+  vDwTop = aSize.z;
   vec4 dwWorld = vec4(transformed, 1.0);
   vec3 dwWN = normalize(objectNormal);
 #else
@@ -282,6 +392,9 @@ varying float vDwY;
 varying float vRibU;
 varying float vRibV;
 varying vec3 vRibT;
+#ifdef DW_FAR
+varying float vDwTop;
+#endif
 float dwHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float dwNoise(vec3 x) {
   vec3 i = floor(x), f = fract(x);
@@ -304,7 +417,28 @@ float dwRough = 0.88, dwMetal = 0.0, dwRib = 0.0;
 vec3 dwGlow = vec3(0.0);
 float dwFade = 1.0 - uLow;
 bool sheetWall = dwKind > 1.5 && dwKind < 2.5 && vWall.a > 2.5;
-if (dwKind > 0.5 && dwKind < 1.5 || dwKind > 2.5 && dwKind < 3.5 || sheetWall) {
+bool roofed = dwKind > 2.5 && dwKind < 3.5;
+if (roofed && vRoof.a > 5.5) {
+  dwC *= vRoof.rgb * (0.9 + 0.2 * dwNoise(vDwP * 0.9));
+} else if (roofed && vRoof.a > 3.5) {
+  // Thatch: combed reed, grey and darker with age, streaked down the slope.
+  float reed = dwNoise(vec3(vRibU * 38.0, vRibV * 2.2, 1.0)), tuft = dwNoise(vec3(vRibU * 3.0, vRibV * 1.1, 7.0));
+  dwC *= vRoof.rgb * mix(1.0, 0.62 + 0.76 * reed, dwFade * (1.0 - smoothstep(0.3, 0.9, fwidth(vRibU * 38.0)))) * (0.75 + 0.5 * tuft);
+  dwC = mix(dwC, vec3(dot(dwC, vec3(0.4))), (vRoof.a - 4.0) * 0.7);
+  dwRib = (reed - 0.5) * 0.5 * dwFade;
+  dwRough = 1.0;
+} else if (roofed && vRoof.a > 1.5) {
+  // Tiles: 300 mm wide, courses 320 mm apart, each tile a shade of its own, lichen where it stays damp.
+  float tu = vRibU / 0.3, tv = vRibV / 0.32;
+  float tf = dwFade * (1.0 - smoothstep(0.3, 0.8, max(fwidth(tu), fwidth(tv))));
+  float id = dwHash(vec3(floor(tu), floor(tv), 2.0)), course = fract(tv);
+  dwC *= vRoof.rgb * mix(1.0, 0.84 + 0.32 * id, tf);
+  dwC *= 1.0 - 0.5 * tf * smoothstep(0.8, 1.0, max(course, 1.0 - course * 8.0));
+  float moss = smoothstep(0.55, 0.85, dwNoise(vec3(vDwP.xz * 0.8, 3.0)) * 0.7 + dwNoise(vDwP * 4.0) * 0.3 + (vRoof.a - 2.0) * 0.18 - 0.08);
+  dwC = mix(dwC, dwC * 0.55 + vec3(0.035, 0.04, 0.025), moss * 0.7);
+  dwRib = sin(6.2831853 * tu) * 0.3 * tf;
+  dwRough = 0.82;
+} else if (dwKind > 0.5 && dwKind < 1.5 || roofed || sheetWall) {
   // Corrugated iron: 76 mm ribs, faded out before they shimmer; lapped sheets of different paint and rust.
   float ph = vRibU / 0.076;
   float rib = cos(6.2831853 * ph);
@@ -345,6 +479,16 @@ if (dwKind > 0.5 && dwKind < 1.5 || dwKind > 2.5 && dwKind < 3.5 || sheetWall) {
   } else {
     dwC *= 0.93 + 0.1 * dwNoise(vDwP * 3.0);
   }
+#ifdef DW_FAR
+  // From afar the windows are painted on.
+  if (fin < 2.5 && vDwTop > 2.55) {
+    float wu = fract(u / 3.1), storey = mod(vDwY, 2.75);
+    float pane = step(0.3, wu) * step(wu, 0.72) * step(1.0, storey) * step(storey, 2.15) * step(vDwY, vDwTop - 0.15) * step(0.0, vDwY);
+    pane *= 1.0 - smoothstep(0.35, 0.9, fwidth(u) / 1.4);
+    dwC = mix(dwC, vec3(0.045, 0.055, 0.065), pane * 0.85);
+    if (fract(vTrim.a * 7.13) > 0.42) dwGlow = vec3(1.0, 0.6, 0.28) * 0.3 * uNight * pane;
+  }
+#endif
   // Rain splash and dust low on the wall.
   dwC *= mix(0.72, 1.0, smoothstep(0.0, 0.6, vDwY));
 } else if (dwKind > 5.5) {

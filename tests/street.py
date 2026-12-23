@@ -78,6 +78,11 @@ try:
         print("Metro response", js("[__roam.car.speed,__roam.chase.heat,__roam.chase.units.length]"),flush=True)
         key("Escape")
         page.get_by_text("Leave free roam").click()
+        # The Daily Gogga (frontpage.js) stays up until it is read, if the drive was long enough for one.
+        try:
+            page.wait_for_selector(".gogga-close",timeout=20000)
+            page.click(".gogga-close")
+        except Exception: pass
         until("!window.__roam")
         assert not errors,errors
         browser.close()

@@ -75,7 +75,13 @@ void main() {
   // Evened out first, then clipped: a lamp in the night photo is no brighter, against its sky, than the sun's glare in a day one.
   vec3 a = clipped(texture2D(tA, vUv).rgb * uScaleA);
   vec3 b = clipped(texture2D(tB, vUv).rgb * uScaleB);
-  gl_FragColor = vec4(mix(a, b, uMix), 1.0);
+  vec3 c = mix(a, b, uMix);
+  // With the sun clipped away only blue sky is left, and open shade came out navy. In a street the walls
+  // and tar in the sun light the shade as well, warm on cool: the blue is eased by that much. Dawn and
+  // dusk, warmer than they are blue, keep all their colour.
+  float cool = clamp(2.0 * (c.b - c.r) / max(c.b, 1e-4), 0.0, 1.0);
+  c = mix(c, vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.02, 1.0, 0.98), 0.72 * cool);
+  gl_FragColor = vec4(c, 1.0);
 }`
 
 export function createSkyLight({ renderer, url = (id) => `/assets/sky-${id}.bin` }) {

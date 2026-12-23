@@ -100,14 +100,18 @@ with sync_playwright() as pw:
         snap = lambda name: a.screenshot(path=name+'.png')
         start = cash(a)
         assert start == (10000 if soweto else 40) and a.inner_text('#cash').replace(' ', ' ') == ('R10 000' if soweto else 'R40')
-        a.click('#music')
+        # The menu music is on until it is turned off.
         assert a.get_attribute('#music','aria-pressed')=='true'
         a.click('#music')
+        assert a.get_attribute('#music','aria-pressed')=='false'
+        a.click('#music')
         snap('Garage')
+        a.click('#lights')
         a.click('[aria-label="glow Hot pink"]')
         a.click('#tune')
         a.click('[aria-label="Engine"]')
         a.reload()
+        a.click('#lights')
         a.wait_for_selector('[aria-label="glow Hot pink"].chosen')
         assert '238' in a.inner_text('#spec')
         a.click('#reset')
@@ -128,6 +132,10 @@ with sync_playwright() as pw:
             a.wait_for_timeout(350)
             snap(name)
             assert 'view only' in a.inner_text('#race').lower() and 'kss' in a.inner_text('#name').lower()
+        for group, cards in [('security', 3), ('ministerial', 3)]:
+            a.click('#' + group)
+            assert a.locator('.fleet-rail button').count() == cards
+            assert 'view only' in a.inner_text('#race').lower()
         a.click('#race')
         assert a.is_visible('#garage') and a.is_hidden('#overlay')
         a.keyboard.press('Digit1')

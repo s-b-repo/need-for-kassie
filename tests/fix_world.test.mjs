@@ -136,7 +136,7 @@ test('world.js unrest toggle preserves kss-block and wreck stops and carries y e
 test('world.js VIP convoy guards, blockers, elevation, ordering, and collisions', () => {
   assert.match(worldSrc, /import \{ createBlueLights, TIERS \} from '\.\/bluelights\.js'/, 'imports TIERS')
   assert.match(worldSrc, /const holdVip = !!\(job && !job\.convoy\) \|\| !!mission \|\| racing\(\) \|\| !!bust/, 'holdVip guards auto-spawn')
-  assert.match(worldSrc, /vip\.frame\(dt, car, job\?\.convoy \? 0 : chase\.heat, \{ hold: holdVip, blockers \}\)/, 'passes hold and blockers to vip.frame')
+  assert.match(worldSrc, /vip\.frame\(dt, car, job\?\.convoy \? 0 : chase\.heat, \{ hold: holdVip, blockers, night: ministersOut\(hours\) \}\)/, 'passes hold and blockers to vip.frame')
   assert.match(worldSrc, /u\.role === 3\) blockers\.push/, 'includes roadblock role 3 cars in blockers')
   assert.match(worldSrc, /chase\.wrecks\) blockers\.push/, 'includes chase.wrecks in blockers')
   assert.match(worldSrc, /hunters\.wrecks\) blockers\.push/, 'includes hunters.wrecks in blockers')
@@ -176,7 +176,7 @@ test('world.js state hygiene, guards, tolls, and leave() cleanup', () => {
   assert.match(gridSrc, /wear\.reset\(0\)/, 'grid resets wear')
   assert.match(gridSrc, /car\.surge = 0; car\.hidden = false; car\.dents = null/, 'grid clears surge/hidden/dents')
   const custSrc = sliceFn(worldSrc, 'function openCustomizer(tabName = customTab)')
-  assert.match(custSrc, /if \(travelling \|\| bust \|\| farewell \|\| cutting\) return/, 'openCustomizer guarded')
+  assert.match(custSrc, /if \(travelling \|\| bust \|\| farewell \|\| cutting\?\.done\) return/, 'openCustomizer guarded, but not while a scene only waits')
   assert.match(worldSrc, /if \(!racing\(\) && !mission && docket\.tick\(/, 'docket.tick paused in race/mission')
   assert.match(worldSrc, /if \(!racing\(\) && !mission\) cases\.frame\(/, 'cases.frame paused in race/mission')
   assert.match(worldSrc, /if \(wallet\.spend\(n\.fee, n\.gantry\)\) \{\s*n\.commit\?\.\(\)/, 'toll only commits when spend succeeds')

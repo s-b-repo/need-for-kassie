@@ -2,9 +2,10 @@
 // sit in, how fast they go, and how likely they are to crash. Pure logic: roam.js Traffic keeps one per car
 // and asks it when a car changes lane or turns. Minibus taxis keep their own rules in roam.js (dare).
 //
-//   driver(random, { impaired, slow })  a new driver. impaired, slow: shares from rhythm.js traffic()
+//   driver(random, { impaired, slow, senseless })  a new driver. impaired, slow: shares from rhythm.js traffic()
 //     { type, pace, signal: { lead, chance }, swing, headway, fastLane, weave, risk, phase }
-//       type      'careful' | 'ordinary' | 'chancer' | 'dawdler' | 'speedster' | 'impaired'
+//       type      'careful' | 'ordinary' | 'chancer' | 'dawdler' | 'speedster' | 'impaired' | 'senseless' (baddrivers.js)
+//       wild      1 has been drinking, 2 senseless, 0 neither; dark: a drinker who forgot the lights
 //       pace      share of the speed limit they hold (a dawdler 0.33..0.5: 40 to 60 in a 120)
 //       signal    lead: seconds they indicate before moving; chance: how often they indicate at all
 //       swing     the most lanes they cross in one go: a chancer cuts across two to make a turn
@@ -29,7 +30,7 @@
 // Shares and numbers are game choices, not statistics. Nobody in a crash is hurt.
 const { min, max, floor } = Math
 
-export const TYPES = ['careful', 'ordinary', 'chancer', 'dawdler', 'speedster', 'impaired']
+export const TYPES = ['careful', 'ordinary', 'chancer', 'dawdler', 'speedster', 'impaired', 'senseless']
 // Shares of an ordinary midday: dawdlers and impaired drivers come from rhythm.js.
 const SHARE = { careful: 0.34, ordinary: 0.38, chancer: 0.14, speedster: 0.14 }
 export const HOLD = [90, 240] // s a crashed car blocks its lane
@@ -40,21 +41,23 @@ const SPEC = {
   dawdler: { pace: [0.33, 0.5], signal: { lead: [3, 5], chance: 0.9 }, swing: 1, headway: [2.5, 3.5], weave: 0.2, risk: 0.0008, rate: 0.6, fastLane: true },
   speedster: { pace: [1.18, 1.35], signal: { lead: [0.3, 0.9], chance: 0.45 }, swing: 2, headway: [0.5, 0.9], weave: 0.1, risk: 0.004, rate: 2.8, fastLane: true },
   impaired: { pace: [0.8, 1.2], signal: { lead: [0, 2], chance: 0.25 }, swing: 2, headway: [0.8, 2.5], weave: 0.7, risk: 0.02, rate: 1.8 },
+  senseless: { pace: [1.05, 1.3], signal: { lead: [0, 0.3], chance: 0.08 }, swing: 2, headway: [0.3, 0.7], weave: 0.12, risk: 0.006, rate: 2.8 },
 }
 const between = (random, [a, b]) => a + (b - a) * random()
 
-export function driver(random = Math.random, { impaired = 0.003, slow = 0.07 } = {}) {
+export function driver(random = Math.random, { impaired = 0.003, slow = 0.07, senseless = 0 } = {}) {
   const r = random()
   let type
   if (r < impaired) type = 'impaired'
   else if (r < impaired + slow) type = 'dawdler'
+  else if (r < impaired + slow + senseless) type = 'senseless'
   else {
     let x = random(), sum = 0
     type = 'ordinary'
     for (const [k, p] of Object.entries(SHARE)) { sum += p; if (x < sum) { type = k; break } }
   }
   const s = SPEC[type]
-  return {
+  const d = {
     type,
     pace: between(random, s.pace),
     signal: { lead: between(random, s.signal.lead), chance: s.signal.chance },
@@ -65,7 +68,12 @@ export function driver(random = Math.random, { impaired = 0.003, slow = 0.07 } =
     risk: s.risk,
     rate: s.rate,
     phase: random(),
+    wild: type === 'impaired' ? 1 : type === 'senseless' ? 2 : 0,
+    dark: false,
   }
+  // From a drink too many to hardly able to stand: over the line at worst. One in eight forgets the lights.
+  if (d.wild === 1) { d.weave = 0.45 + 0.65 * d.phase; d.dark = (d.phase * 13.7) % 1 < 0.125 }
+  return d
 }
 
 // The lane a driver settles in. Most keep left (the kerb side) unless overtaking; a dawdler or a speedster

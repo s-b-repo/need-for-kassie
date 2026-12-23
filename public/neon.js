@@ -116,7 +116,7 @@ export function* plan(tile, city, terrain, signs = [], density = 1) {
   for (const b of tile.buildings) {
     if (++done % 2 === 0) yield out
     const p = b.pts, n = p.length / 2
-    if (b.made || b.down || n < 3 || b.h < 4.2) continue
+    if (b.made || b.down || b.replica || b.bazaar || n < 3 || b.h < 4.2) continue
     let cx = 0, cz = 0, area = 0
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n

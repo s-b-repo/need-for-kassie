@@ -337,7 +337,7 @@ class Drop {
       this.theta += this.omega * dt
       this.posed()
       // Down once its top meets the street (or near enough flat).
-      const top = this.pieces.reduce((lo, p) => min(lo, p.p.y - ground(p.p.x, p.p.z)), Infinity)
+      const top = this.pieces.reduce((hi, p) => max(hi, p.p.y - ground(p.p.x, p.p.z)), -Infinity)
       if (this.theta > 1.42 || (this.theta > 0.6 && top < 0.4)) {
         this.loosen(this.push)
         event = 'impact'

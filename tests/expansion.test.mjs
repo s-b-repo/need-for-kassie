@@ -153,13 +153,13 @@ test('bluelights supports deputy, minister, and cabinet tiers plus dossier grabs
 })
 
 test('expanded fleet, glow colours, animated glow modes, and drift tuning', () => {
-  assert.equal(vehicles.length, 21)
-  assert.equal(bodies.length, 21)
-  assert.equal(factory.length, 21)
-  assert.equal(BOOT.length, 21)
-  assert.equal(VEHICLE_BUILT.length, 21)
+  assert.equal(vehicles.length, 22)
+  assert.equal(bodies.length, 22)
+  assert.equal(factory.length, 22)
+  assert.equal(BOOT.length, 22)
+  assert.equal(VEHICLE_BUILT.length, 22)
   assert.equal(lights.length, 12)
-  for (const id of [17, 18, 19, 20]) {
+  for (const id of [17, 18, 19, 20, 21]) {
     assert.ok(drivable.includes(id))
     assert.ok(prices[id] > 0)
   }

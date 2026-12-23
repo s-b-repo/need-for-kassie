@@ -123,7 +123,7 @@ export async function playMission(id, { seed = 11, vehicle = null, log = false, 
   const stops = fixed ? fixed.map((l) => [...l.stop]) : (m.stops ?? []).map(([name, la, lo]) => [name, ...proj.world(la, lo)])
   const readTile = async (x, y) => tile(x, y)
   // Some stops have something to do (missionbeats.js): the car stands still there until it is done.
-  let made = 0, held = 0
+  let made = 0, held = 0, spot = null
   let step = 0, time = 0, route = null, cursor = 2, wander = null, wanderAt = -1e9, hiding = false
   let stuck = 0, backing = 0, lock = 0, recovers = 0, metres = 0, peak = 0, busts = 0, boxes = 0, wrecks = 0, lost = null, rams = 0
   const out = (won, why) => ({ id, seed, won, why, time: Math.round(time), limit: m.limit, peak, damage: +car.damage.toFixed(2), recovers, km: +(metres / 1000).toFixed(1), heat: +chase.heat.toFixed(1), ...(ghost ? { busts, boxes, wrecks, lost } : {}) })
@@ -237,6 +237,9 @@ export async function playMission(id, { seed = 11, vehicle = null, log = false, 
       if (stuck > 1.5) { backing = 1.1; lock = input.dir >= 0 ? -1 : 1 }
       if (stuck > 7) { recover(car, city); recovers++; stuck = 0; cursor = 2 }
     } else stuck = max(0, stuck - STEP * 2)
+    // Backing out keeps `stuck` low, so shuffling to and fro on one spot for 12 s counts as stuck too.
+    if (hiding || standing || !route || !spot || hypot(car.x - spot.x, car.z - spot.z) > 12) spot = { x: car.x, z: car.z, t: time }
+    else if (time - spot.t > 12) { recover(car, city); recovers++; stuck = backing = 0; cursor = 2; spot = null }
     const px = car.x, pz = car.z, hurt = car.damage, sp = car.speed
     drive(car, input, s, env, city)
     if (log && car.damage - hurt > 0.02) console.log(`  ${time.toFixed(1)} s hit +${(car.damage - hurt).toFixed(2)} at ${sp.toFixed(1)} m/s, impact ${car.impact.toFixed(1)}, wall ${!!car.wall}, off ${car.off}, dir ${input.dir.toFixed(2)} brake ${input.brake.toFixed(2)}, ${chase.units.length} units`)

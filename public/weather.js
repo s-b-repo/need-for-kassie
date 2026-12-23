@@ -410,7 +410,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     overcast: new THREE.Color(0.59, 0.64, 0.71),
     stormBase: new THREE.Color(0.085, 0.105, 0.145),
     cloudNight: new THREE.Color(0.048, 0.038, 0.033),
-    skyLightDay: new THREE.Color(0.74, 0.86, 1),
+    skyLightDay: new THREE.Color(0.93, 0.97, 1), // near white: skylight.js brings the sky's own colour
     skyLightNight: new THREE.Color(0.22, 0.29, 0.48),
     groundDay: new THREE.Color(0.44, 0.34, 0.24), // warm Gauteng red-earth & veld bounce
     groundNight: new THREE.Color(0.24, 0.17, 0.105),

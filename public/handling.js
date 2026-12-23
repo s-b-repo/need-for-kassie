@@ -44,6 +44,7 @@ const AID = {
   window: 1.3, // most front slip, in peak slips, that steering may ask for
   brakeF: 0.8, brakeR: 0.4, // share of an axle's grip the brakes may take while it corners at its limit
   traction: 0.45, // the same for drive
+  ease: 0.75, // share of the throttle let off when the wheel asks for more than the front tyres can turn
   catch: 0.9, // countersteer per radian of rear slip beyond its peak
   calm: 3, // yaw damping, 1/s, while the rear slides
   hold: 25, // yaw pull, 1/s², per radian of rear slip beyond its peak
@@ -167,10 +168,10 @@ export function drive(c, k, s, env, city, body = BODY) {
       else hold = 1.2 * clamp(-u / 2, 0, 1)
     }
     c.rpm = clamp(c.rpm + (revs - c.rpm) * ease, 0, 1)
-    const boost = c.fire && !flying ? 9 * clamp((top - u) / 2, 0, 1) : 0
+    let boost = c.fire && !flying ? 9 * clamp((top - u) / 2, 0, 1) : 0
 
     // ---- steering ----
-    const quick = (abs(want) > abs(c.steer) ? 7 / (1 + abs(u) / 60) : 11) * steerRate
+    const quick = (abs(want) > abs(c.steer) ? 10 / (1 + abs(u) / 60) : 11) * steerRate
     c.steer += (want - c.steer) * (1 - exp(-h * (20 * steerRate + (quick - 20 * steerRate) * aid)))
     const lock = (driftMode ? 0.68 : 0.6) / (1 + (abs(u) / 26) ** 1.6)
     let turn = c.steer * lock
@@ -178,7 +179,15 @@ export function drive(c, k, s, env, city, body = BODY) {
     if (help > 0 && u > 0) {
       // Keep the front tyres near their best slip angle instead of scrubbing past it.
       const going = atan2(v + a * c.w, u), most = AID.window * PEAK_F
+      const asked = turn
       turn += help * (clamp(turn, going - most, going + most) - turn)
+      // Full lock on full throttle (two keys held) would push the car wide: the aids lift off for the driver
+      // until the front bites. Not in drift mode or on the handbrake, which are for sliding.
+      if (!driftMode && !hand) {
+        const wide = clamp((abs(asked) - abs(turn)) / 0.05, 0, 1) * help
+        if (thrust > 0) thrust *= 1 - AID.ease * wide
+        boost *= 1 - wide
+      }
       // When the rear steps out, steer into the slide. The handbrake asks for the slide, so not then.
       const out = sign(rearSlip) * max(0, abs(rearSlip) - 1.2 * PEAK_R)
       turn = clamp(turn + (hand ? 0 : help * AID.catch * out), -0.6, 0.6)
@@ -352,7 +361,8 @@ export function drive(c, k, s, env, city, body = BODY) {
       // Local climb rate of the surface under the wheels, along travel: avoids launching on flat
       // crests, avoids stale ballistic vy injecting slope gravity, and avoids frame-phase landing bugs.
       let slopeVy = 0
-      if (run > 0.05) {
+      // Out of a pothole the car climbs with the hole's far side: that is no ramp, and must not throw it up.
+      if (run > 0.05 && hump >= 0) {
         // Use a 1 m span on terrain/bridge decks so 1 cm segment seams never turn into ski jumps;
         // use 5 cm on speed humps/roundabouts so their crest slope stays crisp.
         const probe = hump > 0 ? 0.05 : 1.0, ax = c.x + (c.vx / run) * probe, az = c.z + (c.vz / run) * probe
@@ -374,7 +384,10 @@ export function drive(c, k, s, env, city, body = BODY) {
       // A raised kerb or speed hump (hump > 0) imparts its vertical kick when struck at speed; plain
       // terrain and bridge ramps use the local forward slope so flat lips never launch the car.
       const kerbVy = hump > 0 && rise > 0 ? rise / dt : -Infinity
-      c.y = on.y
+      // A small step up between two decks (where a ramp meets a carriageway a little higher) is ridden over
+      // within a metre or so, not in one frame.
+      const climb = 0.6 * run * dt + 0.02
+      c.y = on.e && !c.air && rise > climb && rise < 0.8 ? c.y + climb : on.y
       // Carry the local slope's climb rate (not the frame-averaged jump over a kerb or lip).
       c.vy = clamp(max(slopeVy, kerbVy), -most, most)
       c.air = 0

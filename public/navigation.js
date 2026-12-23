@@ -29,7 +29,7 @@ export async function planLeg(start, stop, read) {
     graph.nearestRoad(start.x, start.z, 180, street) ?? graph.nearestRoad(start.x, start.z, 300)
   if (!from) return null
   // Connect to the far end in the direction of travel on one-way roads.
-  const entry = graph.nodes.get(
+  const near = graph.nodes.get(
     from.e.flags & flags.oneway || from.s > from.e.len / 2 ? from.e.b : from.e.a,
   )
   const choices = []
@@ -40,8 +40,14 @@ export async function planLeg(start, stop, read) {
   choices.sort((a, b) => a.d - b.d)
   for (const { node } of choices.slice(0, 8)) {
     if (graph.inBuilding(node.x, node.z)) continue
+    let entry = near
     const path = graph.route(entry, node, 14000)
     if (!path) continue
+    // Straight back along the street it starts on: leave by the other end, not out to the corner and back.
+    if (path[0]?.e === from.e && !(from.e.flags & flags.oneway)) {
+      const { dir } = path.shift()
+      entry = graph.nodes.get(dir === 1 ? from.e.b : from.e.a)
+    }
     const points = [from.x, from.z]
     if (entry.key === from.e.a) {
       for (let i = from.seg; i >= 0; i--) points.push(from.e.pts[2 * i], from.e.pts[2 * i + 1])

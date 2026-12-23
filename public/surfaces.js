@@ -220,11 +220,21 @@ const paving = /* glsl */ `
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.82,.87),uSnow*.8*(.65+.35*speck(floor(vSurface.xz*.45))));
 `
 const road = /* glsl */ `
+  // What this street is made of (roadwear.js): 0 worn tar, 1 fresh, 2 brick, 3 raw, 4 gravel; and its width.
+  float wCode=floor(vWear.x+.5), wide=floor(wCode/5.), made=wCode-5.*wide;
+  float lifted=clamp(vWear.y*.01,0.,1.);
+  bool isFresh=made>.5&&made<1.5, isBrick=made>1.5&&made<2.5, isRaw=made>2.5&&made<3.5, isGravel=made>3.5;
+  // Metres across from the left edge and along; a round cap at a joint has neither and uses the map's.
+  vec2 lay=wide>.5?vec2(fract(vMapUv.x*18.)*wide,vMapUv.y*36.):vSurface.xz;
+  float brim=wide>.5?min(lay.x,wide-lay.x):9.;
+  vec3 laid=vColor;
   vec4 tar=texture2D(uPatina,vSurface.xz*.098);
   vec4 stone=texture2D(uPatina,vSurface.xz*.53);
   float flecks=stone.r-.5;
   float chipA=stone.a-.5;
-  float paint=smoothstep(.14,.45,diffuseColor.r);
+  float paint=isBrick||isRaw||isGravel?0.:smoothstep(.14,.45,diffuseColor.r);
+  if(isFresh)tar.b*=.04;
+  vec3 plainTar=diffuseColor.rgb;
   float chips=smoothstep(.61,.84,stone.g*.66+stone.a*.34);
   float grit=.2*flecks+.15*chipA+.36*(tar.g-.5)+.19*(stone.g-.5);
   diffuseColor.rgb*=max(.13,1.+grit-.56*tar.b-.84*paint*chips);
@@ -234,15 +244,68 @@ const road = /* glsl */ `
   float pr=speck(pid+7.);
   vec2 pf=(fract(pc)-vec2(.25+.5*speck(pid+3.),.25+.5*speck(pid+5.)))*vec2(13.,9.);
   float pd=length(pf*vec2(.55+.6*speck(pid+11.),1.))+1.1*(tar.g-.5);
-  float mend=step(.8,pr)*(1.-smoothstep(1.1+1.6*pr,1.22+1.6*pr,pd));
+  float mend=(made<.5?1.:0.)*step(.8,pr)*(1.-smoothstep(1.1+1.6*pr,1.22+1.6*pr,pd));
   diffuseColor.rgb*=1.-bare*mend*(.24+.18*stone.g);
-  float hole=step(pr,.07)*(1.-smoothstep(.2+2.*pr,.34+2.*pr,pd));
-  float rim=step(pr,.07)*(1.-smoothstep(.34+2.*pr,.62+2.*pr,pd))-hole;
-  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.042,.038,.034)+.12*stone.a*vec3(.52,.46,.39),bare*hole);
-  diffuseColor.rgb*=1.+.52*bare*rim*stone.a;
+  // Trenches cut across the street for a pipe and filled again, darker and a little proud.
+  float trench=0.;
+  if(made<.5&&wide>.5&&wide<12.){
+    float ti=floor(lay.y/37.), th=speck(vec2(ti,wide)+floor(vSurface.xz/300.));
+    trench=step(.55,th)*(1.-smoothstep(.3+.25*th,.34+.25*th,abs(lay.y-(ti+.2+.6*th)*37.+.12*(tar.g-.5))));
+    diffuseColor.rgb*=1.-bare*trench*(.3+.1*stone.g);
+  }
+  float streetBump=trench*.012;
+  float streetRough=.89;
+  float roadPx=max(.0005,max(fwidth(vSurface.x),fwidth(vSurface.z)));
+  if(isFresh){
+    // New black tar: even, fine, and still a little oily.
+    diffuseColor.rgb=mix(vec3(.021,.021,.023)*(1.+.35*flecks+.3*chipA+.25*(tar.g-.5)),diffuseColor.rgb*1.25,paint);
+    streetRough=.74;
+  } else if(isBrick){
+    // Blocks of 200 x 100 mm in herringbone, turned an eighth so that wheels lock them.
+    vec2 q=mat2(.70711,.70711,-.70711,.70711)*lay/.1, ci=floor(q), cf=q-ci;
+    float c4=mod(ci.x-ci.y,4.);
+    vec2 inB=c4<.5?cf:c4<1.5?vec2(cf.x+1.,cf.y):c4<2.5?vec2(cf.x,cf.y+1.):cf;
+    vec2 sz=c4<1.5?vec2(2.,1.):vec2(1.,2.);
+    vec2 id=ci-(c4>.5&&c4<1.5?vec2(1.,0.):c4>1.5&&c4<2.5?vec2(0.,1.):vec2(0.));
+    vec2 eb=min(inB,sz-inB);
+    float near=1.-smoothstep(.02,.07,roadPx), joint=1.-smoothstep(.03,.1+roadPx*8.,min(eb.x,eb.y));
+    float tone=mix(.5,speck(id),near);
+    diffuseColor.rgb=laid*(.62+.62*tone+.4*(tar.g-.5)+.16*chipA);
+    // A soldier course along each edge, sand in the joints, darker where wheels have polished it.
+    if(brim<.21){ float sj=abs(fract(lay.y/.1)-.5); joint=max(1.-smoothstep(.0,.06,.5-sj),1.-smoothstep(.004,.012+roadPx,abs(brim-.2))); diffuseColor.rgb=laid*(.55+.4*speck(vec2(floor(lay.y/.1),3.))); }
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.15,.115,.075)*(.6+.6*tar.g),joint*(.35+.4*near));
+    diffuseColor.rgb*=1.-.14*smoothstep(.5,.75,tar.g);
+    tar.b=0.;
+    streetBump=-joint*.006*near+(tone-.5)*.003*near+(tar.g-.5)*.012;
+    streetRough=.82;
+  } else if(isRaw){
+    // Tar worn down to its stone, gone altogether in places, and breaking off along the edges.
+    vec4 far=texture2D(uPatina,vSurface.xz*.031);
+    float gone=smoothstep(.5,.66,.5*tar.g+.36*far.g+.14*stone.g+.1*(1.-smoothstep(0.,1.1,brim)));
+    gone=max(gone,1.-smoothstep(.1,.22,brim-.75*far.g*tar.g-.35*(stone.g-.35)));
+    vec3 chipped=plainTar*mix(vec3(1.05),vec3(1.75,1.62,1.44),smoothstep(.45,.8,stone.a))*(.8+.5*tar.g);
+    vec3 soilC=mix(vec3(.15,.082,.045),vec3(.215,.15,.098),far.g)*(.55+.45*stone.g+.4*stone.a);
+    diffuseColor.rgb=mix(chipped,soilC,gone);
+    streetBump=-.02*gone+(stone.a-.5)*(.012+.01*gone);
+    streetRough=.95;
+  } else if(isGravel){
+    // Red gravel: loose stones thrown to the sides and the middle, ripples across the wheel tracks.
+    float loose=smoothstep(.35,.7,stone.a*.6+tar.g*.4);
+    diffuseColor.rgb=mix(diffuseColor.rgb*vec3(1.05,.8,.62),vec3(.33,.25,.18),.45*loose)*(.7+.5*stone.a+.3*(tar.g-.5));
+    streetBump=(stone.a-.5)*.016+.012*sin(lay.y*9.+3.*tar.g)*smoothstep(.4,.6,tar.g);
+    streetRough=.97;
+  }
+  // Tar that roots have pushed up breaks into plates.
+  if(lifted>.02&&!isBrick){
+    vec2 vp=vSurface.xz*1.9+.5*(tar.rg-.5), vc=floor(vp); float d1=9.,d2=9.;
+    for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){ vec2 g=vc+vec2(float(i),float(j)); float vd=distance(vp,g+vec2(speck(g),speck(g+31.))); if(vd<d1){d2=d1;d1=vd;}else if(vd<d2)d2=vd; }
+    float split=(1.-smoothstep(.03,.075+roadPx*2.,d2-d1))*smoothstep(.05,.35,lifted);
+    diffuseColor.rgb=mix(diffuseColor.rgb*(1.+.22*lifted),vec3(.03,.024,.018),.88*split);
+    streetBump-=.009*split;
+  }
   vec2 mc=vSurface.xz/31., mid=floor(mc);
   vec2 mf=(fract(mc)-.5)*31.-(vec2(speck(mid),speck(mid+9.))-.5)*20.;
-  float cover=step(.62,speck(mid+2.))*(1.-smoothstep(.33,.36,length(mf)));
+  float cover=(isGravel||isRaw?0.:1.)*step(.62,speck(mid+2.))*(1.-smoothstep(.33,.36,length(mf)));
   float tread=step(.5,fract(mf.x*6.))*step(.5,fract(mf.y*6.));
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.065,.062,.058)*(.72+.54*tread)+.05*edgeLine(length(mf)-.3,.02,.02),bare*cover);
   // Subtle oil-sheen darkening around repaired spots & manhole covers.
@@ -250,14 +313,14 @@ const road = /* glsl */ `
   float crackSeal=bare*smoothstep(.52,.86,tar.b);
   diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.026,.028,.032),crackSeal*.72);
   // Keep exact declaration name 'float pool =' so neon.js syncs wet puddle reflections with surfaces.js.
-  float pool=clamp(smoothstep(.41,.75,tar.g+.19*(stone.g-.5))+hole*.9,0.,1.)*uWet;
+  float pool=clamp(smoothstep(.41,.75,tar.g+.19*(stone.g-.5)),0.,1.)*uWet*(isBrick?.55:1.);
   float roadFar=length(vViewPosition);
   float roadNear=1.-smoothstep(9.,52.,roadFar);
   // The slope comes from 2x2 pixel derivatives: more grain than this shows as a woven pattern, not as stone.
-  float roadBump=((stone.a-.5)*.007*bare+(stone.r-.5)*.004*bare+(tar.g-.5)*.011-tar.b*.013*bare-hole*.065+paint*.008)*roadNear*(1.-pool*.94)*(1.-uSnow*.85);
+  float roadBump=((stone.a-.5)*.007*bare+(stone.r-.5)*.004*bare+(tar.g-.5)*.011-tar.b*.013*bare+paint*.008+streetBump)*roadNear*(1.-pool*.94)*(1.-uSnow*.85);
   // Dry asphalt stays authentically matte; damp non-puddle tarmac drops satin; puddles mirror crisply.
   float trackSheen=bare*smoothstep(.48,.76,stone.g)*0.11*(1.-uSnow);
-  float dryRoadRough=mix(mix(.89,.76,trackSheen*3.5),.36,uWet*(1.-uSnow));
+  float dryRoadRough=mix(mix(streetRough,streetRough-.13,trackSheen*3.5),isGravel||isRaw?.6:.36,uWet*(1.-uSnow));
   float gRoadRough=mix(dryRoadRough,mix(.42,.048,pool),max(pool,crackSeal*.55));
   gRoadRough=mix(gRoadRough,.28,oilSpot*(.35+.65*uWet));
   gRoadRough=mix(gRoadRough,.88,uSnow*.85);
@@ -511,13 +574,16 @@ export function applySurfaces(scene,materials,uniforms,neon=null){
   const effects={walls:facade,paving,roads:road,land:earth('.55'),roofs:roof,ground:earth('1.')}
   for(const [name,material] of Object.entries(materials)){
     const walls=name==='walls',paved=name==='paving'
-    const varyings=walls?'varying vec4 vBay;':paved?'varying vec2 vPave;':''
+    const worn=paved||name==='roads'
+    const varyings=walls?'varying vec4 vBay;':paved?'varying vec2 vPave;':worn?'varying vec4 vWear;':''
     material.customProgramCacheKey=()=> 'kassie-'+name+(neon?.on?'-neon':'')
     material.onBeforeCompile=s=>{
       Object.assign(s.uniforms,shared)
       s.vertexShader=s.vertexShader.replace('#include <common>',
-        '#include <common>\nvarying vec3 vSurface;'+varyings+(walls?'attribute vec4 bay;':''))
-        .replace('#include <begin_vertex>','#include <begin_vertex>\nvSurface=(modelMatrix*vec4(position,1.)).xyz;'+(walls?'vBay=bay;':paved?'vPave=uv;':''))
+        '#include <common>\nvarying vec3 vSurface;'+varyings+(walls?'attribute vec4 bay;':worn?'attribute vec4 wear;':''))
+        // Where roots lift the surface (city.js bend) the light must follow its slope.
+        .replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>'+(worn?'\nobjectNormal=normalize(objectNormal-vec3(wear.z,0.,wear.w)*.01);':''))
+        .replace('#include <begin_vertex>','#include <begin_vertex>\nvSurface=(modelMatrix*vec4(position,1.)).xyz;'+(walls?'vBay=bay;':paved?'vPave=uv;':worn?'vWear=wear;':''))
       s.fragmentShader=s.fragmentShader.replace('#include <common>',
         '#include <common>\n'+helpers+varyings+(walls?'float gWindow; float gLit; float gShopGlow; float gPaneJitter; float gFacadeBump; float gFacadeRough;':''))
         .replace('#include <color_fragment>','#include <color_fragment>\n'+effects[name])

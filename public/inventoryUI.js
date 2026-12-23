@@ -124,7 +124,8 @@ export function openInventory({ root = document.body, inv, vehicle = 1, ctx = ()
       u.onclick = () => use(selected)
       const d = el('button', 'quiet', 'Drop one')
       d.type = 'button'
-      d.disabled = it.kind === 'cargo'
+      // The pistol goes in a seizure, not here: the gun itself is gunplay.js's.
+      d.disabled = it.kind === 'cargo' || selected === 'pistol'
       d.onclick = () => drop(selected)
       row.append(u, d)
       detail.append(row)
@@ -154,7 +155,7 @@ export function openInventory({ root = document.body, inv, vehicle = 1, ctx = ()
     if (e.code === 'ArrowRight' || e.code === 'ArrowDown') return move(1)
     if (!selected) return
     if (e.code === 'Enter' || e.code === 'KeyU') return use(selected)
-    if (e.code === 'KeyX' && ITEMS[selected].kind !== 'cargo') return drop(selected)
+    if (e.code === 'KeyX' && ITEMS[selected].kind !== 'cargo' && selected !== 'pistol') return drop(selected)
   }
   // Key-downs only: a key the driver lets go while the panel is open still reaches the game, so no
   // throttle or steering is left held.

@@ -6,6 +6,7 @@
 import * as THREE from './three.module.min.js'
 import { flags as F, rng, laneCount, laneOffset, laneWidth } from './roam.js'
 import { applySurfaces } from './surfaces.js'
+import { BRICK as BLOCKS, RAW, bareVerge, heaveAt, rng as dice, streetSeed, surfaceOf, unmarked } from './roadwear.js'
 import { Terrain, drape } from './terrain.js'
 import { LOOKS, style as lookStyle, shopfront, SIGN_WORDS } from './looks.js'
 import { drawn } from './dwellings.js'
@@ -17,11 +18,36 @@ const hash = (x, z) => {
   return s - floor(s)
 }
 // ---- textures ---------------------------------------------------------------------------------
-const STYLES = 10 // plain, 2-way 2 lanes, 2-way 4, 2-way 6, 1-way 2, 1-way 3, 1-way 4, dirt, 1-way 5, 1-way 6+
+// Painted as the SADC Road Traffic Signs Manual sets out (Volume 1 chapter 7, Volume 4 section 12.1): lane lines
+// GM1 2 m on and 4 m off on fast roads, 1.5 m and 3 m in town; dividing lines WM3 4 m and 8 m, 3 m and 6 m in
+// town; a yellow left edge line RM4.1, a white right edge line RM4.2 on one-way roads; road studs every 24 m, yellow
+// on the left, red on the right, white between lanes. The picture is 36 m long: a whole number of both modules.
+export const STYLES = 18 // see LINES
+export const LINES = [ // [lanes, two-way, fast road (80 km/h and up)]
+  [0], [2, 1], [4, 1], [6, 1], [2], [3], [4], [0], [5, 0, 1], [6, 0, 1], [2, 1], // 0 plain, 7 dirt, 10 a side street
+  [2, 1, 1], [4, 1, 1], [2, 0, 1], [3, 0, 1], [4, 0, 1], [2, 1, 0, 0.18], // 16 two lanes and a wide shoulder each side
+  [1], // 17 a slip road: edge lines only
+]
+const ATLAS_M = 36
+// Which of them a street gets. unpainted: too narrow or too worn for lines.
+export function styleOf(e, worn = false) {
+  const oneway = e.flags & F.oneway, n = e.lanes, fast = e.speed >= 22
+  if (e.flags & F.unpaved) return 7
+  if (e.kind === 10 || e.kind >= 8) return 0
+  if (oneway) {
+    if (n < 2) return e.kind <= 3 && e.width >= 3.6 ? 17 : 0
+    if (e.kind >= 5 && e.width < 5.5) return 0
+    return n === 2 ? (fast ? 13 : 4) : n === 3 ? (fast ? 14 : 5) : n === 4 ? (fast ? 15 : 6) : n === 5 ? 8 : 9
+  }
+  // A dividing line is for roads 5.5 m wide and more (manual, 7.3.3).
+  if (n < 2 || e.width < 5.5) return 0
+  if (n <= 3) return worn ? (e.kind >= 7 ? 0 : 10) : e.width >= 9.5 ? 16 : fast ? 11 : 1
+  return n <= 5 ? (fast ? 12 : 2) : 3
+}
 function roadAtlas() {
-  const size = 256, c = document.createElement('canvas')
+  const size = 224, c = document.createElement('canvas')
   c.width = size * STYLES
-  c.height = size * 2
+  c.height = 768
   const g = c.getContext('2d')
   const random = rng(202603)
   const noise = (x, w, base, spread, dirt) => {
@@ -40,17 +66,22 @@ function roadAtlas() {
     g.fillStyle = color
     const x = s * size + u * size - w / 2
     if (!dash) g.fillRect(x, 0, w, c.height)
-    else for (let y = 0; y < c.height; y += c.height / 2) g.fillRect(x, y, w, c.height * 0.19)
+    else for (let y = 0, m = c.height / ATLAS_M; y < c.height; y += (dash[0] + dash[1]) * m) g.fillRect(x, y, w, dash[0] * m)
   }
-  // u = 0 is the left edge when looking along the way. Texture v repeats every 24 m.
-  const lanes = [0, 2, 4, 6, 2, 3, 4, 0, 5, 6], twoWay = [0, 1, 1, 1, 0, 0, 0, 0, 0, 0]
+  // Road studs, in the gaps between the lane lines. They wear a glint, not paint.
+  const studs = (s, u, color, every) => {
+    g.fillStyle = color
+    for (let y = 0, m = c.height / ATLAS_M; y < c.height; y += every * m) g.fillRect(s * size + u * size - 1, y + 4 * m, 2, 3)
+  }
+  // u = 0 is the left edge when looking along the way.
   for (let s = 1; s < STYLES; s++) {
     if (s === 7) continue
-    const n = lanes[s]
+    const [n, twoWay, fast, verge = 0.055] = LINES[s]
+    const laneLine = fast ? [2, 4] : [1.5, 3], divide = fast ? [4, 8] : [3, 6]
     // Smooth longitudinal strips where tyres pass. Patched tarmac between them.
-    const laneWidth = size * .89 / n
+    const laneWidth = size * (1 - 2 * verge) / n
     for(let j=0;j<n;j++) {
-      const centre=(s+.055)*size+laneWidth*(j+.5)
+      const centre=(s+verge)*size+laneWidth*(j+.5)
       for(const side of [-1,1]){
         const x=centre+side*laneWidth*.24
         const edge=laneWidth*.13
@@ -65,7 +96,7 @@ function roadAtlas() {
     // Aggregate grit, subtle longitudinal patching & bitumen streaking for crisp close-up tarmac realism.
     for(let j=0;j<24;j++){
       g.fillStyle=random()<.64?'#18171640':'#9c9a9224'
-      g.fillRect((s+.06+random()*.82)*size,random()*500,3+random()*22,12+random()*64)
+      g.fillRect((s+.06+random()*.82)*size,random()*(c.height-12),3+random()*22,12+random()*64)
     }
     // Crisp kerb/gutter contact AO shadow along outer shoulders.
     const shL=g.createLinearGradient(s*size,0,s*size+size*.08,0)
@@ -74,15 +105,18 @@ function roadAtlas() {
     const shR=g.createLinearGradient((s+1)*size,0,(s+1)*size-size*.08,0)
     shR.addColorStop(0,'#0b0e1275'); shR.addColorStop(1,'#0b0e1200')
     g.fillStyle=shR; g.fillRect((s+1)*size-size*.08,0,size*.08,c.height)
-    const w = 5.8/n+.68
-    line(s, 0.055, w, yellow)
-    line(s, 0.945, w, twoWay[s] ? yellow : white)
+    const w = (5.8/n+.68)*size/256
+    // A side street has only a worn centre line.
+    if (s === 10) { g.globalAlpha = .5; line(s, 0.5, w * .9, white, divide); g.globalAlpha = 1; continue }
+    line(s, verge, w, yellow)
+    line(s, 1 - verge, w, twoWay ? yellow : white)
+    if (fast) { studs(s, verge - 0.012, '#ffcf3a', 12); studs(s, 1 - verge + 0.012, twoWay ? '#ffcf3a' : '#ff3a24', 12) }
     for (let i = 1; i < n; i++) {
-      const u = 0.055 + (0.89 * i) / n
-      if (twoWay[s] && i === n / 2) {
+      const u = verge + ((1 - 2 * verge) * i) / n
+      if (twoWay && i === n / 2) {
         if (n > 2) { line(s, u - 0.012, w * 0.8, white); line(s, u + 0.012, w * 0.8, white) }
-        else line(s, u, w, white, true)
-      } else line(s, u, w * 0.85, white, true)
+        else line(s, u, w, white, divide)
+      } else { line(s, u, w * 0.85, white, laneLine); if (fast) studs(s, u, '#ffffff', 12) }
     }
   }
   // Red-earth tyre ruts & subtle dust verges on unpaved Gauteng gravel roads (style 7).
@@ -174,9 +208,12 @@ class Batch {
     this.p = []; this.n = []; this.c = []; this.extra = {}
     for (const k in extra) this.extra[k] = { size: extra[k], data: [] }
   }
-  tri(a, b, c, n, col) {
+  // wear: what each corner carries for the road shader [code, crack, slope x, slope z]; see mark below.
+  tri(a, b, c, n, col, wa, wb, wc) {
+    if (!(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] > 1e-9)) n = UP // no normal at all draws as not-a-number: see quad()
     this.p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
     for (let i = 0; i < 3; i++) { this.n.push(n[0], n[1], n[2]); this.c.push(col[0], col[1], col[2]) }
+    if (this.extra.wear) for (const w of [wa, wb, wc]) this.extra.wear.data.push(this.code ?? 0, w?.crack ?? 0, w?.gx ?? 0, w?.gz ?? 0)
   }
   get count() {
     return this.p.length / 3
@@ -202,7 +239,14 @@ class Batch {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(p, 3))
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3))
     geo.setAttribute('color', new THREE.Float32BufferAttribute(c, 3))
-    for (const k in extra) geo.setAttribute(k, new THREE.Float32BufferAttribute(extra[k], this.extra[k].size))
+    for (const k in extra) {
+      if (k === 'wear') {
+        // Four small whole numbers to a corner: the code as it is, the rest in hundredths.
+        const w = new Int8Array(extra[k].length)
+        for (let i = 0; i < w.length; i++) w[i] = i % 4 ? max(-127, min(127, Math.round(extra[k][i] * 100))) : extra[k][i]
+        geo.setAttribute(k, new THREE.BufferAttribute(w, 4))
+      } else geo.setAttribute(k, new THREE.Float32BufferAttribute(extra[k], this.extra[k].size))
+    }
     const m = new THREE.Mesh(geo, material)
     m.castShadow = shadow > 1
     m.receiveShadow = shadow > 0
@@ -251,7 +295,7 @@ function flat(batch, pts, holes, y, col, uv) {
     // Face upward whatever the ring winding.
     const up = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]) > 0
     batch.tri(a, up ? b : c, up ? c : b, UP, col)
-    if (uv) for (const v of [a, up ? b : c, up ? c : b]) batch.extra.uv.data.push(uv[0], uv[1] + v[2] / 24)
+    if (uv) for (const v of [a, up ? b : c, up ? c : b]) batch.extra.uv.data.push(uv[0], uv[1] + v[2] / ATLAS_M)
   }
 }
 // Left-hand unit vector at each vertex of a polyline (mitred), in x,z with z pointing south.
@@ -270,6 +314,8 @@ function cutLine(e, s0, s1) {
 // Bus lanes (transit.js e.bus): a red-surfaced strip down each, a little narrower than the lane so its
 // lines still show. Plain asphalt from the road atlas, tinted as the busways are.
 const BUS_RED = [1.5, 0.75, 0.7]
+// Block paving, red, brown and grey. The shader lays the blocks in these colours.
+const PAVERS = [[0.23, 0.088, 0.055], [0.2, 0.105, 0.066], [0.17, 0.158, 0.145]]
 function busLanes(rb, e, y) {
   const n = laneCount(e), w = laneWidth(e) - 0.32, u0 = 0.03 / STYLES, u1 = 0.97 / STYLES
   for (const side of [0, 1]) {
@@ -279,7 +325,7 @@ function busLanes(rb, e, y) {
     const whole = r.s0 <= 0.5 && r.s1 >= e.len - 0.5
     if (e.lift && !whole) continue
     const pts = whole ? e.pts : cutLine(e, r.s0, r.s1)
-    for (let k = 0; k < n; k++) if ((r.mask >> k) & 1) ribbon(rb, pts, w, y + 0.003, BUS_RED, u0, u1, 1 / 24, (side ? -1 : 1) * laneOffset(e, k), whole ? e : null)
+    for (let k = 0; k < n; k++) if ((r.mask >> k) & 1) ribbon(rb, pts, w, y + 0.003, BUS_RED, u0, u1, 1 / ATLAS_M, (side ? -1 : 1) * laneOffset(e, k), whole ? e : null)
   }
 }
 function lefts(pts) {
@@ -297,7 +343,8 @@ function lefts(pts) {
 }
 // A strip along a polyline with mitred joints. u runs left to right, v in metres along the line.
 // e, when given, is the street edge: its lift raises the strip and its deck data levels it.
-function ribbon(batch, pts, width, y, col, u0, u1, vScale, offset = 0, e = null) {
+// heaves (roadwear.js) lift it where roots run under it: there it is cut fine enough to bend.
+function ribbon(batch, pts, width, y, col, u0, u1, vScale, offset = 0, e = null, heaves = null) {
   const n = pts.length / 2
   if (n < 2) return
   const side = lefts(pts), deck = batch.extra.deck?.data
@@ -310,7 +357,8 @@ function ribbon(batch, pts, width, y, col, u0, u1, vScale, offset = 0, e = null)
     const cx = x + lx * offset, cz = z + lz * offset
     const ax = cx + (lx * width) / 2, az = cz + (lz * width) / 2, bx = cx - (lx * width) / 2, bz = cz - (lz * width) / 2
     const yy = y + (e?.lift ? e.lift[i] : 0), w = e?.lift ? e.blend[i] : 0, top = e?.lift ? e.top[i] + y : 0
-    if (i > 0) {
+    const bent = i > 0 && heaves && bend(batch, heaves, [plx, plz, px, pz, ax, az, bx, bz], y, col, u0, u1, pv, v * vScale)
+    if (i > 0 && !bent) {
       batch.tri([plx, py, plz], [px, py, pz], [ax, yy, az], UP, col)
       batch.tri([px, py, pz], [bx, yy, bz], [ax, yy, az], UP, col)
       if (batch.extra.uv) batch.extra.uv.data.push(u0, pv, u1, pv, u0, v * vScale, u1, pv, u1, v * vScale, u0, v * vScale)
@@ -318,6 +366,46 @@ function ribbon(batch, pts, width, y, col, u0, u1, vScale, offset = 0, e = null)
     }
     plx = ax; plz = az; px = bx; pz = bz; pv = v * vScale; py = yy; pw = w; pt = top
   }
+}
+// One piece of a ribbon with roots under it. c: its corners, near left, near right, far left, far right.
+// False when no heave touches it. The cuts lie close together only across the heaves.
+function bend(batch, heaves, c, y, col, u0, u1, v0, v1) {
+  const mx = (c[0] + c[2]) / 2, mz = (c[1] + c[3]) / 2, dx = (c[4] + c[6]) / 2 - mx, dz = (c[5] + c[7]) / 2 - mz, len = hypot(dx, dz)
+  const wx = c[2] - c[0], wz = c[3] - c[1], wide = hypot(wx, wz)
+  if (len < 0.05 || wide < 0.05) return false
+  const along = [0, 1], across = [0, 1], near = []
+  const cuts = (list, mid, r, size) => {
+    const from = max(0, (mid - r) / size), to = min(1, (mid + r) / size), n = Math.ceil(((to - from) * size) / 0.32)
+    for (let k = 0; k <= n; k++) list.push(from + ((to - from) * k) / n)
+  }
+  for (const h of heaves) {
+    const s = ((h.x - mx) * dx + (h.z - mz) * dz) / len, a = ((h.x - c[0]) * wx + (h.z - c[1]) * wz) / wide
+    if (s < -h.r || s > len + h.r || a < -h.r || a > wide + h.r) continue
+    near.push(h)
+    cuts(along, s, h.r, len); cuts(across, a, h.r, wide)
+  }
+  if (!near.length) return false
+  const tidy = (l, size) => l.sort((a, b) => a - b).filter((t, i) => !i || t === 1 || t - l[i - 1] > 0.02 / size)
+  const T = tidy(along, len), S = tidy(across, wide), g = {}
+  const at = (s, t) => {
+    const x = (c[0] + (c[2] - c[0]) * s) * (1 - t) + (c[4] + (c[6] - c[4]) * s) * t, z = (c[1] + (c[3] - c[1]) * s) * (1 - t) + (c[5] + (c[7] - c[5]) * s) * t
+    let up = 0, w = null
+    for (const h of near) if (heaveAt(h, x, z, g).y > up) { up = g.y; w = { crack: g.crack, gx: g.gx, gz: g.gz } }
+    return { p: [x, y + up, z], w, u: u0 + (u1 - u0) * s, v: v0 + (v1 - v0) * t }
+  }
+  const uv = batch.extra.uv?.data, deck = batch.extra.deck?.data
+  const tri = (a, b, d) => {
+    batch.tri(a.p, b.p, d.p, UP, col, a.w, b.w, d.w)
+    if (uv) uv.push(a.u, a.v, b.u, b.v, d.u, d.v)
+    if (deck) deck.push(0, 0, 0, 0, 0, 0)
+  }
+  let last = S.map((s) => at(s, T[0]))
+  for (let j = 1; j < T.length; j++) {
+    const row = S.map((s) => at(s, T[j]))
+    for (let i = 0; i + 1 < S.length; i++) { tri(last[i], last[i + 1], row[i]); tri(last[i + 1], row[i + 1], row[i]) }
+    last = row
+  }
+  return true
 }
 // A round cap. On a climbing deck it tilts with the road: tilt = [ux, uz, rise of lift per metre,
 // rise of the deck top per metre] along the street at that end.
@@ -338,7 +426,16 @@ function quad(batch, a, b, c, d, col) {
   // a → b → c → d anticlockwise seen from the front.
   const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2]
   let n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
-  const l = hypot(n[0], n[1], n[2]) || 1
+  let l = hypot(n[0], n[1], n[2])
+  if (l < 1e-6) {
+    // The corner at a has closed up (a parapet that tapers to nothing): take the normal from the diagonals.
+    // A normal of no length is not a number once the shader scales it to 1. It draws black, and through the
+    // street mirror (reflect.js) it turned every car black.
+    const px = c[0] - a[0], py = c[1] - a[1], pz = c[2] - a[2], qx = d[0] - b[0], qy = d[1] - b[1], qz = d[2] - b[2]
+    n = [py * qz - pz * qy, pz * qx - px * qz, px * qy - py * qx]
+    l = hypot(n[0], n[1], n[2])
+    if (l < 1e-6) return // no area at all
+  }
   n = [n[0] / l, n[1] / l, n[2] / l]
   batch.tri(a, b, c, n, col)
   batch.tri(a, c, d, n, col)
@@ -442,6 +539,27 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
   const materials = [roads, paving, land, roofs, walls, water, signs, concrete]
   const H = (x, z) => terrain.height(x, z)
 
+  // The stretches of a deck's edge from A to B that carry a side and a parapet: [[A, B, flip]]. Where a ramp
+  // joins or two carriageways share a deck, the edge between them is open. Looked at every few metres, so
+  // that a parapet ends where the other deck begins and never runs on across its lanes.
+  function walled(A, B, flip, e) {
+    const n = max(1, Math.ceil(hypot(B.x - A.x, B.z - A.z) / 3)), out = []
+    const at = (t) => {
+      if (t <= 0) return A
+      if (t >= 1) return B
+      const p = {}
+      for (const k in A) p[k] = A[k] + (B[k] - A[k]) * t
+      return p
+    }
+    let from = -1
+    for (let k = 0; k <= n; k++) {
+      const t = (k + 0.5) / n
+      const open = k === n || joined(A.x + (B.x - A.x) * t, A.z + (B.z - A.z) * t, A.y + (B.y - A.y) * t, e)
+      if (!open && from < 0) from = k
+      else if (open && from >= 0) { out.push([at(from / n), at(k / n), flip]); from = -1 }
+    }
+    return out
+  }
   // Sides, soffit, parapets and piers of a raised carriageway.
   function structure(st, e) {
     const p = e.pts, n = p.length / 2, side = lefts(p), half = e.width / 2 + 0.55
@@ -457,9 +575,7 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
     }
     for (let i = 0; i < n - 1; i++) {
       if (max(e.lift[i], e.lift[i + 1]) < 0.15) continue
-      for (const [A, B, flip] of [[L[i], L[i + 1], false], [R[i], R[i + 1], true]]) {
-        // Where a ramp joins or two carriageways share a deck, the edge between them is open.
-        if (joined((A.x + B.x) / 2, (A.z + B.z) / 2, (A.y + B.y) / 2, e)) continue
+      for (const [A, B, flip] of [...walled(L[i], L[i + 1], false, e), ...walled(R[i], R[i + 1], true, e)]) {
         const outer = [[A.x, A.foot, A.z], [B.x, B.foot, B.z], [B.x, B.top, B.z], [A.x, A.top, A.z]]
         if (flip) quad(st, outer[1], outer[0], outer[3], outer[2], DECK)
         else quad(st, ...outer, DECK)
@@ -508,7 +624,7 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
     const group = new THREE.Group()
     group.matrixAutoUpdate = false
     const sb = new Batch({ uv: 2 })
-    const rb = new Batch({ uv: 2, deck: 2 }), pb = new Batch({ uv: 2, deck: 2 }), lb = new Batch(), wa = new Batch(), st = new Batch()
+    const rb = new Batch({ uv: 2, deck: 2, wear: 4 }), pb = new Batch({ uv: 2, deck: 2, wear: 4 }), lb = new Batch(), wa = new Batch(), st = new Batch()
     // Outbuildings and shacks go in their own meshes, shown only on the streets around the player.
     const WB = [new Batch({ bay: 4 }), new Batch({ bay: 4 })], FB = [new Batch(), new Batch()]
     const white = [1, 1, 1], shot = [0, 0, 0]
@@ -523,16 +639,21 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
     let done = 0
     for (const e of tile.edges) {
       if (++done % 60 === 0) yield
-      const oneway = e.flags & F.oneway, lanes = e.lanes, n = e.pts.length / 2
-      let style = e.flags & F.unpaved ? 7 : e.kind >= 8 || (e.kind >= 5 && lanes < 2) ? 0 : oneway ? (lanes <= 2 ? (lanes < 2 ? 0 : 4) : lanes === 3 ? 5 : lanes === 4 ? 6 : lanes === 5 ? 8 : 9) : lanes <= 3 ? 1 : lanes <= 5 ? 2 : 3
-      if (e.kind === 10) style = 0
+      const n = e.pts.length / 2
+      const made = surfaceOf(e), heaves = tile.heaves?.filter((h) => h.e === e) ?? []
+      const roots = heaves.length ? heaves : null
+      const style = made === BLOCKS || made === RAW ? 0 : styleOf(e, unmarked(e))
+      // The road shader is told the surface and, for what is laid across it, the width in metres.
+      const code = made + 5 * min(24, Math.round(e.width))
       const y = 0.05 + (12 - e.kind) * 0.004
-      const tint = e.kind === 10 ? [1.9, 1.8, 1.65] : e.kind === 11 || e.busOnly ? BUS_RED : e.kind === 12 ? [0.8, 0.8, 0.85] : white
+      const tint = made === BLOCKS ? PAVERS[floor(dice(streetSeed(e) ^ 0x1b2c)() * PAVERS.length)] : e.kind === 10 ? [1.9, 1.8, 1.65] : e.kind === 11 || e.busOnly ? BUS_RED : e.kind === 12 ? [0.8, 0.8, 0.85] : white
       const u0 = (style + 0.03) / STYLES, u1 = (style + 0.97) / STYLES
-      ribbon(rb, e.pts, e.width, y, tint, u0, u1, 1 / 24, 0, e)
+      rb.code = code
+      ribbon(rb, e.pts, e.width, y, tint, u0, u1, 1 / ATLAS_M, 0, e, roots)
       if (e.bus && !e.busOnly) busLanes(rb, e, y)
       // Round caps close the wedges where pieces meet at an angle.
-      const plain = style === 0 || style === 7 || e.kind > 3, capY = plain ? y : y - 0.003, capUv = [(style === 7 ? 7.5 : 0.5) / STYLES, 0.3]
+      rb.code = made // no width: a cap has no across
+      const plain = style === 0 || style === 7 || e.kind > 3, capY = plain && made !== BLOCKS && made !== RAW ? y : y - 0.003, capUv = [(style === 7 ? 7.5 : 0.5) / STYLES, 0.3]
       for (const i of [0, n - 1]) {
         let tilt = null
         if (e.lift) {
@@ -544,11 +665,11 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       if (e.lift) {
         ribbon(pb, e.pts, e.width + 1.1, 0.03, [0.3, 0.3, 0.3], -1, -1, 1, 0, e)
         structure(st, e)
-      } else if (e.kind >= 2 && e.kind <= 7 && !(e.flags & (F.unpaved | F.link | F.bridge | F.tunnel))) {
+      } else if (e.kind >= 2 && e.kind <= 7 && !bareVerge(e) && !(e.flags & (F.unpaved | F.link | F.bridge | F.tunnel))) {
         // Shoulder tops remain below the carriageway, including at junctions.
         // UVs measure distance outwards from the kerb and along the footpath.
         const pavingTone=hash(floor(e.pts[0]/120),floor(e.pts[1]/120))<.28?[.39,.225,.16]:[.42,.41,.38]
-        for (const side of [-1,1]) ribbon(pb,e.pts,2.3,.03,pavingTone,side>0?2.2:-.1,side>0?-.1:2.2,1,side*(e.width/2+1.05))
+        for (const side of [-1,1]) ribbon(pb,e.pts,2.3,.03,pavingTone,side>0?2.2:-.1,side>0?-.1:2.2,1,side*(e.width/2+1.05),null,roots)
       }
       else if (e.kind <= 1 || e.flags & F.bridge) ribbon(pb, e.pts, e.width + 1.6, 0.03, [0.3, 0.3, 0.3], -1, -1, 1)
     }
@@ -601,7 +722,8 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       // gets a flat, corrugated roof instead.
       const hipped = style === 0 && n <= 10 && !b.holes.length && b.base === 0 && !township && b.type !== LOOKS.indexOf('outbuilding')
       // A small home dwellings.js draws as a model: no walls or roof here, only its sign if it has one.
-      const own = b.type !== undefined && drawn(b.type, b)
+      // A landmark has a model of its own (landmarks.js): all of it, or all but its walls ('open').
+      const gone = b.replica === 'gone', own = gone || (b.type !== undefined && drawn(b.type, b))
       const top = b.g + b.h, y0 = b.g + b.base, foot = b.low - 0.4
       const rings = [p, ...b.holes]
       for (const r of rings) {
@@ -630,7 +752,7 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
           // business stands in and on shopfronts, saying the trade; elsewhere on some larger walls, as before.
           const typed = b.type !== undefined
           const signed = typed ? (b.sign > 0 || shopfront(b.type)) && b.h > 3.1 && len > 6 && hash(ax, az) < 0.6 : b.h > 4.2 && style > 0 && style <= 3 && len > 9 && hash(ax, az) < 0.36
-          if (r === p && b.base === 0 && signed) {
+          if (r === p && b.base === 0 && signed && !b.replica && !b.bazaar) {
             const midX = (ax + bx) * .5 + nx * .08, midZ = (az + bz) * .5 + nz * .08
             const dx = nz * 3.05, dz = -nx * 3.05, hi = min(4.08, b.h - 0.08), lo = hi - 1.53
             const a = [midX-dx,y0+lo,midZ-dz], bb = [midX+dx,y0+lo,midZ+dz]
@@ -643,8 +765,8 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
           run += len
         }
       }
-      if (own) {
-        // dwellings.js draws the roof.
+      if (own || b.replica) {
+        // dwellings.js or landmarks.js draws the roof.
       } else if (hipped) {
         // A simple hipped roof: the eave ring rises to a smaller ridge ring.
         const rise = min(2.6, sqrt(area) * 0.16), col = roofTone(area < 78 || seed > 0.86 ? pick(ZINC) : pick(TILEROOF), cx, cz, area), q = new Float32Array(p.length)
@@ -674,7 +796,7 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
           for (let q = 0; q < 12; q += 2) wb.extra.bay.data.push(uv[q], uv[q + 1], 6, Math.round(seed * 8192) / 8192)
         }
       }
-      if (b.base > 0) {
+      if (b.base > 0 && !gone) {
         // The underside of a raised part: the same outline, facing down.
         const k0 = fb.count
         flat(fb, p, b.holes, y0, [0.3, 0.3, 0.31])
@@ -687,6 +809,7 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
     }
     const add = (m, name) => {
       if (!m) return
+      m.userData.still = true // in world coordinates, and only ever falls down: sight.js goes by its box
       group.add(m)
       if (name) group.userData[name] = m
     }

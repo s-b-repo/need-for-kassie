@@ -646,12 +646,9 @@ p {
   border-color: var(--accent);
   color: #101607;
 }
-.fleet-cats #kss {
+.fleet-cats .service {
   color: #9fd2ff;
   border-color: #58a6e866;
-}
-.fleet-cats #kss[aria-pressed='true'] {
-  background: #0c1624df;
 }
 .fleet-rail {
   display: flex;

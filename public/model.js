@@ -53,20 +53,22 @@ export const vehicles = [
   { name: 'Indlovu V8', body: 'Armoured VIP SUV', top: 1, acc: 2, grip: 0.05, response: 8, voice: 0.65, tough: 0.38 },
   { name: 'Tlokwe Slam', body: 'Slammed double-cab', top: 0, acc: 3, grip: 0.06, response: 9.2, voice: 0.86, tough: 0.52 },
   { name: 'Igoli Hyper', body: 'Electric hyper-GT', top: 8, acc: 6, grip: 0.22, response: 14.5, voice: 1.85 },
+  // 21: a berg wind is the hot, dry wind that blows down off the escarpment.
+  { name: 'Bergwind R', body: 'Sports hatch', top: 2, acc: 1, grip: 0.15, response: 12.2, voice: 1.12 },
 ]
 // The cars a player can own and drive, by vehicle number; 5 to 8 are the KSS units. playable is the
 // count of the first five, kept for code that predates the later cars. 13 to 16 are reward cars:
 // drivable once won (rewards.js owned()).
-export const drivable = [0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+export const drivable = [0, 1, 2, 3, 4, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
 export const playable = 5
 export const parts = {
   vehicle: vehicles.map((v) => v.name),
   paint: paints,
   glow: lights,
   graphics: ['Clean', 'Vector', 'Club 07', 'Twin stripe', 'Mzansi flag', 'Jozi gold', 'Carbon aero', 'Kasi checker', 'Apex drift', 'Night spec'],
-  rims: ['Forged', 'Turbine', 'Crosslace'],
+  rims: ['Forged', 'Turbine', 'Crosslace', 'Five star', 'Mesh', 'Blade', 'Steelie', 'Turbofan'],
   finish: ['Alloy', 'Graphite', 'Bronze', 'Gloss black', 'Gold', 'Chrome', 'White', 'Copper'],
-  wing: ['Stock', 'Lip', 'GT wing'],
+  wing: ['Stock', 'Lip', 'GT wing', 'Ducktail', 'Swan neck'],
   engine: ['Street', 'Torque', 'High rev'],
   tyres: ['Balanced', 'Grip', 'Slide'],
   boost: ['Sport', 'Burst', 'Endurance'],
@@ -75,10 +77,10 @@ export const parts = {
   coat: ['Gloss', 'Metallic', 'Matte', 'Pearl', 'Chrome', 'Satin', 'Candy', 'Obsidian'],
   tint: ['Clear', 'Smoke', 'Limo', 'Gold mirror', 'Ice blue', 'Emerald', 'Crimson', 'Violet', 'Bronze mirror', 'Chameleon'],
   stance: ['Standard', 'Lowered', 'Lifted'],
-  front: ['Standard', 'Splitter', 'Nudge bar'],
-  roof: ['Bare', 'Roof rack', 'Light bar'],
-  kit: ['Standard', 'Side skirts', 'Wide arches'],
-  exhaust: ['Standard', 'Twin tips', 'Big bore'],
+  front: ['Standard', 'Splitter', 'Nudge bar', 'Aero bumper'],
+  roof: ['Bare', 'Roof rack', 'Light bar', 'Roof box'],
+  kit: ['Standard', 'Side skirts', 'Wide arches', 'Aero kit'],
+  exhaust: ['Standard', 'Twin tips', 'Big bore', 'Quad tips', 'Centre exit'],
   calipers: ['Grey', 'Red', 'Yellow', 'Blue', 'Orange', 'Acid green', 'Rose pink', 'White'],
   glowZone: ['Full', 'Sides', 'Front', 'Front & sides', 'Rear', 'Split side'],
   headlight: ['Halogen', 'Xenon white', 'Ice blue', 'Amber gold', 'Emerald', 'Violet'],
@@ -103,29 +105,36 @@ const optional = [...later, ...protection]
 // keeps the general names.
 export const garageNames = {
   0: {
-    front: ['Standard', 'Push bar', 'Bull bar'],
-    roof: ['Bare', 'Ladder rack', 'Light bar'],
-    kit: ['Standard', 'Rub strips', 'Wheel arches'],
-    exhaust: ['Standard', 'Side pipes', 'Big bore'],
+    front: ['Standard', 'Push bar', 'Bull bar', 'Aero bumper'],
+    roof: ['Bare', 'Ladder rack', 'Light bar', 'Roof box'],
+    kit: ['Standard', 'Rub strips', 'Wheel arches', 'Side steps'],
+    exhaust: ['Standard', 'Side pipes', 'Big bore', 'Quad tips', 'Centre exit'],
   },
   3: {
-    front: ['Standard', 'Bull bar', 'Nudge bar'],
-    roof: ['Bare', 'Ladder rack', 'Light bar'],
-    kit: ['Standard', 'Rock sliders', 'Wide arches'],
+    front: ['Standard', 'Bull bar', 'Nudge bar', 'Winch bumper'],
+    roof: ['Bare', 'Ladder rack', 'Light bar', 'Roof box'],
+    kit: ['Standard', 'Rock sliders', 'Wide arches', 'Side steps'],
   },
   4: {
-    front: ['Standard', 'Splitter', 'Brake ducts'],
-    exhaust: ['Standard', 'Turbo tips', 'Big bore'],
+    front: ['Standard', 'Splitter', 'Brake ducts', 'Aero bumper'],
+    exhaust: ['Standard', 'Turbo tips', 'Big bore', 'Quad tips', 'Centre exit'],
   },
 }
 // The Inyathi and Tlokwe Slam are bakkies too; Indlovu V8 takes SUV-fit names.
 garageNames[16] = garageNames[3]
 garageNames[19] = garageNames[3]
 garageNames[18] = {
-  front: ['Standard', 'Bull bar', 'Nudge bar'],
-  roof: ['Bare', 'Roof rack', 'Light bar'],
-  kit: ['Standard', 'Rock sliders', 'Wide arches'],
+  front: ['Standard', 'Bull bar', 'Nudge bar', 'Winch bumper'],
+  roof: ['Bare', 'Roof rack', 'Light bar', 'Roof box'],
+  kit: ['Standard', 'Rock sliders', 'Wide arches', 'Side steps'],
 }
+// What the spoiler slot holds on a body that has no boot lid to put one on.
+const BED = ['Stock', 'Tonneau', 'Sports bar', 'Canopy', 'Load hoops']
+export const wingNames = { 0: ['Stock', 'Lip', 'Roof wing', 'Rear ladder', 'Air-con pod'], 3: BED, 16: BED, 19: BED }
+// The name of option i of a part on this vehicle.
+export const partName = (vehicle, k, i) => ((k === 'wing' ? wingNames[vehicle] : garageNames[vehicle]?.[k]) ?? parts[k])?.[i]
+// How hard each spoiler presses the car down (and so how much top speed it costs).
+const DOWNFORCE = [0, 1, 2, 1, 2]
 export const stock = {
   vehicle: 0,
   paint: 7,
@@ -176,6 +185,7 @@ export const factory = [
   { ...stock, vehicle: 18, paint: 7, glow: 0, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1, tint: 2 },
   { ...stock, vehicle: 19, paint: 4, glow: 8, graphics: 3, rims: 2, finish: 0, wing: 1, stance: 1 },
   { ...stock, vehicle: 20, paint: 3, glow: 10, graphics: 0, rims: 1, finish: 1, wing: 2, engine: 2, boost: 1 },
+  { ...stock, vehicle: 21, paint: 3, glow: 5, graphics: 0, rims: 5, finish: 1, wing: 1, calipers: 1 },
 ]
 // Any build the game can draw, including KSS units.
 export const known = (b) =>
@@ -191,11 +201,11 @@ export const valid = (b) => known(b) && drivable.includes(b.vehicle)
 export function spec(b) {
   const chassis = vehicles[b.vehicle]
   const armour = b.armour ?? 0, casing = b.casing ?? 0
-  const top = chassis.top + [76, 70, 83][b.engine] - b.wing - [0, 2, -2][b.tyres] - [0, 3, 7][armour] - [0, 0, 3][casing]
+  const top = chassis.top + [76, 70, 83][b.engine] - DOWNFORCE[b.wing] - [0, 2, -2][b.tyres] - [0, 3, 7][armour] - [0, 0, 3][casing]
   return {
     top,
     acc: chassis.acc + [14, 17, 12][b.engine] - [0, 1.5, 3][armour],
-    grip: chassis.grip + [1, 1.25, 0.84][b.tyres] + b.wing * 0.055 - [0, 0.03, 0.12][casing],
+    grip: chassis.grip + [1, 1.25, 0.84][b.tyres] + DOWNFORCE[b.wing] * 0.055 - [0, 0.03, 0.12][casing],
     power: [20, 29, 15][b.boost],
     duration: [4, 2.9, 6][b.boost],
     // The share of every hit's damage the plating takes off (handling.js, roam.js).
@@ -381,16 +391,16 @@ export function pursue(units, c, t, b, dt) {
   c.heat = clamp((c.heat ?? 0) + dt * (near && c.v < 17 ? 0.4 : -0.25), 0, 1)
   if (c.heat >= 1) c.busted = true
 }
-// Solo opponent. Pace is its top speed in m/s on a straight.
-export function pacer(r, t, dt, pace = 61) {
+// Solo opponent. Pace is the most it asks for in m/s on a straight. It drives the same car model as the
+// player (step): it steers and pedals, and the engine, grip and barriers decide the rest.
+const pedals = { gas: false, brake: false, boost: false, dir: 0 }
+export function pacer(r, t, dt, pace = 61, b = factory[1]) {
   if (r.done) return
-  const curve = bend(t, r.z)
-  r.v = Math.min(pace - Math.abs(curve) * 9, r.v + 10 * dt)
-  r.z += dt * r.v
-  r.time += dt
-  r.x = 2.55 * Math.cos(r.z / 137) - curve
-  if (r.z >= t.length) {
-    r.z = t.length
-    r.done = true
-  }
+  const s = spec(b), curve = bend(t, r.z)
+  const drift = (curve * 10.8 * (r.v / 76) ** 2) / s.grip
+  const push = Math.max(1, Math.min(r.v * 0.55, 8 + r.v * 0.055) * Math.sqrt(s.grip))
+  const aim = 2.55 * Math.cos(r.z / 137) - curve
+  pedals.gas = r.v < pace - Math.abs(curve) * 9
+  pedals.dir = clamp((drift + 1.5 * (aim - r.x)) / push, -1, 1)
+  step(r, t, b, pedals, dt)
 }

@@ -21,6 +21,9 @@
 //                              (news 'vip-shoved'), { role, rel } when the player hits a convoy car, else null
 //   vip.spawn(car, tier, opts) start a convoy ('deputy' | 'minister' | 'cabinet'); returns true when it could
 //   vip.tier, vip.title, vip.minister, vip.dossier, vip.principal, vip.hurt, vip.brokenRole, vip.grabbed
+//   vip.racing                 true while it is not a convoy but ministers racing each other (the 'night' tier):
+//                              no escort, no siren, two abreast, and they get it wrong now and then. frame's
+//                              opts.night lets them out; staying ahead of them for LEAD seconds is 'vip-outrun'
 //   news: 'vip-coming', 'vip-hoot', 'vip-obstructed', 'vip-rammed' { role }, 'vip-shoved' { role },
 //   'vip-broken' { role, dossier }, 'vip-dossier' { amount, title }, 'vip-draft', 'vip-gone'
 //
@@ -28,7 +31,7 @@
 // but ramming them hurts them (contact's damage): break one and the convoy stops around it.
 
 export const EVERY = [120, 300] // seconds between convoys
-export const SPEED = { fast: 39, main: 31, turn: 14 } // m/s: kind 0-1, kind 2-3, a sharp turn
+export const SPEED = { fast: 39, main: 31, turn: 11 } // m/s: kind 0-1, kind 2-3, a sharp turn
 export const GAP = 13 // metres between the cars
 export const TRIP = 4000 // metres a convoy drives before it leaves
 export const BEHIND = 320 // where it starts, metres behind the player along the road
@@ -38,26 +41,37 @@ export const MAIN = 3 // road kinds up to this are main roads (motorway, trunk, 
 // rad/s and a little `damage`). Traffic in the `reach` metres ahead, within `width` of its line, is
 // pushed off the carriageway onto the verge (shove(x, z, y) says where to).
 export const SHOVE = { closing: 4, side: 7, spin: 1.4, damage: 0.05, reach: 45, width: 3.4, verge: 2.5 }
+// Ministers racing at night: m/s by road as SPEED, metres between the starters, slips a second each, seconds
+// the player must lead them all, and what that pays.
+export const RACE = { fast: 54, main: 40, turn: 11, gap: 11, slip: 1 / 30, lead: 10, prize: 5000 }
+// They are moved along the road, so what the tyres of every other car decide is worked out here: the grip they may
+// corner with and brake with, m/s² (handling.js gives about 9.5), and the metres a sharp corner is rounded over.
+export const TYRES = { side: 8.5, brake: 8, round: 12 }
 const ONEWAY = 1
+// `official`: a ministerial car (cars3d.js): black, smoked glass, hidden blue strobes and four antennas on the roof.
 export const BUILDS = {
   lead: { vehicle: 6, paint: 7, glow: 4, graphics: 0, rims: 0, finish: 0, wing: 0, engine: 1, tyres: 0, boost: 0 },
   escort: { vehicle: 7, paint: 7, glow: 4, graphics: 0, rims: 0, finish: 1, wing: 0, engine: 1, tyres: 0, boost: 0 },
   tactical: { vehicle: 8, paint: 7, glow: 4, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1, tyres: 0, boost: 0 },
-  principal: { vehicle: 18, paint: 7, glow: 0, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1, tyres: 0, boost: 0, coat: 1, tint: 2, armour: 1, glass: 2 },
-  backup: { vehicle: 16, paint: 7, glow: 0, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1, tyres: 0, boost: 0, tint: 2, armour: 2, glass: 2 },
+  principal: { vehicle: 18, paint: 7, glow: 0, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1, tyres: 0, boost: 0, coat: 1, tint: 2, armour: 1, glass: 2, official: true },
+  backup: { vehicle: 16, paint: 7, glow: 0, graphics: 0, rims: 1, finish: 1, wing: 0, engine: 1, tyres: 0, boost: 0, tint: 2, armour: 2, glass: 2, official: true },
   sweep: { vehicle: 6, paint: 7, glow: 4, graphics: 0, rims: 0, finish: 0, wing: 0, engine: 1, tyres: 0, boost: 0 },
 }
+// The deputy rides in a saloon; the other principals and the close protection have 4x4s.
+export const SALOON = { ...BUILDS.principal, vehicle: 14 }
+const buildFor = (tier, role) => tier.builds?.[role] ?? BUILDS[role]
 // Matches cars3d.js bodies half-extents (kept inline so bluelights.js stays pure for Node tests).
 export const BODY_EXTENTS = {
   6: { hl: 2.0, hw: 0.875 },
   7: { hl: 2.2, hw: 0.925 },
   8: { hl: 2.65, hw: 0.925 },
+  14: { hl: 2.625, hw: 0.96 },
   16: { hl: 2.7, hw: 0.95 },
   18: { hl: 2.59, hw: 0.96 },
 }
 const DEFAULT_EXTENT = { hl: 2.2, hw: 0.95 }
 const ROLE_TOUGH = { lead: 14, sweep: 14, escort: 14, tactical: 24 }
-const extentFor = (role) => BODY_EXTENTS[BUILDS[role]?.vehicle] ?? DEFAULT_EXTENT
+const extentFor = (c) => BODY_EXTENTS[c.build?.vehicle] ?? DEFAULT_EXTENT
 // Invented departments and offices only.
 export const TIERS = {
   deputy: {
@@ -65,6 +79,7 @@ export const TIERS = {
     title: 'Deputy Minister of Roads & Gantries',
     minister: 'Deputy Minister',
     roles: ['lead', 'principal', 'escort'],
+    builds: { principal: SALOON },
     dossier: 6500,
     trip: 3200,
     tough: 18,
@@ -97,6 +112,20 @@ export const TIERS = {
     tough: 34,
   },
 }
+// Not a convoy: three ministers in their own official cars, racing (ministers.js has the field for the job board).
+// Not in TIER_ORDER, which is the convoys by weight.
+TIERS.night = {
+  id: 'night',
+  title: 'Midnight Cabinet Grand Prix',
+  minister: 'racing minister',
+  roles: ['racer', 'racer', 'racer'],
+  field: [BUILDS.principal, SALOON, BUILDS.backup].map((b) => ({ ...b, armour: 0, engine: 2, tyres: 1, boost: 1 })),
+  names: ['The Minister of Blue Lights', 'The Deputy Minister of Gantries', 'The Minister of Potholes'],
+  race: true,
+  dossier: 9000,
+  trip: 5200,
+  tough: 16,
+}
 export const TIER_ORDER = ['deputy', 'minister', 'cabinet', 'state']
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 
@@ -126,7 +155,9 @@ export function createBlueLights(city, { random = Math.random } = {}) {
   let hurt = tier.roles.map(() => 0)
   let brokenAge = 0, toldBroken = false, dossierHold = 0, dossierTaken = false
   const cars = []
-  const pickRandomTier = () => {
+  let runners = [], led = 0, outrun = false
+  const pickRandomTier = (night) => {
+    if (night && random() < 0.6) return 'night'
     const r = random()
     return r < 0.25 ? 'deputy' : r < 0.8 ? 'minister' : 'cabinet'
   }
@@ -138,6 +169,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     plough: null,
     blockedBy: null,
     get on() { return !!path },
+    get racing() { return !!path && !!tier.race },
     get tier() { return tier.id },
     get title() { return tier.title },
     get minister() { return tier.minister },
@@ -169,7 +201,9 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       toldBroken = false
       dossierHold = 0
       dossierTaken = false
-      drafted = told = false
+      drafted = told = outrun = false
+      runners = []
+      led = 0
       wait = EVERY[0] + random() * (EVERY[1] - EVERY[0])
     },
     // Start a convoy on the main road the player is on, BEHIND metres back. Returns true when it could.
@@ -187,8 +221,9 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       const goFwd = r.e.flags & ONEWAY ? true : forward
       const from = goFwd ? r.e.a : r.e.b
       const xs = [], zs = [], ys = [], ks = [], ow = []
+      const ws = []
       const first = along(r.e, from, city)
-      for (let i = 0; i < first.pts.length; i += 2) { xs.push(first.pts[i]); zs.push(first.pts[i + 1]); ys.push(first.ys[i / 2]); ks.push(r.e.kind); ow.push(!!(r.e.flags & ONEWAY)) }
+      for (let i = 0; i < first.pts.length; i += 2) { xs.push(first.pts[i]); zs.push(first.pts[i + 1]); ys.push(first.ys[i / 2]); ws.push(r.e.width); ks.push(r.e.kind); ow.push(!!(r.e.flags & ONEWAY)) }
       let behind = goFwd ? r.s : r.e.len - r.s, key = from, edge = r.e, guard = 0
       while (behind < minBack && guard++ < 28) {
         const node = city.nodes.get(key)
@@ -207,7 +242,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
         }
         if (!best) break
         const n = best.p.length
-        for (let i = n - 4; i >= 0; i -= 2) { xs.unshift(best.p[i]); zs.unshift(best.p[i + 1]); ys.unshift(best.ys[i / 2]); ks.unshift(best.e.kind); ow.unshift(!!(best.e.flags & ONEWAY)) }
+        for (let i = n - 4; i >= 0; i -= 2) { xs.unshift(best.p[i]); zs.unshift(best.p[i + 1]); ys.unshift(best.ys[i / 2]); ws.unshift(best.e.width); ks.unshift(best.e.kind); ow.unshift(!!(best.e.flags & ONEWAY)) }
         behind += best.e.len
         edge = best.e
         key = best.e.a === key ? best.e.b : best.e.a
@@ -219,7 +254,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       const cum = [0]
       for (let i = 1; i < xs.length; i++) cum.push(cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]))
       const at = cum[cum.length - 1] - (goFwd ? r.e.len - r.s : r.s)
-      path = { xs, zs, ys, cum, ks, ow, edge: r.e, node: goFwd ? r.e.b : r.e.a }
+      path = { xs, zs, ys, cum, ks, ow, ws, edge: r.e, node: goFwd ? r.e.b : r.e.a }
       s = opts.ahead ? Math.min(cum[cum.length - 1] - 4, Math.max(GAP * (roles.length - 1) + 12, at + opts.ahead)) : Math.max(GAP * (roles.length - 1) + 20, at - BEHIND)
       v = SPEED.main
       gone = blocked = hoot = 0
@@ -231,6 +266,9 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       dossierTaken = false
       drafted = told = false
       vip.blockedBy = null
+      led = 0
+      outrun = false
+      runners = chosen.race ? roles.map((_, i) => ({ s: s - i * RACE.gap, v, side: i % 2, off: null, pace: 1.04 - 0.03 * i, think: 0, slip: null, left: 0, t: 0, turn: 1 })) : []
       extend()
       return true
     },
@@ -239,16 +277,18 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       const news = []
       if (!path) {
         if (heat > 0 || opts?.hold) return news
-        if ((wait -= dt) > 0) return news
-        if (!vip.spawn(car, pickRandomTier())) { wait = 6; return news }
+        if ((wait -= dt * (opts?.night ? 1.6 : 1)) > 0) return news
+        if (!vip.spawn(car, pickRandomTier(opts?.night))) { wait = 6; return news }
       }
       extend()
+      if (tier.race) return raceFrame(dt, car, opts, news)
       const roles = tier.roles
       // Speed: fast on the big roads, slower on the rest and into sharp bends; held up by a car in front.
       const lead = point(s)
       const ahead = point(s + 40)
       const bend = Math.abs(wrap(ahead.h - lead.h))
       let want = bend > 0.6 ? SPEED.turn : lead.kind <= 1 ? SPEED.fast : SPEED.main
+      want = Math.min(want, bendLimit(s, v))
       let blockedBy = null
       if (opts?.blockers?.length) {
         const fx = Math.sin(lead.h), fz = -Math.cos(lead.h), rx = Math.cos(lead.h), rz = Math.sin(lead.h)
@@ -295,8 +335,8 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       // Lay out the cars behind the lead one.
       cars.length = 0
       roles.forEach((role, i) => {
-        const p = point(s - i * GAP)
-        cars.push({ x: p.x, y: p.y, z: p.z, h: p.h, speed: v, role, build: BUILDS[role], hurt: hurt[i], broken: hurt[i] >= 1 })
+        const p = placed(s - i * GAP)
+        cars.push({ x: p.x, y: p.y, z: p.z, h: p.h, speed: v, role, build: buildFor(tier, role), hurt: hurt[i], broken: hurt[i] >= 1 })
       })
       const big = tier.id === 'cabinet' || tier.id === 'state'
       vip.siren = { x: lead.x, y: lead.y, z: lead.z, distance: d }
@@ -350,7 +390,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
         if ((rammed[ci] ?? 0) > 0) continue
         const c = cars[ci]
         if (hasY && Number.isFinite(c.y) && Math.abs(opts.y - c.y) > 2.5) continue
-        const ext = extentFor(c.role)
+        const ext = extentFor(c)
         const dx = x - c.x, dz = z - c.z
         const lon = Math.sin(c.h) * dx - Math.cos(c.h) * dz, lat = Math.cos(c.h) * dx + Math.sin(c.h) * dz
         if (Math.abs(lon) > ext.hl + phl || Math.abs(lat) > ext.hw + phw) continue
@@ -369,7 +409,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
         if (rel < 3) continue // a gentle touch: keep checking the other cars, do not end the search
         rammed[ci] = 1.5
         const role = roles[ci]
-        const tough = role === 'principal' || role === 'backup' ? tier.tough : role === 'tactical' ? Math.max(24, tier.tough) : ROLE_TOUGH[role] ?? 14
+        const tough = role === 'principal' || role === 'backup' || role === 'racer' ? tier.tough : role === 'tactical' ? Math.max(24, tier.tough) : ROLE_TOUGH[role] ?? 14
         hurt[ci] = Math.min(1, hurt[ci] + rel / tough)
         return { role: c.role, rel, damage: hurt[ci], broken: hurt[ci] >= 1, news: { name: 'vip-rammed', role: c.role } }
       }
@@ -391,7 +431,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     if (!hit) {
       for (const c of cars) {
         if (hasY && Number.isFinite(c.y) && Math.abs(y - c.y) > 3) continue
-        const ext = extentFor(c.role)
+        const ext = extentFor(c)
         const cdx = x - c.x, cdz = z - c.z
         const clon = Math.sin(c.h) * cdx - Math.cos(c.h) * cdz, clat = Math.cos(c.h) * cdx + Math.sin(c.h) * cdz
         if (Math.abs(clon) <= ext.hl + 0.25 && Math.abs(clat) <= p.width) { hit = true; refH = c.h; refLat = clat; break }
@@ -432,7 +472,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
         const x = best.p[i], z = best.p[i + 1], k = path.xs.length - 1
         path.cum.push(path.cum[k] + Math.hypot(x - path.xs[k], z - path.zs[k]))
         path.xs.push(x); path.zs.push(z); path.ys.push(best.ys[i / 2])
-        path.ks.push(best.e.kind); path.ow.push(!!(best.e.flags & ONEWAY))
+        path.ks.push(best.e.kind); path.ws.push(best.e.width); path.ow.push(!!(best.e.flags & ONEWAY))
       }
       path.edge = best.e
       path.node = best.e.a === node.key ? best.e.b : best.e.a
@@ -442,7 +482,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     if (s >= end - 2) { s = end - 2; v = 0 }
   }
   // A point `at` metres along the path, in the fast lane (left of the centre line on a two-way road).
-  function point(at) {
+  function point(at, side) {
     const { xs, zs, ys, cum } = path
     at = Math.max(0, Math.min(cum[cum.length - 1], at))
     let i = 1
@@ -451,8 +491,117 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     const h = heading(xs[i - 1], zs[i - 1], xs[i], zs[i])
     const x = xs[i - 1] + (xs[i] - xs[i - 1]) * t, z = zs[i - 1] + (zs[i] - zs[i - 1]) * t
     const y = ys ? ys[i - 1] + (ys[i] - ys[i - 1]) * t : 0
-    const off = path.ow[i] ? 0 : -1.7
-    return { x: x + Math.cos(h) * off, y, z: z + Math.sin(h) * off, h, kind: path.ks[i] }
+    const off = side ?? (path.ow[i] ? 0 : -1.7)
+    return { x: x + Math.cos(h) * off, y, z: z + Math.sin(h) * off, h, kind: path.ks[i], oneway: path.ow[i], width: path.ws[i] ?? 7 }
+  }
+  // The speed at `at` from which every bend ahead can still be taken on those tyres.
+  function bendLimit(at, v) {
+    let best = Infinity
+    for (let d = 0, far = (v * v) / (2 * TYRES.brake) + TYRES.round; d <= far; d += 8) {
+      const turn = Math.abs(wrap(point(at + d + TYRES.round).h - point(at + d - TYRES.round).h))
+      if (turn < 0.04) continue
+      best = Math.min(best, Math.sqrt((TYRES.side * 2 * TYRES.round) / turn + 2 * TYRES.brake * Math.max(0, d - TYRES.round)))
+    }
+    return best
+  }
+  // Where a car is drawn and hit: corners rounded, and the nose turning through them instead of snapping round.
+  function placed(at, side) {
+    const p = point(at, side), a = point(at - TYRES.round, 0), b = point(at + TYRES.round, 0)
+    if (Math.abs(wrap(b.h - a.h)) < 0.02) return p
+    // Along the middle of the road first, then out to its lane on the way the nose points.
+    const c = point(at, 0), h = heading(a.x, a.z, b.x, b.z), off = side ?? (p.oneway ? 0 : -1.7)
+    return { ...p, x: (a.x + 2 * c.x + b.x) / 4 + Math.cos(h) * off, z: (a.z + 2 * c.z + b.z) / 4 + Math.sin(h) * off, h }
+  }
+  // Ministers racing: each has a place along the path, a lane (0 or 1) and a nerve that comes and goes.
+  function raceFrame(dt, car, opts, news) {
+    const end = path.cum[path.cum.length - 1] - 2
+    const carAt = (r) => { const p = point(r.s, r.off ?? 0), dx = car.x - p.x, dz = car.z - p.z; return { lon: Math.sin(p.h) * dx - Math.cos(p.h) * dz, lat: Math.cos(p.h) * dx + Math.sin(p.h) * dz } }
+    const front = Math.max(...runners.map((r) => r.s))
+    runners.forEach((r, i) => {
+      const here = point(r.s), later = point(r.s + Math.max(15, r.v * 1.2))
+      // Two lanes to race in: the carriageway's on a one-way, the wide road's own two, or the wrong side of a narrow one.
+      const lanes = here.oneway ? [-1.8, 1.8] : here.width >= 11 ? [-1.7, -4.7] : [-1.7, 1.7]
+      if (r.off === null) r.off = lanes[r.side]
+      const bend = Math.abs(wrap(later.h - here.h))
+      if ((r.think -= dt) <= 0) { r.think = 3 + 4 * random(); r.pace = 0.93 + 0.12 * random() }
+      let want = (bend > 0.6 ? RACE.turn : bend > 0.25 ? RACE.main * 0.75 : here.kind <= 1 ? RACE.fast : RACE.main) * r.pace * (front - r.s > 25 ? 1.08 : 1)
+      want = Math.min(want, bendLimit(r.s, r.v))
+      const broken = hurt[i] >= 1
+      // Round whoever is ahead: another minister, or the player.
+      const near = (lon, lat) => lon > 1 && lon < Math.max(14, r.v * 0.8) && Math.abs(lat) < 2.2
+      const me = carAt(r)
+      let ahead = near(me.lon, me.lat)
+      for (const o of runners) if (o !== r && near(o.s - r.s, (o.off ?? 0) - r.off)) ahead = true
+      if (ahead && !(r.moved > 0)) { r.side = 1 - r.side; r.moved = 1.5 }
+      r.moved = Math.max(0, (r.moved ?? 0) - dt)
+      if (ahead && me.lon > 1 && me.lon < 12 && Math.abs(me.lat) < 1.6) want = Math.min(want, Math.max(8, (car.speed ?? 0) + SHOVE.closing))
+      // They are politicians, not drivers.
+      if (!broken && !r.slip && r.v > 18 && random() < 1 - Math.exp(-RACE.slip * (1 + 2 * bend) * dt)) {
+        const x = random()
+        r.slip = x < 0.45 ? 'wide' : x < 0.8 ? 'lockup' : 'spin'
+        r.left = r.slip === 'spin' ? 1.6 : 1.2
+        r.t = 0
+        r.turn = random() < 0.5 ? -1 : 1
+        news.push({ name: 'vip-slip', kind: r.slip, who: tier.names[i], distance: Math.hypot(car.x - cars[i]?.x, car.z - cars[i]?.z) || 0 })
+      }
+      let aim = lanes[r.side], spin = 0, grip = 6
+      if (r.slip) {
+        r.t += dt
+        if (r.slip === 'wide') { aim += 2 * r.turn; want *= 0.75 } else { want = r.slip === 'spin' ? 4 : 10; grip = 14 }
+        if (r.slip === 'spin') spin = r.turn * 2 * Math.PI * Math.min(1, r.t / 1.6)
+        if ((r.left -= dt) <= 0) r.slip = null
+      }
+      // A roadblock, a wreck or a protest in the way stops them like anyone.
+      for (const b of opts?.blockers ?? []) {
+        const dx = b.x - here.x, dz = b.z - here.z, lon = Math.sin(here.h) * dx - Math.cos(here.h) * dz, lat = Math.cos(here.h) * dx + Math.sin(here.h) * dz, rad = b.radius ?? 3.5
+        if (b.y !== undefined && Math.abs(b.y - here.y) > 3) continue
+        if (lon > 0 && lon < Math.max(20, r.v * 1.6) + rad && Math.abs(lat) < rad + 1) { want = 0; grip = 24; if (lon < rad + 5) r.v = 0 }
+      }
+      if (broken) { want = 0; grip = 9 }
+      r.v += Math.max(-Math.max(grip, 9) * dt, Math.min(6 * dt, want - r.v))
+      r.s += r.v * dt
+      if (r.s >= end) { r.s = end; r.v = 0 }
+      r.off += Math.max(-4 * dt, Math.min(4 * dt, aim - r.off))
+      r.spin = spin
+    })
+    const going = runners.filter((_, i) => hurt[i] < 1)
+    const best = going.reduce((a, r) => (!a || r.s > a.s ? r : a), null)
+    if (best) { gone += Math.max(0, best.s - s); s = Math.max(s, best.s); v = best.v }
+    cars.length = 0
+    runners.forEach((r, i) => {
+      const p = placed(r.s, r.off)
+      cars.push({ x: p.x, y: p.y, z: p.z, h: p.h + r.spin, speed: r.v, role: 'racer', name: tier.names[i], build: tier.field[i], hurt: hurt[i], broken: hurt[i] >= 1 })
+    })
+    const far = Math.min(...cars.map((c) => Math.hypot(car.x - c.x, car.z - c.z)))
+    const lead = cars[runners.indexOf(best ?? runners[0])]
+    // No lights and no siren: they are not here. Traffic still has to look out for itself.
+    vip.siren = vip.clearAhead = vip.blockedBy = null
+    vip.plough = best ? { x: lead.x, y: lead.y, z: lead.z, h: lead.h, width: SHOVE.width, reach: 30 } : null
+    if (!told && far < 260) {
+      told = true
+      news.push({ name: 'vip-coming', tier: tier.id, title: tier.title, minister: tier.minister, count: cars.length })
+    }
+    const brokenAt = hurt.findIndex((h) => h >= 1)
+    if (brokenAt >= 0) {
+      brokenAge += dt
+      if (!toldBroken) { toldBroken = true; news.push({ name: 'vip-broken', role: 'racer', dossier: tier.dossier, tier: tier.id, title: tier.title }) }
+      const c = cars[brokenAt], level = !Number.isFinite(car.y) || !Number.isFinite(c.y) || Math.abs(car.y - c.y) <= 3
+      dossierHold = level && Math.hypot(car.x - c.x, car.z - c.z) < 20 && Math.abs(car.speed ?? 0) < 12 ? dossierHold + dt : Math.max(0, dossierHold - dt * 0.5)
+      if (dossierHold >= 3 && !dossierTaken) { dossierTaken = true; news.push({ name: 'vip-dossier', amount: tier.dossier, tier: tier.id, title: tier.title }) }
+    }
+    // In front of every one of them, at speed, for long enough: beaten.
+    if (best && !outrun) {
+      const at = carAt(best)
+      led = at.lon > 3 && at.lon < 200 && Math.abs(at.lat) < 25 && car.speed > 20 ? led + dt : Math.max(0, led - dt)
+      if (led >= RACE.lead) { outrun = true; news.push({ name: 'vip-outrun', prize: RACE.prize }) }
+    }
+    vip.draft = false
+    for (let i = 0; i < rammed.length; i++) rammed[i] = Math.max(0, rammed[i] - dt)
+    if (far > 1100 || (gone > tripLimit && far > 250) || (brokenAge > 0 && (Math.hypot(car.x - cars[brokenAt].x, car.z - cars[brokenAt].z) > 320 || brokenAge > 45))) {
+      news.push({ name: 'vip-gone', tier: tier.id })
+      vip.clear()
+    }
+    return news
   }
   return vip
 }

@@ -42,11 +42,11 @@ function render(t) {
   }
   return { play, advance, ctx, hits, buffers, timers }
 }
-const bpm = [126, 122, 128]
+const bpm = [126, 122, 128, 112]
 const bar = (track) => 240 / bpm[track]
 // Voice lengths at 44.1 kHz identify which piece scheduled a hit.
 const size = (seconds) => Math.ceil(44100 * seconds)
-const kick = size(0.43), horn = size(0.69), pluck = size(0.66), wood = size(0.09), wail = size(0.9375)
+const kick = size(0.43), horn = size(0.69), pluck = size(0.66), wood = size(0.09), wail = size(0.9375), log = size(0.62)
 
 test('synthesizes finite voices once and adds race layers without stacking timers', (t) => {
   const { play, advance, hits, buffers, timers } = render(t)
@@ -91,14 +91,14 @@ test('a delayed scheduler skips missed beats and muting stops scheduling', (t) =
   assert.equal(hits.length, muted)
 })
 
-test('offers three named tracks and clamps the selection', (t) => {
+test('offers four named tracks and clamps the selection', (t) => {
   const { play, hits, buffers, timers } = render(t)
-  assert.deepEqual(play.names, ['Last taxi', 'Robots on amber', 'Blue lights behind'])
-  assert.equal(play.names.length, 3)
+  assert.deepEqual(play.names, ['Last taxi', 'Robots on amber', 'Blue lights behind', 'Garage lights'])
+  assert.equal(play.names.length, 4)
   assert.equal(play.current, 0)
   assert.equal(play.track(1), 1)
   assert.equal(play.current, 1)
-  for (const [value, expected] of [[99, 2], [-3, 0], [Infinity, 2], [NaN, 0], ['x', 0], [1.4, 1], [undefined, 0]]) {
+  for (const [value, expected] of [[99, 3], [-3, 0], [Infinity, 3], [NaN, 0], ['x', 0], [1.4, 1], [undefined, 0]]) {
     play.track(value)
     assert.equal(play.current, expected)
   }
@@ -108,7 +108,7 @@ test('offers three named tracks and clamps the selection', (t) => {
   assert.equal(timers.size, 0)
 })
 
-for (const track of [0, 1, 2])
+for (const track of [0, 1, 2, 3])
   test(`track ${track} plays its whole form with finite, bounded scheduling`, (t) => {
     const { play, advance, ctx, hits, buffers, timers } = render(t)
     play.track(track)
@@ -145,7 +145,7 @@ for (const track of [0, 1, 2])
     // Every voice was rendered up front. Nothing is synthesized while the music runs.
     assert.equal(buffers.length, voices)
     assert.equal(timers.size, 1)
-    assert.ok(hits.some((h) => h.size === [horn, wood, wail][track]))
+    assert.ok(hits.some((h) => h.size === [horn, wood, wail, log][track]))
     play(false)
   })
 

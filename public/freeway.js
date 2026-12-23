@@ -239,7 +239,7 @@ export class Racer {
   // The speed this racer wants at s: its car's top speed times its pace, or what the bends allow times
   // how much of that it dares.
   want(grip = 1, s = this.s) {
-    return min(this.tune.top * this.pace, limit(this.line, s, grip) * this.corner)
+    return min(this.tune.top * this.pace, limit(this.line, s, grip * min(1, this.tune.grip ?? 1)) * this.corner)
   }
   // Out of sight: move along the line at the speed it would hold, without the handling model.
   glide(dt, grip = 1) {

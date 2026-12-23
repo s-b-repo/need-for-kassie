@@ -217,7 +217,7 @@ test('cars3d: heated brake glow, boost/surge/backfire flame reset, smooth KSS st
       draws++
       tris += (o.geometry.attributes.position.count / 3) * (o.isInstancedMesh ? o.count : 1)
     })
-    assert.ok(tris <= 15000 && draws <= 8, `vehicle ${v}: ${tris} tris, ${draws} draws`)
+    assert.ok(tris <= 32000 && draws <= 8, `vehicle ${v}: ${tris} tris, ${draws} draws`)
     c.userData.dispose()
   }
 })

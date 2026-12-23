@@ -3,13 +3,13 @@ import { readFile, open, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
-import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
 import { Peer, addresses } from './peer.mjs'
 import { MeshPeer, compatOf } from './net/bridge.mjs'
 import { createCollector, check as checkReport, LIMITS as REPORT } from './tools/ad-collector.mjs'
 import { checkVersion, createAdSource } from './online.mjs'
+import { openBrowser, openWindow, remember, running } from './open.mjs'
 
 const ticket = randomBytes(24).toString('hex')
 const files = {
@@ -253,22 +253,14 @@ local.on('listening', () => {
   const url = 'http://' + address + '/#' + ticket
   console.log('Need for Kassie • local game service\n' + url + '\nCtrl+C to shut down')
   if (process.argv.includes('--no-open')) return
-  if (process.argv.includes('--window')) {
-    // Fallback without the bundled desktop runtime: a chromeless app window with its own profile.
-    const profile = (process.env.XDG_DATA_HOME || process.env.HOME + '/.local/share') + '/need-for-kassie/window'
-    const engines = ['chromium', 'chromium-browser', 'google-chrome', 'brave-browser']
-    const start = (i) => {
-      if (i === engines.length) return spawn('xdg-open', [url], { stdio: 'ignore' }).on('error', () => {})
-      const child = spawn(engines[i], ['--app=' + url, '--user-data-dir=' + profile, '--no-first-run'], {
-        stdio: 'ignore',
-      })
-      child.on('error', () => start(i + 1))
-      // Only a clean exit closes the service. A crashed engine falls through to the next one and,
-      // after all of them, to the default browser, instead of killing the game silently.
-      child.on('exit', (code) => (code === 0 ? process.exit() : start(i + 1)))
-    }
-    return start(0)
-  }
-  spawn('xdg-open', [url], { stdio: 'ignore' }).on('error', () => {})
+  remember(url)
+  if (process.argv.includes('--window')) openWindow(url, { closed: () => process.exit() })
+  else openBrowser(url)
 })
-listen(port)
+// Started twice: show the game that is already running, on the address that holds the garage save.
+const already = process.argv.includes('--no-open') ? null : await running()
+if (already) {
+  console.log('Need for Kassie is already running. Opening it again.')
+  if (process.argv.includes('--window')) openWindow(already)
+  else openBrowser(already)
+} else listen(port)

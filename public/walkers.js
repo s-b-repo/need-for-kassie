@@ -9,6 +9,7 @@ import * as THREE from './three.module.min.js'
 import { along } from './roam.js'
 import { streetPack } from './streetPack.js'
 import { walkerSoft } from './softbody.js'
+import { dressPeople } from './peoplelook.js'
 
 const { sin, cos, hypot, floor, min, max, abs, atan2, sqrt, exp, sign, PI } = Math
 const TAU = 2 * PI
@@ -25,7 +26,8 @@ const UP = 'up', THROWN = 'thrown', DOWN = 'down', RISING = 'rising'
 // Per person:
 //   aGait = (phase 0..1 of the stride, gait 0 standing .. 1 walking .. 2 running,
 //            tilt in radians: 0 upright, +π/2 lying face up, −π/2 face down, seed 0..1)
-//   aPose = (arm pose 0 none, 1 phone, 2 talking, 3 arms folded; plus the arm pivot's x as the fraction,
+//   aPose = (arm pose 0 none, 1 phone, 2 talking, 3 arms folded, 4 filming with a phone, 5 dancing,
+//            6 pointing and shouting, 7 hands on the head; plus the arm pivot's x as the fraction,
 //            head turn in radians towards +x, limp 0..1, crouch 0..1 or −(flailing in the air) 0..1)
 // The feet are placed first (a path over the ground for each ankle) and the legs solved to reach
 // them, so a planted foot stays where it is while the body passes over it. The part between the
@@ -156,7 +158,9 @@ void wkPose(inout vec3 p, inout vec3 n) {
   float side = (aLimb == 1.0 || aLimb == 3.0) ? -1.0 : 1.0;
   float odd = side * (seed > 0.5 ? 1.0 : -1.0);
   float faceUp = tilt > 0.0 ? 1.0 : 0.0;
-  float hipY = mix(wkHipY(ph, g, seed) - 0.3 * crouch, WK_HIP, limp);
+  float groove = (act > 4.5 && act < 5.5) ? still * (1.0 - limp) : 0.0;
+  float beats = uTime * 5.9; // 113 to the minute, everyone on the same beat
+  float hipY = mix(wkHipY(ph, g, seed) - 0.3 * crouch - groove * (0.045 + 0.035 * cos(2.0 * beats)), WK_HIP, limp);
   float beat = cos(2.0 * WK_PI * ph);
   float flail = air * sin(uTime * 11.0 + seed * 40.0 + side * 1.7);
   float lean = (0.02 + 0.03 * amp + 0.12 * run + 0.5 * crouch) * (1.0 - limp) + still * 0.012 * sin(uTime * 0.8 + seed * 30.0);
@@ -205,6 +209,30 @@ void wkPose(inout vec3 p, inout vec3 n) {
     el = mix(el, 1.55 - 0.12 * side, w3);
     tw = mix(tw, 1.25, w3);
     ab = mix(ab, 0.1, w3);
+    // Holding a phone up in both hands to film.
+    float w4 = (act > 3.5 && act < 4.5) ? still : 0.0;
+    sh = mix(sh, 0.95 + 0.02 * sin(uTime * 1.3 + seed * 20.0), w4);
+    el = mix(el, 1.1, w4);
+    tw = mix(tw, 0.62, w4);
+    ab = mix(ab, 0.02, w4);
+    // Dancing: the arms take turns.
+    sh = mix(sh, 0.75 + 0.55 * sin(beats + side * 1.57), groove);
+    el = mix(el, 1.35 + 0.5 * cos(beats + side * 1.57), groove);
+    tw = mix(tw, 0.25, groove);
+    ab = mix(ab, 0.35 + 0.2 * sin(0.5 * beats), groove);
+    // One arm jabbing at whoever is to blame, the other hand on the hip.
+    float w6 = (act > 5.5 && act < 6.5) ? still : 0.0;
+    float jab = 0.5 + 0.5 * sin(uTime * 6.5 + seed * 30.0);
+    sh = mix(sh, side > 0.0 ? 1.15 + 0.3 * jab : -0.25, w6);
+    el = mix(el, side > 0.0 ? 0.75 - 0.6 * jab : 1.5, w6);
+    tw = mix(tw, side > 0.0 ? 0.1 : 0.9, w6);
+    ab = mix(ab, side > 0.0 ? 0.08 : 0.6, w6);
+    // Both hands on the head.
+    float w7 = (act > 6.5 && act < 7.5) ? still : 0.0;
+    sh = mix(sh, 1.75, w7);
+    el = mix(el, 2.25, w7);
+    tw = mix(tw, 0.35, w7);
+    ab = mix(ab, 0.45, w7);
     // Thrown, and lying where they landed: arms out, bent in the plane of the ground.
     sh = mix(sh, 1.3 * flail, limp);
     el = mix(el, 0.55 + 0.35 * odd, limp);
@@ -247,6 +275,7 @@ void wkPose(inout vec3 p, inout vec3 n) {
   p.y = r.x + hipY;
   p.z = r.y;
   p.x += body * (1.0 - limp) * (still * 0.012 * sin(uTime * 0.6 + seed * 20.0) - amp * (0.02 + 0.01 * run) * sin(2.0 * WK_PI * (ph - 0.06)));
+  p.x += groove * body * 0.05 * sin(beats);
   // Falling over: the whole figure turns about its middle and is kept resting on the ground.
   float c = cos(tilt);
   r = wkTurn(vec2(p.y - 0.95, p.z), tilt);
@@ -269,8 +298,8 @@ function patch(source, anchor, text) {
 // three's Lambert vertex shader, with the pose applied to position and normal and the colours
 // taken from the person: aPart 0 top, 1 trousers, 2 skin, 3 hair and shoes.
 export function walkerVertex(source) {
-  source = patch(source, '#include <common>', '#include <common>\nattribute float aPart;\nattribute vec3 aTop;\nattribute vec3 aLegs;\nattribute vec3 aSkin;\n' + walkerPose)
-  source = patch(source, '#include <color_vertex>', '#include <color_vertex>\n  vColor.rgb = aPart < 0.5 ? aTop : aPart < 1.5 ? aLegs : aPart < 2.5 ? aSkin : vec3(0.05, 0.045, 0.045);')
+  source = patch(source, '#include <common>', '#include <common>\nattribute float aPart;\nattribute vec3 aTop;\nattribute vec3 aLegs;\nattribute vec4 aSkin;\n' + walkerPose)
+  source = patch(source, '#include <color_vertex>', '#include <color_vertex>\n  vColor.rgb = aPart < 0.5 ? aTop : aPart < 1.5 ? aLegs : aPart < 2.5 ? aSkin.rgb : vec3(0.05, 0.045, 0.045);')
   source = patch(source, '#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  vec3 wkPosition = vec3(position);\n  wkPose(wkPosition, objectNormal);')
   return patch(source, '#include <begin_vertex>', '#include <begin_vertex>\n  transformed = wkPosition;')
 }
@@ -326,22 +355,31 @@ function shoulder(g) {
 const TOPS = [0xc9c4b8, 0x2f4a7a, 0x8a2f2a, 0x3a6b4a, 0xd9b23a, 0x1d1f26, 0xe8e6e0, 0x6b4a8a, 0xc96a2a, 0x4f8fb8]
 const LEGS = [0x23262e, 0x2c3e5e, 0x4a4238, 0x6f6a5e, 0x1a1c20, 0x3a4a6a]
 const SKIN = [0x5a3a28, 0x6b4630, 0x7a5238, 0x4a3022, 0x8a6244, 0xb98a66]
+// The figures of people3 and people4, in the packs' order, and how often each is seen (a weight).
+export const FIGURES = ['man', 'worker', 'woman', 'lady', 'youth', 'child', 'elder', 'gogo', 'guard', 'braids', 'locs', 'jogger', 'baddie', 'curvy', 'thick', 'strong', 'heavy', 'scrawny', 'hoodie', 'hoodgirl']
+const SEEN = [3, 2, 3, 3, 3, 1, 2, 2, 2, 4, 3, 2, 5, 5, 3, 3, 2, 2, 2, 3]
+const CROWD = SEEN.flatMap((n, i) => Array(n).fill(i))
+// Dressed up: brighter clothes, coloured hair and make-up. Grown women only.
+const GLAM = new Set(['woman', 'lady', 'braids', 'baddie', 'curvy', 'thick', 'hoodgirl'].map((n) => FIGURES.indexOf(n)))
+const CHILD = FIGURES.indexOf('child'), OLD = new Set([FIGURES.indexOf('elder'), FIGURES.indexOf('gogo')])
+const GLAM_TOPS = [0xc2185b, 0xf5f1e8, 0x15161b, 0xd9a520, 0x0f7f74, 0xb01030, 0x7a4fc0, 0xff6f61, 0xe9c9b1, 0x3a6fd0]
+const GLAM_LEGS = [0x15161b, 0x2c4f8a, 0x6b0f2a, 0x24406e, 0xe6ddd0, 0x3a1c4a, 0x1f5a50]
 const TURNS = [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9]
 const wrap = (a) => a - TAU * Math.round(a / TAU)
 const ease = (a, b, x) => { const t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
 // city: roam.js City. ground(x, z): height. random: () => 0..1. packs: figure packs to try, best first.
-export function createWalkers({ scene, city, ground, random = Math.random, capacity = 110, shadows = true, packs = ['people3', 'people2', 'people'] }) {
+export function createWalkers({ scene, city, ground, random = Math.random, capacity = 110, shadows = true, packs = ['people3', 'people2', 'people'], close = null, closeUp = 10, closeReach = 22 }) {
   const time = { value: 0 }
-  const material = new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true })
-  material.onBeforeCompile = (s) => { s.uniforms.uTime = time; s.vertexShader = walkerVertex(s.vertexShader) }
+  const material = dressPeople(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0, side: THREE.DoubleSide, shadowSide: THREE.BackSide }), time, walkerVertex)
   // The shadow pass draws with its own material, so that needs the pose as well.
   const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
   depth.onBeforeCompile = (s) => { s.uniforms.uTime = time; s.vertexShader = walkerDepthVertex(s.vertexShader) }
-  function rig(g, name, size = 1, armX = shoulder(g)) {
-    for (const k of ['aGait', 'aPose']) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(capacity * 4), 4).setUsage(THREE.DynamicDrawUsage))
-    for (const k of ['aTop', 'aLegs', 'aSkin']) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(capacity * 3), 3))
-    const r = new THREE.InstancedMesh(g, material, capacity)
+  function rig(g, name, size = 1, armX = shoulder(g), room = capacity) {
+    for (const k of ['aGait', 'aPose']) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(room * 4), 4).setUsage(THREE.DynamicDrawUsage))
+    for (const k of ['aTop', 'aLegs']) g.setAttribute(k, new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3))
+    g.setAttribute('aSkin', new THREE.InstancedBufferAttribute(new Float32Array(room * 4), 4))
+    const r = new THREE.InstancedMesh(g, material, room)
     r.name = name
     r.userData.size = size
     r.userData.armX = armX
@@ -355,10 +393,12 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
   }
   const geo = figure(), mesh = rig(geo, 'walkers', 1, 0.27)
   const rigs = []
+  // The finest figures (people4, about 18,000 triangles), for the few people nearest the car.
+  const fine = [], nearest = []
   let gone = false, started = false, dirty = false, knocked = 0, down = 0, fleeing = 0, tick = 0, lastMeshCount = -1
-  // Before a pack arrives (or in the low preset, or with no page to fetch from), the plain figure is drawn.
-  async function fetched() {
-    for (const name of packs) {
+  // Before a pack arrives (or with no page to fetch from), the plain figure is drawn.
+  async function fetched(names = packs) {
+    for (const name of names) {
       try {
         const [pack, listed] = await Promise.all([
           streetPack(name),
@@ -369,7 +409,7 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     }
     return null
   }
-  const ready = !shadows || typeof document === 'undefined' ? Promise.resolve(false) : fetched().then((got) => {
+  const ready = typeof document === 'undefined' ? Promise.resolve(false) : fetched().then((got) => {
     if (!got) return false
     if (gone) { for (const g of got.pack) g.dispose(); return false }
     for (const g of got.pack) {
@@ -377,6 +417,16 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       rigs.push(rig(g, 'walker-' + g.name, told?.scale ?? 1, told?.armX))
     }
     dirty = true
+    // The close-up pack comes after, and only stands in for the same figures in the same order.
+    if (close) fetched([close]).then((more) => {
+      if (!more) return
+      if (gone || more.pack.some((g, i) => 'walker-' + g.name !== rigs[i]?.name)) { for (const g of more.pack) g.dispose(); return }
+      for (const g of more.pack) {
+        const told = more.listed.find((f) => f.name === g.name)
+        fine.push(rig(g, 'walker-close-' + g.name, told?.scale ?? 1, told?.armX, closeUp))
+      }
+      dirty = true
+    }).catch(() => {})
     return true
   }).catch(() => false)
 
@@ -395,10 +445,20 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     p.ch = a.h + (p.dir < 0 ? PI : 0)
     return a.h
   }
+  // Clothes, skin and hair for figure k.
+  function wear(p, k) {
+    const glam = GLAM.has(k), young = k === CHILD, dice = (n) => (p.seed * n) % 1
+    p.kind = k
+    p.top = colour.setHex(pick(glam && dice(31) < 0.75 ? GLAM_TOPS : TOPS)).toArray()
+    p.legs = colour.setHex(pick(glam && dice(47) < 0.6 ? GLAM_LEGS : LEGS)).toArray()
+    const tone = dice(73), hair = OLD.has(k) ? 6 : glam ? (tone < 0.5 ? 0 : tone < 0.66 ? 2 : tone < 0.82 ? 3 : tone < 0.92 ? 4 : 5) : young || tone < 0.85 ? 1 : 2
+    p.skin = [...colour.setHex(pick(SKIN)).toArray(), hair + (glam ? 0.3 + 0.55 * dice(97) : 0)]
+    return p
+  }
   function person(e, d, side, dir, lane) {
     const p = {
       e, d, side, dir, lane, cx: 0, cz: 0, ch: 0, x: 0, z: 0, h: 0, dx: 0, dz: 0, vx: 0, vz: 0,
-      seed: random(), kind: floor(random() * 5040), scale: 0.92 + random() * 0.16, size: 1,
+      seed: random(), kind: pick(CROWD), scale: 0.92 + random() * 0.16, size: 1,
       pace: 1 + 0.75 * (random() + random()) / 2, run: 3.3 + 1.5 * random(), jog: false,
       act: 0, wait: 0, face: null, gait: 0, phase: random(), state: UP, t: 0,
       tilt: 0, limp: 0, bend: 0, lift: 0, head: 0, hop: 0,
@@ -406,8 +466,9 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       wary: 0, reflex: 0.22 + 0.3 * random(), notice: 0.45 + 0.8 * random(), dodge: 0, hurry: 1,
       ax: 0, az: 0, slow: 1, shaken: 0, hard: 0, lie: 1, spin: 0, T: 1, apex: 0, x0: 0, z0: 0, tx: 0, tz: 0, hTo: 0, downFor: 0,
       _dt: 0, _moved: true, _y: 0, _d2: 0,
-      top: colour.setHex(pick(TOPS)).toArray(), legs: colour.setHex(pick(LEGS)).toArray(), skin: colour.setHex(pick(SKIN)).toArray(),
+      top: null, legs: null, skin: null, role: null,
     }
+    wear(p, p.kind)
     p.size = p.scale
     const h = mark(p)
     p.x = p.cx; p.z = p.cz
@@ -455,6 +516,26 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
         if (k) people.push(b)
       }
     } else if (role < 0.34) { p.act = 1; p.pace *= 0.9 }
+    else if (role < 0.4 && p.kind !== CHILD) {
+      // Making a video: standing at the back of the pavement, phone up, or dancing for somebody else's.
+      p.lane = 0.85 + random() * 0.05
+      mark(p)
+      p.x = p.cx; p.z = p.cz
+      if (city.inBuilding(p.x, p.z)) return false
+      p.wait = 14 + random() * 40
+      p.act = 4
+      p.h = p.face = road + (random() - 0.5)
+      // The dancer a little further along the same pavement, the two facing each other.
+      if (random() < 0.55 && people.length + 2 <= want && p.d + 1.9 < e.len - 4) {
+        const b = person(e, p.d + 1.9, side, 1, p.lane)
+        if (!city.inBuilding(b.x, b.z) && b.kind !== CHILD) {
+          p.h = p.face = atan2(b.x - p.x, p.z - b.z)
+          b.h = b.face = p.h + PI
+          b.act = 5; b.wait = p.wait
+          people.push(b)
+        }
+      }
+    }
     people.push(p)
     dirty = true
     return true
@@ -462,12 +543,14 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
   function drop(i) {
     // The last person takes the freed place. What they look like is kept on the person and written
     // out again, so nobody changes clothes when somebody else leaves.
+    people[i].gone = true
     const last = people.pop()
     if (i < people.length) people[i] = last
     dirty = true
   }
   // Back onto the nearest pavement, after running off or being thrown somewhere else.
   function rejoin(p) {
+    if (p.path) return // on their own way, not the pavement's
     const hit = city.nearestRoad(p.x, p.z, 60, fits)
     if (!hit || !fits(hit.e)) return
     p.e = hit.e
@@ -522,7 +605,7 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
   function knock(p, c, lat, byCar = true) {
     const s = c.s, far = min(9, 0.9 + 0.3 * s), to = (abs(lat) > 0.1 ? sign(lat) : p.seed > 0.5 ? 1 : -1) * min(2.4, 1 + 0.05 * s)
     if (byCar) {
-      hits.push({ x: p.x, z: p.z, y: ground(p.x, p.z) + 0.9 * p.size, speed: s, by: c.k })
+      hits.push({ x: p.x, z: p.z, y: ground(p.x, p.z) + 0.9 * p.size, speed: s, by: c.k, p })
       knocked++
     }
     p.state = THROWN; p.t = 0
@@ -595,7 +678,10 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       if (abs(lat) > c.half + BODY + 0.6) continue
       if (ahead / c.s < when) { when = ahead / c.s; threat = c; where = lat }
     }
-    if (threat) {
+    // Half across a freeway there is no stepping back: head down and run for it.
+    const leg = p.path?.[p.leg], committed = leg?.run && p.fear <= 0
+    if (threat && committed) { gaze = atan2(threat.x - p.x, p.z - threat.z); p.rush = 1 }
+    else if (threat) {
       gaze = atan2(threat.x - p.x, p.z - threat.z)
       p.wary += dt
       if (p.wary >= p.reflex) {
@@ -635,6 +721,19 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
         acc = 8; quick = 10
       }
       if (p.fear <= 0) rejoin(p)
+    } else if (p.path) {
+      // Point to point (send). go: may they set out yet? run: at a run. climb: over something this high.
+      p.climb = 0
+      if (!leg) gaze = p.h + 0.6 * sin(time.value * 0.5 + p.seed * 50)
+      else if (leg.go && !leg.off && !(leg.off = leg.go(p, dt))) gaze = leg.look ?? null
+      else {
+        const dx = leg.x - p.x, dz = leg.z - p.z, d = sqrt(dx * dx + dz * dz)
+        if (leg.far === undefined) leg.far = d
+        const pace = leg.run ? p.run * (1.05 + 0.25 * (p.rush ?? 0)) : leg.climb ? 0.9 : p.pace * (leg.pace ?? 1)
+        if (leg.climb) p.climb = leg.climb * sin(PI * min(1, max(0, 1 - d / (leg.far || 1))))
+        if (d < 0.3) { p.leg++; p.rush = 0; if (p.leg >= p.path.length) { p.face = p.h } }
+        else { wx = (dx / d) * pace; wz = (dz / d) * pace; acc = 6; quick = 9 }
+      }
     } else if (p.wait > 0) {
       p.wait -= dt
       if (p.wait <= 0) { p.face = null; if (p.act > 1) p.act = 0 }
@@ -666,13 +765,14 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     p.x += p.vx * dt; p.z += p.vz * dt
     const sp = sqrt(p.vx * p.vx + p.vz * p.vz)
     if (p.dodge > 0 || p.fear > 0) { p.gx = sp > 0.2 ? p.vx / sp : sin(p.h); p.gz = sp > 0.2 ? p.vz / sp : -cos(p.h) }
-    p.h += max(-quick * dt, min(quick * dt, wrap((sp > 0.3 ? atan2(p.vx, -p.vz) : p.face ?? p.h) - p.h) * (1 - exp(-quick * dt))))
+    p.h += max(-quick * dt, min(quick * dt, wrap((sp > 0.3 ? atan2(p.vx, -p.vz) + (p.back ? PI : 0) : p.face ?? p.h) - p.h) * (1 - exp(-quick * dt))))
     p.head += ((gaze === null ? 0 : max(-1.2, min(1.2, wrap(gaze - p.h)))) - p.head) * (1 - exp(-6 * dt))
     // The stride is driven by the ground covered, so the feet do not slide.
     const g = sp <= p.pace ? sp / p.pace : 1 + min(1, (sp - p.pace) / (p.run - p.pace))
     p.gait += (g - p.gait) * min(1, 8 * dt)
-    p.phase = (p.phase + (sp * dt) / (p.size * strideLength(p.gait, p.seed))) % 1
-    if (p.hop > 0) { p.hop = max(0, p.hop - dt); p.lift = 0.28 * sin((PI * p.hop) / HOP) } else p.lift = 0
+    // back: walking backwards (oddballs.js), so the stride runs the other way.
+    p.phase = (p.phase + (p.back ? 1 : 0) + ((p.back ? -1 : 1) * sp * dt) / (p.size * strideLength(p.gait, p.seed))) % 1
+    if (p.hop > 0) { p.hop = max(0, p.hop - dt); p.lift = 0.28 * sin((PI * p.hop) / HOP) } else p.lift = p.climb || 0
     // A drunk sways where he stands and walks with an uneven step.
     if (p.drunk) { p.limp = 0.3 * p.drunk; p.tilt = 0.1 * p.drunk * sin(time.value * 1.7 + p.seed * 30) }
   }
@@ -718,8 +818,22 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     const hasRigs = rigs.length > 0, rCount = rigs.length
     mesh.visible = !hasRigs
     for (let k = 0; k < rCount; k++) rigs[k].count = 0
+    if (fine.length) {
+      for (let k = 0; k < fine.length; k++) fine[k].count = 0
+      // The nearest few. Someone already drawn finely keeps it a little further out, so nobody flickers.
+      nearest.length = 0
+      const reach = closeReach * closeReach
+      for (const p of people) {
+        const d = p._d2 * (p.fine ? 0.8 : 1)
+        p.fine = false
+        if (d < reach) { p._near = d; nearest.push(p) }
+      }
+      nearest.sort((a, b) => a._near - b._near)
+      if (nearest.length > closeUp) nearest.length = closeUp
+      for (const p of nearest) p.fine = true
+    }
     for (let i = 0, n = people.length; i < n; i++) {
-      const p = people[i], r = hasRigs ? rigs[p.kind % rCount] : mesh, j = hasRigs ? r.count++ : i, a = r.geometry.attributes
+      const p = people[i], r = p.fine && fine.length ? fine[p.kind % rCount] : hasRigs ? rigs[p.kind % rCount] : mesh, j = hasRigs ? r.count++ : i, a = r.geometry.attributes
       if (hasRigs || dirty || p._moved) {
         p.size = p.scale * r.userData.size
         if (dirty || p._moved) { p._y = ground(p.x, p.z); p._moved = false }
@@ -731,15 +845,16 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
         gait[o] = p.phase; gait[o + 1] = p.gait; gait[o + 2] = p.tilt; gait[o + 3] = p.seed
         pose[o] = p.act + r.userData.armX; pose[o + 1] = -p.head; pose[o + 2] = p.limp; pose[o + 3] = p.bend
       }
-      if (dirty) { a.aTop.array.set(p.top, 3 * j); a.aLegs.array.set(p.legs, 3 * j); a.aSkin.array.set(p.skin, 3 * j) }
+      // With the finest figures the places in each rig change as people come and go from the camera.
+      if (dirty || fine.length) { a.aTop.array.set(p.top, 3 * j); a.aLegs.array.set(p.legs, 3 * j); a.aSkin.array.set(p.skin, 4 * j) }
     }
     mesh.count = hasRigs ? 0 : people.length
     if (hasRigs) {
-      for (let k = 0; k < rCount; k++) {
-        const r = rigs[k], a = r.geometry.attributes
+      for (let k = 0; k < rCount + fine.length; k++) {
+        const r = k < rCount ? rigs[k] : fine[k - rCount], a = r.geometry.attributes
         if (r.count > 0 || dirty) {
           r.instanceMatrix.needsUpdate = a.aGait.needsUpdate = a.aPose.needsUpdate = true
-          if (dirty) a.aTop.needsUpdate = a.aLegs.needsUpdate = a.aSkin.needsUpdate = true
+          if (dirty || fine.length) a.aTop.needsUpdate = a.aLegs.needsUpdate = a.aSkin.needsUpdate = true
         }
       }
     } else if (mesh.count > 0 || lastMeshCount > 0 || dirty) {
@@ -753,7 +868,7 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
   return {
     ready,
     people,
-    // This frame's knock-downs: { x, z, y, speed, by }, `by` the index of the car in `cars`.
+    // This frame's knock-downs: { x, z, y, speed, by, p }, `by` the index of the car in `cars`, p the person.
     hits,
     get count() { return people.length },
     // Knocked over and not yet back on their feet; running from something; knocked over so far.
@@ -807,9 +922,9 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       const fullStep = dt >= 0.08
       for (let i = people.length - 1; i >= 0; i--) {
         const p = people[i]
-        if (p.e.dead || p._d2 > 57600 || (people.length > want && p.state === UP && !p.pin && !p.drunk && random() < 0.02)) { drop(i); continue }
+        if (p.e.dead || p._d2 > (p.path ? 122500 : 57600) || (p.path && p.leg >= p.path.length && p._d2 > 6400) || (people.length > want && p.state === UP && !p.pin && !p.drunk && !p.path && random() < 0.02)) { p.gone = true; drop(i); continue }
         const v2 = p.vx * p.vx + p.vz * p.vz
-        const urgent = p.state !== UP || p.fear > 0 || p.dodge > 0 || p.hop > 0 || v2 > p.pace * p.pace * 2.5
+        const urgent = p.path || p.state !== UP || p.fear > 0 || p.dodge > 0 || p.hop > 0 || v2 > p.pace * p.pace * 2.5
         if (!urgent && p._d2 >= 19600) {
           p._dt = 0
           // Keep phase locked to residual velocity so calm walkers never desync stride/speed.
@@ -851,7 +966,8 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     },
     // People who belong to a place rather than the pavement (streetTrade.js): a vendor behind a stall, a
     // group standing outside a tavern or a bottle store, people leaving one drunk. spots: [{ key, x, z, h,
-    // kind: 'vendor' | 'group' | 'drunk', n, drunk }] near the car. A spot that is no longer listed lets its
+    // kind: 'vendor' | 'group' | 'drunk' | 'cast', n, drunk }] near the car. A cast (streetmoments.js) says who
+    // stands where: cast: [{ role, x, z, h, act, figure, top?, legs? }]. A spot that is no longer listed lets its
     // people go: those still standing there are removed, and anyone who has walked off walks on.
     hold(spots) {
       const live = new Set()
@@ -867,13 +983,21 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
             let far = -1, fd = 0
             for (let i = 0; i < people.length; i++) {
               const q = people[i], d = hypot(q.x - s.x, q.z - s.z)
-              if (!q.pin && !q.drunk && q.state === UP && d > fd) { fd = d; far = i }
+              if (!q.pin && !q.drunk && !q.path && q.state === UP && d > fd) { fd = d; far = i }
             }
             if (far < 0) break
             drop(far)
           }
           const p = person(hit.e, min(hit.e.len, max(0, hit.s)), 1, random() < 0.5 ? 1 : -1, random() * 0.9)
-          if (s.kind === 'group') {
+          if (s.kind === 'cast') {
+            const c = s.cast[k], kind = FIGURES.indexOf(c.figure)
+            if (kind >= 0) wear(p, kind)
+            p.x = c.x; p.z = c.z
+            p.h = p.face = c.h
+            p.act = c.act; p.role = c.role; p.drunk = c.drunk ?? 0
+            if (c.top !== undefined) p.top = colour.setHex(c.top).toArray()
+            if (c.legs !== undefined) p.legs = colour.setHex(c.legs).toArray()
+          } else if (s.kind === 'group') {
             // Standing in a loose ring, talking.
             const t = turn + (k * TAU) / n + (random() - 0.5) * 0.4, r = n === 2 ? 0.5 : 0.65
             p.x = s.x + sin(t) * r; p.z = s.z - cos(t) * r
@@ -906,6 +1030,29 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
         }
         held.delete(key)
       }
+    },
+    // Somebody with their own way to go, off the pavements (crossers.js): path [{ x, z, run?, climb?, pace?, go?, look? }]
+    // from its first point; go(p, dt) is asked until it says yes. e: a street of the tile they are on. Grown-ups only.
+    // Returns the person ({ x, z, state, leg, gone }) or null when there is no room.
+    send(e, path, { figure = null, top, legs, act = 0 } = {}) {
+      if (people.length >= capacity) {
+        let far = -1, fd = 3600
+        for (let i = 0; i < people.length; i++) { const q = people[i]; if (!q.pin && !q.drunk && !q.path && q.state === UP && q._d2 > fd) { fd = q._d2; far = i } }
+        if (far < 0) return null
+        drop(far)
+      }
+      const p = person(e, 1, 1, 1, 0)
+      let kind = figure ? FIGURES.indexOf(figure) : p.kind
+      if (kind < 0 || kind === CHILD) kind = 0
+      if (kind !== p.kind) wear(p, kind)
+      if (top !== undefined) p.top = colour.setHex(top).toArray()
+      if (legs !== undefined) p.legs = colour.setHex(legs).toArray()
+      Object.assign(p, { x: path[0].x, z: path[0].z, path, leg: 1, act, jog: false })
+      if (path[1]) p.h = atan2(path[1].x - p.x, p.z - path[1].z)
+      p._d2 = 0
+      people.push(p)
+      dirty = true
+      return p
     },
     // Something frightening at (x, z): everyone on their feet within `radius` runs from it for about
     // `seconds`, those further off a moment later. Returns how many took fright.
@@ -948,12 +1095,12 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       held.clear()
       down = fleeing = 0
       mesh.count = 0
-      for (const r of rigs) r.count = 0
+      for (const r of [...rigs, ...fine]) r.count = 0
       started = false
     },
     dispose() {
       gone = true
-      for (const r of [...rigs, mesh]) { scene.remove(r); r.geometry.dispose(); r.dispose() }
+      for (const r of [...rigs, ...fine, mesh]) { scene.remove(r); r.geometry.dispose(); r.dispose() }
       material.dispose()
       depth.dispose()
     },

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, openSync, readSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import * as THREE from '../public/three.module.min.js'
-import { BIGGEST, CAP, FAR_TRIANGLES, LOOK, MODELS, NAMES, NEAR, box, createDwellings, drawn, pickModel, planDwellings } from '../public/dwellings.js'
+import { BIGGEST, CAP, FAR_TRIANGLES, HOUSE, LOOK, MODELS, NAMES, NEAR, box, createDwellings, drawn, pickHouse, pickModel, planDwellings } from '../public/dwellings.js'
 import { LOOKS, decode } from '../public/looks.js'
 import { City, TILE } from '../public/roam.js'
 import { projection } from '../public/geo.js'
@@ -30,7 +30,7 @@ test('box: the oriented rectangle round an outline, the long side as its length'
 test('drawn and pickModel: only small homes of the four looks, a model by length', () => {
   const b = { pts: ring(0, 0, 6, 4), base: 0 }
   for (const k of ['shack', 'backyard', 'outbuilding', 'township']) assert.ok(drawn(LOOKS.indexOf(k), b), k)
-  for (const k of ['house', 'shop', 'flats', 'keep']) assert.ok(!drawn(LOOKS.indexOf(k), b), k)
+  for (const k of ['shop', 'flats', 'keep']) assert.ok(!drawn(LOOKS.indexOf(k), b), k)
   assert.ok(!drawn(LOOK.shack, { pts: ring(0, 0, BIGGEST[0] + 1, 5), base: 0 }), 'too long to be one home')
   assert.ok(!drawn(LOOK.shack, { ...b, over: true }) && !drawn(LOOK.shack, { ...b, base: 3 }))
   assert.equal(pickModel(LOOK.township, 7, 0.5), 'town1')
@@ -41,10 +41,31 @@ test('drawn and pickModel: only small homes of the four looks, a model by length
   assert.equal(pickModel(LOOK.outbuilding, 4.4, 0.5), 'room')
 })
 
+test('suburban houses: a model where the outline is plain enough, by size, height and neighbourhood', () => {
+  const b = { pts: ring(0, 0, 16, 10), base: 0, h: 3 }
+  assert.ok(drawn(LOOK.house, b))
+  assert.ok(!drawn(LOOK.house, { ...b, pts: ring(0, 0, HOUSE.most[0] + 1, 10) }), 'too long')
+  assert.ok(!drawn(LOOK.house, { ...b, pts: [-8, -5, 8, -5, 8, 0, 0, 0, 0, 5, -8, 5] }), 'an L keeps its own outline')
+  for (const k of ['replica', 'bazaar', 'trimmed', 'over']) assert.ok(!drawn(LOOK.house, { ...b, [k]: true }), k)
+  const mix = (o, n = 200) => { const c = {}; for (let i = 0; i < n; i++) { const m = pickHouse(o.L ?? 15, o.D ?? 10, o.h ?? 3, { ...o, u: (i + 0.5) / n }); c[m] = (c[m] ?? 0) + 1 } return c }
+  assert.ok(mix({ old: true }).iron > 90, 'iron roofs round the old town centres')
+  assert.deepEqual(Object.keys(mix({ L: 10, D: 8, block: 0.1 })), ['simplex'], 'a complex is all one kind')
+  assert.ok(Object.keys(mix({})).length >= 6, 'an ordinary suburb is mixed')
+  for (const m of ['tuscan', 'modern', 'thatch', 'dutch', 'iron']) assert.ok(!mix({ poor: true })[m], 'no ' + m + ' in a township')
+  for (const m of Object.keys(mix({ h: 5.5 }))) assert.ok(MODELS[m].wall > 5, m + ' has two storeys')
+  for (const look of ['shack', 'backyard', 'township']) {
+    const seen = new Set()
+    for (let L = 4; L < 14; L += 0.5) for (let u = 0.02; u < 1; u += 0.04) seen.add(pickModel(LOOK[look], L, u))
+    assert.ok(seen.size >= 5, look + ': ' + [...seen])
+  }
+})
+
 test('dwelling props: every model, within budget, the size dwellings.js stretches from', () => {
   const meta = JSON.parse(readFileSync(new URL('../public/assets/dwelling-props.json', import.meta.url)))
   const byName = Object.fromEntries(meta.props.map((p) => [p.name, p]))
-  const budget = { shack1: 360, shack2: 560, shack3: 820, room: 360, outbuild: 380, garage: 380, town1: 560, town2: 700, town3: 860 }
+  const budget = { shack1: 360, shack2: 560, shack3: 820, room: 360, outbuild: 380, garage: 380, town1: 560, town2: 700, town3: 860,
+    shack4: 620, shack5: 520, shack6: 760, shack7: 620, zozo: 260, rooms: 520, town4: 640, town5: 720,
+    ranch: 900, hip: 860, iron: 1000, thatch: 700, dutch: 900, simplex: 640, duplex: 840, tuscan: 1100, modern: 1000 }
   for (const name of NAMES) {
     const p = byName[name], m = MODELS[name]
     assert.ok(p, name)
@@ -111,7 +132,7 @@ test('Diepsloot and Soweto: every small home on the map gets a model fitted to i
       }
       area = abs(area) / 2
       assert.ok(e.L * e.D >= area - 0.05, `${name} ${e.key}: box ${e.L * e.D} for ${area}`)
-      assert.ok(e.h === b.h || abs(e.h - b.h) < 1e-9 || b.h > 6 || b.h < 1.8, `${name}: height ${e.h} is the building's ${b.h}`)
+      assert.ok(e.h === b.h || abs(e.h - b.h) < 1e-9 || b.h > 6 || b.h < 1.8 || b.type === LOOK.house, `${name}: height ${e.h} is the building's ${b.h}`)
       assert.ok(Number.isFinite(e.angle) && Number.isFinite(e.y))
       if (e.model.startsWith('town')) {
         towns++

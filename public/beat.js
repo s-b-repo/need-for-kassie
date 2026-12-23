@@ -1,7 +1,8 @@
-// Need for Kassie soundtrack. Three original Gqom pieces, synthesized locally.
-//   0  "Last taxi"           126 BPM, F minor               garage and sprints
+// Need for Kassie soundtrack. Four original pieces, synthesized locally.
+//   0  "Last taxi"           126 BPM, F minor               sprints
 //   1  "Robots on amber"     122 BPM, A minor               free-roam cruise
 //   2  "Blue lights behind"  128 BPM, G minor, flat second  pursuit
+//   3  "Garage lights"       112 BPM, F minor               the menus and the loading screen
 // Render short hits once and share them between tracks. Playback needs only a source and gain per hit.
 const pitch = (semitones) => 2 ** (semitones / 12)
 const tau = 2 * Math.PI
@@ -86,6 +87,17 @@ const recipes = {
     }
     return min(1, t * 420) * exp(-8.8*t) * tanh(0.4 * chord)
   }],
+  // A log drum: a wooden bass note that drops into its pitch.
+  log: [0.62, (t) => {
+    const p = tau * (87.31 * t + 0.85 * (1 - exp(-t * 34)))
+    return min(1, t * 320) * exp(-5.4*t) * tanh(1.7 * sin(p) + 0.45 * exp(-12*t) * sin(2*p))
+  }],
+  // Electric piano on F4, with a small bell at the front of the note.
+  keys: [1.8, (t) => {
+    const p = tau * 349.23 * t
+    return min(1, t * 260) * exp(-2.5*t) *
+      (0.62 * sin(p + 0.95 * exp(-5*t) * sin(p)) + 0.2 * sin(1.004 * p) + 0.12 * exp(-15*t) * sin(7 * p))
+  }],
   // Two detuned reeds sweep a minor third above F4 and back. Lasts half a bar at 128 BPM.
   wail: [0.9375, (t, air, skin, s, dt) => {
     s.p += tau * 349.23 * pitch(3 * sin(Math.PI * t / 0.9375) ** 2) * dt
@@ -153,10 +165,25 @@ const chaseLead = [
   [[0, 0], [8, 0]], [[0, 1], [8, 0]], [[0, 0], [8, -2]], [[0, 3], [8, 1]],
 ]
 
+// "Garage lights". F minor ninth, D flat, A flat and E flat, four keys to a chord.
+const menuChords = [[0, 3, 7, 14], [-4, 0, 3, 7], [-2, 2, 3, 7], [-2, 2, 5, 8]]
+const menuLogs = [
+  [[0, 0], [3, 0], [6, 0], [11, 3]], [[0, -4], [3, -4], [7, -4], [14, -2]],
+  [[0, 3], [3, 3], [6, 0], [11, 3]], [[0, -2], [5, -2], [10, 5], [13, -2]],
+]
+const menuTune = [
+  [[2, 12], [6, 10], [9, 7]], [[4, 7], [10, 3]],
+  [[2, 10], [6, 7], [9, 14]], [[4, 12], [8, 10], [12, 8]],
+]
+
 export function rhythm(ctx) {
   const master = ctx.createGain()
   master.gain.value = 0
-  master.connect(ctx.destination)
+  // Turned down on its own while somebody speaks (duck), whatever the master is doing.
+  const bed = ctx.createGain()
+  bed.gain.value = 1
+  master.connect(bed)
+  bed.connect(ctx.destination)
   const tone = ctx.createBiquadFilter()
   tone.type = 'lowpass'
   tone.Q.value = -3
@@ -379,6 +406,42 @@ export function rhythm(ctx) {
       hit('stab', swung, 0.17 + 0.05 * drive, root - 12)
   }
 
+  function lights(at, i) {
+    const n = i % 16, bar = floor(i / 16) % 64
+    const b = bar % 8, pattern = bar % 4, section = floor(bar / 8)
+    const hot = drive > 0.5
+    const breakdown = (section === 3 || section === 6) && b < 4
+    const beat = section > 0 || b >= 4
+    const last = b === 7 && n >= 12
+    const swung = at + (n % 2 ? 0.016 : 0)
+
+    if (n === 0) hit('mist', at, 0.12, menuChords[pattern][0] - 12, bar % 2 ? 1 : -1)
+    if (n === 0 || n === 10)
+      menuChords[pattern].forEach((note, k) => {
+        if (n === 0 || k) hit('keys', swung + k * 0.007, n === 0 ? 0.17 : 0.1, note, (k % 3) - 1)
+      })
+    if (b === 7 && n === 8) hit('rush', at, 0.12, 0, 1)
+    if (beat && !breakdown && !last && n % 4 === 0) hit('kick', at, n === 0 ? 0.72 : 0.6)
+    if (beat && !last) {
+      for (const [pos, note] of menuLogs[pattern])
+        if (n === pos && (!breakdown || n < 4)) hit('log', swung, 0.5, note)
+    }
+    // The log drum runs up the last beat of every eighth bar.
+    if (last) hit('log', swung, 0.42, [0, 3, 7, 12][n - 12], (n % 3) - 1)
+    if (beat && !breakdown && !last && (n === 4 || n === 12)) hit('clap', swung + 0.006, 0.27)
+    if (!last && (n === 3 || n === 6 || n === 11)) hit('wood', swung, 0.11, n === 6 ? 5 : 0, n === 6 ? 1 : -1)
+    if (n % 4 === 2) hit(n === 14 ? 'hiss' : 'tick', at, 0.13, 0, 1)
+    if (hot && n % 2) hit('tick', swung, 0.07, n % 3, -1)
+    if (section % 2 && !last) {
+      for (const [pos, note] of menuTune[pattern]) {
+        if (pos !== n) continue
+        hit('pluck', swung, 0.13, note)
+        hit('pluck', swung + 3 * step, 0.05, note, 1)
+      }
+    }
+    if (section >= 4 && !breakdown && bar % 4 === 3 && n === 7) hit('whistle', swung, 0.06, 0, -1)
+  }
+
   // Trim keeps the two new pieces at or below the level of the first.
   const tracks = [
     { name: 'Last taxi', bpm: 126, trim: 1, score: taxi,
@@ -387,6 +450,8 @@ export function rhythm(ctx) {
       voices: ['kick', 'tom', 'wood', 'clap', 'tick', 'hiss', 'rush', 'sub', 'whistle', 'chant', 'stab', 'mist'] },
     { name: 'Blue lights behind', bpm: 128, trim: 0.86, score: chase,
       voices: ['kick', 'tom', 'iron', 'clap', 'tick', 'hiss', 'rush', 'sub', 'wail', 'chant', 'stab', 'mist'] },
+    { name: 'Garage lights', bpm: 112, trim: 0.9, score: lights,
+      voices: ['kick', 'log', 'keys', 'wood', 'clap', 'tick', 'hiss', 'rush', 'pluck', 'whistle', 'mist'] },
   ]
   function prepare(i) {
     voices ??= kit(ctx)
@@ -442,6 +507,13 @@ export function rhythm(ctx) {
       if (selected !== active) enter(selected, ctx.currentTime)
     } else prepare(selected)
     return selected
+  }
+  // Make room for a spoken line of this many seconds, then come back up.
+  play.duck = (seconds) => {
+    const now = ctx.currentTime
+    bed.gain.cancelScheduledValues(now)
+    bed.gain.setTargetAtTime(0.3, now, 0.08)
+    bed.gain.setTargetAtTime(1, now + seconds, 0.35)
   }
   play.names = tracks.map((t) => t.name)
   Object.defineProperty(play, 'current', { get: () => selected, enumerable: true })

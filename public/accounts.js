@@ -73,6 +73,8 @@ const KNOWN_KEYS = [
   'need-for-kassie:empire:1',
   'need-for-kassie:guild:1',
   'need-for-kassie:moderation:1',
+  'need-for-kassie:freewill:1',
+  'need-for-kassie:impulse:1',
 ]
 // Simmonds Dash records are per vehicle: need-for-kassie:simmonds:1:<vehicle>.
 for (let v = 0; v < 24; v++) KNOWN_KEYS.push(`need-for-kassie:simmonds:1:${v}`)
@@ -182,7 +184,8 @@ export function createAccounts(rawIn) {
       const value = rawGet(raw, k)
       if (value === null) continue
       if (rawGet(raw, dest) === null) rawSet(raw, dest, value)
-      rawRemove(raw, k)
+      // Storage full: the old key is the only copy, so it stays.
+      if (rawGet(raw, dest) !== null) rawRemove(raw, k)
     }
   }
 
@@ -267,7 +270,8 @@ export function createAccounts(rawIn) {
         accountId: target,
         getItem: (k) => rawGet(raw, accountKey(target, k)),
         setItem: (k, v) => {
-          rawSet(raw, accountKey(target, k), v)
+          // Fails as localStorage does, so the savers can say that nothing was kept.
+          if (!rawSet(raw, accountKey(target, k), v)) throw new Error('Storage unavailable')
         },
         removeItem: (k) => rawRemove(raw, accountKey(target, k)),
         // This profile's logical keys (handy for checks and tools; unused by the modules).

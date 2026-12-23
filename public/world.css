@@ -46,8 +46,8 @@
   padding: 0.76rem 1.35rem;
   border-left: 0.28rem solid var(--accent);
   border-radius: 0.28rem;
-  background: linear-gradient(112deg, #071220e6, #06101cb8);
-  backdrop-filter: blur(10px) saturate(1.18);
+  /* No backdrop blur on the panels that are always up: the browser redid it for every frame of the canvas. */
+  background: linear-gradient(112deg, #071220ee, #06101ccc);
   box-shadow:
     inset 0 1px 0 #ffffff18,
     0 0.45rem 1.4rem #01050c78;
@@ -237,8 +237,7 @@
   width: 14.6rem;
   height: 14.6rem;
   border-radius: 1rem;
-  background: #081224cc;
-  backdrop-filter: blur(8px);
+  background: #081224dd;
   border: 0.15rem solid #b5dcff88;
   box-shadow:
     inset 0 0 1.2rem #0008,
@@ -272,8 +271,7 @@
   border-radius: 0.65rem;
   border: 1px solid #9ec4e826;
   border-right: 0.24rem solid var(--mint);
-  background: linear-gradient(145deg, #081322d8, #040a14cc);
-  backdrop-filter: blur(10px) saturate(1.15);
+  background: linear-gradient(145deg, #081322e6, #040a14dc);
   box-shadow:
     inset 0 1px 0 #ffffff1a,
     0 0.6rem 2rem #01050c88;
@@ -1122,17 +1120,20 @@
   z-index: 0;
 }
 #rw-yells .yell {
+  /* As wide as what is said, on two lines when it is long. */
+  width: max-content;
+  max-width: 19rem;
+  white-space: normal;
+  text-wrap: balance;
   position: absolute;
   left: 0;
   top: 0;
-  max-width: 17rem;
   padding: 0.28em 0.6em 0.32em;
   border-radius: 0.7em;
   background: #fffaf0ec;
   color: #15171b;
   font: 800 0.92rem/1.15 system-ui, sans-serif;
   text-align: center;
-  white-space: nowrap;
   box-shadow: 0 0.15rem 0.5rem #0007;
   animation: rw-yell 0.18s ease-out;
 }
@@ -1752,3 +1753,115 @@ body:has(#rw-panel:not([hidden])) #stage-line {
     transform: translate(-50%, -46%) scale(0.94);
   }
 }
+
+/* ---- Free will (freewill.js) -------------------------------------------------------------------- */
+/* What the street asks: on the left, between the street's name and the map. */
+#rw-call {
+  position: absolute;
+  left: 2.6rem;
+  top: 8.4rem;
+  width: 27rem;
+  padding: 0.9rem 1rem 1rem;
+  background: #071220f0;
+  border-left: 0.28rem solid var(--accent);
+  border-radius: 0.28rem;
+  z-index: 3;
+  animation: rw-call-in 0.25s ease-out;
+}
+#roam-world:has(#rw-panel:not([hidden])) #rw-call { display: none; }
+@keyframes rw-call-in { from { opacity: 0; transform: translateX(-1.5rem); } }
+#rw-call small { color: var(--accent); font: bold 0.91rem/1.35 Space; }
+#rw-call p { margin: 0.25rem 0 0.7rem; font: 600 1.4rem/1.25 Barlow, sans-serif; }
+#rw-call button {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 0.7rem;
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.5rem 0.7rem;
+  text-align: left;
+  color: #fff;
+  background: #ffffff12;
+  border-left: 0.2rem solid var(--side);
+}
+#rw-call .said { margin-bottom: 0; color: var(--side); }
+#rw-call button:hover { background: #ffffff24; }
+#rw-call em { all: unset; font: 600 1rem Barlow, sans-serif; color: var(--side); }
+#rw-call kbd { font: bold 0.95rem Space; }
+#rw-call .heart, .rw-will.heart { --side: #63e6a5; }
+#rw-call .hustle, .rw-will.hustle { --side: #ffce38; }
+#rw-call .chaos, .rw-will.chaos { --side: #ff7a5c; }
+#rw-call > i {
+  position: absolute;
+  inset: auto 0 0 0;
+  width: 100%;
+  height: 0.2rem;
+  background: var(--accent);
+  transform-origin: left;
+}
+.rw-will {
+  position: relative;
+  grid-column: 1 / -1;
+  overflow: hidden;
+  padding: 0.8rem 1rem 1rem;
+  background: #d6e4ff0d;
+  border-radius: 0.3rem;
+}
+.rw-will strong { display: block; margin-bottom: 0.3rem; font-size: 1.5rem; color: var(--side); }
+.rw-will i {
+  position: absolute;
+  inset: auto 0 0 0;
+  width: 100%;
+  height: 0.25rem;
+  background: var(--side);
+  transform-origin: left;
+}
+@media (prefers-reduced-motion: reduce) { #rw-call { animation: none; } }
+/* Just because (impulse.js): the act and its small game, where a job's goal would be. */
+#rw-free {
+  position: absolute;
+  left: 50%;
+  top: 1.9rem;
+  width: 34rem;
+  transform: translateX(-50%);
+  padding: 0.8rem 1.1rem 0.9rem;
+  background: #071220f0;
+  border-top: 0.2rem solid var(--mint);
+  border-radius: 0.28rem;
+  z-index: 4;
+}
+#rw-free[hidden], #roam-world:has(#rw-panel:not([hidden])) #rw-free { display: none; }
+/* Its box stands where messages come up. */
+#roam-world:has(#rw-free:not([hidden])) #rw-toast { visibility: hidden; }
+#rw-free small { color: var(--mint); font: bold 0.91rem/1.35 Space; }
+#rw-free strong { display: block; font: italic 800 1.9rem/1.15 Barlow, sans-serif; }
+#rw-free p { margin: 0.2rem 0 0; font: 600 1.25rem/1.3 Barlow, sans-serif; }
+#rw-free .keys, #rw-free .score { font: 600 1.05rem/1.3 Barlow, sans-serif; color: #dbe9f8; }
+#rw-free .got { color: var(--accent); }
+#rw-free button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.7rem;
+  align-items: center;
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.5rem 0.7rem;
+  text-align: left;
+  color: #fff;
+  background: #ffffff12;
+}
+#rw-free button:hover { background: #ffffff24; }
+#rw-free kbd { font: bold 0.95rem Space; }
+#rw-free .bar { position: relative; height: 1.5rem; margin-top: 0.6rem; overflow: hidden; background: #ffffff1c; border-radius: 0.2rem; }
+#rw-free .bar b { position: absolute; top: 0; bottom: 0; background: #45ffd088; }
+#rw-free .balance b { left: 20%; width: 60%; background: #45ffd030; }
+#rw-free .bar i { position: absolute; top: 0; bottom: 0; width: 0.35rem; margin-left: -0.17rem; background: #fff; }
+#rw-free .bar[data-last='hit'] { background: #45ffd050; }
+#rw-free .bar[data-last='miss'] { background: #ff7a5c60; }
+
+/* The kasi taal word list (pause menu). */
+.rw-taal { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 18px; margin: 12px 0; max-height: 52vh; overflow: auto }
+.rw-taal p { margin: 0; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.08); display: flex; justify-content: space-between; gap: 12px }
+.rw-taal b { color: #ffcf3a }
+.rw-taal span { opacity: .8; text-align: right }

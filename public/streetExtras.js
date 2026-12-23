@@ -26,12 +26,13 @@ import * as THREE from './three.module.min.js'
 import { along, inside, flags as F } from './roam.js'
 import { streetPack } from './streetPack.js'
 import { createPhysics } from './physics.js'
+import { SOUND, BAD, condition, createWear, edgeSeed, mix, rng, seedOf, streetSeed } from './roadwear.js'
 
 const { floor, min, max, abs, hypot, sqrt, PI, sin, cos, round, sign, exp } = Math
 const CELL = 25 // the city's grid (roam.js)
 const HOLE = 4 // pothole grid, metres
 // Pothole sizes: radius and depth, metres.
-export const HOLE_R = [0.12, 1.5], HOLE_DEPTH = [0.02, 0.25]
+export const HOLE_R = [0.12, 2.4], HOLE_DEPTH = [0.02, 0.42]
 const KNOCK = 8 // grid of things a car can knock over, metres
 // A caller's strike circle is drawn round the bumper and is nearly twice as wide as the car, which
 // suits signs on a wall. A cone stands in the road beside the lane, so only this share of the
@@ -39,7 +40,7 @@ const KNOCK = 8 // grid of things a car can knock over, metres
 const SWATH = 0.62
 
 // How far each kind is drawn, how many copies at most, and the most triangles it may put on
-// screen. The budgets add up to under 60,000; a richer model is drawn fewer times, not over budget.
+// screen. The budgets add up to under 95,000; a richer model is drawn fewer times, not over budget.
 export const PROPS = {
   pole: { reach: 240, cap: 48, budget: 2000, shadow: true },
   cctv: { reach: 240, cap: 48, budget: 5000 },
@@ -52,7 +53,7 @@ export const PROPS = {
   scaffold: { reach: 240, cap: 120, budget: 16000, shadow: true },
   sandpile: { reach: 170, cap: 12, budget: 600 },
   brickstack: { reach: 170, cap: 20, budget: 1200 },
-  pothole: { reach: 150, cap: 200, budget: 11000 },
+  pothole: { reach: 120, cap: 200, budget: 38000 },
 }
 // The kinds counted in `counts`. A camera is its pole and its head: it is counted once.
 export const KINDS = ['cctv', 'bags', 'litter', 'skip', 'cone', 'barrier', 'sign_works', 'scaffold', 'sandpile', 'brickstack', 'pothole']
@@ -75,36 +76,6 @@ const TONE = Object.fromEntries(Object.entries(HEX).map(([k, v]) => [k, new THRE
 // The colour a thing is reported in when it is struck, for whoever draws the debris.
 const TINT = { cctv: TONE.white, bags: TONE.black, cone: TONE.orange, barrier: TONE.red, sign_works: TONE.yellow }
 
-// ---- hashing -----------------------------------------------------------------------------------
-const mix = (h, v) => {
-  h = Math.imul(h ^ (v | 0), 0x9e3779b1)
-  return (h ^ (h >>> 15)) >>> 0
-}
-function seedOf(...values) {
-  let h = 0x811c9dc5
-  for (const v of values) h = mix(h, round(v))
-  return h
-}
-function textSeed(text) {
-  let h = 2166136261
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619)
-  return h >>> 0
-}
-function rng(seed) {
-  let a = seed >>> 0
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0
-    let t = a
-    t = Math.imul(t ^ (t >>> 15), t | 1)
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
-  }
-}
-// Coordinates are whole decimetres in the map pack, so rounding them gives the same number on
-// every machine.
-const edgeSeed = (e) => seedOf(e.pts[0] * 10, e.pts[1] * 10, e.pts[e.pts.length - 2] * 10, e.pts[e.pts.length - 1] * 10, e.kind)
-// One street keeps one character for some 400 m, whichever of its pieces is asked.
-const streetSeed = (e) => (e.name ? mix(textSeed(e.name), seedOf(floor(e.pts[0] / 400), floor(e.pts[1] / 400))) : edgeSeed(e))
 const cellKey = (cx, cz) => (cx + 1048576) * 2097152 + (cz + 1048576)
 
 // Heights above the ground that city.js draws the carriageway and the paving at.
@@ -289,7 +260,7 @@ export function* plan(tile, city, terrain, { low = false, works: worksRate = RAT
   for (const b of tile.buildings) {
     if (++steps % 40 === 0) yield out
     const p = b.pts, n = p.length / 2
-    if (b.made || b.name || b.landmark || b.over || b.base > 0 || b.h < 2.6 || n < 3) continue
+    if (b.made || b.name || b.landmark || b.replica || b.over || b.base > 0 || b.h < 2.6 || n < 3) continue
     let area = 0
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n
@@ -456,21 +427,29 @@ export function* plan(tile, city, terrain, { low = false, works: worksRate = RAT
     if (++steps % 8 === 0) yield out
     if (e.kind < 2 || e.kind > 8 || e.lift || e.flags & (F.bridge | F.tunnel | F.unpaved) || e.len < 20) continue
     // Three streets in ten are sound, half have a hole now and then, two in ten are bad.
-    const q = rng(streetSeed(e) ^ 0x51ed)()
-    if (q < 0.3) continue
-    const rate = (q < 0.8 ? 1 / 95 : 1 / 21) * (e.kind <= 3 ? 0.12 : e.kind <= 5 ? 0.45 : 1)
+    const q = condition(e)
+    if (q < SOUND) continue
+    const rate = (q < BAD ? 1 / 95 : 1 / 21) * (e.kind <= 3 ? 0.12 : e.kind <= 5 ? 0.45 : 1)
     // They come in groups of one to four where the surface has failed.
     const space = 2.1 / rate, half = e.width / 2, top = roadTop(e), cur = {}, strip = closed.get(e)
     const oneway = e.flags & F.oneway, lanes = oneway ? max(1, e.lanes) : max(1, e.lanes >> 1), lw = min(3.4, e.width / (oneway ? lanes : 2 * lanes))
-    const r = rng(edgeSeed(e) ^ 0x90f3), mine = []
+    const r = rng(edgeSeed(e) ^ 0x90f3), giant = rng(edgeSeed(e) ^ 0x6a7), mine = []
     for (let s = 7 + r() * space; s < e.len - 7; s += space * (0.35 + 1.3 * r())) {
       const g = r(), group = g < 0.4 ? 1 : g < 0.65 ? 2 : g < 0.85 ? 3 : 4
       for (let k = 0; k < group; k++) {
         const ds = k ? (r() - 0.5) * 7 : 0, lane = floor(r() * lanes), way = r() < 0.5 ? 1 : -1, track = r() < 0.5 ? 1 : -1, wander = (r() - 0.5) * 0.3
         // From a ravelled patch the size of a hand to a crater that swallows a wheel: most are
         // small, a few are huge, and the bigger the deeper.
-        const size = r() ** 2.2, rad = HOLE_R[0] + (HOLE_R[1] - HOLE_R[0]) * size
-        const depth = min(HOLE_DEPTH[1], max(HOLE_DEPTH[0], 0.02 + 0.17 * sqrt(size) + 0.05 * r())), long = 1 + 0.35 * r()
+        const size = r() ** 2.2
+        let rad = HOLE_R[0] + (1.5 - HOLE_R[0]) * size
+        let depth = max(HOLE_DEPTH[0], 0.02 + 0.17 * sqrt(size) + 0.05 * r())
+        const long = 1 + 0.35 * r()
+        // On a ruined street one in eight has been left for years: most of a lane wide, knee deep.
+        const big = giant()
+        if (q >= BAD && big < 0.125) {
+          rad = min(1.5 + 7.2 * big, max(0.6, half - 0.9))
+          depth = min(HOLE_DEPTH[1], 0.26 + 1.28 * big)
+        }
         const d = s + ds, lim = half - rad - 0.12
         if (d < 7 || d > e.len - 7 || lim < 0.2 || (strip && d > strip.from - 1 && d < strip.to + 1)) continue
         const mid = oneway ? (lane - (lanes - 1) / 2) * lw : way * (lane + 0.5) * lw
@@ -478,7 +457,7 @@ export function* plan(tile, city, terrain, { low = false, works: worksRate = RAT
         const p = at(e, d, u, cur)
         if (roadGap(p.x, p.z, e) < rad + 0.3 || mine.some((h) => hypot(h.x - p.x, h.z - p.z) < h.r + rad + 0.15)) continue
         // The patch is drawn 1.5 cm above the tar, longer along the street than across it.
-        const k1 = rad / 0.9, m = sit(p.x, p.z, top + 0.015, -p.lx, -p.lz, k1 * long, k1, 1)
+        const k1 = rad / 0.9, m = sit(p.x, p.z, top + 0.015, -p.lx, -p.lz, k1 * long, k1, depth)
         const hole = { x: p.x, y: m[13] - 0.015, z: p.z, r: rad, depth, e, m }
         mine.push(hole)
         potholes.push(hole)
@@ -597,51 +576,61 @@ const BUILT = {
     [box(0.22, 0.07, 0.1, 0.74, 0.035, 0.2).rotateY(0.3), TONE.brick], [box(0.22, 0.07, 0.1, 0.72, 0.035, -0.2), TONE.brick],
   ]),
 }
-// A pothole from above, drawn to look deep: a floor of wet grit and broken stone, walls that are
-// in shadow on one side and catch the light on the other, a pale ragged lip where the tar has
-// broken away, and loose chips fading into the road. The floor reaches about 0.55 of the unit
-// and the lip about 0.85; outside that it fades out by 1.2.
-function potholeShape() {
-  const SEG = 10, random = rng(0x707e)
-  const edge = Array.from({ length: SEG }, () => 0.74 + 0.24 * random())
-  const lip = Array.from({ length: SEG }, () => 0.1 + 0.12 * random())
-  const broken = Array.from({ length: SEG }, () => (random() < 0.3 ? 0.15 : 0.75 + 0.2 * random()))
-  const floor = [0.085, 0.08, 0.072], tar = [0.07, 0.07, 0.072]
-  const position = [0, 0, 0], colour = [...floor.map((c) => c * 0.8), 0.97], index = []
-  for (let ring = 0; ring < 4; ring++)
-    for (let i = 0; i < SEG; i++) {
-      const a = (i / SEG) * 2 * PI + 0.2, e = edge[i]
-      const r = ring === 0 ? e * 0.62 : ring === 1 ? e * 0.94 : ring === 2 ? e + lip[i] : e + lip[i] + 0.24
-      position.push(cos(a) * r, 0, sin(a) * r)
-      // Light from one side: the far wall is lit, the near wall in shadow.
-      const lit = 0.5 + 0.5 * cos(a - 0.9)
-      const wall = [0.028 + 0.13 * lit, 0.026 + 0.12 * lit, 0.024 + 0.105 * lit]
-      const c = ring === 0 ? floor.map((x) => x * (0.85 + 0.3 * random())) : ring === 1 ? wall : ring === 2 ? [0.2, 0.19, 0.175] : tar
-      colour.push(...c, ring === 0 ? 0.97 : ring === 1 ? 0.97 : ring === 2 ? broken[i] : 0)
+// A pothole is a real hole, in meshes that share one list of places. One unit deep, about 0.9 across;
+// the matrix gives it its size and depth.
+//   lid    the outline, never seen. Drawn twice: first it marks in the stencil where the road shows inside
+//          it (not where a car stands in front), then it wipes the depth the road and the ground left
+//          there, so that what lies deeper can be drawn
+//   bowl   broken tar edge, the gravel layer under it, and a floor of soil and stones, below the road
+//   rim    the crumbled tar around it, fading into the road
+const SIDES = 24
+function potholeShapes() {
+  const random = rng(0x707e)
+  const edge = Array.from({ length: SIDES }, () => 0.84 + 0.1 * random())
+  const ringAt = (k, i, r) => { const a = ((i % SIDES) / SIDES) * 2 * PI; return [cos(a) * edge[i % SIDES] * r, sin(a) * edge[i % SIDES] * r] }
+  const build = (name, rings, middle) => {
+    const position = [], colour = [], index = []
+    for (const [k, ring] of rings.entries())
+      for (let i = 0; i < SIDES; i++) {
+        const [x, z] = ringAt(k, i, ring.r + (ring.rag ?? 0) * (random() - 0.5))
+        position.push(x, ring.y + (ring.rough ?? 0) * (random() - 0.5), z)
+        const tone = 0.85 + 0.3 * random()
+        colour.push(...ring.c.map((c) => c * tone), ring.a ?? 1)
+      }
+    // Wound so that the face looks up or inwards.
+    for (let k = 0; k + 1 < rings.length; k++)
+      for (let i = 0; i < SIDES; i++) {
+        const a = k * SIDES + i, b = k * SIDES + ((i + 1) % SIDES), c = a + SIDES, d = b + SIDES
+        if (rings[k + 1].r < rings[k].r) index.push(a, c, b, b, c, d)
+        else index.push(a, b, c, b, d, c)
+      }
+    if (middle) {
+      const from = (rings.length - 1) * SIDES, m = position.length / 3
+      position.push(0, middle.y, 0); colour.push(...middle.c, 1)
+      for (let i = 0; i < SIDES; i++) index.push(from + i, m, from + ((i + 1) % SIDES))
     }
-  // Wound so that the face looks up.
-  const tri = (a, b, c) => {
-    const ux = position[3 * b] - position[3 * a], uz = position[3 * b + 2] - position[3 * a + 2], vx = position[3 * c] - position[3 * a], vz = position[3 * c + 2] - position[3 * a + 2]
-    if (uz * vx - ux * vz > 0) index.push(a, b, c)
-    else index.push(a, c, b)
+    const g = new THREE.BufferGeometry()
+    g.name = name
+    g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colour, 4))
+    g.setIndex(index)
+    g.computeVertexNormals()
+    return g
   }
-  for (let i = 0; i < SEG; i++) {
-    const j = (i + 1) % SEG
-    tri(0, 1 + i, 1 + j)
-    for (const ring of [0, 1, 2]) {
-      const a = 1 + ring * SEG + i, b = 1 + ring * SEG + j, c = a + SEG, d = b + SEG
-      tri(a, c, d)
-      tri(a, d, b)
-    }
+  const tar = [0.032, 0.032, 0.034], base = [0.13, 0.105, 0.08], soil = [0.115, 0.075, 0.05]
+  return {
+    lid: build('pothole-lid', [{ r: 1, y: 0, c: tar }], { y: 0, c: tar }),
+    bowl: build('pothole-bowl', [
+      { r: 1.002, y: 0, c: tar }, { r: 0.975, y: -0.3, c: tar }, { r: 0.9, y: -0.36, c: base, rag: 0.05 },
+      { r: 0.72, y: -0.74, c: base, rag: 0.08, rough: 0.12 }, { r: 0.42, y: -0.93, c: soil, rag: 0.08, rough: 0.14 },
+    ], { y: -1, c: soil }),
+    rim: build('pothole', [{ r: 0.99, y: 0, c: [0.075, 0.07, 0.064], a: 0.95 }, { r: 1.07, y: 0, c: [0.11, 0.1, 0.088], a: 0.7, rag: 0.08 }, { r: 1.24, y: 0, c: [0.12, 0.105, 0.088], a: 0, rag: 0.1 }]),
   }
-  const geometry = new THREE.BufferGeometry()
-  geometry.name = 'pothole'
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3))
-  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(Array.from({ length: position.length }, (_, i) => (i % 3 === 1 ? 1 : 0)), 3))
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colour, 4))
-  geometry.setIndex(index)
-  return geometry
 }
+// No two alike: each hole's outline is pushed in and out by where it lies, the same in all three meshes.
+const RAGGED = /* glsl */ `
+  { float at = atan(position.z, position.x), s = instanceMatrix[3].x * 1.7 + instanceMatrix[3].z * 2.3;
+    transformed.xz *= 1.0 + 0.11 * sin(2.0 * at + s) + 0.07 * sin(3.0 * at + 2.1 * s) + 0.04 * sin(7.0 * at + 3.7 * s); }`
 const trianglesOf = (g) => (g.index ? g.index.count : g.attributes.position.count) / 3
 
 // ---- the scene object --------------------------------------------------------------------------
@@ -695,10 +684,81 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
   // so the surface under them never shows through.
   const flatMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
   const holeMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 })
+  // Crumbs, not a painted band: the rim is broken up into grains that thin out into the road.
+  holeMaterial.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vRim;').replace('#include <begin_vertex>', '#include <begin_vertex>' + RAGGED + '\nvRim = (instanceMatrix * vec4(transformed, 1.0)).xyz;')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
+varying vec3 vRim;
+float crumb(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(.1031, .103, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float crumbs(vec2 p) { vec2 i = floor(p), f = fract(p); f *= f * (3.0 - 2.0 * f); return mix(mix(crumb(i), crumb(i + vec2(1, 0)), f.x), mix(crumb(i + vec2(0, 1)), crumb(i + 1.0), f.x), f.y); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  float broken = 0.6 * crumbs(vRim.xz * 9.0) + 0.4 * crumbs(vRim.xz * 38.0);
+  diffuseColor.rgb *= 0.55 + 0.9 * crumbs(vRim.xz * 55.0);
+  diffuseColor.a = smoothstep(0.75 - diffuseColor.a, 0.95 - diffuseColor.a, broken);`)
+  }
+  holeMaterial.customProgramCacheKey = () => 'kassie-pothole-rim'
+  const lidMaterial = new THREE.ShaderMaterial({
+    colorWrite: false, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -6,
+    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp,
+    vertexShader: '#include <common>\nvoid main() {\n#include <begin_vertex>' + RAGGED + '\n#include <project_vertex>\n}',
+    fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }',
+  })
+  const wipeMaterial = new THREE.ShaderMaterial({
+    colorWrite: false, depthWrite: true, depthFunc: THREE.AlwaysDepth,
+    stencilWrite: true, stencilRef: 1, stencilFunc: THREE.EqualStencilFunc, stencilZPass: THREE.ZeroStencilOp,
+    vertexShader: '#include <common>\nvoid main() {\n#include <begin_vertex>' + RAGGED + '\n#include <project_vertex>\n}',
+    fragmentShader: 'void main() { gl_FragColor = vec4(0.0); gl_FragDepth = 1.0; }',
+  })
+  // Rain stands in the hole: below the water line the floor is drawn as a flat, still surface.
+  const pooled = { value: 0 }
+  const bowlMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97, metalness: 0 })
+  bowlMaterial.customProgramCacheKey = () => 'kassie-pothole-bowl'
+  bowlMaterial.onBeforeCompile = (s) => {
+    s.uniforms.uPool = pooled
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uPool;\nvarying vec3 vHole;\nvarying float vDeep;')
+      .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nfloat waterLine = mix(-1.3, -0.42, uPool);\nif (position.y < waterLine) objectNormal = vec3(0.0, 1.0, 0.0);')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>' + RAGGED + '\nvDeep = position.y;\ntransformed.y = max(transformed.y, waterLine);\nvHole = (instanceMatrix * vec4(transformed, 1.0)).xyz;')
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform float uPool;
+varying vec3 vHole;
+varying float vDeep;
+float holeHash(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(.1031, .103, .0973)); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+// Loose stones: each a rounded lump, high in the middle.
+vec2 stones(vec2 p) {
+  vec2 c = floor(p), f = fract(p), best = vec2(0.0);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 g = vec2(float(i), float(j)), h = vec2(holeHash(c + g), holeHash(c + g + 19.0));
+    float k = 1.0 - length(g + h - f) / (0.35 + 0.4 * h.x);
+    if (k > best.x) best = vec2(k, h.y);
+  }
+  return best;
+}
+float gHoleBump, gHoleWater;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+  vec2 rubble = stones(vHole.xz * 13.0 + vHole.y * 7.0), grit = stones(vHole.xz * 47.0 + vHole.y * 31.0);
+  float under = smoothstep(-0.3, -0.4, vDeep);
+  gHoleWater = uPool * smoothstep(-0.4, -0.46, vDeep);
+  diffuseColor.rgb *= 0.72 + 0.5 * grit.x * grit.y + 0.3 * (holeHash(floor(vHole.xz * 90.0)) - 0.5);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.075, 0.062, 0.05), vec3(0.25, 0.21, 0.165), rubble.y * rubble.y) * (0.45 + 0.7 * rubble.x), under * smoothstep(0.12, 0.3, rubble.x) * step(0.45, rubble.y));
+  // Little sky reaches the foot of the walls.
+  diffuseColor.rgb *= mix(1.0, 0.62, smoothstep(0.0, -0.45, vDeep)) * mix(1.0, 1.35, smoothstep(-0.75, -1.0, vDeep));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.037, 0.026), 0.96 * gHoleWater);
+  gHoleBump = (0.022 * rubble.x * step(0.45, rubble.y) + 0.005 * grit.x) * under * (1.0 - gHoleWater) * (1.0 - smoothstep(8.0, 30.0, length(vViewPosition)));`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.06, gHoleWater);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+  { vec3 hx = dFdx(-vViewPosition), hy = dFdy(-vViewPosition), h1 = cross(hy, normal), h2 = cross(normal, hx);
+    float hd = dot(hx, h1);
+    if (abs(hd) > 1e-7) normal = normalize(abs(hd) * normal - sign(hd) * (dFdx(gHoleBump) * h1 + dFdy(gHoleBump) * h2)); }`)
+  }
+  const wear = createWear() // the holes, as the wheels feel them
   const slots = {} // prop -> { mesh, triangles, cap }
+  const holeShapes = potholeShapes(), sunk = []
+  holeShapes.wipe = holeShapes.lid
   const capFor = (name, triangles) => max(1, min(PROPS[name].cap, floor(PROPS[name].budget / triangles)))
   for (const name in PROPS) {
-    const geometry = name === 'pothole' ? potholeShape() : shade(BUILT[name]())
+    const geometry = name === 'pothole' ? holeShapes.rim : shade(BUILT[name]())
     const flat = name === 'pothole' || name === 'litter'
     const mesh = new THREE.InstancedMesh(geometry, name === 'pothole' ? holeMaterial : name === 'litter' ? flatMaterial : material, PROPS[name].cap)
     mesh.name = 'extras-' + name
@@ -713,6 +773,20 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
     if (name === 'pothole') mesh.renderOrder = -3
     group.add(mesh)
     slots[name] = { mesh, triangles: trianglesOf(geometry), cap: 0 }
+    if (name === 'pothole')
+      for (const [part, mat, order] of [['lid', lidMaterial, 50], ['wipe', wipeMaterial, 51], ['bowl', bowlMaterial, 52]]) {
+        // After the road and the ground, one straight after the other.
+        const m = new THREE.InstancedMesh(holeShapes[part], mat, 1)
+        m.instanceMatrix = mesh.instanceMatrix
+        m.name = 'extras-pothole-' + part
+        m.frustumCulled = m.matrixAutoUpdate = false
+        m.receiveShadow = part === 'bowl'
+        m.renderOrder = order
+        m.count = 0
+        group.add(m)
+        sunk.push(m)
+        slots[name].triangles += trianglesOf(holeShapes[part])
+      }
     slots[name].cap = capFor(name, slots[name].triangles)
   }
   let gone = false, stale = true
@@ -835,6 +909,7 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
         }
       }
       slot.mesh.count = n
+      if (name === 'pothole') for (const m of sunk) m.count = n
       slot.mesh.instanceMatrix.needsUpdate = true
       shown += n
       drawn += n * slot.triangles
@@ -929,6 +1004,7 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
         if (name !== 'pole') live[name] += rec.items[name].length
       }
       for (const p of rec.potholes) file(holes, HOLE, p.x, p.z, p.r + 0.1, p)
+      wear.add(tile, rec.potholes)
       live.pothole += rec.potholes.length
       for (const w of rec.works) closed.set(w.e, w)
       rec.solids = footprints(rec.items)
@@ -939,6 +1015,7 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
       const id = tile.id ?? tile, rec = tiles.get(id)
       if (!rec) return
       tiles.delete(id)
+      wear.remove(rec.tile)
       for (const name in rec.items) {
         const spec = LOOSE[name]
         for (const item of rec.items[name]) {
@@ -951,7 +1028,10 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
       for (const c of rec.solids) unfile(solid, SOLID, c.x, c.z, c.r, c)
       live.pothole -= rec.potholes.length
       for (const w of rec.works) if (closed.get(w.e) === w) closed.delete(w.e)
-      for (let i = flying.length - 1; i >= 0; i--) if (flying[i].items[0].rec === rec) flying.splice(i, 1)
+      for (let i = flying.length - 1; i >= 0; i--) if (flying[i].items[0].rec === rec) {
+        if (flying[i].body) physics.remove(flying[i].body)
+        flying.splice(i, 1)
+      }
       stale = true
     },
     // What a car could knock over within r of (x, z), nearest first: [{ prop, x, y, z }]. For tests and tools.
@@ -1044,6 +1124,9 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
       memo.over.add(best)
       return { depth: best.depth, r: best.r, side: wheel % 2 ? 1 : -1, front: wheel < 2, x: best.x, y: best.y, z: best.z }
     },
+    // How far the road under (x, z) has sunk, as a height: 0 on sound tar, negative in a pothole. With a
+    // heading, the mean under a car's four wheels.
+    rise: (x, z, h) => wear.rise(x, z, h),
     // The strip of that street closed for roadworks, or null: { e, from, to (metres along it),
     // s0, s1 (the coned line), side: 1 (left of the way), width: 1.6 }.
     works: (e) => closed.get(e) ?? null,
@@ -1058,6 +1141,7 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
       const pool = wet <= 0.25 ? 0 : wet >= 0.8 ? 1 : ((wet - 0.25) / 0.55) ** 2 * (3 - 2 * (wet - 0.25) / 0.55)
       holeMaterial.roughness = 0.95 - 0.87 * pool
       holeMaterial.color.setScalar(1 - 0.5 * pool)
+      pooled.value = pool
       since += dt
       if (flying.length) {
         physics?.step(dt)
@@ -1074,7 +1158,8 @@ export function createExtras({ scene = null, low = false, stamp = '', base, load
       gone = true
       scene?.remove(group)
       for (const s of Object.values(slots)) { s.mesh.geometry.dispose(); s.mesh.dispose() }
-      material.dispose(); flatMaterial.dispose(); holeMaterial.dispose()
+      material.dispose(); flatMaterial.dispose(); holeMaterial.dispose(); lidMaterial.dispose(); wipeMaterial.dispose(); bowlMaterial.dispose()
+      for (const m of sunk) m.geometry.dispose()
       for (const rec of tiles.values()) for (const p of rec.potholes) p.gone = true
       tiles.clear(); knockable.clear(); holes.clear(); closed.clear()
       flying.length = 0

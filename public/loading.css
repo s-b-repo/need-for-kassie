@@ -1,0 +1,236 @@
+/* The loading screen (loading.js) and the start-up splash (index.html). Only transforms and opacity
+   move, so the picture keeps running while the page is busy building the streets. */
+.ld,
+#boot {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  overflow: hidden;
+  background: linear-gradient(180deg, #050a14, #0d1f35 45%, #3b2f4d 68%, #b2583c 82%);
+  transition: opacity 0.5s;
+}
+.ld.out,
+#boot.out {
+  opacity: 0;
+  pointer-events: none;
+}
+.ld-scene {
+  position: absolute;
+  inset: 0;
+}
+.ld-far,
+.ld-near,
+.ld-lamps,
+.ld-dashes {
+  position: absolute;
+  left: 0;
+  will-change: transform;
+}
+.ld-far {
+  bottom: 13rem;
+  width: 160rem;
+  height: 20rem;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 200'%3E%3Cg fill='%2317324a'%3E%3Cpath d='M0 200V91h18V200z'/%3E%3Cpath d='M18 200V145h25V200z'/%3E%3Cpath d='M43 200V121h36V200z'/%3E%3Cpath d='M79 200V104h26V200z'/%3E%3Cpath d='M105 200V120h37V200z'/%3E%3Cpath d='M142 200V113h35V200z'/%3E%3Cpath d='M177 200V142h39V200z'/%3E%3Cpath d='M216 200V107h27V200z'/%3E%3Cpath d='M243 200V156h36V200z'/%3E%3Cpath d='M279 200V125h35V200z'/%3E%3Cpath d='M314 200V100h41V200z'/%3E%3Cpath d='M355 200V122h21V200z'/%3E%3Cpath d='M376 200V109h42V200z'/%3E%3Cpath d='M418 200V117h34V200z'/%3E%3Cpath d='M452 200V92h41V200z'/%3E%3Cpath d='M493 200V135h27V200z'/%3E%3Cpath d='M520 200V136h39V200z'/%3E%3Cpath d='M559 200V138h21V200z'/%3E%3Cpath d='M580 200V138h20V200z'/%3E%3Cpath d='M228 200V62h34V200zM232 62v-8h26v8z'/%3E%3Cpath d='M438 200V48h6V200zM431 74h20v16h-20zM434 66h14v8h-14zM440 48V24h2v24z'/%3E%3C/g%3E%3Cpath fill='%23ff5a4a' d='M439 22h4v4h-4zM243 48h4v5h-4z'/%3E%3C/svg%3E") 0 0 / 60rem 20rem repeat-x;
+  animation: ld-far 48s linear infinite;
+}
+.ld-near {
+  bottom: 12.5rem;
+  width: 180rem;
+  height: 20rem;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 200'%3E%3Cg fill='%230b1a29'%3E%3Cpath d='M0 200V108h87V200z'/%3E%3Cpath d='M90 200V137h90V200z'/%3E%3Cpath d='M183 200V79h42V200z'/%3E%3Cpath d='M228 200V81h77V200z'/%3E%3Cpath d='M308 200V75h71V200z'/%3E%3Cpath d='M382 200V80h77V200z'/%3E%3Cpath d='M462 200V106h68V200z'/%3E%3Cpath d='M533 200V74h88V200z'/%3E%3Cpath d='M624 200V134h55V200z'/%3E%3Cpath d='M682 200V152h82V200z'/%3E%3Cpath d='M767 200V134h30V200z'/%3E%3C/g%3E%3Cpath fill='%23ffcf7a' fill-opacity='.75' d='M26 116h5v6h-5zM36 116h5v6h-5zM76 116h5v6h-5zM16 128h5v6h-5zM76 128h5v6h-5zM16 140h5v6h-5zM76 140h5v6h-5zM36 164h5v6h-5zM26 176h5v6h-5zM46 176h5v6h-5zM66 176h5v6h-5zM76 176h5v6h-5zM106 145h5v6h-5zM136 145h5v6h-5zM126 157h5v6h-5zM136 157h5v6h-5zM146 157h5v6h-5zM156 157h5v6h-5zM166 157h5v6h-5zM106 169h5v6h-5zM146 169h5v6h-5zM166 169h5v6h-5zM116 181h5v6h-5zM136 181h5v6h-5zM189 87h5v6h-5zM199 99h5v6h-5zM209 99h5v6h-5zM189 111h5v6h-5zM209 111h5v6h-5zM199 135h5v6h-5zM209 135h5v6h-5zM199 147h5v6h-5zM199 159h5v6h-5zM209 183h5v6h-5zM244 89h5v6h-5zM274 101h5v6h-5zM274 113h5v6h-5zM294 113h5v6h-5zM284 125h5v6h-5zM234 137h5v6h-5zM244 149h5v6h-5zM254 149h5v6h-5zM274 149h5v6h-5zM294 149h5v6h-5zM234 161h5v6h-5zM264 161h5v6h-5zM264 173h5v6h-5zM244 185h5v6h-5zM254 185h5v6h-5zM264 185h5v6h-5zM274 185h5v6h-5zM284 185h5v6h-5zM294 185h5v6h-5zM314 83h5v6h-5zM324 83h5v6h-5zM334 83h5v6h-5zM354 83h5v6h-5zM314 107h5v6h-5zM324 107h5v6h-5zM354 107h5v6h-5zM324 119h5v6h-5zM334 119h5v6h-5zM354 119h5v6h-5zM364 119h5v6h-5zM314 131h5v6h-5zM364 131h5v6h-5zM334 143h5v6h-5zM344 143h5v6h-5zM364 143h5v6h-5zM314 155h5v6h-5zM388 100h5v6h-5zM388 112h5v6h-5zM398 112h5v6h-5zM418 112h5v6h-5zM448 124h5v6h-5zM418 136h5v6h-5zM438 136h5v6h-5zM428 148h5v6h-5zM388 160h5v6h-5zM398 160h5v6h-5zM418 160h5v6h-5zM448 160h5v6h-5zM388 172h5v6h-5zM418 172h5v6h-5zM428 172h5v6h-5zM448 172h5v6h-5zM418 184h5v6h-5zM508 114h5v6h-5zM518 114h5v6h-5zM478 126h5v6h-5zM498 126h5v6h-5zM508 126h5v6h-5zM488 138h5v6h-5zM508 138h5v6h-5zM508 150h5v6h-5zM488 174h5v6h-5zM508 174h5v6h-5zM518 174h5v6h-5zM539 82h5v6h-5zM549 82h5v6h-5zM559 82h5v6h-5zM599 82h5v6h-5zM609 82h5v6h-5zM539 94h5v6h-5zM569 94h5v6h-5zM599 94h5v6h-5zM609 94h5v6h-5zM539 106h5v6h-5zM549 106h5v6h-5zM539 130h5v6h-5zM549 130h5v6h-5zM539 142h5v6h-5zM549 142h5v6h-5zM559 142h5v6h-5zM589 142h5v6h-5zM609 142h5v6h-5zM539 154h5v6h-5zM549 154h5v6h-5zM579 154h5v6h-5zM559 166h5v6h-5zM579 166h5v6h-5zM609 166h5v6h-5zM539 178h5v6h-5zM569 178h5v6h-5zM630 166h5v6h-5zM670 166h5v6h-5zM688 160h5v6h-5zM698 160h5v6h-5zM708 160h5v6h-5zM708 172h5v6h-5zM728 184h5v6h-5z'/%3E%3C/svg%3E") 0 0 / 80rem 20rem repeat-x;
+  animation: ld-near 17s linear infinite;
+}
+.ld-lamps {
+  bottom: 9.6rem;
+  width: 150rem;
+  height: 25rem;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 200'%3E%3Cpath fill='none' stroke='%232b3c4d' stroke-width='3' d='M60 200V20q0-10 10-10h22'/%3E%3Cpath fill='%23ffe2a0' d='M84 9h18v5H84z'/%3E%3Cpath fill='%23ffd98a' fill-opacity='.13' d='M84 14h18l48 186H36z'/%3E%3C/svg%3E") 0 0 / 50rem 25rem repeat-x;
+  animation: ld-lamps 2.1s linear infinite;
+}
+.ld-road {
+  position: absolute;
+  inset: auto 0 0;
+  height: 12.6rem;
+  overflow: hidden;
+  background: linear-gradient(180deg, #5d6672 0 0.35rem, #20262e 0.35rem, #14181e);
+}
+.ld-dashes {
+  top: 6.4rem;
+  width: 124rem;
+  height: 0.5rem;
+  background: repeating-linear-gradient(90deg, #f2ead2 0 6rem, #0000 6rem 12rem);
+  animation: ld-dashes 0.42s linear infinite;
+}
+@keyframes ld-far { to { transform: translate3d(-60rem, 0, 0); } }
+@keyframes ld-near { to { transform: translate3d(-80rem, 0, 0); } }
+@keyframes ld-lamps { to { transform: translate3d(-50rem, 0, 0); } }
+@keyframes ld-dashes { to { transform: translate3d(-12rem, 0, 0); } }
+/* The car: 52 by 28 units, the wheels on the outline's arches. */
+.ld-car {
+  position: absolute;
+  left: 34rem;
+  bottom: 5.6rem;
+  width: 26rem;
+  height: 14rem;
+  animation: ld-bob 0.62s ease-in-out infinite alternate;
+}
+.ld-car svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 0.5rem 0.4rem #0009);
+}
+@keyframes ld-bob { to { transform: translateY(-0.22rem) rotate(-0.35deg); } }
+.ld-glass {
+  position: absolute;
+  inset: 21% 25% 50% 14%;
+  background: #0b1722;
+}
+.ld-wheel {
+  position: absolute;
+  left: 11.54%;
+  top: 60.7%;
+  width: 19.23%;
+  height: 35.7%;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #d5dbe2 0 10%, #0000 11%),
+    radial-gradient(circle, #0000 0 57%, #0c0e11 58%),
+    conic-gradient(#c6ced8 0 9%, #353c45 9% 20%, #c6ced8 20% 29%, #353c45 29% 40%, #c6ced8 40% 49%, #353c45 49% 60%, #c6ced8 60% 69%, #353c45 69% 80%, #c6ced8 80% 89%, #353c45 89%);
+  animation: ld-spin 0.38s linear infinite;
+}
+.ld-wheel.front {
+  left: 67.3%;
+}
+@keyframes ld-spin { to { transform: rotate(1turn); } }
+.ld-beam {
+  position: absolute;
+  left: 93%;
+  top: 48%;
+  width: 150%;
+  height: 58%;
+  background: linear-gradient(90deg, #fff3c4aa, #fff3c400);
+  clip-path: polygon(0 18%, 100% 0, 100% 100%, 0 34%);
+}
+.ld-tail {
+  position: absolute;
+  left: 3.8%;
+  top: 52%;
+  width: 4%;
+  height: 11%;
+  background: #ff2c22;
+  box-shadow: 0 0 1.6rem 0.5rem #ff2c2288;
+}
+.ld-blue {
+  position: absolute;
+  left: -12rem;
+  bottom: 2rem;
+  width: 40rem;
+  height: 26rem;
+  background: radial-gradient(closest-side, #3f8cffcc, #3f8cff00);
+  animation: ld-blue 0.9s steps(1) infinite;
+}
+@keyframes ld-blue {
+  0%, 24%, 50% { opacity: 1; }
+  12%, 36%, 62% { opacity: 0.15; }
+}
+.ld-text {
+  position: absolute;
+  left: 7rem;
+  top: 6rem;
+  width: 52rem;
+}
+.ld-text strong {
+  display: block;
+  margin: 0.6rem 0 1.5rem;
+  font: italic 800 5.6rem/0.95 Barlow, sans-serif;
+  text-transform: uppercase;
+  text-shadow: 0 0.3rem 1.2rem #000a;
+}
+.ld-bar {
+  position: relative;
+  height: 0.7rem;
+  overflow: hidden;
+  background: #ffffff1f;
+  transform: skewX(-24deg);
+}
+.ld-bar i {
+  position: absolute;
+  inset: 0;
+  /* style.css gives every other i a width of its own. */
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: 0;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.45s ease-out;
+}
+.ld-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 12rem;
+  background: linear-gradient(90deg, #fff0, #ffffff8c, #fff0);
+  animation: ld-shine 1.7s linear infinite;
+}
+@keyframes ld-shine { from { transform: translateX(-12rem); } to { transform: translateX(56rem); } }
+.ld-line {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 0.8rem;
+  font: 600 1.35rem Barlow, sans-serif;
+}
+.ld-line b {
+  color: var(--accent);
+}
+.ld-tip {
+  margin: 1.6rem 0 0;
+  color: #cdd8e4;
+  font-size: 1.15rem;
+}
+.ld-back {
+  position: absolute;
+  right: 3.4rem;
+  top: 2.6rem;
+  padding: 0.7rem 1.2rem;
+  font-size: 1.1rem;
+}
+/* In a panel of the open world: the same road, a third of the size. */
+.ld-strip {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 11rem;
+  min-width: 30rem;
+  overflow: hidden;
+  border-radius: 0.6rem;
+  background: linear-gradient(180deg, #0d1f35, #7c4746);
+}
+.ld-strip .ld-near { bottom: 3.4rem; height: 10rem; background-size: 40rem 10rem; animation-name: ld-strip; animation-duration: 9s; }
+@keyframes ld-strip { to { transform: translate3d(-40rem, 0, 0); } }
+.ld-strip .ld-road { height: 3.5rem; }
+.ld-strip .ld-dashes { top: 2.2rem; height: 0.25rem; }
+.ld-strip .ld-car { left: 9rem; bottom: 1.5rem; width: 9.3rem; height: 5rem; }
+.ld-strip p { position: absolute; left: 0.8rem; top: 0.7rem; margin: 0; padding: 0.25rem 0.7rem; border-radius: 0.3rem; background: #07101bd9; }
+#boot {
+  z-index: 200;
+  background: linear-gradient(180deg, #050a14, #0d1f35 60%, #2c2a48);
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 1.6rem;
+  font: italic 800 4rem Barlow, sans-serif;
+  text-transform: uppercase;
+}
+#boot img {
+  width: 13rem;
+  animation: ld-bob 0.5s ease-in-out infinite alternate;
+}
+#boot .ld-bar {
+  width: 34rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ld *, .ld-strip *, .ld-bar::after, #boot * { animation: none !important; }
+}

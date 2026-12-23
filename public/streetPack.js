@@ -19,6 +19,8 @@ export async function streetPack(name, base = new URL('./assets/', import.meta.u
       geometry.setAttribute('aLimb', attr(Uint8Array, 'limb', 1))
       // Soft-tissue weights (chest or belly, then seat) for softbody.js, in people3 and people3c.
       if (p.soft) geometry.setAttribute('aSoft', attr(Uint8Array, 'soft', 2, true))
+      // What each vertex is, for the close-up shading (walkers.js peopleSurface), in people4.
+      if (p.look) geometry.setAttribute('aLook', attr(Uint8Array, 'look', 4, true))
     } else {
       geometry.setAttribute('paint', attr(Uint8Array, 'colour', 4, true))
     }

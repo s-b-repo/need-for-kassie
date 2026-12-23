@@ -87,7 +87,7 @@ export function calibrateLookOptions(options = {}, weather = null, { effects = 2
 }
 
 export function createRenderer({ canvas, low = false }) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' })
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: true, powerPreference: 'high-performance' })
   compressTextures(renderer)
   const software = detectSoftwareRenderer(renderer)
   renderer.setPixelRatio(low || software ? 1 : min(globalThis.devicePixelRatio || 1, 1.5))
@@ -111,6 +111,8 @@ export function createRenderer({ canvas, low = false }) {
 //   const keeper = createKeeper(level)
 //   keeper.frame(dt, { level, thin, cascades, busy }) -> null | { level, thin }
 //     busy: streets are being built, so a long frame says less about what the look costs
+//     work: seconds of this frame spent in the game's own code. When that is most of a long frame, the
+//     look is not what is slow and shedding it would cost the picture and gain nothing, so it is kept.
 export function createKeeper(level) {
   const k = {
     wanted: level, lag: 0, calm: 0, patience: 20,
@@ -119,8 +121,8 @@ export function createKeeper(level) {
       k.lag = k.calm = 0
       k.patience = 20
     },
-    frame(dt, { level, thin = false, cascades = false, busy = false }) {
-      k.lag = dt > 0.024 ? k.lag + dt * (busy ? 0.25 : 1) : max(0, k.lag - dt * 0.5)
+    frame(dt, { level, thin = false, cascades = false, busy = false, work = 0 }) {
+      k.lag = dt > 0.024 && work > dt * 0.6 ? max(0, k.lag - dt * 0.5) : dt > 0.024 ? k.lag + dt * (busy ? 0.25 : 1) : max(0, k.lag - dt * 0.5)
       k.calm = dt < 0.019 ? k.calm + dt : max(0, k.calm - 1)
       const thinnable = cascades && !thin
       if (k.lag > 3 && (level > 0 || thinnable)) {
@@ -138,14 +140,14 @@ export function createKeeper(level) {
   return k
 }
 
-export function createLook({ renderer, scene, camera, weather = null, low = false, settings }) {
+export function createLook({ renderer, scene, camera, weather = null, low = false, settings, unseen = null, needless = null }) {
   // Sun shadows. Switching them changes every lit material's shader, so only the pause menu does it.
   let sunShadows = null
   const castShadows = (on) => {
     sunShadows?.dispose()
     sunShadows = null
     if (on && !low && weather?.sun) {
-      try { sunShadows = createSunShadows({ renderer, scene, camera, sun: weather.sun }) } catch (e) { console.error('shadows', e) }
+      try { sunShadows = createSunShadows({ renderer, scene, camera, sun: weather.sun, unseen, needless }) } catch (e) { console.error('shadows', e) }
     }
   }
   castShadows(true)
@@ -199,7 +201,7 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
       if (weather) sunShadows?.update(weather.lightDirection)
       environment?.update()
     },
-    draw(options, { dt = 0, busy = false } = {}) {
+    draw(options, { dt = 0, busy = false, began = 0 } = {}) {
       if (!post) {
         renderer.render(scene, camera)
         return
@@ -214,7 +216,7 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
         renderer.setRenderTarget(null)
         return
       }
-      const step = keeper.frame(dt, { level: settings.effects, thin: !!sunShadows?.thin, cascades: !!sunShadows, busy })
+      const step = keeper.frame(dt, { level: settings.effects, thin: !!sunShadows?.thin, cascades: !!sunShadows, busy, work: began ? (performance.now() - began) / 1000 : 0 })
       if (step) {
         settings.effects = step.level
         if (sunShadows) sunShadows.thin = step.thin

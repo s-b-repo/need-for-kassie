@@ -80,7 +80,7 @@ test('v0.8.0 logic bug regressions: world.js bindings, empire return value, i2p 
   assert.ok(!worldSrc.includes('r.clean'), 'empire.launder uses r.net, never r.clean')
   assert.ok(!worldSrc.includes('entry.id.slice'), 'mod.list uses entry.peerId, never entry.id')
   assert.ok(!worldSrc.includes('EMPIRE_BIZ'), 'unused EMPIRE_BIZ import removed')
-  assert.ok(worldSrc.includes('coolChase(chase, dt, 1 + empire.perks().heatDecayBonus)'), 'heatDecayBonus uses factor >= 1')
+  assert.ok(worldSrc.includes('const cool = (1 + empire.perks().heatDecayBonus) *') && worldSrc.includes('coolChase(chase, dt, cool)'), 'heatDecayBonus uses factor >= 1')
   assert.ok(worldSrc.includes("ev.outcome === 'held'"), 'raid-expired checks ev.outcome')
   assert.ok(worldSrc.includes('Guild deposit refund'), 'guild deposit refunds wallet on failure or partial cap')
 
@@ -121,10 +121,11 @@ test('multi-platform release launchers and CI workflow exist', () => {
   for (const f of ['Launch-Windows.bat', 'Launch-macOS.command', 'Launch-Linux.sh', 'Play.sh', 'tools/build-release.mjs', '.github/workflows/release.yml']) {
     assert.ok(existsSync(f), `${f} must exist`)
   }
-  const winBat = readFileSync('Launch-Windows.bat', 'utf8')
-  const macCmd = readFileSync('Launch-macOS.command', 'utf8')
+  const read = (f) => readFileSync(f, 'utf8')
   const ciYml = readFileSync('.github/workflows/release.yml', 'utf8')
-  assert.ok(winBat.includes('electron.exe') && winBat.includes('play.mjs'))
-  assert.ok(macCmd.includes('/opt/homebrew/bin') && macCmd.includes('Electron.app'))
+  // Every launcher ends in launch.mjs, which knows the desktop runtime of each system (tests/launch.test.mjs).
+  assert.ok(read('Launch-Windows.bat').includes('run.bat') && read('run.bat').includes('node launch.mjs %*'))
+  for (const f of ['Launch-macOS.command', 'Launch-Linux.sh', 'Play.sh']) assert.ok(read(f).includes('run.sh'), f)
+  assert.ok(read('run.sh').includes('/opt/homebrew/bin') && read('run.sh').includes('launch.mjs'))
   assert.ok(ciYml.includes('ubuntu-latest') && ciYml.includes('windows-latest') && /macos-(latest|15|14)/.test(ciYml))
 })

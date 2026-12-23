@@ -294,6 +294,8 @@ export function createCasework({
           const bend = abs(wrapAngle(h - trail.heading(sP - 30, 18)))
           const lastTurn = turns[turns.length - 1]
           if (bend > TURN && (!lastTurn || sP - lastTurn.s > 45)) turns.push({ s: sP - 15, u: bend > UTURN })
+          // The bend grows as he comes round: a turn already noted becomes the U-turn it turned out to be.
+          else if (lastTurn && bend > UTURN) lastTurn.u = true
         }
         lastH = h
         // Each turn counts once the tail takes it, in his sight.

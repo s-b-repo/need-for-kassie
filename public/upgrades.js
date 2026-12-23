@@ -29,19 +29,19 @@ export const PRICES = {
   paint: 350,
   glow: 400,
   graphics: [0, 600, 600, 600, 900, 1100, 1400, 850, 1200, 1500],
-  rims: 900,
+  rims: [900, 900, 900, 950, 1300, 1400, 450, 1700],
   finish: 500,
-  wing: [0, 900, 2400],
+  wing: [0, 900, 2400, 1200, 3100],
   engine: [0, 2800, 4200],
   tyres: [0, 1600, 1400],
   boost: [0, 2200, 1900],
   coat: [0, 700, 900, 1600, 4500, 1100, 2200, 1800],
   tint: [0, 350, 600, 900, 750, 750, 800, 800, 950, 1400],
   stance: [0, 1200, 1500],
-  front: [0, 900, 1300],
-  roof: [0, 700, 1400],
-  kit: [0, 1600, 3600],
-  exhaust: [0, 900, 1900],
+  front: [0, 900, 1300, 2200],
+  roof: [0, 700, 1400, 900],
+  kit: [0, 1600, 3600, 2600],
+  exhaust: [0, 900, 1900, 2300, 2100],
   calipers: [0, 300, 300, 300, 350, 350, 400, 350],
   glowZone: [0, 350, 350, 550, 350, 750],
   headlight: [0, 450, 600, 500, 700, 750],
@@ -55,7 +55,7 @@ export const PARTS = Object.keys(parts).filter((k) => k !== 'vehicle')
 // before career.js lists it) is priced as a mid-range car.
 // The reward cars (model.js 13 to 16) are never sold; their parts are priced as if they were, by what
 // they would be worth.
-export const WORTH = { 13: 95000, 14: 600000, 15: 900000, 16: 320000, 17: 95000, 18: 480000, 19: 165000, 20: 1650000 }
+export const WORTH = { 13: 95000, 14: 600000, 15: 900000, 16: 320000, 17: 95000, 18: 480000, 19: 165000, 20: 1650000, 21: 175000 }
 export const classOf = (car) => 1 + Math.sqrt(Math.max(0, carPrices[car] ?? WORTH[car] ?? 40000) / 40000)
 const round50 = (n) => Math.round(n / 50) * 50
 const memory = () => {
