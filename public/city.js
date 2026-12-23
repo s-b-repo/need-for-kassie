@@ -34,7 +34,7 @@ function roadAtlas() {
     }
     g.putImageData(img, x, 0)
   }
-  for (let s = 0; s < STYLES; s++) noise(s * size, size, s === 7 ? [128, 98, 66] : [62, 62, 66], s === 7 ? 34 : 16, s === 7)
+  for (let s = 0; s < STYLES; s++) noise(s * size, size, s === 7 ? [128, 98, 66] : [84, 83, 81], s === 7 ? 34 : 7, s === 7)
   const white = '#d9d9d2', yellow = '#d8b23a'
   const line = (s, u, w, color, dash) => {
     g.fillStyle = color
@@ -55,16 +55,16 @@ function roadAtlas() {
         const x=centre+side*laneWidth*.24
         const edge=laneWidth*.13
         const gradient=g.createLinearGradient(x-edge,0,x+edge,0)
-        gradient.addColorStop(0,'#11182300')
-        gradient.addColorStop(.5,'#11182332')
-        gradient.addColorStop(1,'#11182300')
+        gradient.addColorStop(0,'#16151400')
+        gradient.addColorStop(.5,'#16151438')
+        gradient.addColorStop(1,'#16151400')
         g.fillStyle=gradient
         g.fillRect(x-edge,0,edge*2,c.height)
       }
     }
     // Aggregate grit, subtle longitudinal patching & bitumen streaking for crisp close-up tarmac realism.
     for(let j=0;j<24;j++){
-      g.fillStyle=random()<.64?'#14181e46':'#9c9a9228'
+      g.fillStyle=random()<.64?'#18171640':'#9c9a9224'
       g.fillRect((s+.06+random()*.82)*size,random()*500,3+random()*22,12+random()*64)
     }
     // Crisp kerb/gutter contact AO shadow along outer shoulders.

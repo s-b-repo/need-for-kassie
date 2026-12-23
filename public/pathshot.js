@@ -40,6 +40,8 @@ export function carCopies(car) {
   }
   car.traverseVisible((o) => {
     if (!o.isMesh || !o.geometry?.attributes.position) return
+    // Underglow and exhaust flames are added light, black when idle: solid here, they would be black cones.
+    if (o.material?.blending === THREE.AdditiveBlending) return
     const material = Array.isArray(o.material) ? o.material.map(plain) : plain(o.material)
     const place = (matrix) => {
       const m = new THREE.Mesh(o.geometry, material)

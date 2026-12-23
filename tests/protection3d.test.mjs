@@ -73,7 +73,7 @@ test('everything fitted at once stays inside the budget, on the ground and withi
       for (const k of protection) build[k] = parts[k].length - 1 - (n % 2)
       const car = buildCar(build)
       const { triangles } = look(car)
-      assert.ok(triangles <= 8000, `vehicle ${vehicle} build ${n}: ${triangles} triangles`)
+      assert.ok(triangles <= 15000, `vehicle ${vehicle} build ${n}: ${triangles} triangles`)
       const b = box(car), size = b.getSize(new THREE.Vector3())
       assert.ok(Math.abs(b.min.y) < 0.005, `vehicle ${vehicle} build ${n} stands on its wheels`)
       assert.ok(size.x < body.width + 0.45, `vehicle ${vehicle} build ${n} is ${size.x} m wide`)

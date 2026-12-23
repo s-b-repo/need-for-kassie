@@ -24,14 +24,14 @@ const { min, max } = Math
 const smooth = (x) => x * x * (3 - 2 * x)
 const unit = (x) => min(1, max(0, x))
 
-// The film look, sRGB in and sRGB out. Richer Highveld golden-hour/blue-hour contrast curve,
-// deeper shadow anchor and natural colour separation (AgX filmic look without washing out highlights).
+// The film look, sRGB in and sRGB out: a little contrast and colour back into AgX's flat picture, and
+// next to no tint. Shade is already blue from the sky light; tinting it again made tar and tyres navy.
 export function filmLook(r, g, b) {
-  const c = [r, g, b].map((v) => v + 0.36 * (smooth(unit(v)) - v))
+  const c = [r, g, b].map((v) => v + 0.42 * (smooth(unit(v)) - v))
   const luma = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
   const t = smooth(unit((luma - 0.14) / 0.62))
-  const shadow = [0.955, 0.99, 1.045], light = [1.045, 1.005, 0.95]
-  return c.map((v, i) => unit((luma + (v - luma) * 1.18) * (shadow[i] + (light[i] - shadow[i]) * t)))
+  const shadow = [0.99, 1, 1.012], light = [1.012, 1.001, 0.985]
+  return c.map((v, i) => unit((luma + (v - luma) * 1.2) * (shadow[i] + (light[i] - shadow[i]) * t)))
 }
 // The look as a 3D lookup table (32 steps a side).
 export function lookTable(size = 32) {
@@ -91,7 +91,12 @@ export function createPost(renderer) {
   Object.assign(ao.configuration, {
     aoRadius: 1.8, distanceFalloff: 0.6, intensity: 2.4, aoSamples: 8, denoiseSamples: 4, denoiseRadius: 6,
     halfRes: true, gammaCorrection: false,
+    // N8AO otherwise leaves the shading out wherever anything see-through is drawn. Here that is mostly added
+    // light (underglow, idle exhaust flames, lamp pools), often black: it cut bright cones and patches out of
+    // the shade under the cars, and cost two more passes over the scene.
+    transparencyAware: false,
   })
+  ao.autoDetectTransparency = false
   const bloom = new BloomEffect({ mipmapBlur: true, levels: 5, luminanceThreshold: 1.0, luminanceSmoothing: 0.35, radius: 0.7, intensity: 0.8 })
   const tone = new ToneMappingEffect({ mode: ToneMappingMode.AGX })
   const table = lookTable()

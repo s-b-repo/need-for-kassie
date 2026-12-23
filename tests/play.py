@@ -79,7 +79,7 @@ with sync_playwright() as pw:
         p.wait_for_timeout(800)
         assert p.evaluate("() => { const ids = Array.from(document.querySelectorAll('[id]'), n=>n.id); return new Set(ids).size === ids.length }")
         p.click('#controls')
-        p.wait_for_selector('#dialogContent .row',timeout=3000)
+        p.wait_for_selector('#dialogContent .keys',timeout=3000)
         assert 'OpenStreetMap contributors' in p.inner_text('#dialogContent')
         p.click('#close')
         return p

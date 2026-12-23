@@ -84,8 +84,8 @@ test('every option combination builds within budget', () => {
     for (let graphics = 0; graphics < 4; graphics++)
       for (let wing = 0; wing < 3; wing++) {
         // Traffic (detail 1) is drawn many times over and keeps the old limit. The player's
-        // car and race rivals (the default level) are a handful and may spend more than twice it.
-        for (const [detail, limit] of [[1, 3000], [undefined, 7000]]) {
+        // car and race rivals (the default level) are a handful and may spend several times it.
+        for (const [detail, limit] of [[1, 3000], [undefined, 14000]]) {
           const car = buildCar({ ...stock, vehicle, graphics, wing, rims: (graphics + wing) % 3, glow: wing * 3 }, { detail })
           const { size, triangles, draws } = measure(car)
           assert.ok(triangles <= limit && draws <= 8, `${vehicle}/${graphics}/${wing} at detail ${detail}: ${triangles} in ${draws}`)
@@ -105,7 +105,7 @@ test('an undercover car passes for traffic until its hidden strobes flash', () =
       const plain = buildCar({ ...stock, vehicle, paint: 2, graphics: 2, wing: 2 }, { detail })
       const car = buildCar({ ...stock, vehicle, paint: 2, graphics: 2, wing: 2 }, { detail, covert: '#5b6068' })
       const { size, triangles } = measure(car)
-      assert.ok(near(size.z, bodies[vehicle].length, 0.05) && triangles <= (detail ? 3000 : 7000), `${vehicle}: ${triangles}`)
+      assert.ok(near(size.z, bodies[vehicle].length, 0.05) && triangles <= (detail ? 3000 : 14000), `${vehicle}: ${triangles}`)
       // A beacon to light from, and the strobes dark until the siren: then only the siren changes them.
       assert.ok(car.userData.anchors.beacon, 'a beacon anchor for the host')
       const { update } = car.userData

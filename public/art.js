@@ -47,66 +47,82 @@ function noise(w, h, amt) {
   }
   g.putImageData(im, 0, 0)
 }
+// The garage: a dark showroom over the city at dusk. The skyline is out of focus behind the glass, as a
+// camera set on the car would see it, and the polished floor gives it and the lamps back.
 export function garage(canvas) {
   scenes()
   g = canvas.getContext('2d')
-  const r = seed(21)
-  rect(vertical(0, 600, '#050911', '#131f2d', '#3e5568'), 0, 0, 1600, 900)
-  // Open roller door onto the city. Trusses and light tubes stay in front of the skyline.
-  g.drawImage(skies[0], 320, 4, 1270, 640, 0, 74, 1270, 640)
-  rect(vertical(74, 540, '#0c122456', '#33182d12', '#150e2fae'), 0, 74, 1270, 640)
-  rect('#0c0f19', 0, 80, 1270, 68)
-  for (let i = 0; i < 12; i++) {
-    const x = i * 112
-    poly('#101721', x, 146, x + 12, 146, x + 69, 92, x + 58, 92)
-    poly('#101721', x + 112, 146, x + 100, 146, x + 55, 92, x + 67, 92)
-    poly('#1b2432', x + 17, 138, x + 56, 101, x + 99, 138)
+  const r = seed(21), EDGE = 446
+  const soft = (px, fn, more = '') => {
+    g.save()
+    g.filter = `blur(${px}px) ${more}`
+    fn()
+    g.restore()
   }
-  for (let x of [33, 423, 1068]) {
-    rect('#141728', x, 80, 37, 487)
-    rect('#4c4451', x, 151, 4, 414)
-    rect('#090c19', x + 24, 138, 8, 429)
-    rect('#fa9768', x + 36, 153, 2, 402)
-    for (let i = 0; i < 6; i++)
-      poly(
-        '#e6aa4f',
-        x + 4,
-        449 + i * 21,
-        x + 24,
-        436 + i * 21,
-        x + 24,
-        446 + i * 21,
-        x + 4,
-        459 + i * 21,
-      )
+  rect(vertical(0, EDGE, '#0a0c10', '#14171c', '#1b1f25'), 0, 0, 1600, 900)
+  // The city through the glass.
+  g.save()
+  g.beginPath()
+  g.rect(0, 128, 1600, 262)
+  g.clip()
+  soft(7, () => g.drawImage(skies[0], 300, 60, 1500, 420, -40, 96, 1680, 330), 'saturate(.62) brightness(.72)')
+  rect(vertical(128, 390, '#0b122099', '#1b152433', '#0a0c1299'), 0, 128, 1600, 262)
+  // Out-of-focus lamps, the discs a wide lens makes of them.
+  for (let i = 0; i < 64; i++) {
+    const x = r() * 1600, y = 318 + r() * 74, w = 2.5 + r() * 6
+    g.globalAlpha = 0.1 + r() * 0.26
+    disk(['#ffcf8a', '#ffb067', '#ffe9c9', '#ff7d5c', '#a9d4ff'][Math.floor(r() * 5)], x, y, w)
   }
-  rect('#201d2c', 0, 474, 1600, 94)
-  for (let y of [404, 448]) {
-    rect('#15192c', 0, y, 1200, 8)
-    rect('#e17e5c', 0, y, 1200, 1)
+  g.globalAlpha = 1
+  // The room's own lamps, faint in the glass.
+  soft(5, () => { for (const x of [250, 700, 1150]) rect('#ffffff16', x, 172, 260, 7) })
+  g.restore()
+  // Frames, lit on the edge that faces the room.
+  for (const x of [-6, 330, 690, 1050, 1410]) {
+    rect(grad(x, 0, x + 15, 0, '#07080a', '#1c2026', '#0c0e11'), x, 122, 15, 274)
+    rect('#ffd2a01f', x + 14, 128, 1.5, 262)
   }
-  for (let x = 0; x < 1200; x += 56) rect('#171a29', x, 404, 4, 89)
-  for (let x of [232, 720, 1220]) {
-    halo(x, 154, 343, 96, '#fff7af45')
-    rect('#ffe799', x - 156, 147, 312, 8)
-    halo(x, 151, 218, 22, '#fff9b690')
+  rect(vertical(116, 130, '#23272e', '#0a0b0e'), 0, 116, 1600, 14)
+  rect(vertical(386, 400, '#3a3d42', '#111317'), 0, 386, 1600, 12)
+  // Concrete under the sill, and the shadow gap it meets the floor with.
+  rect(vertical(398, EDGE, '#2a2d31', '#191b1f'), 0, 398, 1600, EDGE - 398)
+  for (let x = 150; x < 1600; x += 300) rect('#00000055', x, 398, 1.5, EDGE - 398)
+  // Lamps in the ceiling: three long soft boxes.
+  rect(vertical(0, 116, '#050608', '#0d0f13'), 0, 0, 1600, 116)
+  for (const [x, w] of [[180, 330], [640, 330], [1100, 330]]) {
+    soft(26, () => rect('#dfeaff55', x - 14, 88, w + 28, 26))
+    poly('#eef4ff', x + 12, 92, x + w - 12, 92, x + w, 103, x, 103)
   }
-  for (let i = 0; i < 8; i++) {
-    rect('#0c1521', i * 194, 490, 180, 27)
-    halo(i * 194 + 90, 502, 200, 115, '#72eaff65')
-    rect('#c7ffff', i * 194 + 3, 499, 172, 5)
-  }
-  rect(vertical(560, 900, '#172633', '#354657', '#121c2a', '#060b13'), 0, 560, 1600, 340)
-  for (let i = -10; i < 12; i++)
-    poly('#080e1688', 740 + i * 85, 560, 741 + i * 85, 560, 744 + i * 325, 900, 740 + i * 325, 900)
-  for (let y of [570, 593, 644, 732, 873]) rect('#04081275', 0, y, 1600, 2)
-  for (let i = 0; i < 3300; i++)
-    rect(r() < 0.5 ? '#00081233' : '#cbe6ef13', r() * 1600, 560 + r() * 310, r() * 33, r() * 2)
-  halo(543, 662, 600, 100, '#0fabcd60')
-  for (let x of [35, 1035]) poly('#bcca9044', x, 595, x + 11, 595, x - 269, 805, x - 289, 805)
-  rect(grad(0, 0, 650, 347, '#060a12', '#080e18dd', '#080d1500'), 0, 0, 1600, 900)
-  rect(vertical(648, 835, '#080e1800', '#060a13dd'), 0, 648, 1600, 252)
-  noise(1600, 900, 11)
+  // The floor: polished concrete, brighter where the lamps reach it.
+  rect(vertical(EDGE, 900, '#22262b', '#2b3036', '#191c21', '#0b0d10'), 0, EDGE, 1600, 900 - EDGE)
+  soft(24, () => {
+    for (let i = 0; i < 90; i++) {
+      g.globalAlpha = 0.05 + r() * 0.07
+      disk(r() < 0.5 ? '#000000' : '#aab4c0', r() * 1600, EDGE + 20 + r() * 440, 40 + r() * 150, 8 + r() * 34)
+    }
+  })
+  g.globalAlpha = 1
+  // What it mirrors: the wall upside down, drawn out and softened by the grain of the floor.
+  const glass = surface(1600, EDGE)
+  glass.getContext('2d').drawImage(canvas, 0, 0, 1600, EDGE, 0, 0, 1600, EDGE)
+  g.save()
+  g.beginPath()
+  g.rect(0, EDGE, 1600, 900 - EDGE)
+  g.clip()
+  g.globalAlpha = 0.34
+  g.translate(0, EDGE)
+  g.scale(1, -0.86)
+  soft(9, () => g.drawImage(glass, 0, -EDGE))
+  g.restore()
+  // Slab joints running to one vanishing point, and across.
+  for (let i = -5; i < 7; i++) poly('#0000004a', 547 + i * 210, EDGE, 548.4 + i * 210, EDGE, 549 + i * 520, 900, 546 + i * 520, 900)
+  for (const y of [482, 560, 706]) rect('#0000003d', 0, y, 1600, 1.6)
+  rect(vertical(EDGE - 4, EDGE + 16, '#00000000', '#000000aa', '#00000000'), 0, EDGE - 4, 1600, 20)
+  // A pool of light for the car, then the room falling away from it.
+  halo(547, 560, 1180, 330, '#dfe9f72e')
+  rect(grad(0, 0, 520, 0, '#06080be0', '#06080b66', '#06080b00'), 0, 0, 520, 440)
+  rect(vertical(610, 860, '#06080b00', '#06080bcc'), 0, 610, 1600, 290)
+  noise(1600, 900, 5)
 }
 const surface = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h })
 function disk(col, x, y, w, h = w) {

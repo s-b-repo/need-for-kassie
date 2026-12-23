@@ -91,7 +91,7 @@ function deliveryVan(skin, trim) {
   }
 }
 
-function model(k, addBatch, material) {
+function model(k, addBatch, material, paint = material) {
   const skin = new Parts(), trim = new Parts()
   let info, labels = null
   if (k === 4) { info = deliveryVan(skin,trim); skin.k.fill(COAT.paint) }
@@ -134,17 +134,17 @@ function model(k, addBatch, material) {
     source.userData.dispose()
   }
   info.trim = addBatch('body',trim.finish(),material)
-  if(skin.p.length) info.skin = addBatch('paint',skin.finish(),material)
+  if(skin.p.length) info.skin = addBatch('paint',skin.finish(),paint)
   return info
 }
 
 // One reusable wheel template, sized to the radius and track of each model. The outer face
-// looks along +X. Only the tyre is solid; the rim, the dark well, six spokes and the hub are
-// flat layers on its face, which is all that shows on a car in traffic: 84 triangles, where
-// four whole cylinders took 260.
+// looks along +X. Only the tyre is solid; the rim, the dark well, five split spokes and the
+// hub are flat layers on its face, which is all that shows on a car in traffic.
 function wheel() {
   const parts = new Parts()
-  const tyre = new THREE.CylinderGeometry(1,1,.66,12).toNonIndexed()
+  // Turned on a lathe: a flat tread, and a shoulder that rounds into the sidewall.
+  const tyre = new THREE.LatheGeometry([[0,-.33],[.86,-.33],[1,-.24],[1,.23],[.96,.3],[.84,.335],[.66,.33]].map(([a,b])=>new THREE.Vector2(a,b)),20).toNonIndexed()
   tyre.rotateZ(-pi/2)
   parts.add(tyre,new THREE.Color(0x14171c))
   const face = (x,colour,points) => {
@@ -164,14 +164,18 @@ function wheel() {
     }
     face(x,colour,points)
   }
-  disc(.68,.345,0xacb6be,12)
-  disc(.56,.36,0x272e38,12)
-  for (let i=0;i<3;i++) {
-    const a=i*pi/3, c=Math.cos(a), sn=Math.sin(a), l=.57, w=.054
+  disc(.7,.345,0xacb6be,20)
+  disc(.62,.36,0x1a1e24,20)
+  for (let i=0;i<5;i++) {
+    const a=i*pi/2.5, c=Math.cos(a), sn=Math.sin(a)
     const at = (u,v) => [u*c-v*sn,u*sn+v*c]
-    face(.375,0xbfc4cb,[at(-l,-w),at(l,-w),at(l,w),at(-l,-w),at(l,w),at(-l,w)])
+    // A split spoke, narrow at the hub and wider at the rim.
+    for (const s of [-1,1]) {
+      const q=[at(.1,s*.07-.035),at(.64,s*.12-.04),at(.64,s*.12+.04),at(.1,s*.07+.035)]
+      face(.375,0xbfc4cb,[q[0],q[1],q[2],q[0],q[2],q[3]])
+    }
   }
-  disc(.18,.39,0x576573,6)
+  disc(.18,.39,0x8a949d,12)
   return parts.finish()
 }
 
@@ -211,8 +215,11 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
     root.add(mesh)
     return mesh
   }
-  const bodyMaterial=lacquer(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.44,metalness:.16}),{mixed:true})
-  const fleet=kinds.map((name,k)=>model(k,(part,g,m)=>batch(name+'-'+part,g,m,1,cast),bodyMaterial))
+  const coat=()=>lacquer(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.44,metalness:.16}),{mixed:true})
+  // The paint has a colour for each car and the rest does not, which are two programs. One material for
+  // both would have three change its program, and work out which one it needs, at every other draw.
+  const bodyMaterial=coat(), paintMaterial=coat()
+  const fleet=kinds.map((name,k)=>model(k,(part,g,m)=>batch(name+'-'+part,g,m,1,cast),bodyMaterial,paintMaterial))
   const tyres=batch('commuter-wheels',wheel(),bodyMaterial,6)
   const lenses=batch('commuter-lights',new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({toneMapped:false}),4)
   const tf=falloff(), ground=new THREE.PlaneGeometry(1,1).rotateX(-pi/2)

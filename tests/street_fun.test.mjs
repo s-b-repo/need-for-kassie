@@ -137,6 +137,6 @@ test('world.js wires streetFun, smoke plume, surge FOV, jammed heat, quick actio
   assert.match(world, /wasHot = 0; hotPeak = 0/)
   assert.match(world, /\(car\.surge > 0 \? 9 : 0\)/)
   assert.match(world, /emitSmokePuff/)
-  assert.match(world, /group\('Quick Action'/)
+  assert.match(world, /group\('Action'/)
   assert.match(world, /JAM/)
 })

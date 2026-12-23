@@ -12,6 +12,7 @@
 //   atmosphere     the clear sky's colours and sunlight (atmosphere.js), handed to the weather
 //   sky light      a Poly Haven sky for the hour and weather as the environment (skylight.js), and a
 //                  small dome of the weather's colours until the first has loaded
+//   street mirror  the street round the player's car, for every car to reflect (reflect.js)
 //   post           post.js; at effects 0 it still draws, plainly, so no material is ever compiled twice
 //   keeper         holds the frame rate by shedding stages (createKeeper, below)
 //
@@ -22,6 +23,7 @@ import { createPost } from './post.js'
 import { createSunShadows } from './sunshadows.js'
 import { createAtmosphere } from './atmosphere.js'
 import { createSkyLight } from './skylight.js'
+import { createStreetMirror } from './reflect.js'
 import { useRenderer as compressTextures, dispose as endTextures } from './textures.js'
 
 const { min, max, round, sqrt } = Math
@@ -77,7 +79,7 @@ export function calibrateLookOptions(options = {}, weather = null, { effects = 2
   // Subtle dynamic vignette & cleaner daylight film grain (sensor grain lifts naturally at night).
   const rush = min(ultra ? 0.085 : 0.075, max(0, options.rush ?? 0))
   const rawVignette = options.vignette ?? 0.26
-  const vignette = rawVignette > 0 ? min(0.56, max(0.14, rawVignette + 0.04 * golden + 0.05 * night + rush * 0.7)) : 0
+  const vignette = rawVignette > 0 ? min(0.56, max(0.08, rawVignette + 0.04 * golden + 0.05 * night + rush * 0.7)) : 0
   const rawGrain = options.grain ?? 0.014
   const grain = rawGrain > 0 ? min(0.055, max(0.004, rawGrain * (0.72 + 0.34 * night + 0.1 * flash))) : 0
 
@@ -157,6 +159,11 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
   const environment = !low && weather?.ambient ? createEnvironment({ renderer, scene, weather }) : null
 
   const software = detectSoftwareRenderer(renderer)
+  // The street as the cars mirror it. Costs a small extra view of the scene every few frames.
+  let mirror = null
+  if (!low && !software) {
+    try { mirror = createStreetMirror({ renderer, scene }) } catch (e) { console.error('mirror', e) }
+  }
   let post = null
   if (!low) {
     try {
@@ -174,6 +181,15 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
     // The Poly Haven sky being shown, for the studio shot (skylight.js `photos`), or null.
     get photos() { return environment?.photos ?? null },
     get wanted() { return keeper.wanted },
+    get mirror() { return mirror },
+    // After the frame is drawn: take the next piece of the street round the car at (x, y, z).
+    reflect(at) {
+      try { mirror?.update(at) } catch (e) {
+        console.error('mirror', e)
+        mirror?.dispose()
+        mirror = null
+      }
+    },
     castShadows,
     choose(level) {
       settings.effects = level
@@ -210,6 +226,8 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
       air?.dispose()
       air = null
       environment?.dispose()
+      mirror?.dispose()
+      mirror = null
       post?.dispose()
       post = null
       endTextures()

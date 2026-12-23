@@ -940,14 +940,38 @@ attribute vec2 aCell;`,
     return false
   }
 
-  function crowdStep(s, dt, cars) {
+  // The cars that could matter to anyone in this crowd this step, in their own order. A car notices and is
+  // noticed only along the path it covers in LOOK seconds, so one further off than that from the furthest
+  // person cannot, with 30 m to spare for how far people are moved within the step.
+  const close = [], closeAt = []
+  function closeCars(s, cars) {
+    const c = s.crowd, zx = s.zone.x, zz = s.zone.z
+    let reach = 0
+    for (let i = 0; i < c.n; i++) {
+      const dx = c.x[i] - zx, dz = c.z[i] - zz
+      reach = Math.max(reach, dx * dx + dz * dz)
+    }
+    reach = Math.sqrt(reach) + CLEAR + 30
+    close.length = closeAt.length = 0
+    for (let k = 0; k < cars.length; k++) {
+      const car = cars[k], dx = car.x - zx, dz = car.z - zz
+      const far = reach + car.r + Math.sqrt(car.vx * car.vx + car.vz * car.vz) * LOOK
+      if (dx * dx + dz * dz > far * far) continue
+      close.push(car)
+      closeAt.push(k)
+    }
+  }
+
+  function crowdStep(s, dt, all) {
     const c = s.crowd,
       fires = s.fires
+    closeCars(s, all)
+    const cars = close
     let dirty = false,
       away = false
     figure: for (let i = 0; i < c.n; i++) {
       if (c.down[i] > 0) {
-        if (fallen(s, i, dt, cars)) dirty = true
+        if (fallen(s, i, dt, all)) dirty = true
         if (c.down[i] > 0) {
           if (!c.rest[i] || c.up[i] !== Infinity) away = true
           continue
@@ -1039,7 +1063,7 @@ attribute vec2 aCell;`,
         if (off * off + lat * lat < wide * wide) {
           c.x[i] = px
           c.z[i] = pz
-          knock(s, i, car, k, speed)
+          knock(s, i, car, closeAt[k], speed)
           s.pose(i)
           dirty = away = true
           continue figure
@@ -1081,7 +1105,7 @@ attribute vec2 aCell;`,
         if (!hitAny) break
       }
       const free = (tx, tz, fire) => {
-        for (const car of cars) if (!striking(car) && Math.hypot(tx - car.x, tz - car.z) < car.r + CLEAR + EPS * 0.5) return false
+        for (const car of all) if (!striking(car) && Math.hypot(tx - car.x, tz - car.z) < car.r + CLEAR + EPS * 0.5) return false
         if (fire) for (const f of fires) if (Math.hypot(tx - f.x, tz - f.z) < FIRE_CLEAR - 0.05) return false
         return true
       }

@@ -1,3 +1,4 @@
+import { isArrow, navigate } from './menuNav.js'
 import {
   parts,
   factory,
@@ -227,25 +228,41 @@ const FLEET_CATS = {
   heavy: [3, 18, 19],
   prizes: [13, 14, 15, 16],
 }
-let fleetCat = 'all'
+let fleetCat = 'all', inView = ''
 let driveControls = loadControls(acctStorage)
 function strip() {
   const baseList = unit ? [5, 6, 7, 8] : drivable
   const allow = !unit && FLEET_CATS[fleetCat]
   const list = allow ? baseList.filter((i) => allow.includes(i)) : baseList
-  const catBar = unit ? '' : `<div class="fleet-cats" style="display:flex;gap:.35rem;flex-wrap:wrap;margin-bottom:.35rem;grid-column:1/-1">${[
+  const was = $('fleet').querySelector('.fleet-rail')?.scrollLeft ?? 0
+  const catBar = unit ? '' : [
     ['all', 'All'], ['street', 'Street'], ['perf', 'Performance'], ['heavy', 'Bakkie & SUV'], ['prizes', 'Prizes'],
-  ].map(([k, lbl]) => `<button data-cat="${k}" aria-pressed="${fleetCat === k}" style="padding:.25rem .6rem;font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;border-radius:99px;border:1px solid ${fleetCat === k ? '#ffce38' : '#ffffff33'};background:${fleetCat === k ? '#ffce38' : 'transparent'};color:${fleetCat === k ? '#070f1b' : '#dce6f2'}">${lbl}</button>`).join('')}</div>`
+  ].map(([k, lbl]) => `<button data-cat="${k}" aria-pressed="${fleetCat === k}">${lbl}</button>`).join('')
   $('fleet').innerHTML =
-    catBar +
+    `<div class="fleet-cats">${catBar}<button id="kss" aria-pressed="${!!unit}" title="Fictional Kassie Street Squad vehicles">${unit ? '‹ &nbsp;My cars' : 'KSS units'}</button><span></span><button data-scroll="-1" aria-label="Earlier cars">‹</button><button data-scroll="1" aria-label="More cars">›</button></div><div class="fleet-rail">` +
     list
       .map((i) => {
         const locked = drivable.includes(i) && !owns(i)
         return `<button id="car${i}" aria-label="${vehicles[i].name}" aria-pressed="${shown().vehicle === i}"${locked ? ' class="locked"' : ''}><svg viewBox="0 0 52 28"><path fill-rule="evenodd" d="${icon(i)}"/><circle cx="11" cy="22" r="4"/><circle cx="40" cy="22" r="4"/></svg><span>${vehicles[i].name}${locked ? '<small>' + (prize(i) ? 'Prize' : money(wallet.price(i))) + '</small>' : ''}</span></button>`
       })
       .join('') +
-    `<button id="kss" aria-pressed="${!!unit}" title="Fictional Kassie Street Squad vehicles">${unit ? '‹ &nbsp;My cars' : 'KSS units'}</button>`
+    '</div>'
+  // Keep the strip where it was, and bring a newly chosen car into view.
+  const rail = $('fleet').querySelector('.fleet-rail'), card = $('car' + shown().vehicle)
+  rail.scrollLeft = was
+  if (card && inView !== card.id + fleetCat) {
+    inView = card.id + fleetCat
+    const left = card.offsetLeft - rail.offsetLeft
+    if (left < rail.scrollLeft + 40 || left + card.offsetWidth > rail.scrollLeft + rail.clientWidth - 40)
+      rail.scrollLeft = left - (rail.clientWidth - card.offsetWidth) / 2
+  }
 }
+$('fleet').addEventListener('wheel', (e) => {
+  const rail = e.target.closest('.fleet-rail')
+  if (!rail || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+  e.preventDefault()
+  rail.scrollLeft += e.deltaY
+}, { passive: false })
 function arrive() {
   $('coupe').classList.remove('switch')
   void $('coupe').offsetWidth
@@ -265,6 +282,11 @@ $('fleet').onclick = (e) => {
   if (btn.dataset.cat) {
     fleetCat = btn.dataset.cat
     strip()
+    return
+  }
+  if (btn.dataset.scroll) {
+    const rail = $('fleet').querySelector('.fleet-rail')
+    rail.scrollBy({ left: btn.dataset.scroll * rail.clientWidth * 0.8, behavior: 'smooth' })
     return
   }
   if (btn.id === 'kss') {
@@ -305,6 +327,12 @@ const earnedBy = (i) => {
 }
 let previewGadget = driveControls.gadget
 function update() {
+  // The lists below are written afresh: the button in use keeps its focus.
+  const at = [...$('parts').querySelectorAll('button')].indexOf(document.activeElement)
+  redraw()
+  if (at >= 0) $('parts').querySelectorAll('button')[at]?.focus({ preventScroll: true })
+}
+function redraw() {
   const v = shown()
   $('name').textContent = vehicles[v.vehicle].name
   $('bodytype').textContent = vehicles[v.vehicle].body
@@ -665,6 +693,11 @@ function modal(caption, title, html) {
   $('caption').textContent = caption
   document.querySelector('h2').textContent = title
   $('dialogContent').innerHTML = html
+  $('overlay').firstElementChild.scrollTop = 0
+}
+// A click beside a garage dialog closes it, unless something is being typed or hosted in it.
+$('overlay').onclick = (e) => {
+  if (e.target === $('overlay') && mode === 'garage' && !$('dialogContent').querySelector('input, select, textarea')) back()
 }
 const row = (label, v) => '<div class="row">' + label + '<b>' + v + '</b></div>'
 // Text from outside the game (place and street names from OpenStreetMap, kept in saves) goes into HTML escaped.
@@ -850,19 +883,20 @@ function accountsPanel() {
   }
 }
 $('player').onclick = accountsPanel
+// A list of keys: each entry is its key caps, then what they do.
+const keyGroup = (title, list) =>
+  '<section><h3>' + title + '</h3>' +
+  list.map((k) => '<div><span>' + k.at(-1) + '</span><span>' + k.slice(0, -1).map((c) => '<kbd>' + c + '</kbd>').join('') + '</span></div>').join('') + '</section>'
 $('controls').onclick = () =>
   modal(
     'Keyboard',
     'Controls',
     '<div class="keys">' +
-      row('Accelerate  •  Steer  •  Brake', 'W  •  A D  •  S') +
-      row('Boost  •  release to refill', 'Shift / Space') +
-      row('Pause  •  a peer race pauses for both drivers, 3 times a race', 'Esc') +
-      row('Sound / music / next track / fullscreen', 'M / P / O / F') +
-      row('Switch vehicle in garage', '1 – 9') +
-      row('Story showdown', 'J  K  L') +
-      '</div><p>Press the accelerator just as GO appears for a quick launch. Hold the centre through fast bends to earn extra boost. Rivals can pass through each other. In a police heat, steer around KSS units and keep moving.</p>' +
-      '<p><b>Free roam</b> &nbsp; W / S throttle and brake or reverse • A / D steer • Space handbrake • Shift boost • J jobs • Tab map and fast travel • V photo • C camera • N map zoom • R recover • B robots • O radio • L slow motion • I pockets and boot • 4 walk in • U online • Z pay a fine • X a cooldrink • G give • Q and E your contacts • K weather • T time • H hide these hints • Esc pause</p>' +
+      keyGroup('Driving', [['W', 'S', 'Go · brake'], ['A', 'D', 'Steer'], ['Shift', 'Boost'], ['Space', 'Handbrake (sprint: boost)'], ['C', 'Camera'], ['R', 'Recover the car'], ['L', 'Slow motion'], ['1', 'Tactical gadget'], ['2', 'Taxi hoot']]) +
+      keyGroup('Free roam', [['Tab', 'Map and fast travel'], ['J', 'Jobs'], ['F3', 'Car and light editor'], ['Q', 'E', 'Your contacts'], ['4', 'Walk in · buy · tip'], ['I', 'Pockets and boot'], ['U', 'Online'], ['Z', 'Pay a fine'], ['X', 'Offer a cooldrink'], ['G', 'Give at a robot']]) +
+      keyGroup('World and picture', [['V', 'Photo mode'], ['K', 'Weather'], ['T', 'Time of day'], ['B', 'Robots'], ['N', 'Map zoom'], ['H', 'Hide the hints'], ['F', 'Fullscreen']]) +
+      keyGroup('Menus and sound', [['Esc', 'Pause · back'], ['←', '→', 'Change car · move in menus'], ['1 – 9', 'Pick a car in the garage'], ['M', 'Sound'], ['P', 'Music'], ['O', 'Next track'], ['J', 'K', 'L', 'Story showdown']]) +
+      '</div><p>Press the accelerator just as GO appears for a quick launch. Hold the centre through fast bends to earn extra boost. Rivals can pass through each other. In a police heat, steer around KSS units and keep moving. A peer race pauses for both drivers, three times a race.</p>' +
       '<p class="credit">Free-roam streets and buildings: map data © OpenStreetMap contributors, ODbL 1.0. 3D rendering: three.js, MIT licence. The Kassie Street Squad and all people in the story are fictional.</p>',
   )
 function courses() {
@@ -872,11 +906,12 @@ function courses() {
     tracks
       .map(
         (t, i) =>
-          `<button class="choice" id="track${i}"><div class="trackName"><small>${t.city} · ${t.level} · ${money(purse(i, true, heat))} purse</small><strong>${t.name}</strong></div>${(courseLength(i) / 1000).toFixed(2)} km <b>›</b></button>`,
+          `<button class="choice" id="track${i}" aria-pressed="${i === id}"><canvas width="300" height="140"></canvas><div class="trackName"><small>${t.city} · ${t.level} · ${money(purse(i, true, heat))} purse</small><strong>${t.name}</strong></div><span>${(courseLength(i) / 1000).toFixed(2)} km</span><b>›</b></button>`,
       )
       .join('') +
-      `<button class="choice" id="heat" aria-pressed="${heat}"><div class="trackName"><small>Solo option · KSS is told at the start · +50% purse</small><strong>Police heat</strong></div>${heat ? 'On' : 'Off'}</button>`,
+      `<button class="choice" id="heat" aria-pressed="${heat}"><div class="trackName"><small>Solo option · KSS is told at the start · +50% purse</small><strong>Police heat</strong></div><span>${heat ? 'On' : 'Off'}</span></button>`,
   )
+  tracks.forEach((t, i) => preview($('track' + i).firstElementChild, i))
   tracks.forEach(
     (t, i) =>
       ($('track' + i).onclick = () => {
@@ -1378,9 +1413,25 @@ window.onkeydown = (e) => {
   const roaming = mode === 'roam' && $('roam-world')
   if (e.code === 'Escape' && !e.repeat && !roaming) return back()
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return
+  if (mode === 'garage' && isArrow(e.code)) {
+    e.preventDefault()
+    if (!$('overlay').hidden) return void navigate($('overlay'), e.code)
+    const on = document.activeElement, side = e.code === 'ArrowLeft' ? 0 : 1
+    // On a part's row left and right change the part; elsewhere on the page they change the car.
+    if (on?.closest('aside')) {
+      const ends = on.querySelectorAll('b')
+      if (/Left|Right/.test(e.code) && ends.length === 2) ends[side].click()
+      else navigate(document.querySelector('aside'), e.code)
+      return
+    }
+    if (/Up|Down/.test(e.code)) return void navigate($('garage'), e.code)
+    const cards = [...$('fleet').querySelectorAll('.fleet-rail button')]
+    cards[cards.findIndex((c) => c.getAttribute('aria-pressed') === 'true') + (side ? 1 : -1)]?.click()
+    return
+  }
   if (mode === 'garage' && $('overlay').hidden && /^Digit[1-9]$/.test(e.code))
     selectCar(drivable[Number(e.code.slice(-1)) - 1])
-  if (!gated && !(roaming && !$('panel').hidden)) {
+  if (!gated && !(roaming && $('rw-panel')?.hidden === false)) {
     if (e.code === 'KeyO' && !e.repeat) $('next-track').click()
     if (e.code === 'KeyP' && !e.repeat) $('music').click()
     if (e.code === 'KeyM' && !e.repeat) $('audio').click()

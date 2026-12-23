@@ -14,7 +14,7 @@
 //   vip.siren                  { x, z, distance } of the lead car for the soundstage (unit kind 'vip'), or null
 //   vip.draft                  true while the player is tucked in behind it at speed: no speeding offences
 //   vip.clearAhead             { x, z, h, reach } traffic in front of the lead car should pull left (host)
-//   vip.plough, vip.shove(x, z) the box the lead car drives people out of, and for a traffic car at (x, z)
+//   vip.plough, vip.shove(x, z, y) the box the lead car drives people out of, and for a traffic car at (x, z)
 //                              inside it the spot on the verge to push it to: { x, z, h, side }, else null (host)
 //   vip.contact(x, z, vx, vz)  the host's collision check for the player's car (centre x, z, velocity vx, vz):
 //                              { shove, push: [dvx, dvz], spin, damage } when the convoy runs it off the road
@@ -36,7 +36,7 @@ export const MAIN = 3 // road kinds up to this are main roads (motorway, trunk, 
 // The escort does not wait for anyone. A car in the way is run off the road: the lead car comes on at
 // `closing` m/s over the car's own speed and, on contact, shoves it sideways (`side` m/s, a `spin` in
 // rad/s and a little `damage`). Traffic in the `reach` metres ahead, within `width` of its line, is
-// pushed off the carriageway onto the verge (shove(x, z) says where to).
+// pushed off the carriageway onto the verge (shove(x, z, y) says where to).
 export const SHOVE = { closing: 4, side: 7, spin: 1.4, damage: 0.05, reach: 45, width: 3.4, verge: 2.5 }
 const ONEWAY = 1
 export const BUILDS = {

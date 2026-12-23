@@ -58,7 +58,9 @@ export function poolAt(u, v, { height = 0.7, reach = 16, width = 6 } = {}) {
   const ahead = 0.6 + v * reach, side = (u - 0.5) * width
   const x = side / ahead / T, y = -height / ahead / T
   // The light spreads, so a far patch of road gets less of it; the pattern's own fall-off does the rest.
-  return lowBeam(x, y) * Math.min(1, 9 / (ahead + 3)) * smooth(0, 0.08, v)
+  // Out to nothing at the sides and the far end too: this is laid on the road as a flat rectangle, and any
+  // light left at its edge shows as a straight cut across the tar.
+  return lowBeam(x, y) * Math.min(1, 9 / (ahead + 3)) * smooth(0, 0.08, v) * smooth(1, 0.7, v) * smooth(0.5, 0.34, Math.abs(u - 0.5))
 }
 
 function canvasOf(size, h, draw) {
@@ -153,7 +155,7 @@ export function createBeams(THREE, { width = 1.8, length = 4.4, height = 0.72, r
         // the whole of it glows. Both faces are drawn, so each gives half.
         float side = abs(dot(normalize(vNormal), normalize(vView)));
         float fall = pow(1.0 - vAlong, 1.7) * smoothstep(0.0, 0.05, vAlong);
-        float a = 0.5 * uStrength * fall * mix(0.45, 1.0, side * side);
+        float a = 0.5 * uStrength * fall * mix(0.1, 1.0, side * side);
         gl_FragColor = vec4(uColour * a, 1.0);
       }`,
     transparent: true,

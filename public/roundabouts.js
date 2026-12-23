@@ -28,6 +28,7 @@ export const KERB = 0.16 // kerb height, metres
 const KERB_W = 0.3 // the kerb's top, inwards from its face
 const AXLE = 1.3 // half a wheelbase: a car rests on both axles
 const CELL = 64
+const cellKey = (cx, cz) => cx * 65536 + cz // asked for twice a car a frame: a number, not a string
 
 // Closed rings of roundabout edges with an edge in this tile: [{ edges, pts: [x, z, ...] }].
 export function findRings(city, tile) {
@@ -103,7 +104,7 @@ export function createIslands({ scene = null, city, ground = (x, z) => city.terr
   const index = (o, on) => {
     for (let cx = floor((o.x - o.r) / CELL); cx <= floor((o.x + o.r) / CELL); cx++)
       for (let cz = floor((o.z - o.r) / CELL); cz <= floor((o.z + o.r) / CELL); cz++) {
-        const k = cx + ',' + cz, list = grid.get(k) ?? []
+        const k = cellKey(cx, cz), list = grid.get(k) ?? []
         if (on) list.push(o)
         else list.splice(list.indexOf(o), 1)
         if (list.length) grid.set(k, list)
@@ -211,7 +212,7 @@ export function createIslands({ scene = null, city, ground = (x, z) => city.terr
       }
     },
     riseAt(x, z) {
-      const list = grid.get(floor(x / CELL) + ',' + floor(z / CELL))
+      const list = grid.get(cellKey(floor(x / CELL), floor(z / CELL)))
       if (!list) return 0
       let best = 0
       for (const o of list) best = max(best, profile(o, hypot(x - o.x, z - o.z)))

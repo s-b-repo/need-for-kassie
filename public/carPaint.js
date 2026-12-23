@@ -36,7 +36,9 @@
 import * as THREE from './three.module.min.js'
 
 export const COAT = { trim: 0, paint: 1, glass: 2 }
-export const finish = { hook: null, gain: 1 }
+// glow: how strongly underglow shows, 1 in the dark. The world turns it down by day (sunlight on the
+// road is thousands of times brighter than an LED strip).
+export const finish = { hook: null, gain: 1, glow: 1 }
 
 const VERTEX_PARS = /* glsl */ `
 #ifdef COAT_MIXED
@@ -242,6 +244,7 @@ const VERTEX = /* glsl */ `
 const FRAGMENT_PARS = /* glsl */ `
 uniform float uCoatGain;
 uniform float uCoatNight;
+uniform float uCoatProbe;
 uniform float uGrime;
 varying float vCoat;
 varying vec3 vGrimeP;
@@ -336,7 +339,7 @@ const FRAGMENT = /* glsl */ `
     float coatNV = saturate(dot(coatN, geometryViewDir));
     // Dielectric Fresnel: low head-on (keeps dark/obsidian paint deep & rich), razor crisp at grazing angles.
     float coatF0 = mix(mix(0.045, 0.14, clamp(coatStr - 1.0, 0.0, 1.0)), 0.065, coatGlass);
-    float coatF = coatF0 + (1.0 - coatF0) * pow(max(1.0 - coatNV, 0.0), mix(4.8, 4.1, coatGlass));
+    float coatF = coatF0 + (1.0 - coatF0) * pow(max(1.0 - coatNV, 0.0), mix(5.0, 4.8, coatGlass));
     // Deeper grounded sill, bumper valance & lower wheel-arch contact AO.
     float coatArch = 0.88 + 0.12 * smoothstep(0.0, 0.55, abs(vGrimeUp));
     float coatGroundAO = mix((0.68 + 0.32 * smoothstep(0.05, 0.5, vGrimeP.y)) * coatArch, 1.0, coatGlass);
@@ -356,13 +359,15 @@ const FRAGMENT = /* glsl */ `
     reflectedLight.indirectDiffuse *= coatDiffKeep;
     #ifdef USE_ENVMAP
     // Glass is optically sharp & subtly emerald-slate tinted; wet rain film sharpens paint clearcoat.
-    float coatRoughIBL = mix(mix(0.082, 0.032, coatWet) + (1.0 - coatMatte) * 0.24, 0.018, coatGlass);
-    vec3 coatSky = getIBLRadiance(geometryViewDir, coatN, coatRoughIBL) * mix(1.95, 2.15, coatGlass);
+    float coatRoughIBL = mix(mix(0.055, 0.028, coatWet) + (1.0 - coatMatte) * 0.24, 0.018, coatGlass);
+    vec3 coatSky = getIBLRadiance(geometryViewDir, coatN, coatRoughIBL) * mix(1.2, 1.3, coatGlass);
     vec3 coatDir = inverseTransformDirection(reflect(-geometryViewDir, coatN), viewMatrix);
     float coatCrisp = (1.0 - smoothstep(0.42, 0.82, inverseTransformDirection(coatN, viewMatrix).y)) * mix(coatMatte, 1.0, coatGlass);
     vec3 coatTint = mix(vec3(1.0), vec3(0.84, 0.94, 0.98), coatGlass * 0.75);
     float coatEnvAmt = min(coatAmount, mix(1.85, 2.35, clamp(coatStr - 1.0, 0.0, 1.0)));
-    reflectedLight.indirectSpecular += coatStreet(coatDir, coatSky, mix(0.028 + (1.0 - coatMatte) * 0.09, 0.006, coatGlass), coatCrisp) * coatTint * coatEnvAmt;
+    // A little over life: the sun on the walls is clipped to what the tone curve can hold.
+    vec3 coatSeen = uCoatProbe > 0.5 ? coatSky * 1.35 : coatStreet(coatDir, coatSky, mix(0.028 + (1.0 - coatMatte) * 0.09, 0.006, coatGlass), coatCrisp);
+    reflectedLight.indirectSpecular += coatSeen * coatTint * coatEnvAmt;
     #endif
     #if NUM_DIR_LIGHTS > 0
     vec3 coatL = directionalLights[0].direction;
@@ -433,9 +438,18 @@ export function dentable(material, dent) {
   return material
 }
 
+// Mark a material without lacquer (lamps, wheels, calipers) as part of a car, so that it mirrors the real
+// street with the rest of it (reflect.js). Returns the same material.
+export function mirrors(material) {
+  material.userData.probe ??= { value: 0 }
+  return material
+}
+
 // Give a standard material its lacquer. Returns the same material.
 export function lacquer(material, { glass = false, mixed = false, finish: special = null, dirt = DIRT, dent = null, dentInstanced = false } = {}) {
   const earlier = material.onBeforeCompile
+  // 1 once reflect.js has given this material the real street to mirror, in place of coatStreet's.
+  const probe = (material.userData.probe = { value: 0 })
   const grime = { value: Math.max(0, Math.min(1, Number.isFinite(dirt) ? dirt : DIRT)) }
   material.userData.grime = grime
   const dents = (material.userData.dent = dent ?? dentUniforms())
@@ -455,6 +469,7 @@ export function lacquer(material, { glass = false, mixed = false, finish: specia
     shader.uniforms.uCoatGain = gain
     shader.uniforms.uCoatNight = dark
     shader.uniforms.uGrime = grime
+    shader.uniforms.uCoatProbe = probe
     // The dents go in first so that they run after the grime has read the undented shape.
     plugDent(shader, dents, true)
     shader.vertexShader = shader.vertexShader

@@ -4,7 +4,7 @@ const repeat = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('')
 export function coupe(b) {
   const p = vehiclePaint(b),
     neon = lights[b.glow],
-    alloy = ['#dce4eb', '#495564', '#e7b470'][b.finish]
+    alloy = ['#dce4eb', '#495564', '#e7b470', '#161a22', '#e4b93a', '#e8eef5', '#eceef2', '#b86842'][b.finish] ?? '#dce4eb'
   function wheel(x, y, sx, sy) {
     const count = [6, 15, 10][b.rims]
     return `<g transform="translate(${x} ${y}) skewY(-8) scale(${sx} ${sy})">
@@ -22,7 +22,7 @@ export function coupe(b) {
     `<path d="M505 232L764 184L645 229L695 224L505 305L565 253Z"/><path d="M536 314L731 225L604 299Z" opacity=".57"/><path d="M625 218L737 194L677 216L685 209Z" fill="#eef5ed"/>`,
     '<text x="590" y="401" transform="skewY(-11)" font-family="Barlow" font-size="110" font-style="italic" font-weight="800">07</text>',
     '<path d="M480 240L779 183L777 194L480 261ZM510 271L771 201L769 205L510 280Z"/>',
-  ][b.graphics]
+  ][b.graphics] ?? ''
   const svg = `<svg viewBox="0 0 960 425" xmlns="http://www.w3.org/2000/svg">
  <defs>
  <linearGradient id="skin" x1=".3" y1="0" x2=".55" y2="1">

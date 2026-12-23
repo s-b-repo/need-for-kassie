@@ -226,7 +226,7 @@ const road = /* glsl */ `
   float chipA=stone.a-.5;
   float paint=smoothstep(.14,.45,diffuseColor.r);
   float chips=smoothstep(.61,.84,stone.g*.66+stone.a*.34);
-  float grit=.34*flecks+.26*chipA+.38*(tar.g-.5)+.19*(stone.g-.5);
+  float grit=.2*flecks+.15*chipA+.36*(tar.g-.5)+.19*(stone.g-.5);
   diffuseColor.rgb*=max(.13,1.+grit-.56*tar.b-.84*paint*chips);
   float bare=1.-paint;
   // Repairs: irregular fresh patches, the odd pothole down to the gravel, and manhole covers.
@@ -253,7 +253,8 @@ const road = /* glsl */ `
   float pool=clamp(smoothstep(.41,.75,tar.g+.19*(stone.g-.5))+hole*.9,0.,1.)*uWet;
   float roadFar=length(vViewPosition);
   float roadNear=1.-smoothstep(9.,52.,roadFar);
-  float roadBump=((stone.a-.5)*.024*bare+(stone.r-.5)*.012*bare+(tar.g-.5)*.011-tar.b*.038*bare-hole*.065+paint*.008)*roadNear*(1.-pool*.94)*(1.-uSnow*.85);
+  // The slope comes from 2x2 pixel derivatives: more grain than this shows as a woven pattern, not as stone.
+  float roadBump=((stone.a-.5)*.007*bare+(stone.r-.5)*.004*bare+(tar.g-.5)*.011-tar.b*.013*bare-hole*.065+paint*.008)*roadNear*(1.-pool*.94)*(1.-uSnow*.85);
   // Dry asphalt stays authentically matte; damp non-puddle tarmac drops satin; puddles mirror crisply.
   float trackSheen=bare*smoothstep(.48,.76,stone.g)*0.11*(1.-uSnow);
   float dryRoadRough=mix(mix(.89,.76,trackSheen*3.5),.36,uWet*(1.-uSnow));
@@ -390,7 +391,9 @@ const facade=/* glsl */ `
     vec2 course=vBay.xy/vec2(.245,.093);
     course.x+=.5*mod(floor(course.y),2.);
     float mortar=1.-smoothstep(.014,.082,border(fract(course)));
-    base=mix(base*(.76+.44*speck(floor(course))),vec3(.36,.285,.215),.6*mortar*detail);
+    // Each brick its own shade, but only while a brick is bigger than a pixel: beyond that it sparkles.
+    vec2 brickPx=fwidth(vBay.xy)/vec2(.245,.093);
+    base=mix(base*(.76+.44*mix(speck(floor(course)),.5,smoothstep(.25,.7,max(brickPx.x,brickPx.y)))),vec3(.36,.285,.215),.6*mortar*detail);
     gFacadeBump=-.016*mortar*detail;
     gFacadeRough=mix(.81,.96,mortar*detail);
   } else if(factory||style==5.) {
@@ -437,7 +440,7 @@ const facade=/* glsl */ `
   float verticalBars=edgeLine(fract(pane.x*(shop?4.:(flats||office)?3.:2.))-.5,.022,px);
   float mullion=max(verticalBars,edgeLine(pane.y-.77,.009,px));
   float opacity=1.-smoothstep(.13,.46,px);
-  vec3 glass=tower?mix(vec3(.018,.048,.076),vec3(.085,.135,.168),r*r):mix(vec3(.022,.051,.068),vec3(.114,.145,.168),r*r);
+  vec3 glass=tower?mix(vec3(.026,.042,.054),vec3(.095,.125,.145),r*r):mix(vec3(.026,.036,.042),vec3(.12,.135,.142),r*r);
   float blind=step(.73,r)*smoothstep(.25,.31,pane.y)*close;
   glass=mix(glass,vec3(.34,.32,.28)*(.92+.08*detail*sin(pane.y*140.)),blind*.65);
   // Net curtains and drawn curtains in homes and flats.
@@ -488,10 +491,10 @@ const reflection=/* glsl */ `
   vec3 ray=inverseTransformDirection(reflect(-eye,normal),viewMatrix);
   ray.y+=gPaneJitter;
   ray=normalize(ray);
-  float fresnel=.18+.76*pow(max(1.-clamp(dot(normal,eye),0.,1.),0.),4.4);
+  float fresnel=.12+.82*pow(max(1.-clamp(dot(normal,eye),0.,1.),0.),4.4);
   float azimuth=atan(ray.x,ray.z)*21.+gPaneJitter*12.;
   float skyline=.015+.19*speck(vec2(floor(azimuth),2.));
-  vec3 tint=mix(vec3(.02,.032,.048),uSkyTint*vec3(.66,.81,1.02),smoothstep(skyline-.02,skyline+.025,ray.y));
+  vec3 tint=mix(mix(vec3(.02,.03,.044),uSkyTint*vec3(.34,.31,.27)*(.7+.6*speck(vec2(floor(azimuth),5.))),1.-uNight),uSkyTint*vec3(.8,.89,1.),smoothstep(skyline-.03,skyline+.05,ray.y));
   tint*=1.-.4*smoothstep(.05,.6,ray.y);
   // Bright horizon haze band reflected in curtain-wall glass without blowing out daylight facades.
   tint+=uSkyTint*.38*(1.-uNight)*smoothstep(skyline,skyline+.05,ray.y)*(1.-smoothstep(.1,.45,ray.y));

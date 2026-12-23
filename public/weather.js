@@ -410,7 +410,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     overcast: new THREE.Color(0.59, 0.64, 0.71),
     stormBase: new THREE.Color(0.085, 0.105, 0.145),
     cloudNight: new THREE.Color(0.048, 0.038, 0.033),
-    skyLightDay: new THREE.Color(0.58, 0.77, 1),
+    skyLightDay: new THREE.Color(0.74, 0.86, 1),
     skyLightNight: new THREE.Color(0.22, 0.29, 0.48),
     groundDay: new THREE.Color(0.44, 0.34, 0.24), // warm Gauteng red-earth & veld bounce
     groundNight: new THREE.Color(0.24, 0.17, 0.105),
@@ -565,7 +565,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     ambient.color.copy(palette.skyLightNight).lerp(palette.skyLightDay, daylight).lerp(palette.overcast, grey * daylight * 0.78)
     ambient.groundColor.copy(palette.groundNight).lerp(palette.groundDay, daylight)
     // Clear Highveld days are crisp hard light: warm sun, cool cerulean shadow fill, earthy bounce.
-    ambient.intensity = mix(0.18, mix(0.56, 1.38, smooth(0.15, 0.85, cur.cover)) * (1 - 0.52 * cur.dark), daylight) + flash * 2.8
+    ambient.intensity = mix(0.18, mix(0.72, 1.38, smooth(0.15, 0.85, cur.cover)) * (1 - 0.52 * cur.dark), daylight) + flash * 2.8
     if (flash) ambient.color.lerp(palette.flash, Math.min(1, flash))
     if (alt > -0.04) {
       lightDir.copy(sunDir)
@@ -577,7 +577,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
       sun.intensity = 0.28 * night * smooth(-0.04, -0.14, alt) * (0.3 + 0.7 * (1 - grey)) * smooth(0, 0.12, moonDir.y)
     }
     follow(focus)
-    if (renderer) renderer.toneMappingExposure = (mix(1.06, 1.24, night) + 0.04 * golden) * (1 - 0.08 * cur.dark * daylight)
+    if (renderer) renderer.toneMappingExposure = (mix(1.2, 1.26, night) + 0.04 * golden) * (1 - 0.08 * cur.dark * daylight)
 
     // Precipitation rides in a box around the camera and wraps in the shader.
     if (camera?.getWorldPosition) camera.getWorldPosition(eye)

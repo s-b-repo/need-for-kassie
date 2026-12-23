@@ -1044,7 +1044,7 @@ export class Traffic {
     // { x, z, h, reach }: a blue-light convoy's lead car (bluelights.js clearAhead). Traffic in front of it, going
     // the same way, pulls over to the left kerb and slows down until it has gone by.
     this.yieldTo = null
-    // The convoy that drives cars off the road: { plough: { x, z, h, width, reach } | null, shove(x, z) ->
+    // The convoy that drives cars off the road: { plough: { x, z, h, width, reach } | null, shove(x, z, y) ->
     // { x, z } | null } (bluelights.js). A car in the box ahead of the lead car is pushed onto the verge in
     // about a second, waits there a few seconds and pulls back on. ploughed counts them.
     this.plough = null
@@ -1545,7 +1545,7 @@ export class Traffic {
         }
       }
       if (pl && vergeArr[i] <= 0 && abs(xi - pl.x) < pl.reach + 10 && abs(zi - pl.z) < pl.reach + 10) {
-        const to = this.plough.shove(xi, zi)
+        const to = this.plough.shove(xi, zi, yArr[i])
         if (to) {
           const lf = (to.x - xi) * fz - (to.z - zi) * fx
           vergeArr[i] = 4 + 2 * this.random()

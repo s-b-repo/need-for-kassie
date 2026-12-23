@@ -29,6 +29,8 @@ export const STAGGER = [1, 2, 4]
 // Turning cascades off instead would change every lit material's shader, and recompiling them all
 // stalled a frame for 7.8 s on the Iris Xe; this changes no shader.
 export const THIN = [1, 6, 12]
+// How far the lens may drift from the one a cascade was drawn for before it is redrawn out of turn.
+export const LENS_DRIFT = 0.02
 
 export function createSunShadows({ renderer, scene, camera, sun, cascades = 3, far = 480, size = 2048, stagger = STAGGER }) {
   const csm = new CSM({
@@ -88,11 +90,26 @@ export function createSunShadows({ renderer, scene, camera, sun, cascades = 3, f
     csm.shaders.clear()
   }
   const direct = renderer.renderBufferDirect
+  // A kind of thing with none of it in sight still costs a full set-up for a draw of nothing. It is let
+  // through once in each pass, so its program is built while the streets load, and skipped from then on.
+  const primed = new WeakMap()
+  function nothing(object, material, picture) {
+    if (!object?.isInstancedMesh || object.count > 0) return false
+    const was = primed.get(object) ?? primed.set(object, { picture: -1, shade: -1 }).get(object)
+    const key = picture ? 'picture' : 'shade', stamp = material.id * 4096 + material.version
+    if (was[key] === stamp) return true
+    was[key] = stamp
+    return false
+  }
   renderer.renderBufferDirect = function (cam, drawn, geometry, material, object, group) {
     if (drawn === scene && material && !seen.has(material)) adopt(material)
+    if ((drawn === scene || drawn === null) && material && nothing(object, material, drawn === scene)) return
     return direct.call(this, cam, drawn, geometry, material, object, group)
   }
   const down = new THREE.Vector3(), lens = new THREE.Matrix4()
+  // The lens each cascade's map was last drawn for: the picture's width and height scales.
+  const drawnFor = csm.lights.map(() => [0, 0])
+  const drifted = (now, was) => Math.abs(now / was - 1) > LENS_DRIFT || !(was > 0)
   return {
     csm,
     get adopted() { return adopted.size },
@@ -109,12 +126,19 @@ export function createSunShadows({ renderer, scene, camera, sun, cascades = 3, f
         const every = rates[i] ?? 1
         if (every <= 1 || (tick + i) % every === 0) light.shadow.needsUpdate = true
       })
-      // A new lens (the window resized, the field of view widened with speed) moves the cascade breaks.
+      // A new lens (the window resized, the field of view widened with speed) resizes the cascades. The
+      // view widens a hair every frame while the car gathers speed, and a map keeps the matrix it was drawn
+      // with, so for that each waits its turn; only a real change of lens has them all redrawn at once.
       if (!lens.equals(camera.projectionMatrix)) {
         lens.copy(camera.projectionMatrix)
         csm.updateFrustums()
-        for (const light of csm.lights) light.shadow.needsUpdate = true
       }
+      const wide = lens.elements[0], tall = lens.elements[5]
+      csm.lights.forEach((light, i) => {
+        const was = drawnFor[i]
+        if (drifted(wide, was[0]) || drifted(tall, was[1])) light.shadow.needsUpdate = true
+        if (light.shadow.needsUpdate) { was[0] = wide; was[1] = tall }
+      })
       csm.update()
     },
     dispose() {

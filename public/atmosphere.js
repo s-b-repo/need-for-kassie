@@ -82,7 +82,7 @@ export function createAtmosphere({ renderer, place = JOBURG, size = 64 }) {
   const probeCamera = new THREE.Camera()
   const pixel = new Float32Array(4)
 
-  const ecefSun = new THREE.Vector3(), lastSun = new THREE.Vector3(0, -2, 0), sunTmp = new THREE.Vector3()
+  const ecefSun = new THREE.Vector3(), lastSun = new THREE.Vector3(0, -2, 0), probedSun = new THREE.Vector3(0, -3, 0), sunTmp = new THREE.Vector3()
   const out = {
     texture: null, horizon: null, exposure: 1, ready: false, failed: false,
     sunLight(towardsSun, target = new THREE.Color()) {
@@ -96,7 +96,10 @@ export function createAtmosphere({ renderer, place = JOBURG, size = 64 }) {
       since += dt
       if (lastSun.distanceToSquared(towardsSun) > 4e-6 || since > 2) render(towardsSun)
       sinceProbe += dt
-      if (sinceProbe > 1.5 && !reading) readHorizon()
+      // The sky is a function of the sun alone: with the sun where it was, so is the horizon's colour.
+      // Fetching it holds the frame up, so while it is hardly changing it is fetched less often.
+      const every = calm && probedSun.distanceToSquared(lastSun) < 4e-4 ? 6 : 1.5
+      if (sinceProbe > every && !reading && !(out.horizon && probedSun.equals(lastSun))) readHorizon()
     },
     dispose() {
       disposed = true
@@ -105,7 +108,7 @@ export function createAtmosphere({ renderer, place = JOBURG, size = 64 }) {
       probe.dispose(); probeQuad.geometry.dispose(); probeTarget.dispose()
     },
   }
-  let since = 0, sinceProbe = 9, reading = false, disposed = false
+  let since = 0, sinceProbe = 9, reading = false, disposed = false, calm = false
 
   function render(towardsSun) {
     lastSun.copy(towardsSun)
@@ -120,16 +123,45 @@ export function createAtmosphere({ renderer, place = JOBURG, size = 64 }) {
     const target = renderer.getRenderTarget()
     renderer.setRenderTarget(probeTarget)
     renderer.render(probeStage, probeCamera)
+    // three's own readRenderTargetPixelsAsync first asks the context which formats it can read, and that
+    // question waits for every frame already queued: a hitch of tens of milliseconds. A float target can
+    // always be read as RGBA floats, so it is not asked here.
+    const gl = renderer.getContext(), buffer = gl.createBuffer()
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer)
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, pixel.byteLength, gl.STREAM_READ)
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, 0)
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     renderer.setRenderTarget(target)
-    await renderer.readRenderTargetPixelsAsync(probeTarget, 0, 0, 1, 1, pixel)
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
+    gl.flush()
+    try {
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 8))
+        const state = gl.clientWaitSync(sync, 0, 0)
+        if (state === gl.WAIT_FAILED || gl.isContextLost()) throw new Error('atmosphere: the sky could not be read')
+        if (state !== gl.TIMEOUT_EXPIRED) break
+      }
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer)
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixel)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    } finally {
+      gl.deleteSync(sync)
+      gl.deleteBuffer(buffer)
+    }
     return new THREE.Color(pixel[0], pixel[1], pixel[2])
   }
   async function readHorizon() {
     reading = true
     sinceProbe = 0
+    probedSun.copy(lastSun)
     try {
       const c = await average(horizonDirections())
-      if (!disposed) out.horizon = c.multiplyScalar(out.exposure)
+      if (disposed) return
+      c.multiplyScalar(out.exposure)
+      const was = out.horizon
+      // Steady to a five-hundredth since last time: at that rate it is within a hundredth in 6 s.
+      calm = !!was && Math.max(Math.abs(c.r - was.r), Math.abs(c.g - was.g), Math.abs(c.b - was.b)) < 0.002 * Math.max(c.r, c.g, c.b)
+      out.horizon = c
     } catch (e) {
       out.horizon = null
     }

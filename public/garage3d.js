@@ -16,6 +16,7 @@ const KEY = 'kassie-garage-3d'
 const SOFTWARE = /SwiftShader|llvmpipe|Software/i
 const ASPECT = 960 / 425 // the 2D art's viewBox, so the floor layout does not move
 const TURN = 0.22 // radians a second while nobody holds it
+const GLOW = 0.4 // the underglow under the showroom's lamps
 const REST = 2.5 // seconds after a drag before it turns again
 
 function choice() {
@@ -28,9 +29,9 @@ function choice() {
 
 export async function createTurntable(host, { force = choice() } = {}) {
   if (!host || typeof document === 'undefined' || force === 'off') return null
-  let THREE, buildCar, bodies, setCoat
+  let THREE, buildCar, bodies, setCoat, finish
   try {
-    ;[THREE, { buildCar, bodies }, { setCoat }] = await Promise.all([import('./three.module.min.js'), import('./cars3d.js'), import('./carPaint.js')])
+    ;[THREE, { buildCar, bodies }, { setCoat, finish }] = await Promise.all([import('./three.module.min.js'), import('./cars3d.js'), import('./carPaint.js')])
   } catch {
     return null
   }
@@ -53,7 +54,7 @@ export async function createTurntable(host, { force = choice() } = {}) {
     return null
   }
   renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2))
-  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMapping = THREE.NeutralToneMapping
   renderer.toneMappingExposure = 1.05
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
@@ -78,21 +79,21 @@ export async function createTurntable(host, { force = choice() } = {}) {
   const pmrem = new THREE.PMREMGenerator(renderer)
   const sky = pmrem.fromScene(studio, 0.02)
   scene.environment = sky.texture
-  scene.environmentIntensity = 0.85
+  scene.environmentIntensity = 1.3
   pmrem.dispose()
   studio.traverse((o) => {
     o.geometry?.dispose()
     o.material?.dispose()
   })
 
-  const key = new THREE.DirectionalLight(0xfff1dc, 2.2)
-  key.position.set(4, 9, 5)
+  const key = new THREE.DirectionalLight(0xfff1dc, 1.5)
+  key.position.set(1.5, 11, 3)
   key.castShadow = true
   key.shadow.mapSize.set(1024, 1024)
   Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 25 })
   key.shadow.radius = 4
   key.shadow.bias = -0.0005
-  scene.add(key, new THREE.HemisphereLight(0xbcd0ea, 0x2a2622, 0.55))
+  scene.add(key, new THREE.HemisphereLight(0xbcd0ea, 0x2a2622, 0.25))
   // The garage art is the floor: the canvas only adds the car's shadow on it.
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.42 }))
   floor.receiveShadow = true
@@ -151,6 +152,7 @@ export async function createTurntable(host, { force = choice() } = {}) {
     }
     turn.rotation.y = angle
     car?.userData.update?.({ speed: 0, steer: drag ? 0 : Math.sin(ms / 2400) * 0.35, time: ms / 1000, dt, lights: true })
+    finish.glow = GLOW // free roam sets its own every frame, by the hour
     if (size()) renderer.render(scene, camera)
     frame = requestAnimationFrame(draw)
   }

@@ -191,7 +191,7 @@ test('world.js state hygiene, guards, tolls, and leave() cleanup', () => {
 })
 
 test('game.js guards shared keys and isolates unowned gadget preview from driveControls.gadget', () => {
-  assert.match(gameSrc, /if \(!gated && !\(roaming && !\$\('panel'\)\.hidden\)\) \{[\s\S]{0,260}KeyO[\s\S]{0,120}KeyP[\s\S]{0,120}KeyM[\s\S]{0,120}KeyF/, 'KeyO/P/M/F guarded against gated and open roam panel')
+  assert.match(gameSrc, /if \(!gated && !\(roaming && \$\('rw-panel'\)\?\.hidden === false\)\) \{[\s\S]{0,260}KeyO[\s\S]{0,120}KeyP[\s\S]{0,120}KeyM[\s\S]{0,120}KeyF/, 'KeyO/P/M/F guarded against gated and open roam panel')
   assert.match(gameSrc, /let previewGadget = driveControls\.gadget/, 'previewGadget initialized')
   assert.match(gameSrc, /if \(btn\.dataset\.gadget\) \{[\s\S]{0,360}previewGadget = next\.id\s*if \(tacticalShop\.owns\(next\.id\)\) \{\s*driveControls\.gadget = next\.id/, 'cycling unowned gadget updates previewGadget without overwriting driveControls.gadget')
   assert.match(gameSrc, /if \(btn\.dataset\.buygadget\) \{[\s\S]{0,240}previewGadget = btn\.dataset\.buygadget\s*driveControls\.gadget = btn\.dataset\.buygadget/, 'buying gadget updates both previewGadget and driveControls.gadget')

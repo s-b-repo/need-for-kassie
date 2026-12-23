@@ -20,7 +20,7 @@ function taxi(b, p, wheel) {
     ribbons + '<path d="M552 215l-26-27 79 47 70-6-56 16z" fill="#fff" opacity=".87"/>',
     '<path d="M541 297L639 202L670 198L598 282ZM614 278L680 195L702 192L650 269Z" fill="#141e2d"/><text font-family="Barlow" font-weight="800" font-style="italic" transform="translate(697 257) skewY(-11)" font-size="71" fill="#151927">07</text>',
     '<path fill="#121a2e" d="M342 207L915 154V167L342 225ZM343 231L914 171V177L342 242Z"/>',
-  ][b.graphics]
+  ][b.graphics] ?? ''
   return `
   <defs>
    <path id="bus" d="M41 294L42 190L65 79Q69 51 101 48L308 46L715 22Q757 18 778 47L861 132L903 151L928 184L935 248L885 263C890 143 776 154 772 283L538 339C555 179 380 213 393 365L328 382L55 343Z"/>
@@ -309,7 +309,7 @@ export function rearVehicle(g, b, x, y, scale, lean, fire, brake) {
     box('#ffa788', x0 + 2, y0 + 2, w - 4, 4)
     box('#8e0522', x0 + 2, y0 + 11, w - 4, 3)
     if (taxi||truck) box('#ffe2c8', x0 + 2, y0 + 20, w - 4, 5)
-    box(['#adbecf', '#424e65', '#e7ac65'][b.finish], 66, -25, 24, 13)
+    box((['#adbecf', '#424e65', '#e7ac65', '#161a22', '#e4b93a', '#e8eef5', '#eceef2', '#b86842'][b.finish] ?? '#adbecf'), 66, -25, 24, 13)
     box('#080608', 69, -22, 18, 7)
     if (fire) {
       halo(78, 0, 42, 67, '#35daff')
@@ -333,7 +333,7 @@ function hatch(b, p, wheel) {
     '<path d="M530 286L738 229 668 261 726 250 602 305 624 282 530 320Z" fill="#0a1021"/><path d="M552 293L705 245 607 286Z" fill="#effaff"/>',
     '<text x="577" y="440" transform="skewY(-12)" fill="#10192d" font-family="Barlow" font-size="114" font-weight="800" font-style="italic">07</text>',
     '<path d="M496 242L790 198 775 216 512 263ZM516 269L780 220 777 225 520 274Z" fill="#0b1325"/>',
-  ][b.graphics]
+  ][b.graphics] ?? ''
   return `
   <defs>
     <path id="hot" d="M45 293L54 179 115 75Q121 61 153 57L496 40Q556 37 601 58L731 129 863 132 903 150 918 194 926 249 872 265C883 112 751 152 753 297L522 349C529 149 340 190 358 377L39 337Z"/>
@@ -429,7 +429,7 @@ function bakkie(b,p,wheel){
     '<path d="M497 232L768 170 708 211 748 202 531 302 581 249Z" fill="#101827"/><path d="M538 261L714 192 615 248Z" fill="#ebf4fa"/>',
     '<text transform="translate(576 304) skewY(-12)" font-family="Barlow" font-size="110" font-style="italic" font-weight="800" fill="#0c1826">07</text>',
     '<path d="M493 214L807 155 789 172 505 230ZM518 239L764 186 756 193 522 248Z" fill="#192338"/>'
-  ][b.graphics]
+  ][b.graphics] ?? ''
   return `
   <defs>
    <path id="truck" d="M39 172L265 142L290 54Q294 41 318 40L534 38Q577 36 611 53L739 110 880 119 924 152 932 226 900 252C910 97 736 155 750 283L525 338C540 128 323 194 347 367L46 326 32 279Z"/>

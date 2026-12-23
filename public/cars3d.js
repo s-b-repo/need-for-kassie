@@ -3,7 +3,7 @@
 import * as THREE from './three.module.min.js'
 import { lights, parts as PARTS, garageNames } from './model.js'
 import { vehiclePaint } from './vehicles.js'
-import { lacquer, coats, dentUniforms, dentable, setDents } from './carPaint.js'
+import { lacquer, coats, dentUniforms, dentable, setDents, mirrors, finish } from './carPaint.js'
 
 // Authoring space is [x, y, u] with u pointing forward. Triangles are mirrored into three.js
 // space (z = -u) as they are stored, so winding is always decided there.
@@ -19,12 +19,12 @@ const TRIM = C('#141922'),
   GLOSS_BLACK = C('#16181d'),
   DARK = C('#090c12'),
   LINER = C('#1b2029'),
-  GLASS = C('#111b29'),
-  SCREEN = C('#1b2a3e'),
+  GLASS = C('#10151a'),
+  SCREEN = C('#171e24'),
   CHROME = C('#a9b3bf'),
   MIRROR = C('#8496ab'),
   WHITE = C('#eef2f6'),
-  SEAT = C('#343a46'),
+  SEAT = C('#22252b'),
   BAR = C('#1c2431'),
   CARBON = C('#0c111b'),
   STEEL = C('#7f8892'),
@@ -276,14 +276,14 @@ const LEVELS = [
   {
     // Curved like the player's car (a crowned cut across the panels, two-step shoulders), only
     // coarser: traffic and parked cars are seen at 3-20 m, where an uncrowned cut read as a box.
-    arch: 7, arcs: 1, under: false, crease: 48,
+    arch: 10, arcs: 1, under: false, crease: 48,
     shoulder: { r: 0.08, steps: 2 }, glazed: { r: 0.07, steps: 2 },
     sweep: { at: [0.6], crown: [0.4], bow: [0.15] }, crown: 0.036,
   },
   {
     // The player's car and race rivals only, so it may spend: round arches, three-step shoulders
     // and three crowned cuts across every panel, so reflections run in curves, not facets.
-    arch: 12, arcs: 4, under: true, crease: 40,
+    arch: 22, arcs: 4, under: true, crease: 40,
     shoulder: { r: 0.09, steps: 3 }, glazed: { r: 0.08, steps: 3 },
     sweep: { at: [0.3, 0.56, 0.8], crown: [0.1, 0.33, 0.66], bow: [0, 0.1, 0.34] }, crown: 0.034,
   },
@@ -292,7 +292,7 @@ const LEVELS = [
 // Garage parts that change looks only (model.js `later`). Glass: its two shades and how much of
 // the cabin shows through it on the player's car.
 const TINTS = [
-  { glass: GLASS, screen: SCREEN, opacity: 0.56 },
+  { glass: GLASS, screen: SCREEN, opacity: 0.74 },
   { glass: C('#0a0f16'), screen: C('#0f1620'), opacity: 0.78 },
   { glass: C('#040507'), screen: C('#06080b'), opacity: 1 },
   { glass: C('#6a5220'), screen: C('#806428'), opacity: 1, metal: 0.85 },
@@ -378,7 +378,14 @@ function prism(profile, hw, o) {
   // The edge between a panel and the flank: a plain chamfer of width bevel, or with round =
   // { r, steps, tags } a quarter round of radius r wherever two panels with those tags meet.
   const round = o.round
-  const rad = P.map((p, i) => (round && round.tags.has(p[2]) && round.tags.has(P[(i + n - 1) % n][2]) ? round.r : b))
+  // A wheel arch turns in over a narrow lip. On a low wing the shoulder shrinks to what is left above
+  // the arch (o.room): rounded in full, the two edges cross and paint fills the top of the wheel arch.
+  const room = P.map((p, i) => (o.room && round && round.tags.has(p[2]) ? o.room(p, P[(i + 1) % n]) : Infinity))
+  const rad = P.map((p, i) => {
+    const was = P[(i + n - 1) % n]
+    if (o.lip && (p[2] === 'arch' || was[2] === 'arch')) return o.lip
+    return round && round.tags.has(p[2]) && round.tags.has(was[2]) ? Math.min(round.r, room[i], room[(i + n - 1) % n]) : b
+  })
   const steps = round ? round.steps : 1
   const rings = [{ Q: P, x: rad.map((r) => hw - r) }]
   if (b || round)
@@ -565,7 +572,7 @@ const STYLES = {
   // engine cover behind it, wide hips and a full-width tail lamp.
   super: {
     family: 'coupe', bow: 0.17,
-    L: 4.55, hw: 0.99, sill: 0.14, fa: 1.38, ra: -1.27, r: 0.35, arch: 0.38, tyre: 0.27, track: 1.68,
+    L: 4.55, hw: 0.99, sill: 0.14, fa: 1.38, ra: -1.27, r: 0.35, arch: 0.395, tyre: 0.27, track: 1.68,
     top: [[2.275, 0.24, 'nose'], [2.275, 0.4, 'nose'], [2.15, 0.6, 'hood'], [1.7, 0.76, 'hood'], [1.2, 0.8, 'hood'], [0.76, 0.8, 'hid'],
       [-0.9, 0.82, 'deck'], [-2.05, 0.9, 'tail'], [-2.25, 0.86, 'tail'], [-2.275, 0.6, 'tail'], [-2.275, 0.3, 'under']],
     green: [[-0.95, 0.8, 'hid'], [0.86, 0.79, 'screen'], [-0.05, 1.14, 'roof'], [-0.55, 1.15, 'roof'], [-0.8, 1.1, 'rear']],
@@ -685,7 +692,7 @@ const STYLES = {
   // Low electric hyper-GT (Igoli Hyper): razor wedge nose, black glass roof, wide diffuser rear, full light bar.
   hyper: {
     family: 'coupe', bow: 0.2, blackRoof: true,
-    L: 4.62, hw: 0.99, sill: 0.12, fa: 1.4, ra: -1.28, r: 0.35, arch: 0.385, tyre: 0.285, track: 1.7,
+    L: 4.62, hw: 0.99, sill: 0.12, fa: 1.4, ra: -1.28, r: 0.35, arch: 0.41, tyre: 0.285, track: 1.7,
     top: [[2.31, 0.21, 'nose'], [2.31, 0.37, 'nose'], [2.16, 0.56, 'hood'], [1.68, 0.72, 'hood'], [1.15, 0.78, 'hood'], [0.76, 0.78, 'hid'],
       [-0.92, 0.8, 'deck'], [-2.08, 0.88, 'tail'], [-2.28, 0.84, 'tail'], [-2.31, 0.56, 'tail'], [-2.31, 0.24, 'under']],
     green: [[-0.98, 0.78, 'hid'], [0.88, 0.77, 'screen'], [-0.08, 1.12, 'roof'], [-0.6, 1.13, 'roof'], [-0.84, 1.08, 'rear']],
@@ -782,7 +789,8 @@ function texture(v, build) {
   g.fillRect(5, 5, 246, 54)
   g.fillStyle = '#13366b'
   face('600', 44)
-  g.fillText(v === 2 || v === 7 ? 'RK 07 GP' : 'KX 24 FT GP', 128, 35)
+  // The width given keeps the longer number inside the plate whatever font the machine has.
+  g.fillText(v === 2 || v === 7 ? 'RK 07 GP' : 'KX 24 FT GP', 128, 35, 226)
   // Door art.
   const used = { door: false, sign: false, rear: false }
   if (marked) {
@@ -856,14 +864,14 @@ const cells = { plate: [0, 0, 256, 64], door: [0, 64, 256, 128], sign: [256, 0, 
 // disc) or 'alloy' (a tyre with a shoulder, a rim with a lip and a barrel, and spokes standing
 // off a dark well).
 const WELL = 0.088 // how far the floor of an alloy's well lies behind its face
-const SPOKES = [{ count: 5, wide: 0.12 }, { count: 7, wide: 0.07 }, { count: 6, wide: 0.1 }]
+const SPOKES = [{ count: 5 }, { count: 10 }, { count: 6 }]
 // casing (the player's alloys only): 1 run-flat, a reinforced sidewall with a ring round it; 2 solid
 // rubber, matt, a deeper sidewall on a smaller rim and a blocky tread.
 function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
   const far = kind === 'far', cast = kind === 'alloy'
   const solid = cast && casing === 2, runflat = cast && casing === 1, q = solid ? 0.9 : 1
   const S = new Soup(),
-    n = far ? 8 : cast ? 16 : [12, 16, 14][rims] ?? 12,
+    n = far ? 8 : cast ? 40 : 16,
     w = width / 2
   S.rims = []
   S.rimVal = 0
@@ -879,10 +887,10 @@ function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
   const rings = far
     ? [[-w, r], [w, r]]
     : cast
-      ? [[-w, r * 0.82 * q], [-w + 0.04, r], [w - 0.045, r], [w, r * 0.9], ...(runflat ? [[w, r * 0.79]] : []), [w, r * 0.7 * q], [w - 0.012, r * 0.665 * q], [w - WELL, r * 0.63 * q]]
+      ? [[-w, r * 0.86], [-w + 0.035, r], [w - 0.042, r], [w - 0.02, r * 0.978], [w - 0.006, r * 0.925], [w, r * 0.85], ...(runflat ? [[w, r * 0.79]] : []), [w - 0.005, r * 0.725 * q], [w - 0.001, r * 0.715 * q], [w - 0.004, r * 0.69 * q], [w - 0.02, r * 0.665 * q], [w - WELL, r * 0.63 * q]]
       : [[-w, r * 0.84], [-w + 0.035, r], [w - 0.035, r], [w, r * 0.86], [w, r * 0.66], [w - 0.035, r * 0.6]]
-  const colours = runflat ? [tyre, tyre, tyre, wall, C('#2c3139'), alloy, barrel] : [tyre, tyre, tyre, wall, alloy, barrel]
-  const rimFlags = far ? [0] : cast ? (runflat ? [0, 0, 0, 0, 0, 1, 1] : [0, 0, 0, 0, 1, 1]) : [0, 0, 0, 0, 1]
+  const colours = runflat ? [tyre, tyre, tyre, tyre, wall, C('#2c3139'), wall, alloy, alloy, alloy, barrel] : cast ? [tyre, tyre, tyre, tyre, wall, wall, alloy, alloy, alloy, barrel] : [tyre, tyre, tyre, wall, alloy, barrel]
+  const rimFlags = far ? [0] : cast ? (runflat ? [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1] : [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]) : [0, 0, 0, 0, 1]
   const at = (ring, k) => {
     const a = (k / n) * Math.PI * 2
     return [ring[0], ring[1] * Math.cos(a), ring[1] * Math.sin(a)]
@@ -893,13 +901,15 @@ function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
       out = [0, Math.cos(a), Math.sin(a)]
     for (let i = 0; i + 1 < rings.length; i++) {
       const dx = rings[i + 1][0] - rings[i][0], dr = rings[i + 1][1] - rings[i][1]
-      const hint = dx ? [-dr * Math.sign(dx) * 0.5, out[1], out[2]] : [1, 0, 0]
+      // Square to the band, away from the rubber: a barrel that runs back into the wheel faces the axle.
+      const hint = [-dr, dx * out[1], dx * out[2]]
       S.rimVal = rimFlags[i] ?? 0
       S.quad(at(rings[i], k), at(rings[i + 1], k), at(rings[i + 1], k + 1), at(rings[i], k + 1), solid && i === 1 && k % 2 ? tread : colours[i], hint)
     }
     // The face inside the rim: flat and dim far off, a dark well behind cast spokes, and
     // otherwise a shallow cone in alternate shades, which reads as spokes at a distance.
-    const disc = far ? alloy.map((x, i) => (x + gap[i] * 2) / 3) : cast ? STEEL : k % 2 ? gap : alloy
+    const lit = [k % 4 < 2, k % 2 === 0, k % 4 < 3][rims] ?? k % 4 < 2
+    const disc = far ? alloy.map((x, i) => (x + gap[i] * 2) / 3) : cast ? well : lit ? alloy : gap
     let edge = last
     if (cast) {
       // The floor of the well is dark out to the brake disc that turns with the wheel.
@@ -907,27 +917,62 @@ function wheelGeometry(r, width, rims, finish, kind = 'plain', casing = 0) {
       S.rimVal = 0.25
       S.quad(at(last, k), at(last, k + 1), at(edge, k + 1), at(edge, k), well, [1, 0, 0])
     }
-    S.rimVal = far ? 0.4 : cast ? 0.72 : k % 2 ? 0.1 : 0.9
+    S.rimVal = far ? 0.4 : cast ? 0.1 : lit ? 0.9 : 0.1
     S.tri(at(edge, k), at(edge, k + 1), [last[0] - (far || cast ? 0 : 0.03), 0, 0], disc, [1, 0, 0])
+    if (cast) {
+      // The swept face of the brake disc, a step in front of the hub it is bolted to.
+      S.rimVal = 0.6
+      const face = last[0] + 0.004
+      S.quad(at([face, r * 0.5 * q], k), at([face, r * 0.5 * q], k + 1), at([face, r * 0.27 * q], k + 1), at([face, r * 0.27 * q], k), STEEL, [1, 0, 0])
+    }
     S.rimVal = 0
     S.tri(at(rings[0], k), at(rings[0], k + 1), [rings[0][0], 0, 0], tyre, [-1, 0, 0])
   }
   if (cast) {
-    // Spokes dished from the rim down to the hub, and a cap over where they meet.
-    const { count, wide } = SPOKES[rims] ?? SPOKES[0]
-    const back = w - 0.058, rim = w - 0.014, hub = w - 0.04
-    const ri = r * 0.1, ro = r * 0.645 * q, wi = r * wide * 0.75 * q, wo = r * wide * q
-    S.rimVal = 1
-    for (let k = 0; k < count; k++) {
-      const a = (k / count) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a)
-      const p = (x, rad, tan) => [x, rad * c - tan * sn, rad * sn + tan * c]
-      // Its back, and the ends buried in the hub and the barrel, are never seen.
-      S.hexa([p(back, ri, -wi), p(back, ri, wi), p(back, ro, wo), p(back, ro, -wo), p(hub, ri, -wi), p(hub, ri, wi), p(rim, ro, wo * 0.8), p(rim, ro, -wo * 0.8)], alloy, null, 'ace')
+    // Cast spokes: bevelled bars that dish in from the rim to the hub, wider at both ends than in the
+    // middle. rims 0 is five split pairs, 1 is ten slim bars, 2 is six that fork in a Y.
+    const back = w - 0.056, wide = SPOKES[rims] ? rims : 0, side = barrel
+    const bar = (a0, a1, r0, r1, w0, w1) => {
+      const stops = [0, 0.5, 1].map((f) => {
+        const rad = r0 + (r1 - r0) * f, a = a0 + (a1 - a0) * f, c = Math.cos(a), sn = Math.sin(a)
+        const reach = clamp01((rad - r * 0.1) / (r * 0.56 * q)), x = w - 0.034 + 0.024 * reach * reach
+        const half = (w0 + (w1 - w0) * f) * (f === 0.5 ? 0.86 : 1)
+        const p = (xx, tan) => [xx, rad * c - tan * sn, rad * sn + tan * c]
+        return [p(back, -half), p(x - 0.007, -half), p(x, -half * 0.68), p(x, half * 0.68), p(x - 0.007, half), p(back, half)]
+      })
+      const am = (a0 + a1) / 2, across = [0, -Math.sin(am), Math.cos(am)]
+      for (let j = 0; j < 2; j++)
+        for (let e = 0; e < 5; e++) {
+          const way = e - 2, lean = Math.abs(way) === 2 ? 0 : 1
+          S.quad(stops[j][e], stops[j][e + 1], stops[j + 1][e + 1], stops[j + 1][e], lean ? alloy : side, [lean, across[1] * Math.sign(way), across[2] * Math.sign(way)])
+        }
     }
-    const sides = 8, rc = r * 0.17 * q
-    for (let k = 0; k < sides; k++) {
-      const a0 = (k / sides) * Math.PI * 2, a1 = ((k + 1) / sides) * Math.PI * 2
-      S.tri([hub, rc * Math.cos(a0), rc * Math.sin(a0)], [hub, rc * Math.cos(a1), rc * Math.sin(a1)], [hub + 0.02, 0, 0], barrel, [1, 0, 0])
+    S.rimVal = 1
+    const { count } = SPOKES[wide], hubR = r * 0.12 * q, rimR = r * 0.665 * q, step = (Math.PI * 2) / count
+    for (let k = 0; k < count; k++) {
+      const a = k * step
+      if (wide === 0) for (const s of [-1, 1]) bar(a + s * 0.2, a + s * 0.17, hubR, rimR, r * 0.055, r * 0.062)
+      else if (wide === 1) bar(a, a, hubR, rimR, r * 0.045, r * 0.05)
+      else {
+        bar(a, a, hubR, r * 0.4 * q, r * 0.075, r * 0.07)
+        for (const s of [-1, 1]) bar(a, a + s * 0.24, r * 0.36 * q, rimR, r * 0.05, r * 0.045)
+      }
+    }
+    // The hub: a flat boss with its wheel bolts, and a cap in the middle.
+    const fan = (x, rc, sides, colour, cy = 0, cz = 0, dome = 0) => {
+      for (let k = 0; k < sides; k++) {
+        const a0 = (k / sides) * Math.PI * 2, a1 = ((k + 1) / sides) * Math.PI * 2
+        const e0 = [x, cy + rc * Math.cos(a0), cz + rc * Math.sin(a0)], e1 = [x, cy + rc * Math.cos(a1), cz + rc * Math.sin(a1)]
+        S.tri(e0, e1, [x + dome, cy, cz], colour, [1, 0, 0])
+        S.quad(e0, e1, [x - 0.014, e1[1], e1[2]], [x - 0.014, e0[1], e0[2]], colour, [0, e0[1] + e1[1] - 2 * cy, e0[2] + e1[2] - 2 * cz])
+      }
+    }
+    fan(w - 0.03, r * 0.215 * q, 20, alloy)
+    fan(w - 0.022, r * 0.085 * q, 14, gap, 0, 0, 0.004)
+    S.rimVal = 0.6
+    for (let k = 0; k < 5; k++) {
+      const a = ((k + 0.5) / 5) * Math.PI * 2
+      fan(w - 0.024, r * 0.026 * q, 6, STEEL, r * 0.15 * q * Math.cos(a), r * 0.15 * q * Math.sin(a))
     }
   }
   S.rimVal = 0
@@ -1050,6 +1095,8 @@ export function buildCar(build = {}, opts = {}) {
     tail = (y) => reach(profile, y, -1)
   const twin = build.graphics === 3 && !marked && full
   const striped = (x) => twin && Math.abs(x) > 0.1 && Math.abs(x) < 0.27
+  // Carbon aero: the middle of the bonnet, roof and boot in bare weave, coloured on the panels themselves.
+  const carbon = (x) => full && !marked && !stealth && build.graphics === 6 && Math.abs(x) < hw * 0.6
   const stripes = twin ? [-0.27, -0.1, 0.1, 0.27] : null
   // Only the panels that carry the stripes are cut along them.
   const striping = stripes ? [...new Set([...across, ...stripes])].sort((a, b) => a - b) : across
@@ -1102,8 +1149,21 @@ export function buildCar(build = {}, opts = {}) {
   }
 
   // Lower shell.
+  const LIP = 0.012
+  // How wide the shoulder may be along one stretch of the top line and still clear the wheel arches.
+  const room = (a, b) => {
+    let least = Infinity
+    for (const cu of [st.ra, st.fa])
+      for (let k = 0; k <= 8; k++) {
+        const u = a[0] + ((b[0] - a[0]) * k) / 8, d = u - cu
+        if (Math.abs(d) < st.arch) least = Math.min(least, a[1] + ((b[1] - a[1]) * k) / 8 - r - Math.sqrt(st.arch * st.arch - d * d))
+      }
+    return Math.max(0.02, least - LIP - 0.018)
+  }
   prism(profile, hw, {
     bevel: full ? 0.035 : 0,
+    lip: full ? LIP : 0,
+    room: full ? room : null,
     round: full ? { ...level.shoulder, tags: PANELS } : null,
     warp,
     knots: knotU,
@@ -1111,9 +1171,11 @@ export function buildCar(build = {}, opts = {}) {
     ycuts: full ? [st.sill + 0.09] : null,
     wall: (tag, u, y, x, chamfer) => {
       if (tag === 'hid') return null
+      if (tag === 'arch' && chamfer && full) return [body, y < st.sill + 0.09 ? TRIM : paint]
       if (tag === 'under' || tag === 'arch') return [body, DARK]
       if (tag === 'bed') return chamfer ? [body, paint] : [body, LINER]
       if (!chamfer && striped(x) && (tag === 'hood' || tag === 'deck')) return [body, TRIM]
+      if (!chamfer && carbon(x) && (tag === 'hood' || tag === 'deck')) return [body, CARBON]
       return [body, paint]
     },
     cap: (u, y) => [body, full && y < st.sill + 0.09 ? TRIM : paint],
@@ -1141,7 +1203,7 @@ export function buildCar(build = {}, opts = {}) {
     wall: (tag, u, y, x, chamfer) => {
       if (tag === 'hid') return null
       if (chamfer) return [body, paint]
-      if (tag === 'roof') return [body, striped(x) ? TRIM : st.blackRoof ? GLOSS_BLACK : paint]
+      if (tag === 'roof') return [body, striped(x) ? TRIM : carbon(x) ? CARBON : st.blackRoof ? GLOSS_BLACK : paint]
       return [glass, tint.screen]
     },
     cap: (u, y, s, frame) => {
@@ -1378,8 +1440,12 @@ export function buildCar(build = {}, opts = {}) {
     }
     if (st.bumper) {
       const [y0, y1] = st.bumper
-      box(body, TRIM, -hw - 0.005, hw + 0.005, y0, y1, h - 0.28, h + 0.03)
-      box(body, family === 'bakkie' && style !== 'brute' ? CHROME : TRIM, -hw - 0.005, hw + 0.005, y0, y0 + 0.14, -h - 0.04, -h + 0.25)
+      // Wrapped round the corners as far as the wheel arches, its ends drawn in to the wing.
+      const ends = (at) => (p) => (Math.abs(p[2] - at) < 1e-6 ? [p[0] * 0.992, p[1] > (y0 + y1) / 2 ? p[1] - 0.025 : p[1] + 0.012, p[2]] : p)
+      const uf = Math.min(h - 0.28, st.fa + st.arch + 0.045), ur = Math.max(-h + 0.25, st.ra - st.arch - 0.045)
+      box(body, TRIM, -hw - 0.01, hw + 0.01, y0, y1, uf, h + 0.03, { follow: true, shape: ends(uf) })
+      if (family === 'bakkie') box(body, style !== 'brute' ? CHROME : TRIM, -hw - 0.005, hw + 0.005, y0, y0 + 0.14, -h - 0.04, -h + 0.25)
+      else box(body, TRIM, -hw - 0.01, hw + 0.01, y0, y0 + 0.14, -h - 0.04, ur, { follow: true, shape: ends(ur) })
     } else {
       box(body, TRIM, -hw * 0.78, hw * 0.78, st.sill + 0.02, st.sill + 0.13, -h - 0.012, -h + 0.2)
     }
@@ -1483,17 +1549,21 @@ export function buildCar(build = {}, opts = {}) {
       const screen = cabinPoint('screen')
       for (const [x0, x1] of [[-0.58, -0.06], [0.02, 0.54]]) onCabin(body, TRIM, screen, 0.045, 0.075, x0, x1, 0.014)
       if (!marked) onCabin(body, TRIM, cabinPoint('roof', true), 0.72, 0.9, -0.022, 0.022, 0.045)
-      // A dark lip round each wheel arch.
+      // A rolled lip round each wheel arch, standing a little proud so that it catches the light.
       if (!rally)
         for (const cu of [st.ra, st.fa]) {
           const t = Math.asin(Math.max(-1, Math.min(1, (st.sill - r) / st.arch)))
-          const lip = (s, k, rad) => {
-            const a = Math.PI - t + (2 * t - Math.PI) * (k / level.arch)
-            return warp([s * (hw + 0.007), r + rad * Math.sin(a), cu + rad * Math.cos(a)])
+          const lip = (s, k, out, over) => {
+            const a = Math.PI - t + (2 * t - Math.PI) * (k / level.arch), rad = st.arch + over
+            return warp([s * (hw + out), r + rad * Math.sin(a), cu + rad * Math.cos(a)])
           }
+          const roll = [[-0.03, 0.001], [0.007, 0], [0.01, 0.008], [0.007, 0.02], [-0.002, 0.034]]
           for (const s of [-1, 1])
-            for (let k = 0; k < level.arch; k++)
-              body.quad(lip(s, k, st.arch), lip(s, k + 1, st.arch), lip(s, k + 1, st.arch + 0.014), lip(s, k, st.arch + 0.014), mixC(paint, TRIM, 0.6), [s, 0, 0])
+            for (let k = 0; k < level.arch; k++) {
+              const a = Math.PI - t + (2 * t - Math.PI) * ((k + 0.5) / level.arch)
+              for (let j = 0; j + 1 < roll.length; j++)
+                body.quad(lip(s, k, ...roll[j]), lip(s, k + 1, ...roll[j]), lip(s, k + 1, ...roll[j + 1]), lip(s, k, ...roll[j + 1]), r + st.arch * Math.sin(a) < st.sill + 0.09 ? TRIM : paint, j ? [s, (j - 1.5) * 0.5 * Math.sin(a), (j - 1.5) * 0.5 * Math.cos(a)] : [0, -Math.sin(a), -Math.cos(a)])
+            }
         }
     }
     // Door shut lines and handles.
@@ -1503,6 +1573,27 @@ export function buildCar(build = {}, opts = {}) {
       // A shut line is a gap a few millimetres wide: dark, but the paint's dark, not a black stroke.
       const gap = hero ? 0.0035 : 0.007
       strip(mixC(paint, TRIM, 0.82), u - gap, u + gap, aboveWheel ? r + st.arch + 0.025 : st.sill + 0.12, st.belt - 0.03, 0.004)
+    }
+    if (hero) {
+      // The gaps round the bonnet and the boot lid, laid where the panel is already cut so they bend with it.
+      const x = hw * 0.8, gapC = mixC(paint, TRIM, 0.82)
+      for (const tag of ['hood', 'deck']) {
+        const run = []
+        profile.forEach((p, i) => { if (p[2] === tag) run.push(p, profile[(i + 1) % profile.length]) })
+        const us = [...new Set(run.map((p) => p[0]))].sort((p, q) => p - q)
+        if (us.length < 2) continue
+        const lo = us[0] + 0.03, hi = us.at(-1) - 0.05, top = (u) => Math.max(...run.filter((p, i) => i % 2 === 0).map((p, i) => {
+          const q = run[i * 2 + 1], f = (u - p[0]) / (q[0] - p[0] || 1)
+          return f >= -1e-6 && f <= 1 + 1e-6 ? p[1] + (q[1] - p[1]) * f : -Infinity
+        }))
+        const on = (xx, u) => warp([xx, top(u) + 0.0025, u])
+        const stops = [lo, ...[...us, ...knotU].filter((u) => u > lo + 0.01 && u < hi - 0.01).sort((p, q) => p - q), hi]
+        for (const s of [-1, 1])
+          for (let i = 0; i + 1 < stops.length; i++) body.quad(on(s * x - 0.003, stops[i]), on(s * x + 0.003, stops[i]), on(s * x + 0.003, stops[i + 1]), on(s * x - 0.003, stops[i + 1]), gapC, [0, 1, 0])
+        const xs = [-x, ...across.filter((q) => Math.abs(q) < x - 1e-3), x]
+        for (const u of tag === 'hood' ? [hi] : [lo, hi])
+          for (let i = 0; i + 1 < xs.length; i++) body.quad(on(xs[i], u - 0.003), on(xs[i + 1], u - 0.003), on(xs[i + 1], u + 0.003), on(xs[i], u + 0.003), gapC, [0, 1, 0])
+      }
     }
     for (const u of lines.slice(1)) strip(TRIM, u + 0.06, u + 0.2, st.belt - 0.13, st.belt - 0.1, 0.018)
   }
@@ -1552,8 +1643,7 @@ export function buildCar(build = {}, opts = {}) {
       strip(GOLD, st.ra + st.arch + 0.05, st.fa - st.arch - 0.05, (u) => belt - 0.32 + (u - st.ra) * 0.04, (u) => belt - 0.23 + (u - st.ra) * 0.04, 0.014)
       strip(DARK, st.ra + st.arch + 0.05, st.fa - st.arch - 0.05, (u) => belt - 0.35 + (u - st.ra) * 0.04, (u) => belt - 0.32 + (u - st.ra) * 0.04, 0.013)
     } else if (!marked && !stealth && build.graphics === 6) {
-      // Carbon aero: stealth carbon centre hood/roof/tail accent and lower side blade.
-      box(body, CARBON, -hw * 0.56, hw * 0.56, st.sill + 0.02, st.belt + 0.02, st.fa - 0.15, h - 0.12, { warp: null })
+      // Carbon aero: the lower side blade. The bonnet, roof and boot are coloured as they are built.
       strip(CARBON, st.ra + st.arch + 0.02, st.fa - st.arch - 0.02, st.sill + 0.06, st.sill + 0.14, 0.015)
     } else if (!marked && !stealth && build.graphics === 7) {
       // Kasi checker: motorsport chequered strip down both doors.
@@ -1573,7 +1663,7 @@ export function buildCar(build = {}, opts = {}) {
     }
     // Flares that stand out over the wheels: white on the rally car, body colour as a kit.
     const flared = (flare, out) => {
-      const flares = 7
+      const flares = hero ? 18 : 7
       for (const cu of [st.ra, st.fa])
         for (let k = 0; k < flares; k++) {
           const a0 = (k / flares) * Math.PI, a1 = ((k + 1) / flares) * Math.PI
@@ -1643,7 +1733,16 @@ export function buildCar(build = {}, opts = {}) {
       box(body, paint, -0.24, 0.24, st.roof - 0.02, 1.5, -0.42, 0.06, { shape: (p) => (p[2] < -0.2 ? [p[0] * 0.8, p[1] > 1.46 ? 1.462 : p[1], p[2]] : p) })
       box(body, DARK, -0.2, 0.2, st.roof + 0.004, 1.485, 0.05, 0.068)
       for (const x of [-0.42, -0.14, 0.14, 0.42]) {
-        box(body, TRIM, x - 0.1, x + 0.1, 0.66, 0.86, 1.84, 1.93, { skip: hero ? 'c' : '' })
+        if (hero) {
+          // Round spots: a black bowl, a chrome rim and the lens in it.
+          pod(body, TRIM, x, 0.765, 0.1, 1.82, 1.925, null, 20)
+          lamps.metal = 1
+          pod(lamps, REFLECTOR, x, 0.765, 0.093, 1.9, 1.932, null, 20)
+          lamps.metal = 0
+          pod(lamps, HEAD_OFF, x, 0.765, 0.08, 1.91, 1.943, 'head', 20)
+          continue
+        }
+        box(body, TRIM, x - 0.1, x + 0.1, 0.66, 0.86, 1.84, 1.93)
         box(lamps, HEAD_OFF, x - 0.085, x + 0.085, 0.675, 0.845, 1.9, 1.945, { tag: 'head' })
       }
       strip(WHITE, st.door[0] - 0.3, st.door[0] + 0.3, st.door[1] - 0.2, st.door[1] + 0.22)
@@ -2016,12 +2115,12 @@ export function buildCar(build = {}, opts = {}) {
     }
     add(chassis, 'glass', glass, lacquer(pane, { glass: true, dirt, dent: dentU }), 20)
   }
-  const lampMesh = add(chassis, 'lamps', lamps, dentable(lampMaterial(), dentU), 20)
+  const lampMesh = add(chassis, 'lamps', lamps, mirrors(dentable(lampMaterial(), dentU)), 20)
   let wheels = null, brakes = null
   if (full) {
     const wf = WHEEL_FINISHES[build.finish ?? 0] ?? WHEEL_FINISHES[0]
     const W = wheelGeometry(r, st.tyre, build.rims ?? 0, build.finish ?? 0, hero ? 'alloy' : 'plain', casing)
-    const wheelMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02 })
+    const wheelMat = mirrors(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02 }))
     wheelMat.onBeforeCompile = (shader) => {
       shader.uniforms.uRimRough = { value: wf.rough }
       shader.uniforms.uRimMetal = { value: wf.metal }
@@ -2039,7 +2138,7 @@ export function buildCar(build = {}, opts = {}) {
     wheels.castShadow = true
     group.add(wheels)
     if (hero) {
-      brakes = new THREE.InstancedMesh(keep(caliperGeometry(r, st.tyre, caliper).geometry(30)), keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.45 })), 4)
+      brakes = new THREE.InstancedMesh(keep(caliperGeometry(r, st.tyre, caliper).geometry(30)), keep(mirrors(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.45 }))), 4)
       brakes.name = 'brakes'
       group.add(brakes)
     }
@@ -2082,7 +2181,7 @@ export function buildCar(build = {}, opts = {}) {
       chassis.add(mesh)
     }
   }
-  const fxMesh = add(group, 'fx', fx, new THREE.MeshBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false }), 180)
+  const fxMesh = add(group, 'fx', fx, new THREE.MeshBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false }), 180)
   if (fxMesh) fxMesh.renderOrder = 2
 
   // Runtime state.
@@ -2208,9 +2307,9 @@ void main() {
     for (const [u, turn] of [[st.fa, -steer * 0.48], [st.ra, 0]])
       for (const s of [1, -1]) {
         // A wheel knocked out of line by a crash: toed out and leaning in at the top. A badly bent one
-        // shimmies as it turns.
+        // shimmies as it turns. The lean comes before the spin, or it would go round with the wheel.
         const toe = state.splay[i] + state.shimmy[i] * state.wear.wobble * 0.06 * Math.sin(state.spin), lean = state.tilt[i]
-        e.set(s * -state.spin, turn + s * toe + (s < 0 ? Math.PI : 0), -s * lean, 'YXZ')
+        e.set(s * -state.spin, turn + s * toe + (s < 0 ? Math.PI : 0), lean, 'YZX')
         q.setFromEuler(e)
         at.set((s * st.track) / 2 - s * Math.abs(lean) * 0.25, r, -u)
         wheels.setMatrixAt(i, m.compose(at, q, one))
@@ -2341,11 +2440,11 @@ void main() {
       const flare = (s.boost ? 0.55 : 0) + (s.surge ? 0.42 : 0) + (s.drift ? 0.35 : 0) + (s.lights ? 0.18 : 0)
       const animated = mode !== 'solid' || !!s.surge
       const qTime = animated ? Math.floor(time * 48) : 0
-      const key = `${mode}|${qTime}|${flare.toFixed(2)}|${s.surge ? 1 : 0}`
+      const key = `${mode}|${qTime}|${flare.toFixed(2)}|${s.surge ? 1 : 0}|${finish.glow.toFixed(2)}`
       if (key !== glowDirtyKey) {
         glowDirtyKey = key
         const a = fxMesh.geometry.attributes.color
-        let mul = 1 + flare, r = glowColor[0], g = glowColor[1], bl = glowColor[2]
+        let mul = (1 + flare) * finish.glow, r = glowColor[0], g = glowColor[1], bl = glowColor[2]
         if (mode === 'pulse') mul *= 0.42 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(time * 8), 2)
         else if (mode === 'breathe') mul *= 0.35 + 0.8 * (0.5 + 0.5 * Math.sin(time * 2.4))
         else if (mode === 'rainbow') {

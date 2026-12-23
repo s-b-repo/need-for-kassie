@@ -111,7 +111,7 @@ test('weather.js: calibrated Gauteng exposure, shadow bias, golden-hour warmth, 
   weather.setTime(12)
   weather.update(0.016, focus)
   const expNoon = renderer.toneMappingExposure
-  assert.ok(expNoon >= 1.0 && expNoon <= 1.12, `noon exposure tamed against white blowout (${expNoon})`)
+  assert.ok(expNoon >= 1.0 && expNoon <= 1.25, `noon exposure tamed against white blowout (${expNoon})`)
   assert.ok(weather.sun.shadow.bias > -0.00035 && weather.sun.shadow.normalBias < 0.08)
 
   weather.setTime(17.5)

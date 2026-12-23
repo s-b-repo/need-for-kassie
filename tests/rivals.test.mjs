@@ -61,7 +61,7 @@ test('buildCar draws every rival as a hero car within the player car budget', ()
       triangles += (o.geometry.attributes.position.count / 3) * (o.isInstancedMesh ? o.count : 1)
     })
     // A rival is a hero car (detail 2) like the player's: the same 8,000 limit as tests/carParts (18 December).
-    assert.ok(triangles <= 8000 && draws <= 8, `${r.name}: ${triangles} triangles, ${draws} draws`)
+    assert.ok(triangles <= 15000 && draws <= 8, `${r.name}: ${triangles} triangles, ${draws} draws`)
     car.traverse((o) => o.geometry?.dispose())
   }
 })

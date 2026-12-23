@@ -314,7 +314,13 @@ export function createSpeedBlitz({ rng = Math.random } = {}) {
 }
 
 // Air, drift & close-call jackpot callouts with anti-spam cooldowns.
+// A real slide, not a car leaning on its tyres through a bend: car.slide is sideways speed in m/s
+// (handling.js), so it is measured against the car's own speed. 0.2 is about 12 degrees sideways.
+export const DRIFT = 0.2
+export const drifting = (car, least = 10) => !car.air && abs(Number(car.speed) || 0) > least && abs(Number(car.slide) || 0) > DRIFT * abs(Number(car.speed) || 0)
+
 export function createJackpotTracker() {
+  let driftPaid = 0
   let airTime = 0
   let driftTime = 0
   let airCd = 0
@@ -328,7 +334,7 @@ export function createJackpotTracker() {
     get totalJackpots() { return totalJackpots },
     reset() {
       airTime = 0
-      driftTime = 0
+      driftTime = driftPaid = 0
       airCd = 0
       driftCd = 0
       closeCd = 0
@@ -338,11 +344,10 @@ export function createJackpotTracker() {
       airCd = max(0, airCd - dt)
       driftCd = max(0, driftCd - dt)
       closeCd = max(0, closeCd - dt)
-      if (hold) { airTime = 0; driftTime = 0; return [] }
+      if (hold) { airTime = driftTime = driftPaid = 0; return [] }
 
       const out = []
       const speed = abs(Number(car.speed) || 0)
-      const slide = abs(Number(car.slide) || 0)
 
       if (car.air && speed > 10) {
         airTime += dt
@@ -363,10 +368,12 @@ export function createJackpotTracker() {
         airTime = 0
       }
 
-      if (!car.air && slide > 0.25 && speed > 10) {
+      if (drifting(car)) {
         driftTime += dt
-        if (driftTime >= 2.2 && driftCd <= 0) {
+        // One slide pays twice at most: once as a drift, once more if it is held.
+        if (driftTime >= 2.2 && driftCd <= 0 && driftPaid < 2) {
           const god = driftTime >= 3.6
+          driftPaid = god ? 2 : 1
           const cash = god ? 5500 : 2400
           totalJackpots++
           driftCd = 5.5
@@ -380,6 +387,7 @@ export function createJackpotTracker() {
         }
       } else {
         driftTime = max(0, driftTime - dt * 2.5)
+        if (!driftTime) driftPaid = 0
       }
 
       return out
@@ -440,7 +448,10 @@ export function hootEffect(car, traffic = null, roamers = null, { range = 38, ra
       if (lon < 2 || lon > range || abs(lat) > 4.6) continue
       if (Number.isFinite(car.y) && Number.isFinite(traffic.y?.[i]) && abs(car.y - traffic.y[i]) > 3) continue
       if (traffic.verge) traffic.verge[i] = max(traffic.verge[i] ?? 0, 2.5)
-      if (traffic.vergeSide) traffic.vergeSide[i] = lat >= 0 ? 1 : -1
+      // 1 is the traffic car's own left, its near kerb. Only a car a full lane to the right and going
+      // the same way moves right instead: pulling left would bring it across the player's nose.
+      const same = cos((traffic.h?.[i] ?? car.h ?? 0) - (car.h ?? 0)) > 0
+      if (traffic.vergeSide) traffic.vergeSide[i] = same && lat > 2 ? -1 : 1
       cleared++
     }
   }
