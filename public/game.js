@@ -1522,6 +1522,7 @@ function frame(now) {
     // The stage stays live across the line: a sprint can wait up to fifteen seconds for the rival
     // or the peer, and muting it there would cut the sting and the voice off at the finish.
     stage?.frame({ on: sound, heat: units.length ? (self.lit > 0 ? 2 : 0.5) : 0, speed: self.v, near: self.lit > 0, seen: self.lit > 0, skid: 0, dt: 1 / 60 })
+    if (quest?.chapter) story.during(quest.chapter, { time: elapsed, lead: self.z - rival.z, progress: self.z / track.length, units: self.lit > 0 ? 1 : 0, hit: !!self.hit, over: !!self.done, quiet: (stage?.busy ?? 0) <= 0 })
     if (self.hit && !wasHit) stage?.event('crash', { strength: 5 })
     wasHit = !!self.hit
     const drive = Math.round(clamp(self.v / 80 + (self.fire ? 0.25 : 0), 0, 1) * 4) / 4

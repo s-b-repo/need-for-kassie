@@ -93,7 +93,7 @@ function deliveryVan(skin, trim) {
 
 function model(k, addBatch, material) {
   const skin = new Parts(), trim = new Parts()
-  let info
+  let info, labels = null
   if (k === 4) { info = deliveryVan(skin,trim); skin.k.fill(COAT.paint) }
   else {
     const vehicle = [9,1,3,0,0,6][k] // the saloon is the three-box Bafana (cars3d body 9)
@@ -119,7 +119,7 @@ function model(k, addBatch, material) {
       const mat = decal.material.clone()
       mat.map = decal.material.map.clone()
       mat.map.needsUpdate = true
-      info.labels = addBatch('labels',decal.geometry.clone().scale(1,1,size),mat)
+      labels = addBatch('labels',decal.geometry.clone().scale(1,1,size),mat)
     }
     // Exact lens rectangles come from the existing vehicle geometries.
     const lens = (anchor,w,h) => [anchor.x,anchor.y,anchor.z*size+Math.sign(anchor.z)*.029,w,h]
@@ -129,6 +129,7 @@ function model(k, addBatch, material) {
       head:lens(head[1],k===3?.32:.31,k===0?.08:.12),
       tail:lens(tail[1],k===3||k===2?.14:.31,k===3||k===2?.29:.11),
     }
+    if (labels) info.labels = labels
     for(const layer of [trim,skin]) for(let i=2;i<layer.p.length;i+=3) layer.p[i]*=size
     source.userData.dispose()
   }

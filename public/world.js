@@ -56,7 +56,8 @@ import { adSlots, OPT_OUT as ADS_OPT_OUT } from './adslots.js'
 import { loadAdNetworks, consented, CONSENT_KEY as ADS_KEY, NETWORK_ORDER } from './adnetwork.js'
 import { plan as planRace, join as raceLine, at as lineAt, locate, lanes as laneCentres, Racer } from './freeway.js'
 import { rivals as rivalField } from './rivals.js'
-import { missions as SAGA } from './saga.js'
+import { missions as SAGA, cast as SAGA_CAST } from './saga.js'
+import { drives, jobBeats, actionAt, createDirector, createView, allowed, kept, reason, mark, takeUp, file as fileRun } from './missionbeats.js'
 import { line as protestLine } from './protest.js'
 import { createNeon } from './neon.js'
 import { createExtras } from './streetExtras.js'
@@ -2569,6 +2570,17 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // A job takes over from a network's people: they drop back.
     if (netSquad) { hunters.clear(); netSquad = null }
     if (job.hunt) hunters.raise(job.hunt)
+    // The people on the phone and in the seats (missionbeats.js): they talk through the job and answer what happens.
+    job.beats = job.story ? drives[mission] ?? null : jobBeats(job, random)
+    job.talk = job.beats ? createDirector(job.beats, { ok: allowed, step: job.step, delay: job.story ? 3 : 6 }) : null
+    if (job.talk) {
+      talkView ??= createView(root, { goal: hud.goal, colours: talkColours })
+      const c = job.beats.open?.[0]?.[0]
+      if (job.beats.colour && c) talkColours[c] = job.beats.colour
+      talkView.say(null)
+      talkView.task(null)
+      talkView.bonus(null)
+    }
     // A story drive names its chapter (saga.js chapterOf), so the soundstage says the chapter's intro line.
     cue('job-start', { id: job.id, mission: job.story ? mission : undefined })
     setHidden('goalHidden', hud.goal, false)
@@ -2576,6 +2588,39 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     hudMemo.goalText = hudMemo.goalMeta = null
     goalCard({ pay: job.story ? '' : job.racers || job.race ? (job.pay ? 'Purse ' + money(job.pay) : '') : job.pay ? money(job.pay) : '' })
     music?.track?.(job.kind === 'dash' ? 0 : job.heat || job.kind === 'stop' ? 2 : 1)
+  }
+  // One frame of the talk during a job, and of its side goal. Voiced lines go first: this waits for them.
+  let talkView = null
+  const talkColours = Object.fromEntries(Object.entries(SAGA_CAST).map(([k, c]) => [k, c.colour]))
+  const runNow = () => ({ damage: car.damage, time: job.time, limit: job.limit, knocks: job.talk?.knocks ?? 0 })
+  function talkFrame(dt) {
+    if (!job?.talk) return
+    const quiet = (stage.busy ?? 0) <= 0 && !bust
+    let near = Infinity
+    if (job.hunt) for (const u of hunters.units) near = min(near, hypot(u.car.x - car.x, u.car.z - car.z))
+    const parts = job.stops?.length ?? 1
+    const line = job.talk.frame(dt, {
+      time: job.time, step: job.step, progress: job.progress, leg: job.stops ? clamp((job.progress ?? 0) * parts - job.step, 0, 1) : 0,
+      left: job.limit - job.time, damage: car.damage, heat: floor(chase.heat), seen: chase.heat > 0 && !!chase.seen, near, quiet,
+    })
+    if (line !== undefined) talkView.say(line)
+    talkView.hush(job.talk.held)
+    if (job.story && job.beats.bonus) talkView.bonus(job.beats.bonus, kept(job.beats.bonus, runNow()))
+  }
+  // The end of the talk: the last word, and for a story drive what the result card shows (story.js).
+  function talkOver(won, why) {
+    if (!job.talk) return
+    const b = job.beats, gone = why === 'Job abandoned'
+    const line = gone ? null : job.story ? (won ? null : b.fail?.[reason(why)] ?? b.fail?.time ?? null) : (won ? b.won : b.lost) ?? null
+    if (job.story) {
+      fileRun({ mission, won, line, bonus: won && b.bonus ? { label: b.bonus.label, pay: b.bonus.pay, kept: kept(b.bonus, runNow()) } : null })
+      if (won) mark(null)
+    }
+    talkView.task(null)
+    talkView.bonus(null)
+    talkView.hush(false)
+    talkView.say(line)
+    if (line) schedule(() => { if (!job) talkView.say(null) }, 4500)
   }
   // What a finished job does to the player's name with the crews: a job for a crew counts
   // towards its ranks, and a rank pays a bonus once, hands over cars and opens garage parts.
@@ -2635,6 +2680,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   function end(won, why) {
     if (!job) return
     const story = job.story
+    talkOver(won, why)
     if (!story) result(won, job, why)
     if (won && story) say('Route complete')
     else if (won) {
@@ -2897,10 +2943,22 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       if (job.racers && job.time < 0) meta = job.time < -0.5 ? 'Starts in ' + Math.ceil(-job.time - 0.5) : 'GO'
       else meta = job.routing ? 'Finding a street route…' : (job.racers ? ordinal(job.place ?? 1) + ' of ' + (job.racers.length + 1) + '  ·  ' : '') + stage + (distance > 950 ? (distance / 1000).toFixed(1) + ' km' : round(distance) + ' m') + '  ·  ' + (job.race ? clockText(job.time) + ' of ' + clockText(job.par) : clockText(left))
       loadFrame(d)
+      // A story stop with something to do there: stand still until it is done.
+      const act = job.story ? actionAt(mission, job.step) : null
+      const here = !!act && !job.routing && d < 22
+      if (here) {
+        beacon.visible = false // it stands on the stop, and would fill the camera while the car waits
+        job.held = clamp((job.held ?? 0) + (car.speed < 2 ? dt : -dt / 2), 0, act.hold)
+        talkView?.task(car.speed < 2 ? act.doing : 'Stop here  ·  ' + act.doing, job.held / act.hold)
+      } else if (job.held !== undefined) { job.held = undefined; talkView?.task(null) }
       const shut = job.load && chase.heat > 0 // the drop does not open with KSS behind the taxi
       if (shut && d < 22) meta = 'Lose ' + KSS + ' first: the drop will not open'
+      else if (here && job.held < act.hold) meta = car.speed < 2 ? act.doing : 'Stop at the beacon'
       else if (!job.routing && d < 22 && (car.speed < 9 || job.race || job.step < job.stops.length - 1)) {
         job.step++
+        job.held = undefined
+        if (act) talkView?.task(null)
+        job.talk?.arrive(job.step - 1)
         if (job.step === job.stops.length) {
           if (job.racers) {
             // Paid by place: the winner takes the purse, the rest a share of it.
@@ -2922,7 +2980,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
           return end(true)
         }
         routeToStop()
-        say(job.race ? `Gate ${job.step} of ${job.stops.length}  ·  ${clockText(job.time)}` : 'Stop ' + job.step + ' of ' + job.stops.length + ' made')
+        // A story drive lost from here on can be taken up at this stop (story.js offers it).
+        if (job.story) mark({ mission, step: job.step, name, time: job.time, x: car.x, z: car.z, h: car.h })
+        say(job.race ? `Gate ${job.step} of ${job.stops.length}  ·  ${clockText(job.time)}` : 'Stop ' + job.step + ' of ' + job.stops.length + ' made' + (job.story ? '  ·  checkpoint' : ''))
       } else if (d < 22) meta = 'Slow down to drop off'
     } else if (job.target) {
       const t = job.target, c = t.car, d = hypot(c.x - car.x, c.z - car.z)
@@ -2992,6 +3052,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     setText('goalText', hud.goalText, text)
     setText('goalMeta', hud.goalMeta, meta.replace(/\s+·\s+\d+:\d\d$/, ''))
     goalCard({ left: job.limit ? left : null, progress: job.progress })
+    talkFrame(dt)
     if (left <= 0) end(false, 'Out of time')
   }
   const clockText = (t) => floor(max(0, t) / 60) + ':' + String(floor(max(0, t) % 60)).padStart(2, '0')
@@ -6956,7 +7017,9 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   onSize()
   const def = mission ? MISSIONS[mission] : null
   const start = def?.start ?? [-26.20328, 28.0393989] // Simmonds Street, Johannesburg
-  const [sx, sz] = proj.world(start[0], start[1])
+  // From the last stop made, if the story asked for that (missionbeats.js), else from the start.
+  const from = def ? takeUp(mission, def.limit, def.stops?.length ?? 0) : null
+  const [sx, sz] = from ? [from.x, from.z] : proj.world(start[0], start[1])
   weather?.setTime(hours)
   weather?.set(def?.weather ?? (mission === 'lose-tail' ? 'rain' : 'clear'), true)
   music?.track?.(def?.music ?? (mission === 'lose-tail' ? 2 : 1))
@@ -6965,7 +7028,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     // The mapped walls come from one file: let it arrive (or give up after 4 s) before the first
     // tiles are enclosed, so their walls are filed with them.
     await Promise.race([barriers.ready?.catch?.(() => null), new Promise((r) => setTimeout(r, 4000))])
-    if (!await arrive(sx, sz, start[2])) throw Error('Could not load the starting streets. Check public/map/tiles.pack.')
+    if (!await arrive(sx, sz, from ? (from.h * 180) / PI : start[2])) throw Error('Could not load the starting streets. Check public/map/tiles.pack.')
   } catch (error) {
     leave(true)
     throw error
@@ -7009,8 +7072,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
   }
   if (def) {
-    begin({ ...def, story: true, text: def.brief, stops: def.stops?.map(([name, lat, lon]) => [name, ...proj.world(lat, lon)]) })
-    say(def.brief, 7)
+    begin({ ...def, story: true, step: from?.step ?? 0, time: from?.time ?? 0, text: def.brief, stops: def.stops?.map(([name, lat, lon]) => [name, ...proj.world(lat, lon)]) })
+    say(from ? 'From ' + from.name : def.brief, from ? 4 : 7)
   } else if (race) {
     // Solo from the menu: the chosen course in the open world. The player stays in free roam after it.
     const course = sprints.find((c) => c.id === race.id) ?? sprints[race.track ?? 0]

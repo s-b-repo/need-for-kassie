@@ -1,0 +1,29 @@
+/* Lines said during a mission, the action at a stop, the side goal and Sbu's replies (missionbeats.js). */
+.mb-view { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+body > .mb-view { position: fixed; z-index: 8; }
+body > .mb-view .mb-talk { bottom: auto; top: 7rem; }
+.mb-view [hidden], .mb-side[hidden] { display: none; }
+.mb-talk {
+  position: absolute; left: 50%; bottom: 8.6rem; transform: translateX(-50%);
+  box-sizing: border-box; width: max-content; max-width: min(36rem, 56vw); padding: .55rem 1rem .65rem;
+  background: #0b1119e0; border-left: 4px solid var(--who, #b9c4d2); border-radius: 4px; color: #fff;
+}
+.mb-talk strong { display: block; font: 700 .78rem Space, sans-serif; letter-spacing: .04em; color: var(--who, #b9c4d2); }
+.mb-talk strong[hidden] { display: none; }
+.mb-talk p { margin: .1rem 0 0; font: 500 1.05rem/1.35 Space, sans-serif; }
+.mb-told { border-left-color: #8fa3b5; }
+.mb-told p { font-style: italic; color: #d5dde6; }
+.mb-hush { visibility: hidden; }
+.mb-in { animation: mb-in .22s ease-out; }
+@keyframes mb-in { from { opacity: 0; transform: translate(-50%, .5rem); } }
+.mb-task {
+  position: absolute; left: 50%; top: 58%; transform: translateX(-50%); width: 17rem; padding: .6rem .9rem .75rem;
+  background: #0b1119e0; border-radius: 4px; color: #fff; text-align: center; font: 700 .95rem Space, sans-serif;
+}
+.mb-task div { height: 6px; margin-top: .5rem; background: #ffffff2b; border-radius: 3px; overflow: hidden; }
+.mb-task i { display: block; height: 100%; background: #ffce38; transform: scaleX(0); transform-origin: left; }
+.mb-side { display: block; margin-top: .35rem; font: 500 .76rem/1.3 Space, sans-serif; color: #ffce38; text-transform: none; letter-spacing: 0; }
+.mb-side.mb-lost { color: #98a4b3; text-decoration: line-through; }
+#roam-world:has(#rw-panel:not([hidden])) .mb-view, body:has(#overlay:not([hidden])) > .mb-view { visibility: hidden; }
+
+@media (prefers-reduced-motion: reduce) { .mb-in { animation: none; } }

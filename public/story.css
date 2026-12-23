@@ -127,3 +127,14 @@
 .sk-acts{display:flex;flex-direction:column;gap:.25rem;flex:none;width:11rem}
 .sk-sequence .sk-acts button{flex:none;height:2.6rem;padding:.25rem .7rem;display:flex;align-items:center;gap:.6rem}
 .sk-sequence .sk-acts span{font-size:1.05rem;margin-top:0}
+/* Sbu's replies in a scene, and what is said in a fight (missionbeats.js) */
+.sk-scene [hidden]{display:none}
+.sk-replies{display:grid;gap:.6rem;margin:0 0 .3rem}
+.sk-replies button{display:flex;align-items:center;gap:1rem;text-align:left;background:#121a28;border:1px solid #fff3;border-radius:.5rem;padding:.8rem 1.1rem;font:500 1.3rem/1.35 Space;color:#f2f5fa}
+.sk-replies button:hover,.sk-replies button:focus-visible{border-color:var(--accent);background:#2a2416}
+.sk-replies button span{display:grid;place-items:center;flex:none;width:2.3rem;height:2.3rem;border:1px solid #fff8;border-radius:.35rem;font:bold 1.05rem Space;margin:0}
+.sk-command .mb-fight-line{min-height:3rem;margin:.8rem 0 0;font:500 1.1rem/1.4 Space;color:#f3e6d2;background:#080e17e6;border-radius:.4rem;padding:.6rem .9rem;text-shadow:none}
+.sk-command .mb-fight-line:empty{visibility:hidden}
+.sk-command .mb-fight-line b{color:var(--accent)}
+.mb-combo{font:bold .95rem Space;letter-spacing:.1em;color:var(--accent)}
+#sk-restart{margin-top:.8rem;padding:.4rem 0}

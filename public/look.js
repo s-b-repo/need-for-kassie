@@ -270,7 +270,8 @@ function createEnvironment({ renderer, scene, weather }) {
           mixed.copy(horizon).lerp(zenith, sqrt(up))
           if (golden > 0.01) {
             const sd = max(0, vx * sx + up * sy + vz * sz)
-            mixed.addScaledVector(sunGlow, sd * sd * (1 - up) * (1 - up))
+            const k = sd * sd * (1 - up) * (1 - up)
+            mixed.r += sunGlow.r * k; mixed.g += sunGlow.g * k; mixed.b += sunGlow.b * k
           }
         } else mixed.copy(horizon).lerp(soil, min(1, -up * 5))
         tint[3 * i] = mixed.r; tint[3 * i + 1] = mixed.g; tint[3 * i + 2] = mixed.b

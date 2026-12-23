@@ -4,6 +4,7 @@ import { wallet, money } from './career.js'
 import { createReputation } from './reputation.js'
 import { acts, cast, chapters, choices, missions, resolve, needs, shown, spoken, ending, court, courtCase, dealOutcome, sceneOf } from './saga.js'
 import { blueside } from './blueside.js'
+import { replies, nature, NATURE, sprints, foes, answerTime, QUICK, COMBO, createDirector, createView, allowed, setState, checkpoint, resume, collect } from './missionbeats.js'
 
 // The whole campaign lives in saga.js: three acts, their chapters, the scenes between them and the two choices.
 // Sprints carry a course and the rival's pace in m/s. Showdowns carry a foe. Drives name an open-world mission.
@@ -11,6 +12,8 @@ export const stages = chapters
 const storageKey='need-for-kassie:career:2'
 // The choices made so far ({ koos, trust }), kept beside the chapter count.
 const choiceKey='need-for-kassie:saga:1'
+// How the player answered for Sbu in each chapter ({ [chapter]: 'heart' | 'fire' }): missionbeats.js replies.
+const toneKey='need-for-kassie:saga-tone:1'
 // The first release had six chapters. Map its saved count onto the longer story.
 const legacyKey='need-for-kassie:career:1'
 const legacy=[0,1,2,4,6,7,8]
@@ -159,6 +162,15 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     const saved=JSON.parse(store.getItem(choiceKey)??'{}')
     for(const [key,c] of Object.entries(choices))if(c.options.some(o=>o.value===saved?.[key]))flags[key]=saved[key]
   }catch{}
+  let tones={}
+  try{
+    const saved=JSON.parse(store.getItem(toneKey)??'{}')
+    for(const id of Object.keys(replies))if(saved?.[id]==='heart'||saved?.[id]==='fire')tones[id]=saved[id]
+  }catch{}
+  function answered(id,tone){
+    tones={...tones,[id]:tone}
+    try{store.setItem(toneKey,JSON.stringify(tones))}catch{saveError=true}
+  }
   function remember(key,value){
     flags={...flags,[key]:value}
     try{store.setItem(choiceKey,JSON.stringify(flags))}catch{saveError=true}
@@ -166,7 +178,27 @@ export function campaign({race,exit,roam,voice=null,world=null}){
   // Scene text follows the voice rating chosen in the pause menu (soundstage.js); strong unless set lower.
   const rating=()=>{try{return localStorage.getItem('kassie-voice-rating')||'strong'}catch{return 'strong'}}
   const index=s=>stages.findIndex(stage=>stage.id===s.id)
+  // The talk during a story sprint (missionbeats.js sprints): game.js calls this each frame of the race.
+  let ride=null
+  function quit(){ride?.view.dispose();ride=null}
+  function during(chapter,s){
+    try{
+      if(!ride||ride.id!==chapter.id||s.time<ride.time-1){
+        quit()
+        const beats=sprints[chapter.id]
+        if(!beats)return
+        const colours=Object.fromEntries(Object.entries(cast).map(([k,c])=>[k,c.colour]))
+        ride={id:chapter.id,time:s.time,talk:createDirector(beats,{ok:allowed,delay:2.5}),view:createView(document.body,{colours})}
+      }
+      const dt=Math.min(.25,Math.max(0,s.time-ride.time))
+      ride.time=s.time
+      const line=ride.talk.frame(dt,{...s,step:0,leg:0,left:Infinity,damage:0,heat:0,seen:false,near:Infinity})
+      if(line!==undefined)ride.view.say(line)
+      ride.view.hush(ride.talk.held||s.over)
+    }catch{}
+  }
   function hide(){
+    quit()
     cancelAnimationFrame(frame)
     action=null
     onKey=null
@@ -197,6 +229,8 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     const bits=[]
     if(flags.trust)bits.push(flags.trust==='kss'?'Trusted the KSS':'Trusted the street')
     if(flags.koos)bits.push(flags.koos==='spared'?'Spared Koos':'Left Koos')
+    const way=nature(tones)
+    if(way)bits.push(way==='heart'?'Spoke from the heart':'Spoke with fire')
     return bits.join(' • ')||'All chapters unlocked'
   }
   function menu(){
@@ -214,7 +248,7 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       <div class="sk-card">
         <label><em></em>${stamp} &nbsp; • &nbsp; ${escape(complete?end.place:s.place)}</label>
         <h2>${escape(complete?end.title:s.title)}</h2>
-        <p>${escape(complete?end.text:s.story)}</p>
+        <p>${escape(complete?[end.text,NATURE[nature(tones)]].filter(Boolean).join(' '):s.story)}</p>
         <div class="sk-quote">${escape(complete?end.quote:s.quote)}<small>— ${escape(complete?end.speaker:s.speaker==='gogo'?'A gogo in Dube':s.speaker)}</small></div>
         <div class="sk-goal"><label>${complete?'Story complete':'Objective'}</label>
         <b>${complete?'Maseko Motor Works':escape(goal(s))}</b><small>${escape(prize)}</small></div>
@@ -238,7 +272,7 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       menu()
     }
     if(find('ending'))find('ending').onclick=open
-    find('play').onclick=complete?()=>{hide();exit()}:play
+    find('play').onclick=complete?()=>{hide();exit()}:()=>play()
   }
   // A scene: one line at a time over the skyline. Space, Enter or a click moves on; Esc skips the rest.
   // A line is [speaker, text, options] from saga.js, or { act } for the card that opens an act.
@@ -252,10 +286,19 @@ export function campaign({race,exit,roam,voice=null,world=null}){
         <label class="sk-where">Act ${roman(s.act)} &nbsp; / &nbsp; ${num(index(s))} &nbsp; • &nbsp; ${escape(s.title)}</label>
         <div class="sk-who"><strong id="sk-who"></strong><small id="sk-role"></small></div>
         <p id="sk-line" aria-live="polite"></p>
+        <div class="mb-replies sk-replies" id="sk-replies" hidden></div>
         <div class="sk-scene-foot"><span id="sk-count"></span><button id="sk-skip">Skip &nbsp; Esc</button>
           <button class="sk-primary" id="sk-next">Next &nbsp; ›</button></div>
       </div>`)
-    const face=root.querySelector('.sk-face'),box=find('scene'),card=find('actcard'),text=find('line')
+    const face=root.querySelector('.sk-face'),box=find('scene'),card=find('actcard'),text=find('line'),picks=find('replies')
+    // Sbu's own line, picked by the player: what he says and the answer to it go into the scene here.
+    function reply(k){
+      const o=lines[i]?.reply?.options[k]
+      if(!o||over)return
+      answered(lines[i].id,o.tone)
+      lines=[...lines.slice(0,i),['Sbu',o.say],...o.back,...lines.slice(i+1)]
+      show()
+    }
     function show(){
       screen='scene'
       scenePos=i
@@ -263,7 +306,22 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       // A button clicked a moment ago keeps the focus, and Space would press it as well as advance.
       if(root.contains(document.activeElement))document.activeElement.blur()
       const line=lines[i]
-      if(line.act){
+      picks.hidden=!line.reply
+      text.hidden=!!line.reply
+      find('next').hidden=!!line.reply
+      if(line.reply){
+        card.hidden=true
+        box.hidden=false
+        box.classList.remove('sk-narration')
+        box.style.setProperty('--who',cast.Sbu.colour)
+        find('who').textContent='Sbu'
+        find('role').textContent='What do you say?'
+        text.textContent=''
+        if(voice)try{voice(null)}catch{}
+        picks.innerHTML=line.reply.options.map((o,k)=>`<button data-reply="${k}"><span>${k+1}</span><div>${escape(o.say)}</div></button>`).join('')
+        for(const b of picks.querySelectorAll('[data-reply]'))b.onclick=()=>reply(Number(b.dataset.reply))
+        face.classList.remove('sk-dim')
+      }else if(line.act){
         card.hidden=false
         box.hidden=true
         card.querySelector('label').textContent='Act '+roman(line.act.n)
@@ -298,7 +356,7 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       done()
     }
     function next(){
-      if(over)return
+      if(over||lines[i]?.reply)return
       if(++i>=lines.length)end()
       else show()
     }
@@ -306,6 +364,12 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     find('skip').onclick=end
     root.onclick=e=>{if(!e.target.closest('button'))next()}
     onKey=e=>{
+      if(lines[i]?.reply){
+        const k=['Digit1','Digit2','Numpad1','Numpad2'].indexOf(e.code)
+        if(k>=0){if(!e.repeat)reply(k%2);return true}
+        // Enter or Space on a reply reached with Tab presses that button.
+        if(root.contains(document.activeElement)&&document.activeElement.dataset?.reply)return false
+      }
       const move=['Space','Enter','ArrowRight'].includes(e.code)
       if(!move&&e.code!=='Escape')return false
       // A held key does not race through the scene.
@@ -346,21 +410,27 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     // Taken before game.js sees it, so Esc skips a scene instead of leaving the story.
     if(onKey(e)){e.preventDefault();e.stopPropagation()}
   },true)
-  function play(){
+  // again: carry on from the last stop made in a drive (missionbeats.js checkpoint), past the intro.
+  function play(again=false){
     const base=stages[selected]
     // A save from before the choices existed is asked here, before the first chapter that depends on one.
     const missing=needs(base).find(k=>!flags[k])
-    if(missing)return choose(missing,play)
+    if(missing)return choose(missing,()=>play(again))
     const s=resolve(base,flags)
     const begin=()=>{
+      setState({flags,tone:nature(tones),rating:rating()})
+      resume(again)
       if(s.foe)fight(s)
       else if(s.roam){hide();roam(s.roam,s.vehicle??null)}
       // The chapter itself is handed over as well, so the driver can name it in a voice line. It is the
       // chapter object from stages, unresolved: game.js compares it with the last one for the epilogue.
       else{hide();race(s.track,s.police??0,s.pace,base)}
     }
+    if(again)return begin()
     const opening=acts.find(a=>a.from===selected)
-    const lines=(s.intro??[]).filter(l=>shown(l,flags))
+    const said=[...(s.intro??[])]
+    if(replies[s.id])said.splice(replies[s.id].at,0,{id:s.id,reply:replies[s.id]})
+    const lines=said.filter(l=>l.reply||shown(l,flags))
     scene(opening?[{act:opening},...lines]:lines,begin,s)
   }
   // ---- the court (saga.js court): a bust at the first race goes before the magistrate ----------------
@@ -434,7 +504,7 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       <button class="sk-primary" id="sk-next">Retry &nbsp; ›</button>
       <button id="sk-chapters">Chapters</button></div>`)
     screen='result'
-    find('next').onclick=play
+    find('next').onclick=()=>play()
     find('chapters').onclick=menu
   }
   // bust (game.js): { busted, stars, top, world } when the chapter was lost to a bust.
@@ -442,6 +512,8 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     const base=stages[selected]
     if(!base)return open()
     const s=resolve(base,flags)
+    quit()
+    const run=s.roam?collect(s.roam):null
     if(!won&&bust?.busted){
       let kase=null
       try{kase=courtCase({chapter:base.id,...bust,record:blueside.summary()})}catch{}
@@ -457,11 +529,16 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       // The first win of a chapter is talked about on the street (reputation.js). A replay is not.
       if(!replay)try{createReputation(store).note('chapter',{id:s.id})}catch{}
     }
+    // The side goal of a drive, paid once. The last word of a lost chapter is said on its card.
+    const side=won?run?.bonus:null
+    const first=!!side?.kept&&wallet.award('bonus:'+s.id,side.pay,'Side goal · '+s.title)
+    const fail=won?null:s.foe?foes[s.foe]?.fail:s.roam?run?.line:sprints[s.id]?.fail[bust?.busted?'bust':'time']
+    const from=won||!s.roam?null:checkpoint(s.roam)
     const time=Number.isFinite(seconds)?' • '+Number(seconds).toFixed(2)+' s':''
     const caption=s.foe?'Showdown • '+s.foe:s.roam?'Free roam • '+s.short+time:tracks[s.track].name+time
     const opened=acts.find(a=>a.from===selected+1)
     const gain=won?(replay?'Already collected':(s.prize?money(s.prize)+'  +  ':'')+s.reward)+(opened?'  •  Act '+roman(opened.n)+' unlocked':''):'No progress lost'
-    const hint=s.foe?'Watch the prompt. Block an attack, feint against a guard and strike when your rival is open.'
+    const hint=s.foe?'Block an attack, feint against a guard and strike when your rival is open. Three quick answers in a row make the next strike count double.'
       :chase(s)?'Break the line of sight: side streets, tunnels and bridges. The stars only fall while nobody can see you. Press R to recover to the road.'
       :s.roam?'Follow the gold route on the map. Side streets break a unit’s line of sight. Press R to recover to the road.'
       :s.police?'Steer around the KSS units and keep moving. Stopping beside one gets you pulled over.'
@@ -472,11 +549,15 @@ export function campaign({race,exit,roam,voice=null,world=null}){
         <label><em></em>${escape(caption)}</label>
         <h2>${won?'Chapter won':'Try again'}</h2>
         <p>${escape(won?s.result:hint)}</p>
-        <div class="sk-goal"><label>${won?'Unlocked':'Checkpoint'}</label><b>${escape(gain)}</b></div>
-        <button class="sk-primary" id="sk-next">${won?progress===stages.length?'Epilogue':'Next chapter':'Retry'} &nbsp; ›</button>
+        ${fail?`<div class="sk-quote">“${escape(spoken(fail,rating()))}”<small>— ${escape(fail[0]==='gogo'?'Gogo':fail[0]??'')}</small></div>`:''}
+        ${side?`<div class="sk-quote">${side.kept?'★ ':'✕ '}${escape(side.label)}<small>${side.kept?(first?'Side goal kept  +'+money(side.pay):'Side goal kept • Already collected'):'Side goal missed. Replay the chapter to try for it again.'}</small></div>`:''}
+        <div class="sk-goal"><label>${won?'Unlocked':'Checkpoint'}</label><b>${escape(from?from.name:gain)}</b></div>
+        <button class="sk-primary" id="sk-next">${won?progress===stages.length?'Epilogue':'Next chapter':from?'Carry on':'Retry'} &nbsp; ›</button>
+        ${from?'<button id="sk-restart">From the start</button>':''}
         <button id="sk-chapters">Chapters</button></div>`)
       screen='result'
-      find('next').onclick=won?open:play
+      find('next').onclick=won?open:()=>play(!!from)
+      if(find('restart'))find('restart').onclick=()=>play()
       find('chapters').onclick=menu
     }
     if(!won)return card()
@@ -492,51 +573,98 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     e.preventDefault()
     action(index)
   })
+  // A showdown. The foe attacks, guards or drops his hands; the answer is marked, and the time for it shortens
+  // as he weakens. Quick answers in a row make the next strike count double. Knocked down once, Sbu can get up.
   function fight(s){
-    const boss=s.hits>3
+    const boss=s.hits>3,them=foes[s.foe]??{}
+    const pick=list=>list?.length?list[Math.floor(Math.random()*list.length)]:null
     const health=(name,id)=>`<div class="sk-health"><strong>${name}</strong><div><div id="sk-${id}"></div></div></div>`
     display(`<div class="sk-duel">
       <div class="sk-stats">${health('Sbu','hp')}<strong>VS</strong>${health(s.foe,'foe')}</div>
       <div id="sk-arena">${fighter(false)}${fighter(true,boss)}</div>
       <div class="sk-command"><small id="sk-hint"></small><strong id="sk-move" aria-live="polite"></strong>
-        <div><div id="sk-time"></div></div></div>
+        <div><div id="sk-time"></div></div>
+        <p class="mb-fight-line" id="sk-said" aria-live="polite"></p><span class="mb-combo" id="sk-combo"></span></div>
       <div class="sk-buttons">${moves.map((move,i)=>`<button data-move="${i}"><span>${'JKL'[i]}</span>
         <div>${move}<small>${['When open','Against attack','Against guard'][i]}</small></div></button>`).join('')}</div>
     </div>`)
     const buttons=Array.from(root.querySelectorAll('[data-move]'))
     screen='fight'
-    const arena=find('arena'),hint=find('hint'),move=find('move'),timer=find('time')
+    const arena=find('arena'),hint=find('hint'),move=find('move'),timer=find('time'),said=find('said'),chain=find('combo')
     let hp=5,foe=s.hits,expected=-1,duration=1900,remain=duration,last=performance.now(),turn=0,opening=false
+    let combo=0,floored=false,rising=false,halved=false,lowered=false,talked=0
+    function say(line){
+      if(!line)return
+      talked=turn
+      said.innerHTML='<b>'+escape(line[0])+'</b> &nbsp;'+escape(spoken(line,rating()))
+    }
     function setCue(line,prompt,ms){
       hint.textContent=line
       move.textContent=prompt
       duration=remain=ms
       buttons.forEach((btn,i)=>btn.classList.toggle('sk-cue',i===expected))
     }
+    const bars=()=>{
+      find('hp').style.width=hp*20+'%'
+      find('foe').style.width=foe*100/s.hits+'%'
+      chain.textContent=combo>=COMBO?'★ NEXT STRIKE COUNTS DOUBLE':'●'.repeat(combo)
+    }
     setCue('Match the gold prompt','Get ready',1900)
+    say(them.start)
     function advance(){
-      if(hp===0||foe===0){finish(foe===0);return}
+      if(foe===0){finish(true);return}
+      if(hp===0){
+        if(floored){finish(false);return}
+        // On the floor, once: get up in time and the fight goes on.
+        floored=rising=true
+        expected=1
+        arena.className='hit'
+        setCue('Sbu is down','Get up  /  K',2200)
+        say(them.down)
+        return
+      }
       expected=opening?0:turn===0?1:turn===1?2:Math.random()<.5?1:2
       if(!opening)turn++
       arena.className=['open','attack','guard'][expected]
-      setCue(s.foe+[' is open',' attacks',' guards'][expected],moves[expected]+'  /  '+'JKL'[expected],boss?990:1450)
+      if(turn-talked>3)said.textContent=''
+      setCue(pick([them.open,them.attack,them.guard][expected])??s.foe+[' is open',' attacks',' guards'][expected],moves[expected]+'  /  '+'JKL'[expected],answerTime(s.hits,foe))
     }
     action=index=>{
       if(expected<0)return
-      const success=index===expected
+      const success=index===expected,quick=remain/duration>=1-QUICK
+      if(rising){
+        rising=false
+        expected=-1
+        opening=false
+        if(success)hp=2
+        arena.className=success?'block':'hit'
+        bars()
+        setCue('',success?'Back up':'Stay down',success?700:900)
+        return
+      }
       opening=success&&index!==0
+      let outcome
       if(success){
-        if(index===0)foe--
+        const big=index===0&&combo>=COMBO
+        if(index===0){
+          foe=Math.max(0,foe-(big?2:1))
+          if(big)combo=0
+          if(foe===1&&!lowered){lowered=true;say(them.low)}
+          else if(foe>1&&foe<=s.hits/2&&!halved){halved=true;say(them.half)}
+        }
+        if(!big)combo=quick?Math.min(COMBO,combo+1):Math.min(combo,COMBO-1)
         arena.className=['strike','block','feint'][index]
+        outcome=big?'Double hit':(quick?['Clean hit','Blocked','Guard broken']:['Hit','Just blocked','Guard broken'])[index]
       }else{
         hp--
+        combo=0
         arena.className='hit'
+        outcome=index===-1?'Too slow':'Wrong move'
+        if(hp===3||hp===1)say(them.hit)
       }
-      find('hp').style.width=hp*20+'%'
-      find('foe').style.width=foe*100/s.hits+'%'
+      bars()
       expected=-1
-      const outcome=success?['Clean hit','Blocked','Guard broken'][index]:index===-1?'Too slow':'Wrong move'
-      setCue(!hp||!foe?'Round over':'',outcome,540)
+      setCue(!foe?'Round over':'',outcome,foe===0||hp===0?900:540)
     }
     buttons.forEach((btn,i)=>btn.onclick=()=>action(i))
     function tick(now){
@@ -550,6 +678,6 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     frame=requestAnimationFrame(tick)
   }
   // Read-only state for the scripted browser checks (tests/play.py).
-  window.kassieStory=()=>({progress,selected,total:stages.length,id:stages[selected]?.id??null,act:stages[selected]?.act??null,flags:{...flags},screen,line:scenePos,lines:sceneLen})
-  return { open, finish, hide, get progress(){return progress} }
+  window.kassieStory=()=>({progress,selected,total:stages.length,id:stages[selected]?.id??null,act:stages[selected]?.act??null,flags:{...flags},screen,reply:!!find('replies')&&!find('replies').hidden,line:scenePos,lines:sceneLen})
+  return { open, finish, hide, during, get progress(){return progress} }
 }

@@ -94,6 +94,21 @@ These are not chapters: they never move the chapter count, and they play as 3D c
 - **The sweet shop.** Mama Sugar's front for the candy-shop network: the first run, getting paid, a box seized at a search, and the KSS raid on the shop (`sweets-*`).
 - **Wiring:** story.js plays the court scenes after a bust; game.js raids the first race and reports the bust; world.js plays the rank and sweet-shop scenes.
 
+## Inside the missions
+
+What happens while a chapter is played lives in `public/missionbeats.js` (styles in `public/missionbeats.css`). It draws on the same cast and choices as `saga.js`.
+
+- **Talk.** Every drive and sprint has its own lines: as it starts, on each leg, at half distance and near the end. The cast also answers what the player does: hard knocks, being seen or lost by the KSS, the Copper Kings closing in, passing and being passed, and the clock running down. `createDirector()` picks the lines. It waits for voiced lines and their subtitles, and says at most one answer every 7 seconds.
+- **Replies.** Once in every intro the player picks what Sbu says (1 or 2). Each reply is `heart` or `fire`, gets its own answer, and is saved under `need-for-kassie:saga-tone:1`. The way Sbu mostly talked adds a paragraph to the epilogue. A line can read it with `if: 'tone:heart'` or `if: 'tone:fire'`.
+- **Stops.** At the stops of the rank run, Lights out and Repo men the car stands still while something is done there (passengers, paraffin, blankets, keys). Drives with the Copper Kings on the bumper have no such stops.
+- **Side goals.** Every drive has one, shown on the mission card, such as keeping the damage under 25%. It pays once per chapter.
+- **Checkpoints.** A drive lost after a stop can be carried on from that stop, with a fair share of the clock. A checkpoint lasts until the drive is won, another one is started or the page is closed.
+- **Losing.** The result card quotes somebody on how it was lost: time, a bust, boxed in or a wreck.
+- **Showdowns.** Each foe has moves and lines of his own, and gives less time as he weakens. Three quick answers in a row make the next strike count double. Knocked down once, Sbu can get up.
+- **Free-roam jobs.** Work from the board has a contact on the phone (`contacts` and `jobBeats()`). Races and dashes do not.
+- **Recordings.** These lines are text only. The voiced lines are the same as before.
+- **Tests:** `tests/missionbeats.test.mjs`. The bot in `tests/saga-drive.mjs` stands still at the stops that ask for it.
+
 ## How it plays
 
 - Before each chapter, an intro scene plays, opening with a title card on the first chapter of an act. A won chapter plays an outro scene, then any choice it asks, then the result card.

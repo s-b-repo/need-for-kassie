@@ -25,6 +25,7 @@ import { City, Pursuit, makeCar, drive, recover, street, TILE, wrap, clamp } fro
 import { spec, stock } from '../public/model.js'
 import { planLeg } from '../public/navigation.js'
 import { missions } from '../public/saga.js'
+import { actionAt } from '../public/missionbeats.js'
 import { manifest, tile } from './tiles.mjs'
 
 const { hypot, atan2, sin, cos, abs, min, max, floor, PI } = Math
@@ -121,6 +122,8 @@ export async function playMission(id, { seed = 11, vehicle = null, log = false, 
   const fixed = m.legs ? [...m.legs] : null
   const stops = fixed ? fixed.map((l) => [...l.stop]) : (m.stops ?? []).map(([name, la, lo]) => [name, ...proj.world(la, lo)])
   const readTile = async (x, y) => tile(x, y)
+  // Some stops have something to do (missionbeats.js): the car stands still there until it is done.
+  let made = 0, held = 0
   let step = 0, time = 0, route = null, cursor = 2, wander = null, wanderAt = -1e9, hiding = false
   let stuck = 0, backing = 0, lock = 0, recovers = 0, metres = 0, peak = 0, busts = 0, boxes = 0, wrecks = 0, lost = null, rams = 0
   const out = (won, why) => ({ id, seed, won, why, time: Math.round(time), limit: m.limit, peak, damage: +car.damage.toFixed(2), recovers, km: +(metres / 1000).toFixed(1), heat: +chase.heat.toFixed(1), ...(ghost ? { busts, boxes, wrecks, lost } : {}) })
@@ -145,8 +148,11 @@ export async function playMission(id, { seed = 11, vehicle = null, log = false, 
       load(car.x, car.z)
       if (stops.length) {
         const [name, x, z] = stops[0]
-        const d = hypot(x - car.x, z - car.z)
-        if (d < 22 && (car.speed < 9 || stops.length > 1)) {
+        const d = hypot(x - car.x, z - car.z), act = actionAt(id, made)
+        if (act && d < 22) held += car.speed < 2 ? 0.5 : 0
+        if (d < 22 && (act ? held >= act.hold : car.speed < 9 || stops.length > 1)) {
+          made++
+          held = 0
           if (log) console.log(`  ${time.toFixed(0)} s  ${name}`)
           stops.shift()
           if (!stops.length) return out(true, 'last stop')
@@ -195,7 +201,10 @@ export async function playMission(id, { seed = 11, vehicle = null, log = false, 
     }
     // The bot's hands and feet.
     const input = { gas: 1, brake: 0, dir: 0, hand: false, boost: false }
-    if (hiding) { input.gas = 0; input.brake = 1 }
+    // At a stop with something to do, brake and stand.
+    const standing = stops.length > 0 && !!actionAt(id, made) && hypot(stops[0][1] - car.x, stops[0][2] - car.z) < 20
+    if (standing) { input.gas = 0; if (car.speed > 0.8) input.brake = 1; else input.hand = true }
+    else if (hiding) { input.gas = 0; input.brake = 1 }
     else if (route) {
       const r = read(route.points, car, cursor, clamp(6 + car.speed * 0.45, 8, 24), 0.7 * env.grip)
       cursor = r.index
@@ -209,7 +218,7 @@ export async function playMission(id, { seed = 11, vehicle = null, log = false, 
       input.boost = r.limit > s.top + 8 && abs(err) < 0.08 && car.speed > 12 && car.damage < 0.6
     }
     // Steer round any unit in the way, as a driver would, and ease off when one is right ahead.
-    if (route && !hiding) {
+    if (route && !hiding && !standing) {
       const fx = sin(car.h), fz = -cos(car.h), rx = cos(car.h), rz = sin(car.h)
       for (const u of chase.units.concat(m.hunt ? hunters.units : [])) {
         const dx = u.car.x - car.x, dz = u.car.z - car.z, ahead = dx * fx + dz * fz, lat = dx * rx + dz * rz
