@@ -187,7 +187,10 @@ test('main menu lights tab, in-game live editor, armour HUD, and clean bottom vi
   assert.match(world, /Radio \/ Next track  ·  O/)
   assert.match(world, /Online world  ·  U/)
   assert.match(world, /Controls, keys & map credits/)
-  assert.match(css, /#rw-hint\s*\{\s*display:\s*none\s*!important;/)
+  // The key card is for a new player's first minute only, and never under a panel.
+  assert.match(css, /#rw-hint\[hidden\],\n#roam-world:has\(#rw-panel:not\(\[hidden\]\)\) #rw-hint \{\s*display: none;/)
+  assert.match(world, /let newcomer = played < 60/)
+  assert.match(world, /newcomer = drivenFor < 12/)
   assert.match(css, /#rw-bars #rw-armour/)
   assert.match(css, /#rw-customizer/)
 })

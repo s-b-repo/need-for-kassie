@@ -112,7 +112,7 @@ test('pedestrian rigs from the best pack on offer compact, clear and dispose tog
       assert.deepEqual([...a.aTop.array.subarray(3 * j, 3 * j + 3)], p.top.map(Math.fround))
       assert.deepEqual([...a.aSkin.array.subarray(4 * j, 4 * j + 4)], p.skin.map(Math.fround))
       assert.equal(a.aGait.array[4 * j + 3], Math.fround(p.seed))
-      assert.equal(a.aPose.array[4 * j], Math.fround(p.act + listed[k].armX))
+      assert.equal(a.aPose.array[4 * j], Math.fround((p.act === 3 && p.round ? 8 : p.act) + listed[k].armX)) // a big belly: hands on hips, not folded
       g.getMatrixAt(j, m)
       m.decompose(at, turn, size)
       assert.ok(Math.abs(at.x - p.x) < 1e-3 && Math.abs(size.y - p.scale * listed[k].scale) < 1e-5)

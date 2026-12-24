@@ -26,7 +26,7 @@ New here? Start with the [README](README.md).
 | **R** | Put the car back on the street |
 | **L** | Slow motion. Drift, jump and drive on the edge to fill the meter |
 | **1** | Tactical gadget |
-| **2** | Taxi hoot |
+| **2** | Taxi hoot. Hold it to keep hooting |
 
 ### Free roam
 
@@ -37,6 +37,7 @@ New here? Start with the [README](README.md).
 | **N** | Minimap zoom |
 | **F3** | Parts and paint |
 | **I** | Pockets and boot |
+| **0** | Whistle at the nearest person. Offline only: online this key is the dance-off |
 | **4** | Walk in, buy or tip |
 | **3** | Film a street scene |
 | **G** | Give, pay for a wash or buy at a robot |
@@ -162,8 +163,9 @@ Press **U** in free roam to share the streets with up to 70 players. The game as
 
 The free-roam car behaves like a road car:
 
-- **Grip has a limit.** Standard tyres hold about 0.95 g and stop from 100 km/h in 38 m on a dry road. Wet and snowy roads take far longer.
-- **Braking and power use up grip** that you need for cornering.
+- **Grip has a limit.** With the Street assist, standard tyres hold about 1.4 g in a corner; Sport gives less and Raw about 0.95 g. They stop from 100 km/h in 38 m on a dry road. Wet and snowy roads take far longer.
+- **Braking and power use up grip** that you need for cornering, but with the Street assist a braking car still turns in. Brake and steer together for a tight corner.
+- **The handbrake turns the car, not only its nose.** Hold it with the steering at speed and the car slides round the corner at an angle. Let go and accelerate to leave it. At low speed it still swings you right round.
 - **The gearbox** is a six-speed automatic, with the gear shown beside your speed.
 - **Steering and stability aids** for the keyboard are always on. Hold the throttle through a corner and they ease it off until the front tyres grip. Lifting off yourself still turns tighter. Drift mode and the handbrake switch the easing off.
 - **Everybody has the same grip.** Race rivals, police and convoys brake for corners as you do.
@@ -328,6 +330,23 @@ Who does what is drawn at random, so looks tell you nothing. They run from troub
 ### Scenes on the pavement
 
 Small scenes play out beside the road: arguments, TikTok dancers, a prank, a proposal, a braai, a street preacher and more. Stop within 20 m and press **3** to film one for six seconds. The clip pays by its views, up to R1 500.
+
+### Crimes on the street
+
+Now and then you drive past a crime: a hijacking, a mugging, a phone snatch, a smash-and-grab on a parked car, a shoplifter, cable thieves, wheel thieves or a burglar. A red marker hangs over each crook.
+
+- **Stop them.** Drive at them. Knocking them down stops it, and hooting (**2**) scares some off. If hijackers get away in the car, ram it until they jump out. It pays R350 to R2 400.
+- **Help.** A green marker shows who was robbed. Stop within 9 m of them for a moment. They thank you, and it pays a little more.
+- Small bumps on the way are forgiven by the police while you are after a crook. Knocking down anybody else is not.
+- Your count of crimes stopped is saved and gives you a title.
+
+### Hooting and whistling at people
+
+Hoot (**2**) or whistle (**0**) at somebody and they answer. Keep going at the same person and they get more and more annoyed, in ten steps. How it ends depends on who they are: some kick your car, some film you, one sends a bill, one dances. There are about 380 lines, and what people say also depends on the hour, the rain and how fast you are going. Everybody has a voice of their own.
+
+### The open mic
+
+Very rarely, a married constable forgets that he is married, and that his radio is on. All of Gauteng hears about ten minutes of what follows. While it lasts there are fewer patrols about, small offences are often missed, people on the pavement talk about it, and so does Mavis if you are on a job. The next day in the game everybody is still talking about it, and there are still fewer patrols.
 
 ### Carjacking hotspots
 

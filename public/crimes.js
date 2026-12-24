@@ -108,6 +108,13 @@ const COMFORT = ['Thank you for stopping. Nobody stops', 'I’m okay. I’m okay
 const WRONG = ['I’m the VICTIM! The VICTIM!', 'Not ME! THEM!', 'First they rob me and then YOU?']
 const LEFT = ['Everybody just drives past…', 'You saw it! You SAW it!', 'And nobody did a thing']
 
+const OUT = ['Out! Run!', 'My neck! Run!', 'Who gave them a LICENCE? Run!']
+// Everything said here, for the voices (tools/street_voices.mjs).
+export const SPOKEN = {
+  crook: [...Object.values(CRIMES).flatMap((d) => d.lines.crook), ...RUNS, ...STAYS, ...DOWN, ...OUT],
+  victim: [...Object.values(CRIMES).flatMap((d) => d.lines.victim), ...THANKS, ...COMFORT, ...WRONG, ...LEFT],
+}
+
 export function createCrimes({ scene, city, ground, random = Math.random, walkers, bubbles, buildCar = null, looks = () => ({}), storage = null, say = () => {}, pay = () => {}, cue = () => {}, thing = loot } = {}) {
   let wait = 25, car = null, stopped = 0, helped = 0, serial = 0
   const live = [], bag = [], marks = []
@@ -290,7 +297,7 @@ export function createCrimes({ scene, city, ground, random = Math.random, walker
       for (let i = 0; i < (c.inside ?? 0); i++) {
         const side = i ? -1 : 1, at = { x: r.x + cos(r.h) * 1.5 * side, z: r.z + sin(r.h) * 1.5 * side, h: r.h }
         const p = person(c, 'crook' + (i + 1), at, 'still', ANY)
-        if (p) { c.crooks.push(p); run(c, p, i ? -r.dir : r.dir, -1.9 - 0.7 * i); speak(p, ['Out! Run!', 'My neck! Run!', 'Who gave them a LICENCE? Run!'], 'angry') }
+        if (p) { c.crooks.push(p); run(c, p, i ? -r.dir : r.dir, -1.9 - 0.7 * i); speak(p, OUT, 'angry') }
         else c.scared++
       }
       c.inside = 0; c.back = true
@@ -319,6 +326,8 @@ export function createCrimes({ scene, city, ground, random = Math.random, walker
   const api = {
     live,
     get state() { const r = rankOf(stopped); return { stopped, helped, rank: r, title: RANKS[r][1], next: RANKS[r + 1]?.[0] ?? null } },
+    // Going after them just now: what the police let pass.
+    get after() { return live.some((c) => c.told && (c.phase !== 'over' || c.t < 4) && (c.ride?.moving ? hypot(c.ride.x - car.x, c.ride.z - car.z) < 120 : hypot(c.x - car.x, c.z - car.z) < 90)) },
     spawn(id, x = car?.x, z = car?.z) { return setOut(id, x, z) },
     frame(dt, ctx) {
       car = ctx.car

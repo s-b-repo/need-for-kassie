@@ -17,7 +17,7 @@ It runs on your own computer, in 3D, on Linux, Windows and macOS. All crews, com
 | Windows | Double-click `run.bat` |
 | macOS | Double-click `Launch-macOS.command`, or run `sh run.sh` |
 
-The first start downloads anything that is missing, including the map (about 150 MB). After that you can play without internet.
+The first start builds the map: about 150 MB, downloaded and checked once. The game opens straight away and shows how far it is; your first drive starts when it is ready. After that you can play without internet.
 
 The 3D world needs WebGL 2, and a graphics card is strongly recommended. Without WebGL the garage, arcade sprints and peer races still work.
 
@@ -40,7 +40,7 @@ Add these after `sh run.sh` or `run.bat`:
 | --- | --- |
 | `run.sh` opens in a text editor | Double-click `Need-for-Kassie.desktop` instead |
 | "Needs Node.js" | Install version 24 or newer, then start again |
-| Free roam is empty | The map is missing. Run `node tools/get-map.mjs` |
+| "The map is not ready" | Check the internet connection and press **Try again**. A download that stopped goes on where it was. By hand: `node tools/get-map.mjs` |
 | Your garage looks empty | Close every copy of the game and start it once. Saves belong to one browser and one address, so a second copy can show an empty garage |
 | A blank page | Start the game with the launcher. Opening `index.html` directly does not work |
 
@@ -112,6 +112,8 @@ The game is plain JavaScript in `public/`, served by `play.mjs`. There is no bui
 | `npm test` | All unit tests. They use local sockets and the `openssl` command |
 | `python3 tests/browser.py all` | Garage, solo, heat, story and peer race in a browser |
 | `python3 tests/world.py` | The 3D world: a full dash, travel, fares and the story drives |
+| `python3 tests/garage.py` | The garage and the menus: every car, part, dialog and profile button, and buying |
+| `python3 tests/keys.py` | Every key and every panel of the open world, failing on any page error |
 | `python3 tests/street.py` | Radio stations and traffic-signal modes |
 | `python3 -B tools/check_map.py --snapshot --scenery` | The whole map pack |
 

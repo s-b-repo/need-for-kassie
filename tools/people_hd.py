@@ -228,7 +228,7 @@ def close_head(b, f, hs, look):
     # people4: the sculpted head and its hair (tools/people_face.py).
     style = f.get('hair', 'short')
     face = people_face.Face(look, f.get('neck', 1.0), is_woman(f), f.get('scale', 1) < 0.9, f['shoulder'], f['chest'])
-    edge = {'bald': (0.02, 0.12), 'grey': (0.02, 0.8), 'short': (0.03, 0.95), 'long': (0.006, 0.95), 'braids': (0.006, 0.95), 'bun': (0.008, 0.95), 'locs': (0.012, 0.95)}
+    edge = {'bald': (0.02, 0.12), 'grey': (0.02, 0.8), 'short': (0.03, 0.95), 'long': (0.006, 0.95), 'braids': (0.006, 0.95), 'bun': (0.008, 0.95), 'locs': (0.012, 0.95), 'doek': (0.006, 0.25)}
     people_face.build_head(b, face, hs, NECK, SKIN, edge.get(style, (0.02, 0.85)), Vector)
     start = len(b.bm.verts)
     s = people_face.Scalp(face, hs, NECK, Vector)
@@ -242,21 +242,23 @@ def close_head(b, f, hs, look):
         s.cover(b, DARK, lambda t: 0.002 + 0.007 * min(1, t * 4), low=lambda d: line(d, 1.706, 1.63, 1.565), bumps=0.0008)
     if style == 'bun':
         p = s.at(np.array([math.pi]), np.array([1.735]))[0]
-        for r, up, back in ((0.034, 0.016, 0.006), (0.027, 0.036, 0.004), (0.019, 0.048, 0.002)):
+        for r, up, back in ((0.040, 0.014, 0.008), (0.035, 0.034, 0.007), (0.024, 0.051, 0.004)):
             b.blob(s.put(p + np.array([0, 0.012 - back, up])), (r * hs, r * hs, r * 0.72 * hs), math.pi / 2, DARK, (8, 5))
     if style == 'braids':
         rng = np.random.default_rng(11)
-        for k in range(46):
-            d = -math.pi + 2 * math.pi * (k + 0.5) / 46
-            if abs(d) < 1.12:
-                continue
+        # Down the back a full head of them, and in front of each shoulder a bundle, two and three deep, so that
+        # they hang as one mass and not as loose strings.
+        back = [1.52 + (2 * math.pi - 3.04) * (k + 0.5) / 44 for k in range(44)]
+        front = [q * (1.17 + 0.31 * (k + 0.5) / 15) for q in (-1, 1) for k in range(15)]
+        for k, d in enumerate(front + back):
+            d = float(wrap(d))
             ahead = abs(d) < 1.5
-            s.rope(b, s.fall(d, 1.665 + 0.02 * rng.random(), (1.33 if ahead else 1.24) + 0.03 * rng.random(), 22, chest + f.get('bust_lobe', 0) * 0.3, out=0.012 + 0.004 * (k % 2), wave=0.002, phase=k * 1.3), 0.0058, DARK, 6, plait=0.2)
+            s.rope(b, s.fall(d, 1.665 + 0.02 * rng.random(), (1.31 if ahead else 1.24) + 0.035 * rng.random(), 18, chest + f.get('bust_lobe', 0) * 0.3, out=0.010 + (0.007 * (k % 3) if ahead else 0.004 * (k % 2)), wave=0.0008 if ahead else 0.002, phase=k * 1.3), 0.0052, DARK, 5, plait=0.2)
     if style == 'locs':
         s.cover(b, DARK, lambda t: 0.003 + 0.013 * min(1, t * 3), low=lambda d: line(d, 1.706, 1.625, 1.57), bumps=0.008, steps=18)
         rng = np.random.default_rng(7)
-        for k in range(30):
-            d = -math.pi + 2 * math.pi * (k + 0.5) / 30
+        for k in range(42):
+            d = -math.pi + 2 * math.pi * (k + 0.5) / 42
             if abs(d) < 1.15:
                 continue
             s.rope(b, s.fall(d, 1.68, (1.42 if abs(d) < 1.5 else 1.36) + 0.05 * rng.random(), 12, chest, out=0.016, wave=0.004, phase=k * 2.1), 0.0085 + 0.002 * rng.random(), DARK, 6, plait=0.1, taper=0.7)
@@ -265,13 +267,17 @@ def close_head(b, f, hs, look):
         ends = lambda u: 0.03 * abs(2 * u - 1) ** 2
         s.sheet(b, np.linspace(1.5, 2 * math.pi - 1.5, 34) * 1.0, 1.70, 1.24, chest, DARK, thick=0.02, n=24, ends=ends)
         for q in (-1, 1):
-            s.sheet(b, q * np.linspace(0.98, 1.49, 11), 1.69, 1.30, chest + f.get('bust_lobe', 0) * 0.45, DARK, thick=0.014, n=24, lumps=0.003)
+            s.sheet(b, q * np.linspace(0.98, 1.49, 11), 1.69, 1.29, chest + f.get('bust_lobe', 0) * 0.45, DARK, thick=0.014, n=24, lumps=0.004, ends=lambda u: 0.05 * (2 * u - 1) ** 2)
     if style == 'afro':
-        s.cover(b, DARK, lambda t: 0.004 + 0.05 * math.sin(math.pi / 2 * min(1, t * 2.2 + 0.1)), low=lambda d: line(d, 1.70, 1.612, 1.56), bumps=0.007, steps=20)
+        # Close at the forehead and the temples, full above and behind, and nowhere quite round.
+        s.cover(b, DARK, lambda t: 0.003 + 0.043 * math.sin(math.pi / 2 * min(1, t * 1.7)) ** 0.9, low=lambda d: line(d, 1.708, 1.625, 1.555), bumps=0.009, steps=24,
+                by_angle=lambda d: 0.74 + 0.26 * float(people_face.smooth(0.3, 1.5, abs(d))) + 0.05 * math.sin(d * 3 + 1.1) + 0.03 * math.sin(d * 7))
     if style in ('short', 'grey', 'cap', 'bun', 'braids', 'locs', 'long', 'afro'):
         b.bm.verts.ensure_lookup_table()
         for v in list(b.bm.verts)[start:]:
-            v[b.look] = Vector((1 if straight else 0, v[b.look].y if style != 'afro' else v[b.look].y * 0.25, 0))
+            if round(v[b.look].x, 3):
+                v[b.look] = Vector((0, 0, 0))     # a bun's own numbers, which are not a hairline
+            v[b.look] = Vector((1 if straight else 0, v[b.look].y if style != 'afro' else v[b.look].y, v[b.look].z if style != 'afro' else 1))
         b.mark(start, HAIR)
     start = len(b.bm.verts)
     if style == 'cap':
@@ -528,7 +534,8 @@ def body_push(f):
         if glute:
             out += glute * g(back - 0.4, 0.36) * seat_rise(z)
             # The hip's own curve at the side, below the waist.
-            out += glute * 0.35 * g(d - math.pi / 2, 0.5) * g(z - 0.86, 0.07)
+            # Widest above the thigh and gone where the leg begins, or it stands out like a frill.
+            out += glute * 0.3 * g(d - math.pi / 2, 0.5) * g(z - 0.9, 0.05 if z < 0.9 else 0.08)
         belly = f.get('belly', 0)
         if belly >= 0.04:
             # A big belly is round, not a ridge.
@@ -593,7 +600,7 @@ def figure(name, f):
     sh, ch, wa, wd, hip, hd = f['shoulder'], f['chest'], f['waist'], f['waist_deep'], f['hip'], f['hip_deep']
     belly, bust = f.get('belly', 0), f.get('bust', 0)
     th, cr, ar = f['thigh'], f['calf'], f['arm']
-    ax = sh + ar * 0.1
+    ax = sh - ar * 0.15
     hipw = max(hip, JOINTS['legX'] + th * 0.98)
     grow = lambda ring, k: (ring[0], ring[1], ring[2], ring[3] * k, ring[4] * k)
     waist = (0.955, 0, belly * 0.6, (hipw + wa) / 2 + belly * 0.3, (hd + wd) / 2 + belly * 0.8)
@@ -606,9 +613,10 @@ def figure(name, f):
         (1.12, 0, 0.003 + bust * 0.3 + belly * 0.5, (wa * 0.6 + sh * 0.4), (wd * 0.6 + ch * 0.4) + bust * 0.3 + belly * 0.6),
         (1.2, 0, 0.006 + bust * 0.6 + belly * 0.2, (wa + sh) / 2 * 1.0, (wd + ch) / 2 + bust * 0.6 + belly * 0.3),
         (1.28, 0, 0.008 + bust, sh * 0.97, ch + bust),
-        (1.34, 0, 0.002, sh * 1.0, ch * 0.96),
-        (1.385, 0, -0.002, sh * 0.96, ch * 0.88),
-        (1.42, 0, -0.004, sh * 0.78, ch * 0.76),
+        # The shoulders slope: widest at the armpit, falling away from the neck to the joint.
+        (1.33, 0, 0.002 + bust * 0.5, sh * 0.96, ch * 0.96 + bust * 0.45),
+        (1.375, 0, -0.002, sh * (0.86 + 0.3 * f.get('traps', 0)), ch * 0.86),
+        (1.408, 0, -0.004, sh * (0.66 + 0.7 * f.get('traps', 0)), ch * 0.76),
         (1.45, 0, -0.005, sh * (0.42 + f.get('traps', 0)), ch * 0.62),
         (NECK, 0, -0.005, 0.062 * f.get('neck', 1), 0.064 * f.get('neck', 1)),
     ]
@@ -620,6 +628,13 @@ def figure(name, f):
     SEAT = [0.82, 0.86, 0.9] if f.get('glute') else []
     trunk = refine(trunk, (SEAT[1:] if not hem else []) + ([1.16, 1.245] if f.get('bust_lobe') else []) + ([1.0, 1.085] if f.get('belly', 0) >= 0.04 else []))
     loft_body = lambda rings, code, **kw: b.loft(rings, 12, code, angles=TRUNK_ANGLES if shaped else None, push=push, **kw)
+
+    def full(z, a):
+        # Round the shoulders and the shoulder blades a chest is nearer a rounded box than an oval, so that the
+        # arm grows out of it instead of standing beside it.
+        box = 0.13 * sh * math.sin(2 * a) ** 2 * (g(z - 1.35, 0.075) if z < 1.35 else g(z - 1.35, 0.045))
+        return box + (push(z, a) if push else 0)
+    loft_top = lambda rings, code, **kw: b.loft(rings, 12, code, angles=TRUNK_ANGLES, push=full, **kw)
     if ULTRA:
         # The top ends in a neckline at the collarbones, not up the neck.
         trunk = [r for r in trunk if r[0] < 1.45] + [(1.438, 0, -0.006, 0.088 + 0.3 * f.get('traps', 0) * sh, 0.074)]
@@ -630,9 +645,9 @@ def figure(name, f):
         low = next(i for i, r in enumerate(trunk) if r[0] >= 0.95)
         loft_body([grow(r, 0.97) if r[0] < 1.0 else r for r in trunk[low:cut + 1]], SKIN, cap_top=False, cap_bottom=False)
         edge = trunk[cut]
-        trunk_rows = loft_body([(edge[0] - 0.012, edge[1], edge[2], edge[3] * 1.035, edge[4] * 1.035)] + trunk[cut:], TOP, cap_top=False, cap_bottom=False)
+        trunk_rows = loft_top([(edge[0] - 0.012, edge[1], edge[2], edge[3] * 1.035, edge[4] * 1.035)] + trunk[cut:], TOP, cap_top=False, cap_bottom=False)
     else:
-        trunk_rows = loft_body(trunk, TOP, cap_top=False, cap_bottom=False)
+        trunk_rows = loft_top(trunk, TOP, cap_top=False, cap_bottom=False)
     if ULTRA:
         neckline(b, trunk_rows, f)
     # A collar: a shirt's turned down, or a crew neck's ribbed edge.
@@ -681,7 +696,7 @@ def figure(name, f):
     else:
         b.loft([(0.765, 0, -0.004, hipw * 0.45, th * 0.8), (0.8, 0, -0.008, hipw * 0.99, th * 1.1), (0.88, 0, -0.008, hipw * 0.97, hd * 0.98), grow(waist, 0.95)], 12, LEGS, cap_top=False)
         if f.get('belt', True) and not f.get('jacket') and not coat:
-            b.loft([(0.93, 0, belly * 0.55, waist[3] * 0.985, waist[4] * 0.99), (0.955, 0, belly * 0.6, waist[3] * 0.99, waist[4] * 0.995)], 12, DARK, cap_top=False, cap_bottom=False)
+            b.loft([(0.93, 0, belly * 0.55, waist[3] * 0.965, waist[4] * 0.965), (0.955, 0, belly * 0.6, waist[3] * 0.965, waist[4] * 0.965)], 12, DARK, cap_top=False, cap_bottom=False)
 
     hs = f.get('head', 1.0)
     look = f.get('look', {})
@@ -722,13 +737,13 @@ def figure(name, f):
         x = s * ax
         bi, dl = f.get('biceps', 0), f.get('delt', 0)
         arm_rings = [
-            (1.425, x - s * 0.03, 0, ar * 0.45, ar * 0.55), (1.395, x - s * 0.008, 0, ar * 0.95, ar * 1.06), (1.33, x + s * 0.002, 0, ar * 1.02, ar * 1.1), (1.24, x + s * 0.004, 0, ar * 0.96, ar * 1.02),
+            (1.405, x - s * 0.036, 0, ar * 0.45, ar * 0.55), (1.38, x - s * 0.016, 0, ar * 0.9, ar * 1.02), (1.325, x - s * 0.001, 0, ar * 1.02, ar * 1.1), (1.24, x + s * 0.004, 0, ar * 0.96, ar * 1.02),
             (1.15, x + s * 0.006, 0, ar * 0.9, ar * 0.95), (1.1, x + s * 0.008, 0, ar * 0.86, ar * 0.9), (1.05, x + s * 0.008, 0.004, ar * 0.86, ar * 0.9), (0.97, x + s * 0.008, 0.008, ar * 0.76, ar * 0.82),
             (0.9, x + s * 0.008, 0.011, ar * 0.6, ar * 0.68), (0.875, x + s * 0.008, 0.012, ar * 0.52, ar * 0.6),
         ]
         if ULTRA:
             # A round shoulder let into the top's, turning about the joint.
-            arm_rings[:3] = [(1.412, x - s * 0.034, 0, ar * 0.3, ar * 0.4), (1.405, x - s * 0.026, 0, ar * 0.66, ar * 0.76), (1.388, x - s * 0.014, 0, ar * 0.93, ar * 1.03), (1.355, x - s * 0.004, 0, ar * 1.04, ar * 1.12), (1.31, x + s * 0.002, 0, ar * 1.02, ar * 1.09)]
+            arm_rings[:3] = [(1.402, x - s * 0.046, 0, ar * 0.3, ar * 0.42), (1.394, x - s * 0.036, 0, ar * 0.64, ar * 0.76), (1.374, x - s * 0.021, 0, ar * 0.9, ar * 1.0), (1.342, x - s * 0.008, 0, ar * 1.03, ar * 1.1), (1.3, x, 0, ar * 1.03, ar * 1.09)]
             top_n = 5
         else:
             top_n = 3
@@ -822,9 +837,9 @@ PEOPLE3 = {
     'jogger': dict(shoulder=0.178, chest=0.098, waist=0.138, waist_deep=0.09, hip=0.15, hip_deep=0.098, thigh=0.08, calf=0.056, arm=0.043, hair='grey', shorts=True, belt=False, collar='hood', look=dict(nose=1.0)),
     # Curvy: a full bust, a small waist, wide hips and a full seat, in a fitted dress, or in a crop top
     # and high-waisted jeans.
-    'baddie': dict(shoulder=0.163, chest=0.09, bust=0.015, bust_lobe=0.042, waist=0.118, waist_deep=0.082, hip=0.2, hip_deep=0.128, glute=0.052, thigh=0.094, calf=0.055, arm=0.039, head=0.97,
+    'baddie': dict(shoulder=0.163, chest=0.09, bust=0.015, bust_lobe=0.042, waist=0.118, waist_deep=0.082, hip=0.212, hip_deep=0.128, glute=0.052, thigh=0.094, calf=0.055, arm=0.039, head=0.97,
                    hair='long', skirt=0.6, fitted=True, look=dict(nose=0.8, lips=1.3)),
-    'curvy': dict(shoulder=0.165, chest=0.092, bust=0.012, bust_lobe=0.036, waist=0.122, waist_deep=0.084, hip=0.205, hip_deep=0.13, glute=0.052, thigh=0.096, calf=0.056, arm=0.04, head=0.97,
+    'curvy': dict(shoulder=0.165, chest=0.092, bust=0.012, bust_lobe=0.036, waist=0.122, waist_deep=0.084, hip=0.214, hip_deep=0.13, glute=0.052, thigh=0.096, calf=0.056, arm=0.04, head=0.97,
                   hair='bun', crop=True, tight=True, look=dict(nose=0.85, lips=1.25)),
     # Plus-size, in leggings and a long top.
     'thick': dict(shoulder=0.178, chest=0.105, bust=0.02, bust_lobe=0.046, waist=0.165, waist_deep=0.112, belly=0.035, hip=0.225, hip_deep=0.145, glute=0.042, thigh=0.106, calf=0.066, arm=0.052, head=0.98,

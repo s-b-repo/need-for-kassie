@@ -95,3 +95,28 @@ test('no house is cut by more than a third, or both cut and moved', () => {
     }
   }
 })
+
+test('an invented garden wall never stands in a street, not even its own inside a sharp bend', () => {
+  let walls = 0
+  for (const [x, y] of [[5, -4], [12, 25], [31, -27], [40, -51], [66, 54], [-43, -16]]) {
+    const city = new City()
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const t = tile(x + i, y + j); if (t) { city.scenery = i || j ? false : 'later'; city.add(x + i, y + j, t) } }
+    const here = city.tiles.get(x + '_' + y)
+    city.enclose(here)
+    const roads = [...city.tiles.values()].flatMap((t) => t.edges).filter((e) => !e.lift)
+    for (const b of here.buildings) {
+      if (b.made !== 'wall') continue
+      walls++
+      const p = b.pts, n = p.length / 4
+      for (let i = 0; i < n - 1; i++) for (let u = 0; u <= 1; u += 0.125) {
+        const px = p[2 * i] + (p[2 * i + 2] - p[2 * i]) * u, pz = p[2 * i + 1] + (p[2 * i + 3] - p[2 * i + 1]) * u
+        for (const e of roads) for (let k = 0; k < e.pts.length / 2 - 1; k++) {
+          const ax = e.pts[2 * k], az = e.pts[2 * k + 1], dx = e.pts[2 * k + 2] - ax, dz = e.pts[2 * k + 3] - az
+          const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1)))
+          assert.ok(Math.hypot(px - ax - dx * t, pz - az - dz * t) > e.full / 2 + 1, `${x}_${y}: a wall stands in ${e.name || 'a street'}`)
+        }
+      }
+    }
+  }
+  assert.ok(walls > 200, String(walls))
+})

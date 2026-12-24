@@ -64,6 +64,22 @@ test('the senseless overtake over the yellow line and into the oncoming, take ba
   assert.ok(bays.every((o) => o > OUT - 0.6), 'at the kerb, not in the lane')
 })
 
+test('when the hour turns, cars out of sight change hands; those beside the player do not', () => {
+  const t = new Traffic(city, 1400), player = place()
+  t.drink = 0.003
+  for (let k = 0; k < 40; k++) t.update(1 / 20, player, { grip: 1 })
+  const near = new Map(), drunk = () => { let n = 0, all = 0; for (let i = 0; i < t.n; i++) if (t.drv[i]) { all++; if (t.drv[i].wild === 1) n++ } return n / all }
+  for (let i = 0; i < t.n; i++) if (Math.hypot(t.x[i] - player.x, t.z[i] - player.z) < 230) near.set(i, t.drv[i])
+  t.drink = 0.06
+  t.update(1 / 20, player, { grip: 1 })
+  assert.ok(drunk() > 0.035 && drunk() < 0.085, 'night: ' + drunk())
+  assert.ok(near.size > 5)
+  for (const [i, d] of near) assert.equal(t.drv[i], d)
+  t.drink = 0.002
+  t.update(1 / 20, player, { grip: 1 })
+  assert.ok(drunk() < 0.02, 'morning: ' + drunk())
+})
+
 test('red robots: most of the senseless drive on, ordinary drivers do not', () => {
   const run = (share) => {
     const t = new Traffic(city, 900, 11), player = place(), was = new Map()

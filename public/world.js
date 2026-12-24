@@ -27,10 +27,11 @@ import { createRenderer, createLook } from './look.js'
 import { createFlora } from './flora.js'
 import { createWear, planHeaves } from './roadwear.js'
 import { openGround } from './ground.js'
-import { createWalkers } from './walkers.js'
+import { FIGURES, createWalkers } from './walkers.js'
 import { createMoments } from './streetmoments.js'
 import { createCrimes } from './crimes.js'
-import { createBubbles, createReactions } from './reactions.js'
+import { createOpenMic } from './openmic.js'
+import { createBubbles, createReactions, clipOf, voiceId, voiceOf } from './reactions.js'
 import { createBlood } from './blood.js'
 import { createHighway } from './highway.js'
 import { createBarriers } from './barriers.js'
@@ -368,7 +369,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     <div id="rw-callout" hidden aria-live="polite"><small id="rw-callout-sub"></small><strong id="rw-callout-main"></strong></div>
     <div id="rw-toast" aria-live="polite"></div><div id="rw-flash"></div><div id="rw-result" hidden aria-live="polite"></div>
     <aside id="rw-customizer" hidden aria-label="Live car customizer"></aside>
-    <div id="rw-hint" hidden>W A S D drive · Space handbrake · Shift boost · 1 tactical gadget · F3 live editor · C camera · B robots · Z fine · X cooldrink · G give · J jobs · O radio · L slow-mo · V photo · I carry · 4 walk in · U online · Y callout · F2 telemetry · F8 free will · F9 record · Tab map · R recover · Esc menu</div>
+    <div id="rw-hint" hidden><strong>Driving</strong>${[['W A S D', 'Drive and brake'], ['Space', 'Handbrake'], ['Shift', 'Boost'], ['R', 'Back on the road'], ['J', 'Jobs'], ['Tab', 'Map'], ['Esc', 'Menu, all keys']].map(([k, what]) => `<kbd>${k}</kbd><span>${what}</span>`).join('')}</div>
     <a id="rw-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors · ODbL</a>
     <div id="rw-panel" hidden></div>
     <div id="rw-loading"><label>Gauteng &nbsp; / &nbsp; South Africa</label><strong>Loading streets…</strong><span>Reading the local map</span></div>`
@@ -3104,6 +3105,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     if (!ok) return say('The starting street is unavailable')
     clearUnrestStops()
     Object.assign(car,makeCar(start.x,start.z,start.h))
+    // drive() finds the height, but it does not run before GO: without one the countdown was a black screen.
+    car.y = city.surface(car.x, car.z, ground(car.x, car.z) + 1).y
     wear.reset(0)
     car.surge = 0; car.hidden = false; car.dents = null
     soak = wreck = speeding = 0
@@ -3763,7 +3766,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     const about = el('details', 'rw-about')
     about.append(
       el('summary', '', 'Controls, keys & map credits'),
-      el('p', '', 'Keys: WASD / Arrows drive · Space handbrake · Shift boost · 1 tactical gadget (Jammer/EMP/Smoke/Flipper/Surge) · 2 taxi hoot · F3 live car & lights editor · C camera · B robots · Z fine · X cooldrink · G give · J jobs · Q/E contacts · O radio · L slow-mo · V photo · I boot/carry · 4 walk in · U online · Y callout · F2 telemetry · F4 empire · F6 guild · F7 mod/I2P · F9 record · Tab map · R recover · Esc menu.'),
+      el('p', '', 'Keys: WASD / Arrows drive · Space handbrake · Shift boost · 1 tactical gadget (Jammer/EMP/Smoke/Flipper/Surge) · 2 taxi hoot (hold to keep hooting) · 0 whistle · F3 live car & lights editor · C camera · B robots · Z fine · X cooldrink · G give · J jobs · Q/E contacts · O radio · L slow-mo · V photo · I boot/carry · 4 walk in · U online · Y callout · F2 telemetry · F4 empire · F6 guild · F7 mod/I2P · F9 record · Tab map · R recover · Esc menu.'),
       el('p', '', 'Street name: escapes, hot jobs, forced roadblocks, crew ranks and story wins raise it; a bust lowers it.'),
       el('p', '', `${manifest.name}: ${st.drivable_km.toLocaleString()} km of streets and ${(st.building_records ?? st.buildings).toLocaleString()} building outlines at 1:1 scale. ${terrain.flat ? 'This map pack has no elevation, so the ground is flat.' : 'Ground heights come from a 30 m satellite elevation model, smoothed to bare earth. Bridge decks are modelled.'} ${st.footprint_buildings ? 'Most outlines were detected by machine from imagery and some are wrong. ' : ''}Facades, garden walls, trees, parked cars and people are generated. ${st.height_estimator?.height_dataset ? 'Most building heights are estimated from satellite imagery, and a tall building without a mapped height is usually drawn too low.' : 'Nearly all building heights are estimates.'}`),
       el('p', '', credits),
@@ -4676,7 +4679,13 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   // Drama, dancers and phones on the pavement (streetmoments.js).
   const moments = createMoments({ scene, city, ground, random, walkers, layer: yellLayer, say, pay, cue, voice: (id, o) => stage.pavement(id, o), clean: () => { try { return localStorage.getItem('kassie-voice-rating') === 'clean' } catch { return false } } })
   // Crimes to break up (crimes.js), and what people do when they are hooted or whistled at (reactions.js).
-  const streetTalk = createBubbles({ layer: yellLayer, city }), bother = createReactions({ walkers, bubbles: streetTalk, random })
+  const streetTalk = createBubbles({
+    layer: yellLayer, city,
+    speak(p, text) {
+      const { rate } = voiceOf(p), dx = p.x - car.x, dz = p.z - car.z, d = hypot(dx, dz)
+      stage.street(clipOf(text, p), { distance: d, rate, pan: d > 1 ? (dx * cos(car.h) + dz * sin(car.h)) / d : 0 })
+    },
+  }), bother = createReactions({ walkers, bubbles: streetTalk, random })
   const crimes = createCrimes({
     scene, city, ground, random, walkers, bubbles: streetTalk, storage, say, pay,
     buildCar: (look) => buildCar(look, { detail: low ? 0 : 1 }),
@@ -4687,7 +4696,34 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
       else if (name === 'crime-hit') { stage.play('body-thud', 0.9); bump(2 + detail.speed * 0.2) }
     },
   })
+  // A rare evening on the police radio (openmic.js), and everybody with something to say about it.
+  const mic = createOpenMic({ storage, random, tell: (l) => stage.broadcast(l), noise: (name, gain) => stage.play(name, gain), file: (who, text) => voiceId(who + text) + '-r.ogg' })
+  let remarkIn = 8, jobRemarkIn = 25
+  function micFrame(dt) {
+    const on = mic.frame(dt, { hours, free: !racing() && !bust && !travelling && !cutting && chase.heat <= 0, clear: !cutting && !bust && !travelling })
+    if (on === 'start') { remarkIn = 22; jobRemarkIn = 40; say('Somebody has left a police radio on. All of Gauteng can hear this', 5) }
+    else if (on === 'end') say('The channel goes quiet. Nobody will forget that', 4)
+    else if (on === 'next-day') say('The whole city is talking about Constable Mokoena', 5)
+    if (!mic.live && !mic.after) return
+    // Whoever is on the job with you has heard it as well.
+    if (mic.live && (job || mission) && (jobRemarkIn -= dt) <= 0) { jobRemarkIn = 50 + 30 * random(); say('Mavis: “' + mic.remark('job') + '”', 6) }
+    if ((remarkIn -= dt) > 0) return
+    remarkIn = 2
+    let best = null, bd = 26
+    for (const p of walkers.people) {
+      if (p.state !== 'up' || p.pin || p.path || p.crime || p.odd || p.drunk || p.fear > 0 || p.dodge > 0 || FIGURES[p.kind] === 'child') continue
+      const d = hypot(p.x - car.x, p.z - car.z)
+      if (d < bd) { bd = d; best = p }
+    }
+    if (!best) return
+    remarkIn = mic.live ? 9 + 7 * random() : 16 + 18 * random()
+    // To somebody beside them, if there is anybody.
+    const to = walkers.people.find((q) => q !== best && q.state === 'up' && hypot(q.x - best.x, q.z - best.z) < 5) ?? car
+    best.wait = 4.5; best.act = mic.live && random() < 0.4 ? 1 : 2; best.face = atan2(to.x - best.x, best.z - to.z)
+    streetTalk.say(best, mic.remark(mic.live ? 'live' : 'after'))
+  }
   function talkBack(dt) {
+    micFrame(dt)
     // Held down, the hooter goes on hooting.
     if (!paused && $('panel').hidden && keys.has('Digit2')) honkHoot()
     for (const n of bother.frame(dt, car)) {
@@ -4807,7 +4843,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   }
 
   // ---- simulation -------------------------------------------------------------------------------
-  const env = { grip: 1, dt: 1 / 120 }
+  // corner: street cornering (handling.js), for the player and, through fair(), for everybody else.
+  const env = { grip: 1, dt: 1 / 120, corner: 1 }
   function props(c, isPlayer) {
     const kx = floor(c.x / 25), kz = floor(c.z / 25)
     for (let i = -1; i <= 1; i++)
@@ -4895,6 +4932,8 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   function offence(level, range) {
     // Nobody pulls over a race the Cabinet is in.
     if (job?.ministers && chase.heat <= 0) return
+    // Nor somebody who is stopping a crime, for what gets scratched on the way (crimes.js).
+    if (level <= 1 && chase.heat <= 0 && (crimes.after || (mic.live && random() < 0.6))) return // or while they are all listening (openmic.js)
     cue('offence')
     if (chase.heat > 0) {
       if (chase.heat < 3) seenDoing(level)
@@ -5141,8 +5180,15 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
     }
     return out
   })()
+  let patrols = 0
   function tickRoamers(dt) {
     for (const rv of roamers) {
+      // Parked beside a radio, or suspended for laughing (openmic.js). Never while you are looking at them.
+      if (rv.kind === 'patrol') {
+        rv.post ??= ((patrols++ % 4) + 0.4) / 4
+        if (rv.post < mic.away && (rv.gone || hypot(rv.x - car.x, rv.z - car.z) > 400)) { rv.gone = true; rv.x = rv.z = 1e7; continue }
+        rv.gone = false
+      }
       const pts = rv.road, n = pts.length / 2
       if (n < 2) continue
       const i0 = clamp(rv.seg, 0, n - 2), i1 = i0 + 1
@@ -5243,6 +5289,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   const PLAYED = 'need-for-kassie:played:1'
   let played = Number((storage ?? localStorage).getItem(PLAYED)) || 0, playedSaved = played, owedTotal = 0, orderIn = 20, wasSuspended = false
   const cams = createCameras(cameraRows), licence = createLicence(storage ?? undefined), camWarned = new Map()
+  let newcomer = played < 60, drivenFor = 0
   const savePlayed = () => { try { (storage ?? localStorage).setItem(PLAYED, String(round(played))); playedSaved = played } catch {} }
   // The throttled savers (docket points, bent-contact clocks, hustle lifetime) only write every
   // few seconds while driving. Flush them when a panel opens (above), when free roam is left
@@ -5253,6 +5300,12 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   document.addEventListener('visibilitychange', flushOnHide)
   function cameraRules(dt, limitKmh) {
     played += dt
+    // A new player's key card (#rw-hint): up until they have driven for twelve seconds.
+    if (newcomer) {
+      if (car.speed > 5) drivenFor += dt
+      newcomer = drivenFor < 12
+      $('hint').hidden = !newcomer
+    }
     if (played - playedSaved > 15) savePlayed()
     for (const e of cams.frame(car, { limit: limitKmh, now: played })) {
       const t = licence.speeding(e.kmh, e.limit, played)
@@ -7819,7 +7872,7 @@ export async function openWorld({ build, race = null, mission = null, audio = nu
   } else say('Jozi   /   Simmonds Street    •    Esc for menu', 3)
   // Scripted checks and the desktop self-test drive the world through this handle.
   window.__roam = {
-    crimes, bother, streetTalk,
+    crimes, bother, streetTalk, mic, roamers,
     // What the radio's talk between songs knows about the drive (banter.js segment).
     get radioState() { return { car: FLEET[build.vehicle]?.name ?? 'car', road: $('name')?.textContent || '', place: $('suburb')?.textContent || '', kmh: car.speed * 3.6, stars: floor(chase.heat), dark: blackout, rain: /rain|storm/.test(weather?.kind ?? ''), night: (weather?.night ?? 0) > 0.5 } },
     car, city, traffic, chase, hunters, ragers, rage, slips, ministerRace, extras, hustle, get potholes() { return potholes }, get struck() { return struck }, manifest, settings, proj, keys, weather, unrest, terrain, marshals, watch, junctionArt, rubble,

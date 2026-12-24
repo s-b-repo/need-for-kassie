@@ -108,6 +108,7 @@ export const EVENTS = {
   takedown: { sfx: 'takedown', gain: 0.95, wait: 0.3 },
   // A speed camera fires (world.js cameraRules): the flash, never a voice.
   'camera-flash': { sfx: 'speedcam', gain: 0.7, wait: 1.5 },
+  photo: { sfx: 'speedcam', gain: 0.45, wait: 0.3 }, // a clip filmed on the pavement (streetmoments.js, impulse.js)
   // Guns (gunplay.js): Sbu's shots, enemy fire (gun-far { distance }), a round that bulletproof glass or
   // armour turned away, and KSS control on the scanner when shots are fired.
   'gun-fire': { sfx: 'gunshot', gain: 0.9, wait: 0.05 },
@@ -594,6 +595,7 @@ export function createSoundstage({
     const seconds = Number.isFinite(line.seconds) && line.seconds > 0 ? line.seconds : undefined
     talkingUntil = now() + (seconds ?? 3)
     talkingRank = rank // 9: nothing in the world talks over a scene
+    follow = null
     if (audio && sound()) load('voice:' + line.id, line.file).then((buffer) => {
       if (!buffer || gone || hushed || !sound() || recent.at(-1) !== line.id) return
       utter({ line, via: SELF, level: 1, buffer, scene: true })
@@ -621,6 +623,50 @@ export function createSoundstage({
       src.start()
     }).catch(() => {})
     return line.seconds
+  }
+
+  // Somebody on the pavement answering back (reactions.js, crimes.js): one of the short clips in assets/talk, at
+  // the pitch of whoever says it. Only the last few are kept decoded; the story's own voices go first.
+  const street_ = new Map()
+  function street(file, { distance: d = 0, rate = 1, pan = 0 } = {}) {
+    if (gone || hushed || !audio || !sound() || (now() < talkingUntil && talkingRank >= 2)) return
+    const level = clamp(1.05 - d / 48, 0, 1)
+    if (level < 0.05) return
+    const key = 'talk/' + file
+    let got = street_.get(key)
+    street_.delete(key)
+    if (!got) got = Promise.resolve().then(() => fetcher(base + key)).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(key)))).then((b) => audio.decodeAudioData(b)).catch(() => null)
+    street_.set(key, got)
+    if (street_.size > 24) street_.delete(street_.keys().next().value)
+    got.then((buffer) => {
+      if (!buffer || gone || hushed || !sound()) return
+      const src = audio.createBufferSource(), g = audio.createGain(), side = audio.createStereoPanner?.()
+      src.buffer = buffer
+      src.playbackRate.value = rate
+      g.gain.value = 0.9 * level
+      src.connect(g)
+      if (side) { side.pan.value = clamp(pan, -0.8, 0.8); g.connect(side); side.connect(bus.voice) } else g.connect(bus.voice)
+      src.onended = () => { src.disconnect?.(); g.disconnect?.(); side?.disconnect?.() }
+      src.start()
+    })
+  }
+
+  // A line on the police radio that is not in soundstage.json (openmic.js): spoken, with its caption, by a file in
+  // assets/talk. False when somebody else is talking: the host tries again.
+  function broadcast({ who, text, file }) {
+    if (gone || hushed || now() < talkingUntil) return false
+    const line = { id: 'mic', speaker: who, language: 'open channel', text, english: '' }, guess = 1.2 + text.length * 0.06
+    talkingUntil = now() + guess + 0.3; talkingRank = 1
+    if (!audio || !sound() || !file) { caption(line, RADIO, guess + 1); return true }
+    fetcher(base + 'talk/' + file).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(file)))).then((b) => audio.decodeAudioData(b)).then((buffer) => {
+      if (gone || hushed || !sound()) return
+      silence()
+      talkingUntil = now() + buffer.duration + 0.4
+      caption(line, RADIO, buffer.duration + 1.2)
+      play('radio-on', 0.35)
+      utter({ line, via: RADIO, level: 1, buffer }, 0, 0.12)
+    }).catch(() => { if (!gone) caption(line, RADIO, guess + 1) })
+    return true
   }
 
   // ---- events -------------------------------------------------------------------------------------
@@ -961,6 +1007,8 @@ export function createSoundstage({
     speak,
     scene,
     pavement,
+    street,
+    broadcast,
     hush,
     play,
     get lines() { return lines },

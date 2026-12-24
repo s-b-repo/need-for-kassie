@@ -12,6 +12,7 @@
 /public/assets/sponsor-*
 
 # Packaged builds and their checksums.
+/releases/
 *.zip
 *.zip.sha256
 

@@ -9,6 +9,7 @@ import { Peer, addresses } from './peer.mjs'
 import { MeshPeer, compatOf } from './net/bridge.mjs'
 import { createCollector, check as checkReport, LIMITS as REPORT } from './tools/ad-collector.mjs'
 import { checkVersion, createAdSource } from './online.mjs'
+import { createMapSetup } from './tools/get-map.mjs'
 import { openBrowser, openWindow, remember, running } from './open.mjs'
 
 const ticket = randomBytes(24).toString('hex')
@@ -72,6 +73,9 @@ const online = !process.argv.includes('--offline') && !/^(1|true|yes|on)$/i.test
 const own = JSON.parse(await readFile(new URL('package.json', import.meta.url), 'utf8'))
 let release = { version: own.version, state: online ? 'checking' : 'offline' }
 checkVersion({ version: own.version, online }).then((r) => { release = r })
+// A fresh copy has no map tiles yet: they are fetched and checked while the game is already open. The page
+// shows how far it is (public/mapsetup.js), and a drive waits for it.
+const mapSetup = createMapSetup({ online })
 const advertyOn = existsSync(new URL('public/vendor/adverty/config.json', import.meta.url))
 const adCsp = advertyOn ? ' https://adverty.com https://*.adverty.com' : ''
 const adSource = createAdSource({ online })
@@ -93,9 +97,14 @@ function readBody(req, cap) {
 const local = http.createServer(async (req, res) => {
   try {
     const at = req.url.split('?')[0]
-    if (at === '/version.json' || at.startsWith('/ads/')) {
+    if (at === '/version.json' || at === '/map-setup.json' || at.startsWith('/ads/')) {
       if (req.headers.host !== address || (req.method !== 'GET' && req.headers.origin !== 'http://' + address)) throw Error()
       if (at === '/version.json' && req.method === 'GET') return sendJson(res, release)
+      // How far the map is; a POST tries again after a failure.
+      if (at === '/map-setup.json') {
+        if (req.method === 'POST') { mapSetup.start(); await null } else if (req.method !== 'GET') throw Error()
+        return sendJson(res, mapSetup.status)
+      }
       // The advert list: cybersec.org.za's, checked; without it the one shipped in public/assets.
       if (at === '/ads/sponsors.json' && req.method === 'GET') {
         const list = await adSource.sponsors()
@@ -131,7 +140,7 @@ const local = http.createServer(async (req, res) => {
       path.includes('..') ||
       // vendor/<id>/: optional ad-network SDKs (public/adnetwork.js), installed by hand and gitignored. Absent, they
       // return 204/404, and adnetwork.js stays off; never loaded without the player's consent.
-      !/^\/(map\/(ground\/)?|assets\/(music\/)?|vendor\/(anzu|gadsme|adverty|frameplay)\/((core|utils)\/)?)?[\w-]+(\.[\w-]+)*\.(html|js|woff2|css|svg|json|bin|webp|ktx2|wasm|ogg|txt)$/.test(path) ||
+      !/^\/(map\/(ground\/)?|assets\/(music\/|talk\/)?|vendor\/(anzu|gadsme|adverty|frameplay)\/((core|utils)\/)?)?[\w-]+(\.[\w-]+)*\.(html|js|woff2|css|svg|json|bin|webp|ktx2|wasm|ogg|txt)$/.test(path) ||
       !mime
     )
       throw Error()
@@ -249,6 +258,7 @@ function listen(n) {
   local.listen(n, '127.0.0.1')
 }
 local.on('listening', () => {
+  mapSetup.start()
   address = '127.0.0.1:' + port
   const url = 'http://' + address + '/#' + ticket
   console.log('Need for Kassie • local game service\n' + url + '\nCtrl+C to shut down')

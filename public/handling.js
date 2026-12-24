@@ -50,6 +50,15 @@ const AID = {
   hold: 25, // yaw pull, 1/s², per radian of rear slip beyond its peak
   spin: 6, // pull, 1/s, on yaw faster than the tyres can bend the path
 }
+// Street cornering at env.corner = 1 (the open world, for every car in it), scaled by the aids: raw stays raw.
+const CORNER = {
+  side: 0.5, // extra side grip; braking and drive keep their own
+  brakeF: 0.5, brakeR: 0.3, // what AID.brakeF and brakeR become, so a braking car still turns
+  ease: 0.45, // and AID.ease
+  pull: 1, // handbrake: how hard the path is bent after the nose, as a share of tyre grip
+  angle: 0.6, // handbrake: the slide angle held at speed, radians, instead of spinning round
+  hold: 14, calm: 5, // the yaw pull, 1/s², and damping, 1/s, that hold it
+}
 
 // ---- the driven car ---------------------------------------------------------------------------
 const SUP = {}, SLOPE_SUP = {}
@@ -69,7 +78,8 @@ export const street = (s) => ({
 })
 const BODY = { length: 4.3, width: 1.8, wheelbase: 2.6 }
 // input: { gas 0..1, brake 0..1, dir −1..1 (analog), hand, boost }.
-// env: { dt, grip (weather: 1 dry), assist (0 raw … 1 keyboard aids, the default) }.
+// env: { dt, grip (weather: 1 dry), assist (0 raw … 1 keyboard aids, the default), corner (0 the plain
+// tyres, the default … 1 street cornering) }.
 // body: { length, width, wheelbase, height }. spec: { top m/s, acc m/s², grip, power, duration, drive? }.
 // The brake pedal reverses a car that is standing, and the throttle stops one that is rolling back.
 export function drive(c, k, s, env, city, body = BODY) {
@@ -95,6 +105,10 @@ export function drive(c, k, s, env, city, body = BODY) {
   const driftMode = !!env.drift
   const steerRate = clamp(env.steerRate ?? 1, 0.5, 2)
   const aid = clamp(env.assist ?? 1, 0, 1) * (driftMode ? 0.55 : 1)
+  const arcade = clamp(env.corner ?? 0, 0, 1) * aid, muSide = MU_SIDE * (1 + CORNER.side * arcade)
+  const brakeF = AID.brakeF + (CORNER.brakeF - AID.brakeF) * arcade, brakeR = AID.brakeR + (CORNER.brakeR - AID.brakeR) * arcade
+  const lean = LEAN / (1 + CORNER.side * arcade) // stiffer springs for the harder cornering
+  const letOff = AID.ease + (CORNER.ease - AID.ease) * arcade
   const dead = c.damage >= 1
   const gas = dead ? 0 : clamp(+k.gas || 0, 0, 1), pedal = clamp(+k.brake || 0, 0, 1)
   const want = clamp(+k.dir || 0, -1, 1), hand = !!k.hand
@@ -185,7 +199,7 @@ export function drive(c, k, s, env, city, body = BODY) {
       // until the front bites. Not in drift mode or on the handbrake, which are for sliding.
       if (!driftMode && !hand) {
         const wide = clamp((abs(asked) - abs(turn)) / 0.05, 0, 1) * help
-        if (thrust > 0) thrust *= 1 - AID.ease * wide
+        if (thrust > 0) thrust *= 1 - letOff * wide
         boost *= 1 - wide
       }
       // When the rear steps out, steer into the slide. The handbrake asks for the slide, so not then.
@@ -196,7 +210,7 @@ export function drive(c, k, s, env, city, body = BODY) {
     // ---- forces ----
     let ax = 0, ay = 0, spinning = 0, grip = 0 // spinning: drive or braking past the limit. grip: slip angle over its peak.
     // Yaw and side speed of a car rolling without slip, used at low speed. Grip still caps the turn.
-    const firm = MU_SIDE * mu * G, tight = firm / max(abs(u), 4)
+    const firm = muSide * mu * G, tight = firm / max(abs(u), 4)
     const yawK = clamp((u * Math.tan(turn)) / L, -tight, tight)
     let yaw = (yawK - c.w) * 10
     if (!flying) {
@@ -224,8 +238,8 @@ export function drive(c, k, s, env, city, body = BODY) {
       const askR = driveR - rollR * (stop * BRAKES * capR + hold * (1 - front))
       // The friction circle. With aids, drive and braking give way to a tyre that is cornering hard;
       // raw, they take what they ask for and the tyre keeps only what is left for side force.
-      const mostF = 1 - help * (1 - (askF * alongF > 0 ? AID.traction : AID.brakeF)) * slipF * slipF
-      const mostR = 1 - help * (1 - (askR * u > 0 ? AID.traction : AID.brakeR)) * slipR * slipR
+      const mostF = 1 - help * (1 - (askF * alongF > 0 ? AID.traction : brakeF)) * slipF * slipF
+      const mostR = 1 - help * (1 - (askR * u > 0 ? AID.traction : brakeR)) * slipR * slipR
       // Raw, a wheel asked for more than it has spins or locks and holds a little less than its best.
       const overF = abs(askF) / capF, overR = abs(askR) / capR, past = 0.9 + 0.1 * aid
       const useF = clamp(askF / capF, -mostF, mostF) * (overF > 1 ? past : 1)
@@ -233,8 +247,8 @@ export function drive(c, k, s, env, city, body = BODY) {
       spinning = (max(overF, overR, 1) - 1) * (1 - 0.6 * aid)
       const pushF = useF * capF, pushR = useR * capR
       // Side forces fade out with the tyre model at low speed.
-      const acrossPushF = -real * MU_SIDE * muF * loadF * slipF * sqrt(max(1 - useF * useF, SPIN_SIDE * SPIN_SIDE))
-      let sidePushR = -real * MU_SIDE * muR * loadR * slipR * sqrt(max(1 - useR * useR, SPIN_SIDE * SPIN_SIDE))
+      const acrossPushF = -real * muSide * muF * loadF * slipF * sqrt(max(1 - useF * useF, SPIN_SIDE * SPIN_SIDE))
+      let sidePushR = -real * muSide * muR * loadR * slipR * sqrt(max(1 - useR * useR, SPIN_SIDE * SPIN_SIDE))
       let alongR = pushR
       if (hand) {
         // Locked rear wheels drag straight against the way they slide, so they hardly resist turning.
@@ -255,6 +269,15 @@ export function drive(c, k, s, env, city, body = BODY) {
         yawT -= help * AID.calm * c.w * clamp((abs(rearSlip) - 1.2 * PEAK_R) / PEAK_R, 0, 1)
         yawT += help * AID.hold * sign(rearSlip) * clamp(abs(rearSlip) - PEAK_R, 0, 0.2)
         if (abs(c.w) > most) yawT -= help * AID.spin * (c.w - sign(c.w) * most)
+      }
+      if (hand && arcade > 0 && u > 0 && sp > 1) {
+        // Handbrake turn: the path follows the nose (a push square to the travel, so it costs no speed),
+        // and at speed the slide is held at an angle. Slowly, the car still swings right round.
+        const skew = atan2(v, u), push = -arcade * real * CORNER.pull * mu * G * clamp(skew / 0.35, -1, 1)
+        ax -= (push * v) / sp
+        ay += (push * u) / sp
+        const over = max(0, abs(skew) - CORNER.angle), keep = arcade * real * smooth(9, 16, sp)
+        yawT += keep * (CORNER.hold * sign(skew) * over - CORNER.calm * c.w * clamp(over / 0.15, 0, 1))
       }
       yaw = yawT + (1 - real) * yaw
       grip = max(abs(rearSlip) / PEAK_R, abs(angleF) / PEAK_F)
@@ -281,7 +304,7 @@ export function drive(c, k, s, env, city, body = BODY) {
     // Sprung body: dives under braking, squats under power, leans out of a turn.
     c.pv += (SPRING * SPRING * (PITCH * gx - c.pitch) - 2 * DAMP * SPRING * c.pv) * h
     c.pitch += c.pv * h
-    c.rv += (SPRING * SPRING * (LEAN * ay - c.roll) - 2 * DAMP * SPRING * c.rv) * h
+    c.rv += (SPRING * SPRING * (lean * ay - c.roll) - 2 * DAMP * SPRING * c.rv) * h
     c.roll += c.rv * h
     const loose = flying ? 0 : real * max(clamp((grip - 1) / 1.5, 0, 1), clamp(spinning / 0.3, 0, 1)) * clamp(sp / 3, 0, 1)
     c.slip += (loose - c.slip) * ease
@@ -369,7 +392,12 @@ export function drive(c, k, s, env, city, body = BODY) {
         const ahead = city.surface(ax, az, on.y, SLOPE_SUP)
         const ah = hump > 0 && !ahead.e && !ahead.roof && city.mapped?.rise ? city.mapped.rise(ax, az, c.h) : 0
         const dy = ahead.y + ah - on.y
-        if (abs(dy) <= 0.2 && (!!ahead.e === !!on.e || abs(dy) <= 0.05)) slopeVy = clamp(dy / probe, -0.4, 0.4) * run
+        // More than 20 cm in the metre is a step, unless it is half of that half way: then it is a steep street,
+        // and the car must follow it down and not hop.
+        const steep = abs(dy) > 0.2 && abs(dy) <= 0.45 && !hump && !!ahead.e === !!on.e && !!ahead.roof === !!on.roof &&
+          abs(city.surface(c.x + (c.vx / run) * 0.5, c.z + (c.vz / run) * 0.5, on.y, SLOPE_SUP).y - on.y - dy / 2) < 0.05
+        if (steep) slopeVy = clamp(dy, -0.4, 0.4) * run
+        else if (abs(dy) <= 0.2 && (!!ahead.e === !!on.e || abs(dy) <= 0.05)) slopeVy = clamp(dy / probe, -0.4, 0.4) * run
       }
       const drop = slopeVy - c.vy
       if (c.air > 0.2 && drop > 4) {

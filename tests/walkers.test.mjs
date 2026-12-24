@@ -357,11 +357,11 @@ test('what each person looks like and how they are posed follows them when other
       const p = walkers.people[i]
       for (const [name, value] of [['aTop', p.top], ['aLegs', p.legs], ['aSkin', p.skin]]) for (let c = 0; c < value.length; c++) assert.equal(a[name].array[value.length * i + c], Math.fround(value[c]))
       assert.deepEqual([...a.aGait.array.subarray(4 * i, 4 * i + 4)], [p.phase, p.gait, p.tilt, p.seed].map(Math.fround))
-      assert.deepEqual([...a.aPose.array.subarray(4 * i, 4 * i + 4)], [p.act + 0.27, -p.head, p.limp, p.bend].map(Math.fround))
+      assert.deepEqual([...a.aPose.array.subarray(4 * i, 4 * i + 4)], [(p.act === 3 && p.round ? 8 : p.act) + 0.27, -p.head, p.limp, p.bend].map(Math.fround))
       assert.ok(p.phase >= 0 && p.phase < 1 && p.gait >= 0 && p.gait <= 2 && p.limp >= 0 && p.limp <= 1 && Math.abs(p.bend) <= 1 && Math.abs(p.head) <= 1.2)
       mesh.getMatrixAt(i, M)
       M.decompose(at, turn, size)
-      assert.ok(Math.abs(at.x - p.x) < 1e-3 && Math.abs(at.z - p.z) < 1e-3 && Math.abs(at.y - p.lift) < 1e-5 && Math.abs(size.x - p.scale) < 1e-5)
+      assert.ok(Math.abs(at.x - p.x) < 1e-3 && Math.abs(at.z - p.z) < 1e-3 && Math.abs(at.y - p.lift) < 1e-5 && Math.abs(size.x - p.scale * p.girth) < 1e-5 && Math.abs(size.y - p.scale) < 1e-5)
       poses.add(p.state)
     }
   }

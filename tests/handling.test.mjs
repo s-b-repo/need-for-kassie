@@ -339,7 +339,7 @@ test('random inputs for a minute never produce a bad number, at any step up to 1
         for (let i = 0, n = Math.round(60 / dt); i < n; i++) {
           if (i % Math.round(0.4 / dt) === 0)
             k = { gas: random() < 0.7 ? random() : 0, brake: random() < 0.25 ? random() : 0, dir: random() * 2 - 1, hand: random() < 0.15, boost: random() < 0.3 }
-          drive(c, k, s, { grip: random() < 0.5 ? 1 : 0.5, dt, assist }, null)
+          drive(c, k, s, { grip: random() < 0.5 ? 1 : 0.5, dt, assist, corner: i % 1200 < 600 ? 1 : 0 }, null)
           const where = `dt 1/${Math.round(1 / dt)}, assist ${assist}, step ${i}`
           assert.ok(finite(c), where)
           assert.ok(c.rpm >= 0 && c.rpm <= 1 && c.slip >= 0 && c.slip <= 1 && Number.isInteger(c.gear) && c.gear >= -1 && c.gear <= 6, where)
@@ -441,4 +441,62 @@ test('a speed hump lifts a car gently at 30 km/h, hops it at 100 and is ignored 
   assert.ok(fast.top < 0.6 && fast.speed > 90 && fast.h < 0.02, `100 km/h: stays straight and keeps its speed ${JSON.stringify(fast)}`)
   assert.ok(deck.top < 0.005, `a hump under a deck lifted the car ${deck.top.toFixed(3)} m`)
   if (process.env.SHOW) console.log({ slow, fast, deck })
+})
+
+// ---- street cornering: env.corner = 1, what world.js drives with ----
+test('a car follows a steep street down without hopping, and still drops off a ledge', () => {
+  const ground = (height) => ({
+    offRoad: () => 0, inWater: () => false, inBuilding: () => false, down: new Set(), collide: () => 0,
+    surface: (x, z, y, out = {}) => Object.assign(out, { y: height(z), ground: height(z), e: null, lift: 0, margin: Infinity, roof: null, cover: null, px: x, pz: z }),
+  })
+  const ride = (height) => {
+    const c = Object.assign(makeCar(0, 0, 0), { vz: -14, speed: 14, y: 0 }), city = ground(height)
+    let gap = 0, landed = 0
+    for (let i = 0; i < 4 / DT; i++) { drive(c, { gas: 0.2 }, taxi, dry, city); gap = max(gap, c.y - height(c.z)); landed = max(landed, c.landed) }
+    return { gap, landed, damage: c.damage }
+  }
+  for (const grade of [0.1, 0.22, 0.27, 0.35]) {
+    const r = ride((z) => grade * min(0, z + 5))
+    assert.ok(r.gap < 0.2 && r.landed === 0 && r.damage === 0, grade + ': ' + JSON.stringify(r))
+  }
+  assert.ok(ride((z) => (z < -10 ? -1.5 : 0)).gap > 1)
+})
+
+const town = { ...dry, corner: 1 }
+// How far the car's path (not its nose) has bent after some seconds, degrees.
+const bent = (v, k, seconds, env) => {
+  const c = run(rolling(v), { dir: 1, ...k }, seconds, { env })
+  return (atan2(c.vx, -c.vz) * 180) / PI
+}
+
+test('street cornering: braking or pulling the handbrake while turning bends the path, not only the nose', () => {
+  for (const s of [80, 110]) {
+    for (const [name, k, gain] of [['brake', { brake: 1 }, 1.8], ['handbrake', { hand: true }, 2], ['coasting', {}, 1.3], ['throttle', { gas: 1 }, 1.2]]) {
+      const plain = bent(s * KMH, k, 1, dry), street = bent(s * KMH, k, 1, town)
+      assert.ok(street > gain * plain, `${name} at ${s} km/h: ${street.toFixed(0)} degrees, ${plain.toFixed(0)} without`)
+    }
+  }
+  assert.ok(bent(80 * KMH, { hand: true }, 1.5, town) > 60)
+  // Left mirrors right, and assist 0 stays raw.
+  const l = run(rolling(25), { dir: -1, hand: true }, 1, { env: town }), r = run(rolling(25), { dir: 1, hand: true }, 1, { env: town })
+  assert.ok(abs(l.x + r.x) < 1e-6 && abs(l.z - r.z) < 1e-6)
+  assert.deepEqual(run(rolling(25), { dir: 1, hand: true }, 1, { env: { ...town, assist: 0 } }), run(rolling(25), { dir: 1, hand: true }, 1, { env: { ...dry, assist: 0 } }))
+})
+
+test('street cornering stays controllable: no spins, clean recovery, same braking distance, less in the wet', () => {
+  for (const s of [taxi, hatch, coupe, street(spec(factory[4]))]) {
+    for (const k of [{}, { brake: 1 }, { gas: 1 }]) {
+      let most = 0
+      run(rolling(40), { ...k, dir: 1 }, 4, { s, env: town, each: (c) => { if (c.speed > 6 && forward(c) > 0) most = max(most, abs(skew(c))) } })
+      assert.ok(most < 20, JSON.stringify(k) + ' slid to ' + most.toFixed(1))
+    }
+    // A handbrake corner, then off it and on the power.
+    const c = run(rolling(30), { hand: true, dir: 1 }, 0.9, { s, env: town })
+    assert.ok(abs(skew(c)) < 70, 'held at ' + skew(c).toFixed(0))
+    run(c, { gas: 1 }, 2.5, { s, env: town })
+    assert.ok(abs(skew(c)) < 3 && abs(c.w) < 0.05 && forward(c) > 15, `skew ${skew(c).toFixed(1)}, speed ${forward(c).toFixed(1)}`)
+  }
+  const stop = (env) => -run(rolling(25), { brake: 1 }, 2, { env }).z
+  assert.ok(abs(stop(town) - stop(dry)) < 0.01)
+  assert.ok(bent(22, { brake: 1 }, 1, { ...town, grip: 0.6 }) < 0.8 * bent(22, { brake: 1 }, 1, town))
 })

@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Cross-platform release bundler for Need for Kassie (Windows, Linux, macOS).
-//   node tools/build-release.mjs --platform=all|linux|win|mac|portable [--include-map] [--include-electron] [--out=dist]
+//   node tools/build-release.mjs --platform=all|linux|win|mac|portable [--include-map] [--include-electron] [--out=folder]
+//
+// Everything lands in releases/v<version>/, out of the way of the game (and out of git).
 //
 // Strictly excludes secrets, git metadata, data/ (raw extracts), vendor ad SDKs, and *.zip files.
 // Always produces deterministic archive layouts with SHA256SUMS.
@@ -21,7 +23,7 @@ const flagVal = (k, def) => {
 const platformArg = flagVal('platform', 'portable')
 const includeMap = args.includes('--include-map')
 const includeElectron = args.includes('--include-electron')
-const outRoot = resolve(root, flagVal('out', 'data/releases'))
+const outRoot = resolve(root, flagVal('out', `releases/v${pkg.version}`))
 
 const BASE_MEMBERS = [
   'run.sh',
@@ -77,9 +79,11 @@ function sha256File(file) {
 }
 
 async function buildOne(target) {
+  // The Electron on this computer only runs on this kind of system: never pack it for another one.
+  const runtime = includeElectron && { linux: 'linux', win: 'win32', mac: 'darwin' }[target] === process.platform
   const label = target === 'linux' ? 'linux-x64'
     : target === 'win' ? 'win-x64'
-    : target === 'mac' ? `mac-${process.arch}`
+    : target === 'mac' ? (runtime ? `mac-${process.arch}` : 'mac')
     : 'portable-all-os'
   const bundleName = `Need-for-Kassie-v${pkg.version}-${label}`
   const stageDir = join(outRoot, 'stage', bundleName)
@@ -96,7 +100,8 @@ async function buildOne(target) {
     if (existsSync(p)) try { chmodSync(p, 0o755) } catch {}
   }
 
-  if (includeElectron) {
+  if (includeElectron && !runtime) console.warn(`${label}: no desktop runtime inside, it plays in a browser window. Build on that system to add it.`)
+  if (runtime) {
     const eDist = join(root, 'desktop/node_modules/electron/dist')
     if (existsSync(eDist)) {
       cpSync(eDist, join(stageDir, 'desktop/node_modules/electron/dist'), { recursive: true })
@@ -113,7 +118,7 @@ async function buildOne(target) {
       '100% fictional Gauteng street-racing & syndicate game.',
       '',
       'Requirements: Node.js 24+ (with OpenSSL 3.5+ for encrypted P2P multiplayer).',
-      'Map pack: if it is not included, the first start downloads it (about 150 MB).',
+      'Map pack: if it is not included, the first start builds it by itself (about 150 MB download, shown in the game).',
       '',
       'Launch:',
       '  Windows : double-click run.bat',
@@ -150,7 +155,8 @@ async function buildOne(target) {
 const targets = platformArg === 'all' ? ['portable', 'linux', 'win', 'mac'] : [platformArg]
 const results = []
 for (const t of targets) results.push(await buildOne(t))
-writeFileSync(
-  join(outRoot, `SHA256SUMS-v${pkg.version}.txt`),
-  results.map((r) => `${r.hash}  ${r.name}`).join('\n') + '\n',
-)
+rmSync(join(outRoot, 'stage'), { recursive: true, force: true })
+// Packages built one at a time share the list: this run's lines replace their older ones.
+const sums = join(outRoot, `SHA256SUMS-v${pkg.version}.txt`), made = new Set(results.map((r) => r.name))
+const kept = existsSync(sums) ? readFileSync(sums, 'utf8').split('\n').filter((l) => l && !made.has(l.slice(66)) && existsSync(join(outRoot, l.slice(66)))) : []
+writeFileSync(sums, [...kept, ...results.map((r) => `${r.hash}  ${r.name}`)].join('\n') + '\n')

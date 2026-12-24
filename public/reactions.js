@@ -155,6 +155,16 @@ export const MOMENT = {
 export const BYSTANDER = ['Hayi, leave them alone!', 'Is he still hooting?', 'It’s personal, I think', 'Take it outside. Oh. You are', 'I’m with the one on foot', 'Yoh, get a room', 'Some people have no hobbies', 'Who is winning?', 'I’ve been here since the third hoot', 'They were just walking!', 'Shame, he’s lonely', 'Somebody take his battery', 'I came out for bread and got a show', 'My money is on the pedestrian', 'It’s the same car as yesterday!', 'That’s not how you make friends', 'He hoots, she hoots, we all hoot', 'Hoot at me, I’m ready!', 'Can you two finish? The baby is asleep', 'Aow, let the person walk']
 
 export const LINES = [HOOT, WHISTLE].flatMap((t) => Object.values(t).flat(2)).concat(Object.values(LAST).flatMap(([, l]) => l), Object.values(PEOPLE).flat(), Object.values(MOMENT).flat(), BYSTANDER)
+// The recording of a line (tools/street_voices.mjs): public/assets/talk/<voiceId>-m.ogg and -f.ogg, then -m2, -m3, -f2 and -f3.
+export const voiceId = (text) => { let h = 2166136261; for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619); return (h >>> 0).toString(36) }
+const HERS = new Set(['woman', 'lady', 'gogo', 'braids', 'baddie', 'curvy', 'thick', 'hoodgirl'])
+// Who speaks: a man's or a woman's recording, and how high this one's voice is. It stays theirs.
+export const VOICES = 3 // people for each line and sex
+export function voiceOf(p) {
+  const f = FIGURES[p.kind], hers = HERS.has(f) || (f === 'child' && p.seed > 0.5)
+  return { sex: hers ? 'f' : 'm', take: Math.floor(p.seed * 7919) % VOICES, rate: (f === 'heavy' || f === 'strong' ? 0.93 : f === 'scrawny' || f === 'youth' ? 1.06 : 1) * (0.88 + 0.26 * ((p.seed * 613) % 1)) }
+}
+export const clipOf = (text, p) => { const { sex, take } = voiceOf(p); return voiceId(text) + '-' + sex + (take ? take + 1 : '') + '.ogg' }
 export const temper = (p) => TEMPERS[floor((p.seed * 997) % TEMPERS.length)]
 // How far gone somebody is after n hoots: 0..4.
 export const stageOf = (n) => (n <= 1 ? 0 : n <= 3 ? 1 : n <= 5 ? 2 : n <= 7 ? 3 : 4)
@@ -276,7 +286,8 @@ export function createReactions({ walkers, bubbles, random = Math.random } = {})
 }
 
 const at = new THREE.Vector3()
-export function createBubbles({ layer = null, city = null } = {}) {
+// speak(p, text): the same words out loud (world.js, soundstage.js street).
+export function createBubbles({ layer = null, city = null, speak = null } = {}) {
   const list = []
   const remove = (i) => list.splice(i, 1)[0].el?.remove()
   return {
@@ -293,6 +304,7 @@ export function createBubbles({ layer = null, city = null } = {}) {
         el.hidden = true
         layer.append(el)
       }
+      speak?.(p, text)
       list.push({ p, el, text, left: seconds || 1.7 + text.length * 0.05 })
       if (list.length > 7) remove(0)
     },

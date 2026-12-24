@@ -26,6 +26,7 @@ import { garage, preview, draw, clock } from './art.js'
 import { radio, stationCount } from './radio.js'
 import { createSoundstage } from './soundstage.js'
 import { loadingScreen } from './loading.js'
+import { createMapSetup } from './mapsetup.js'
 import { createReputation } from './reputation.js'
 import { campaign, stages as CHAPTERS } from './story.js'
 import { wallet, money, purse } from './career.js'
@@ -585,6 +586,7 @@ const soundStage = () => {
 }
 function audioIcon() {
   $('music').setAttribute('aria-pressed', menuMusic && sound)
+  $('audio').setAttribute('aria-pressed', sound)
   $('audio').innerHTML =
     '<svg viewBox="0 0 24 24"><path d="M3 9H7L12 4V20L7 15H3Z ' +
     (sound ? 'M16 8Q20 12 16 16M19 5Q26 12 19 19' : 'M16 9L22 15M16 15L22 9') +
@@ -934,7 +936,7 @@ $('controls').onclick = () =>
     'Controls',
     '<div class="keys">' +
       keyGroup('Driving', [['W', 'S', 'Go · brake'], ['A', 'D', 'Steer'], ['Shift', 'Boost'], ['Space', 'Handbrake (sprint: boost)'], ['C', 'Camera'], ['R', 'Recover the car'], ['L', 'Slow motion'], ['1', 'Tactical gadget'], ['2', 'Taxi hoot'], ['3', 'Film a street scene (stopped beside it)']]) +
-      keyGroup('Free roam', [['Tab', 'Map and fast travel'], ['J', 'Jobs'], ['F3', 'Car and light editor'], ['Q', 'E', 'Your contacts'], ['4', 'Walk in · buy · tip'], ['I', 'Pockets and boot'], ['U', 'Online'], ['Z', 'Pay a fine'], ['X', 'Offer a cooldrink'], ['G', 'Give at a robot']]) +
+      keyGroup('Free roam', [['Tab', 'Map and fast travel'], ['J', 'Jobs'], ['F3', 'Car and light editor'], ['Q', 'E', 'Your contacts'], ['4', 'Walk in · buy · tip'], ['0', 'Whistle at somebody'], ['I', 'Pockets and boot'], ['U', 'Online'], ['Z', 'Pay a fine'], ['X', 'Offer a cooldrink'], ['G', 'Give at a robot']]) +
       keyGroup('World and picture', [['V', 'Photo mode'], ['K', 'Weather'], ['T', 'Time of day'], ['B', 'Robots'], ['N', 'Map zoom'], ['H', 'Pause'], ['F', 'Fullscreen']]) +
       keyGroup('Menus and sound', [['Esc', 'Pause · back'], ['←', '→', 'Change car · move in menus'], ['1 – 9', 'Pick a car in the garage'], ['M', 'Sound'], ['P', 'Menu music · car radio'], ['O', 'Next track'], ['J', 'K', 'L', 'Story showdown']]) +
       '</div><p>Press the accelerator just as GO appears for a quick launch. Hold the centre through fast bends to earn extra boost. Rivals can pass through each other. In a police heat, steer around KSS units and keep moving. A peer race pauses for both drivers, three times a race.</p>' +
@@ -1252,6 +1254,7 @@ function goOnline(stay = false) {
     joinOnline(stay, code, i2pVal)
   }
 }
+const mapSetup = createMapSetup({ root: $('garage') })
 // Free roam lives in world.js, which loads on first use together with three.js and the map.
 async function explore(mission = null, after = null, drive = ride(), race = null) {
   unlock(true)
@@ -1279,8 +1282,11 @@ async function explore(mission = null, after = null, drive = ride(), race = null
     loaded = false
   try {
     await screen.step('Starting the engine', 0.08)
-    const { openWorld } = await import('./world.js')
     const cancelled = () => token !== world || mode !== 'roam'
+    // A fresh copy may still be building its map.
+    await mapSetup.ready(screen.step, cancelled)
+    if (cancelled()) return watch.disconnect()
+    const { openWorld } = await import('./world.js')
     if (cancelled()) return watch.disconnect()
     loaded = true
     story.hide()
@@ -1348,7 +1354,7 @@ async function explore(mission = null, after = null, drive = ride(), race = null
     home()
     modal('Free roam', 'Map unavailable', '<p id="reason"></p>')
     $('reason').textContent =
-      loaded && e?.message
+      (loaded || e?.map) && e?.message
         ? e.message
         : 'The Gauteng street map or the 3D engine is missing from this copy. Rebuild the map tiles, then try again.'
   }

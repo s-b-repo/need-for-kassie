@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Starts Need for Kassie on Linux, macOS and Windows. run.sh and run.bat only find Node and call this.
-// It fetches what a fresh copy lacks, then opens the best window this computer has.
+// It fetches a missing package, then opens the best window this computer has. A missing map is built by
+// play.mjs while the game is open, so the player sees how far it is.
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -49,12 +50,6 @@ async function main() {
     const r = spawnSync('npm ci --ignore-scripts --no-audit --no-fund', { shell: true, stdio: ['ignore', 2, 2], env: { ...env, PATH } })
     if (r.status !== 0) throw Error('That did not work. Check the internet connection and that npm is installed, then start again.')
   }
-  const pack = 'public/map/tiles.pack'
-  if (!existsSync(pack) || !statSync(pack).size) {
-    if (offline) say('The map is missing, so free roam will be empty. Start once without --offline to fetch it.')
-    else await (await import('./tools/get-map.mjs')).getMap({ say }).catch((e) => say(e.message + '\nStarting without the map: free roam will be empty.'))
-  }
-
   if (!has('no-open') && !has('browser')) {
     const shell = findElectron()
     if (shell) {

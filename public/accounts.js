@@ -75,6 +75,14 @@ const KNOWN_KEYS = [
   'need-for-kassie:moderation:1',
   'need-for-kassie:freewill:1',
   'need-for-kassie:impulse:1',
+  'need-for-kassie:street-hero:1',
+  'need-for-kassie:room:1',
+  'need-for-kassie:i2p-port:1',
+  'need-for-kassie:open-mic:1',
+  'need-for-kassie:controls:1',
+  'need-for-kassie:saga-tone:1',
+  'need-for-kassie:tactical:1',
+  'need-for-kassie:visions:1',
 ]
 // Simmonds Dash records are per vehicle: need-for-kassie:simmonds:1:<vehicle>.
 for (let v = 0; v < 24; v++) KNOWN_KEYS.push(`need-for-kassie:simmonds:1:${v}`)

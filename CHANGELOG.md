@@ -2,18 +2,28 @@
 
 What changed in Need for Kassie, newest first. The changelog starts here; for anything older, see the git history.
 
-## Unreleased
+## 0.9.0 (24 December 2026)
 
-Everything changed since commit `c2b2c84` (version 0.8.0), as of 23 December 2026.
+Everything changed since version 0.8.0.
 
 ### Added
 
+- **Stop crimes.** Eight kinds of street crime, from hijackings to cable theft. Drive at the crooks to stop them, ram the getaway car, then stop beside the victim to help. (`crimes.js`)
+- **People react to being hooted and whistled at.** Hold **2** or press **0**. About 380 lines in eight tempers, getting angrier the longer you go on, with a different ending for each temper. (`reactions.js`)
+- **Voices on the pavement.** Those lines are spoken in a different style for each temper, by one of three men or three women, at a pitch of each person's own. The 241 story and police lines that were only subtitles have voices as well. (`tools/street_voices.mjs`)
+- **The open mic.** Very rarely, a constable leaves his radio on at the worst possible moment: a ten-minute scene in 103 lines, with fewer patrols on the road and the whole city talking about it the next day. (`openmic.js`)
+- **Shacks and more kinds of houses.** Seventeen new kinds, from zinc shacks and backyard rooms to thatch, Cape Dutch, Tuscan and flat-roofed modern homes, placed by area. (`dwellings.js`)
+- **Side streets as narrow as the real ones,** with houses moved or trimmed where they stood in the road. (`roadwidths.js`)
+- **A fresh copy builds its own map.** On the first start the game opens straight away and builds the map in the background, with a progress bar in the garage. A drive waits for it on the loading screen. A dropped download goes on where it stopped, a damaged map is replaced, and a failure says why and can be tried again. Before, this only showed in a terminal, and a failure left free roam empty. (`mapsetup.js`, `tools/get-map.mjs`)
+- **Drunk drivers.** Most are on the road from 18:00 to midnight, busiest from 20:00 to 23:00, and more on Friday and Saturday nights, on payday weekends and in December. The hours follow Johannesburg metro police arrests from 2023 to 2025. They weave over the line, turn wide, change speed for no reason, stop short of the line or past it, and sit at a green robot. A few drive without lights. (`baddrivers.js`, `rhythm.js`)
+- **Drivers with no sense.** About one car in 25. They ignore red robots and stop signs, overtake on the shoulder over the yellow line or into the oncoming traffic, and take the bay somebody else was about to reverse into. (`baddrivers.js`)
 - **Trips.** Eat mushrooms and drive into a building: on your screen the car goes straight up the wall, with imaginary KSS cars around you, golden mushrooms to collect and a jump off the roof. Everybody else, online too, sees a car stuck against a wall with its wheels spinning. Two bankies of dagga bring out tokoloshes, mushrooms bring giant hadedas, and too much drink brings ghost taxis. Each starts with an anime close-up. (`visions.js`)
 - **Bra Zakes's five jobs**, offered by phone in free roam, from "Zol and behold" to "The full buffet".
 - **It is a crime.** Swerve past a patrol drunk or high and KSS comes after you. A trip up a wall ends with a drug-driving charge and at least one star. Officers at a roadside stop now notice mushrooms as well.
 - **Kasi taal.** Messages on the screen speak tsotsitaal. Pause → "Kasi taal" sets it to off, a bit or full, and explains the words. More street talk in the trick captions. (`taal.js`)
 - **More to eat and drink:** umqombothi, bunny chow, gemmer and a muffin with something extra in the shops; magwinya, mogodu and umqombothi at the tavern.
 - **Online: who is around.** Each driver gets a street name over the car, and a list shows the five nearest with distance and connection quality. The name is worked out from the random player id, so nothing about you is sent.
+- **Everybody has a face of their own.** About a third of the people on the street look like fashion models: high cheekbones, a clean jaw, full lips, even skin, a little taller. A quarter are the opposite: big or crooked noses, ears that stick out, double chins, bushy brows, spots and bags. The rest are in between. It is the same for men and women, slim and full-figured, and every skin colour, from the deepest brown to pale. Heads are in better proportion, and eyes look less staring. The figures were rebuilt too: shoulders that slope and run into the arms, slimmer necks, fuller braids and locs, soft hairlines and tips, and hips and chests without hard edges. Afros have a soft, uneven edge, front braids hang as one bundle, and somebody with a big belly puts their hands on their hips instead of folding their arms through it. The finest figures are kept for the eight people nearest the car, within 16 metres. (`peoplelook.js`, `walkers.js`, `tools/people_hd.py`)
 - **Characters on the pavement.** Twenty-four kinds of people who act funny, strange or suspicious, or just go about their day: a man photographing strangers, a dancer with no music, a gangster in slippers, a silver statue, somebody walking an iron, a skelm at the car doors, a car guard, people late for work. They bother passers-by, who react, and answer when you hoot (**2**). (`oddballs.js`)
 - **Road rage.** Drivers you hit, scrape, squeeze past, hoot at, tailgate or block get angry. They hoot, shout and brake-test you, and one who snaps chases you in their own car. (`roadrage.js`)
 - **Mistakes.** Police, private security, hit squads and ordinary drivers get things wrong: missed turns, spins, stalls, wrong streets, sleeping at a green robot. KSS control can send units to the wrong street, and an officer can write down the wrong number plate. (`mistakes.js`)
@@ -41,6 +51,8 @@ Everything changed since commit `c2b2c84` (version 0.8.0), as of 23 December 202
 
 ### Changed
 
+- **Releases have their own folder.** `tools/build-release.mjs` and `tools/build-playgama.mjs` write to `releases/v<version>/`; the older packages moved to `releases/old/`. A Windows or macOS package never gets another system's desktop runtime any more.
+- **Faster corners.** In free roam, braking while you turn now turns the car, and a handbrake turn bends the car's path instead of spinning its nose while it slides straight on. Cars also hold about 45 % more grip in a bend, and keep more power through it. Rivals and police drive by the same rules; the Raw assist is unchanged. (`handling.js`)
 - **Online play is smoother and lighter.** Other cars are drawn closer to live on a good line, and stay smooth on an uneven one or far away. The car's build is sent only when it changes and every five seconds, not twenty times a second. Distant drivers use the lighter car model.
 - **Online reconnects.** If everybody goes quiet at once (sleep, a new Wi-Fi), the game looks for drivers again by itself.
 - **Potholes are real holes** with broken edges, stones and rainwater. On ruined streets some are most of a lane wide. Each wheel drops into them separately.
@@ -59,6 +71,10 @@ Everything changed since commit `c2b2c84` (version 0.8.0), as of 23 December 202
 
 ### Fixed
 
+- **Steep streets no longer throw the car about.** Down a slope of more than one in five the car hopped, and was damaged each time it came down. (`handling.js`)
+- **No more garden walls in the road** inside sharp bends. (`roam.js`)
+- **New players see the keys.** A small card shows the main keys on a first drive and goes away after twelve seconds of driving. Before, nothing on screen said how to drive.
+- **Black screen before the Simmonds Dash.** The three-second countdown now shows the street and your rival.
 **Money and jobs**
 
 - City sprints and Solo races paid for the last leg only, so wins were underpaid and losers got nothing.
@@ -115,6 +131,11 @@ Everything changed since commit `c2b2c84` (version 0.8.0), as of 23 December 202
 - Node.js was not found when the game was started from the desktop.
 - The map download needed tools that macOS and Windows may not have.
 - `Play.sh` ignored `--offline`.
+- On a busy or slow computer, starting the game twice could open a second game with an empty garage.
+- Filming a clip on the pavement made no sound.
+- With two or more player profiles, the Switch, Rename and Delete buttons lay on top of each other.
+- The sound button did not tell screen readers whether sound was on.
+- Eight saves, such as the tone of the story and the crimes you stopped, were missing from a profile's list of saves. On a browser that cannot list its storage, deleting the profile left them behind.
 
 **Graphics**
 
@@ -142,5 +163,6 @@ Everything changed since commit `c2b2c84` (version 0.8.0), as of 23 December 202
 ### Tests
 
 - New: `carFaces`, `bughunt`, `bridges`, `roadwear`, `services`, `streetmoments` and `launch`.
+- New checks for all of the code: every import, file, element and save name (`everyfile`), the drawing modules on a stand-in page (`fakepage`), street rules (`streetrules`), and every key, panel, car, part and dialog in a real browser (`tests/keys.py`, `tests/garage.py`).
 - Updated for new save names, the newspaper, the garage tabs and the story side-goal pay.
 - Triangle limits raised for the more detailed cars and street objects.

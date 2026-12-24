@@ -3,7 +3,7 @@
 //   node tools/build-playgama.mjs
 // Output:
 //   data/playgama/site/                     unpacked static site (index.html at root)
-//   Need-for-Kassie-Playgama-v<ver>.zip     ready to upload to Playgama Developer Dashboard
+//   releases/v<ver>/Need-for-Kassie-Playgama-v<ver>.zip     ready to upload to Playgama Developer Dashboard
 //
 // Omits strictly optional assets so the full 1:1 Gauteng map + all 1,039 voice clips stay under 300 MB:
 //   - public/map/ground/   (49.8 MB optional satellite imagery; falls back to bare earth + procedural shade)
@@ -18,10 +18,11 @@ const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const pub = join(root, 'public')
 const outDir = join(root, 'data', 'playgama', 'site')
-const zipPath = join(root, `Need-for-Kassie-Playgama-v${pkg.version}.zip`)
+const zipPath = join(root, 'releases', `v${pkg.version}`, `Need-for-Kassie-Playgama-v${pkg.version}.zip`)
 
 rmSync(outDir, { recursive: true, force: true })
 mkdirSync(outDir, { recursive: true })
+mkdirSync(join(zipPath, '..'), { recursive: true })
 
 cpSync(pub, outDir, {
   recursive: true,

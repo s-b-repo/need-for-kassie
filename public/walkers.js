@@ -9,7 +9,7 @@ import * as THREE from './three.module.min.js'
 import { along } from './roam.js'
 import { streetPack } from './streetPack.js'
 import { walkerSoft } from './softbody.js'
-import { dressPeople } from './peoplelook.js'
+import { dressPeople, LOOK } from './peoplelook.js'
 
 const { sin, cos, hypot, floor, min, max, abs, atan2, sqrt, exp, sign, PI } = Math
 const TAU = 2 * PI
@@ -27,7 +27,7 @@ const UP = 'up', THROWN = 'thrown', DOWN = 'down', RISING = 'rising'
 //   aGait = (phase 0..1 of the stride, gait 0 standing .. 1 walking .. 2 running,
 //            tilt in radians: 0 upright, +π/2 lying face up, −π/2 face down, seed 0..1)
 //   aPose = (arm pose 0 none, 1 phone, 2 talking, 3 arms folded, 4 filming with a phone, 5 dancing,
-//            6 pointing and shouting, 7 hands on the head; plus the arm pivot's x as the fraction,
+//            6 pointing and shouting, 7 hands on the head, 8 hands on the hips; plus the arm pivot's x as the fraction,
 //            head turn in radians towards +x, limp 0..1, crouch 0..1 or −(flailing in the air) 0..1)
 // The feet are placed first (a path over the ground for each ankle) and the legs solved to reach
 // them, so a planted foot stays where it is while the body passes over it. The part between the
@@ -233,6 +233,12 @@ void wkPose(inout vec3 p, inout vec3 n) {
     el = mix(el, 2.25, w7);
     tw = mix(tw, 0.35, w7);
     ab = mix(ab, 0.45, w7);
+    // Hands on the hips: how somebody with a belly stands, whose arms do not fold across it.
+    float w8 = act > 7.5 ? still : 0.0;
+    sh = mix(sh, -0.3, w8);
+    el = mix(el, 1.45, w8);
+    tw = mix(tw, 0.95, w8);
+    ab = mix(ab, 0.62, w8);
     // Thrown, and lying where they landed: arms out, bent in the plane of the ground.
     sh = mix(sh, 1.3 * flail, limp);
     el = mix(el, 0.55 + 0.35 * odd, limp);
@@ -354,13 +360,17 @@ function shoulder(g) {
 
 const TOPS = [0xc9c4b8, 0x2f4a7a, 0x8a2f2a, 0x3a6b4a, 0xd9b23a, 0x1d1f26, 0xe8e6e0, 0x6b4a8a, 0xc96a2a, 0x4f8fb8]
 const LEGS = [0x23262e, 0x2c3e5e, 0x4a4238, 0x6f6a5e, 0x1a1c20, 0x3a4a6a]
-const SKIN = [0x5a3a28, 0x6b4630, 0x7a5238, 0x4a3022, 0x8a6244, 0xb98a66]
+// From the deepest brown to pale, in something like the shares met here and in Cape Town.
+const SKIN = [0x5a3a28, 0x6b4630, 0x7a5238, 0x4a3022, 0x8a6244, 0xb98a66, 0x3a2419, 0x6b4630, 0x9c7150, 0xc99b78, 0xddb596]
+// How many are striking and how many plain-faced; the rest are ordinary. Alike for men and women.
+export const SHARES = { model: 0.32, rough: 0.24 }
 // The figures of people3 and people4, in the packs' order, and how often each is seen (a weight).
 export const FIGURES = ['man', 'worker', 'woman', 'lady', 'youth', 'child', 'elder', 'gogo', 'guard', 'braids', 'locs', 'jogger', 'baddie', 'curvy', 'thick', 'strong', 'heavy', 'scrawny', 'hoodie', 'hoodgirl']
 const SEEN = [3, 2, 3, 3, 3, 1, 2, 2, 2, 4, 3, 2, 5, 5, 3, 3, 2, 2, 2, 3]
 const CROWD = SEEN.flatMap((n, i) => Array(n).fill(i))
 // Dressed up: brighter clothes, coloured hair and make-up. Grown women only.
 const GLAM = new Set(['woman', 'lady', 'braids', 'baddie', 'curvy', 'thick', 'hoodgirl'].map((n) => FIGURES.indexOf(n)))
+const ROUND = new Set([FIGURES.indexOf('heavy'), FIGURES.indexOf('elder')])
 const CHILD = FIGURES.indexOf('child'), OLD = new Set([FIGURES.indexOf('elder'), FIGURES.indexOf('gogo')])
 const GLAM_TOPS = [0xc2185b, 0xf5f1e8, 0x15161b, 0xd9a520, 0x0f7f74, 0xb01030, 0x7a4fc0, 0xff6f61, 0xe9c9b1, 0x3a6fd0]
 const GLAM_LEGS = [0x15161b, 0x2c4f8a, 0x6b0f2a, 0x24406e, 0xe6ddd0, 0x3a1c4a, 0x1f5a50]
@@ -369,7 +379,7 @@ const wrap = (a) => a - TAU * Math.round(a / TAU)
 const ease = (a, b, x) => { const t = min(1, max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
 
 // city: roam.js City. ground(x, z): height. random: () => 0..1. packs: figure packs to try, best first.
-export function createWalkers({ scene, city, ground, random = Math.random, capacity = 110, shadows = true, packs = ['people3', 'people2', 'people'], close = null, closeUp = 10, closeReach = 22 }) {
+export function createWalkers({ scene, city, ground, random = Math.random, capacity = 110, shadows = true, packs = ['people3', 'people2', 'people'], close = null, closeUp = 8, closeReach = 16 }) {
   const time = { value: 0 }
   const material = dressPeople(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0, side: THREE.DoubleSide, shadowSide: THREE.BackSide }), time, walkerVertex)
   // The shadow pass draws with its own material, so that needs the pose as well.
@@ -452,7 +462,15 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     p.top = colour.setHex(pick(glam && dice(31) < 0.75 ? GLAM_TOPS : TOPS)).toArray()
     p.legs = colour.setHex(pick(glam && dice(47) < 0.6 ? GLAM_LEGS : LEGS)).toArray()
     const tone = dice(73), hair = OLD.has(k) ? 6 : glam ? (tone < 0.5 ? 0 : tone < 0.66 ? 2 : tone < 0.82 ? 3 : tone < 0.92 ? 4 : 5) : young || tone < 0.85 ? 1 : 2
-    p.skin = [...colour.setHex(pick(SKIN)).toArray(), hair + (glam ? 0.3 + 0.55 * dice(97) : 0)]
+    const luck = dice(59), look = young ? LOOK.built : luck < SHARES.model ? LOOK.model : luck < SHARES.model + SHARES.rough ? LOOK.rough : LOOK.plain
+    const made = !glam ? 0 : look === LOOK.model ? 0.3 + 0.3 * dice(97) : look === LOOK.rough ? (dice(97) < 0.3 ? 0.85 : 0) : 0.55 * dice(97)
+    p.look = look
+    // Models are a little taller; everybody is a little wider or narrower than the next one.
+    p.tall ??= p.scale
+    p.scale = p.tall * (look === LOOK.model ? 1.035 : 1)
+    p.round = ROUND.has(k) || (look !== LOOK.model && !young && (((p.seed * 97.13) % 1) * 2 - 1) > 0.35) // a belly (peoplelook.js ppShape)
+    p.girth = look === LOOK.model || young ? 1 : 0.95 + 0.13 * dice(37)
+    p.skin = [...colour.setHex(pick(SKIN)).toArray(), hair + made + 8 * look]
     return p
   }
   function person(e, d, side, dir, lane) {
@@ -839,11 +857,11 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
         if (dirty || p._moved) { p._y = ground(p.x, p.z); p._moved = false }
         // Heading 0 faces north (−z) and grows clockwise. The figure looks along local +z.
         q.setFromAxisAngle(up, PI - p.h)
-        m.compose(v.set(p.x, p._y + p.lift, p.z), q, one.setScalar(p.size))
+        m.compose(v.set(p.x, p._y + p.lift, p.z), q, one.set(p.size * p.girth, p.size, p.size))
         r.setMatrixAt(j, m)
         const gait = a.aGait.array, pose = a.aPose.array, o = 4 * j
         gait[o] = p.phase; gait[o + 1] = p.gait; gait[o + 2] = p.tilt; gait[o + 3] = p.seed
-        pose[o] = p.act + r.userData.armX; pose[o + 1] = -p.head; pose[o + 2] = p.limp; pose[o + 3] = p.bend
+        pose[o] = (p.act === 3 && p.round ? 8 : p.act) + r.userData.armX; pose[o + 1] = -p.head; pose[o + 2] = p.limp; pose[o + 3] = p.bend
       }
       // With the finest figures the places in each rig change as people come and go from the camera.
       if (dirty || fine.length) { a.aTop.array.set(p.top, 3 * j); a.aLegs.array.set(p.legs, 3 * j); a.aSkin.array.set(p.skin, 4 * j) }

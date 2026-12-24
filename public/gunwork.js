@@ -249,6 +249,7 @@ export function createGunwork({
     if (!t || t.player || hit.remote) return
     if (t.person) {
       marked.set(t.id, 'down')
+      if (walkers?.people?.[+t.id.slice(1)]?.crime) cue('crook-down') // one of the criminals (crimes.js)
       walkers?.fell?.(hit.at.x, hit.at.z, 1.5, { x: muzzle[0], z: muzzle[2] })
       walkers?.scare?.(hit.at.x, hit.at.z, 45)
       return

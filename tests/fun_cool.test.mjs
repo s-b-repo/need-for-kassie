@@ -261,7 +261,7 @@ test('world.js, CSS, and HTML wire callouts, FX pools, disposal, memoized HUD, a
   }
 
   // CSS rules & animations.
-  assert.match(worldCss, /#rw-hint\s*\{\s*display:\s*none\s*!important;/)
+  assert.match(worldCss, /#rw-hint\[hidden\]/)
   assert.match(worldCss, /#rw-callout\s*\{/)
   assert.match(worldCss, /@keyframes rw-ready-pulse/)
   assert.match(worldCss, /#rw-shift/)

@@ -33,7 +33,11 @@ The tools in `tools/` and `data/audit/scripts/` rebuild them from the sources be
 
 The spoken voice lines (`public/assets/voice-*.ogg`) were generated with [ElevenLabs](https://elevenlabs.io) text-to-speech, using its stock voices and the Eleven v3 model. They were recorded on a paid plan, whose licence allows commercial use; the credit is kept anyway. Lines without a recording are shown as subtitles only.
 
-The lines of the drunk friends outside the bars (`public/assets/voice-bar-*.ogg`, made by `tools/bar_voices.py`) are spoken by flite, the open-source speech engine built into ffmpeg. Their laughter is cut and layered from laughs in three of the recorded lines.
+The lines of the drunk friends outside the bars (`public/assets/voice-bar-*.ogg`) are spoken by flite, the open-source speech engine built into ffmpeg. Their laughter is cut and layered from laughs in three of the recorded lines.
+
+The people on the pavement and the open police radio (`public/assets/talk/`) are spoken by flite as well, and so are the 241 `voice-*.ogg` files at 24 kHz: lines of `soundstage.json` that were never recorded. All of them were made with `node tools/street_voices.mjs --all --flite`.
+
+**Before publishing other voices:** without `--flite`, `tools/street_voices.mjs` uses edge-tts when it is installed, and `tools/bar_voices.py` always does. edge-tts uses the read-aloud service of Microsoft Edge unofficially, and no clear permission to publish its audio was found, so none of it is in this release.
 
 ## Everything else
 

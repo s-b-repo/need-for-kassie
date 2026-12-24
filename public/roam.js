@@ -632,6 +632,35 @@ export class City {
         }
       return false
     }
+    // The same for a whole wall of n points, between its corners too and on its own street: inside a sharp
+    // bend, which comes round to it again.
+    const seen = new Set()
+    const crosses = (line, n, pad) => {
+      seen.clear()
+      const near = (x, z, ax, az, dx, dz, l2, r) => { const t = l2 ? clamp(((x - ax) * dx + (z - az) * dz) / l2, 0, 1) : 0; return hypot(x - ax - dx * t, z - az - dz * t) < r }
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+      for (let i = 0; i < n; i++) { x0 = min(x0, line[2 * i]); x1 = max(x1, line[2 * i]); z0 = min(z0, line[2 * i + 1]); z1 = max(z1, line[2 * i + 1]) }
+      for (let cx = floor((x0 - 14) / CELL); cx <= floor((x1 + 14) / CELL); cx++)
+        for (let cz = floor((z0 - 14) / CELL); cz <= floor((z1 + 14) / CELL); cz++)
+          for (const s of this.cell(cx, cz)?.roads ?? []) {
+            if (seen.has(s)) continue
+            seen.add(s)
+            const { e, i: k } = s
+            if (e.lift && min(e.lift[k], e.lift[k + 1]) > 3) continue
+            const q = e.pts, ax = q[2 * k], az = q[2 * k + 1], bx = q[2 * k + 2], bz = q[2 * k + 3], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz, r = e.full / 2 + pad
+            if (min(ax, bx) - r > x1 || max(ax, bx) + r < x0 || min(az, bz) - r > z1 || max(az, bz) + r < z0) continue
+            for (let i = 0; i < n; i++) {
+              const x = line[2 * i], z = line[2 * i + 1]
+              if (near(x, z, ax, az, dx, dz, l2, r)) return true
+              if (i === n - 1) continue
+              const ux = line[2 * i + 2] - x, uz = line[2 * i + 3] - z, u2 = ux * ux + uz * uz
+              if (near(ax, az, x, z, ux, uz, u2, r) || near(bx, bz, x, z, ux, uz, u2, r)) return true
+              const d = ux * dz - uz * dx, t = ((ax - x) * dz - (az - z) * dx) / d, v = ((ax - x) * uz - (az - z) * ux) / d
+              if (d && t > 0 && t < 1 && v > 0 && v < 1) return true
+            }
+          }
+      return false
+    }
     const built = (x, z) => this.cell(floor(x / CELL), floor(z / CELL))?.walls.some((w) => !w.building.made)
     const real = (x, z) => { const b = this.inBuilding(x, z); return b && !b.made }
     // Walls OpenStreetMap maps (boundary, retaining and noise walls, precast fences), first, so a
@@ -677,6 +706,7 @@ export class City {
           })) continue
           if (this.blocked(line[0], line[1], line[2 * n - 2], line[2 * n - 1], 2.2, false)) continue
           if (this.mapped?.covers(line[0], line[1], line[2 * n - 2], line[2 * n - 1])) continue
+          if (crosses(line, n, 1.4)) continue
           // One plot keeps one kind of wall: plaster, face brick or precast panels.
           const u = hashAt(floor(line[0] / 24), floor(line[1] / 24))
           add(line, 1.45 + 0.75 * ((u * 7.3) % 1), 0, 'wall', u < 0.4 ? 0 : u < 0.72 ? 1 : 2)
@@ -1381,8 +1411,24 @@ export class Traffic {
     const code = signal(node, h, this.time, this.signalMode)
     return code === 'go' || code === 'green'
   }
+  // The hour turned (rhythm.js): cars out of the player's sight change hands, so that the night has its drinkers
+  // at once and not only when enough of the evening's cars have driven off the map.
+  shift(px, pz) {
+    const was = this.drank ?? this.drink, now = this.drink
+    this.drank = now
+    if (now === was) return
+    const turn = now > was ? (now - was) / (1 - was) : 1 - now / was
+    for (let i = 0; i < this.n; i++) {
+      const dv = this.drv[i]
+      if (!dv || this.bad[i] || this.state[i] || !this.edge[i] || hypot(this.x[i] - px, this.z[i] - pz) < 250) continue
+      if ((dv.wild === 1) === now > was || (now > was && dv.wild) || this.random() >= turn) continue
+      const d = (this.drv[i] = newDriver(this.random, { impaired: now > was ? 1 : 0, slow: this.dawdle, senseless: this.senseless }))
+      this.pace[i] = d.pace * PACE[this.kind[i]]
+    }
+  }
   update(dt, player, env = {}) {
     this.time += dt
+    if (this.drink !== this.drank) this.shift(player?.x ?? 0, player?.z ?? 0)
     const { city, x: xArr, y: yArr, z: zArr, h: hArr, v: vArr, s: sArr, off: offArr, vx: vxArr, vz: vzArr } = this
     const { spin: spinArr, timer: timerArr, pace: paceArr, dare: dareArr, halt: haltArr, hold: holdArr, due: dueArr, stuck: stuckArr } = this
     const { verge: vergeArr, vergeSide: vsArr, kind: kindArr, dir: dirArr, lane: laneArr, state: stateArr, sig: sigArr, crashed: crashedArr, ids: idsArr } = this

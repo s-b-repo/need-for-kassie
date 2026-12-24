@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { position, progress, insideGate, length, rivalTime, rivalAt, record } from '../public/dash.js'
@@ -6,6 +7,11 @@ import { spec, stock } from '../public/model.js'
 import { load } from './tiles.mjs'
 const city = new City()
 load(city, 7, -46, 1)
+test('the car stands on the road during the countdown', () => {
+  // makeCar() leaves the height to drive(), which does not run before GO: the camera had none and the screen was black.
+  const world = readFileSync(new URL('../public/world.js', import.meta.url), 'utf8')
+  assert.match(world, /Object\.assign\(car,\s*makeCar\(start\.x,\s*start\.z,\s*start\.h\)\)\n(\s*\/\/.*\n)*\s*car\.y = city\.surface\(/)
+})
 test('both grid lanes and finish stay on the imported Simmonds Street carriageway', () => {
   for (const lane of [-1.85, 1.85])
     for (let s = 0; s <= length; s += 2) {

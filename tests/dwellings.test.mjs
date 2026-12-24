@@ -112,9 +112,10 @@ function place(lat, lon) {
 test('Diepsloot and Soweto: every small home on the map gets a model fitted to its outline', () => {
   for (const [name, lat, lon] of [['Diepsloot', -25.929, 28.011], ['Soweto', -26.2585, 27.8635]]) {
     const { city, tile } = place(lat, lon)
-    const t0 = performance.now()
+    // Processor time: a busy machine does not count against it.
+    const t0 = process.cpuUsage()
     const homes = planDwellings(tile, null, city)
-    const ms = performance.now() - t0
+    const used = process.cpuUsage(t0), ms = (used.user + used.system) / 1000
     const mine = tile.buildings.filter((b) => [LOOK.shack, LOOK.backyard, LOOK.outbuilding, LOOK.township].includes(b.type))
     assert.ok(homes.length > 200, `${name}: ${homes.length} homes`)
     assert.ok(homes.length >= mine.length * 0.9, `${name}: ${homes.length} of ${mine.length} drawn`)

@@ -564,6 +564,22 @@ textarea {
   width: 100%;
   margin-top: 0.8rem;
 }
+/* Buttons that share a line with a name (the profile list): side by side, and the line grows to hold them. */
+article .row:has(.choice, .action) {
+  height: auto;
+  min-height: 4.2rem;
+  gap: 1rem;
+  padding: 0.6rem 0;
+}
+article .row :is(.choice, .action) {
+  display: inline-block;
+  width: auto;
+  margin: 0;
+  padding: 0.6rem 1.1rem;
+}
+article .row .action {
+  color: #101607;
+}
 .choice,
 select,
 textarea {

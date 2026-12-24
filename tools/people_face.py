@@ -51,7 +51,8 @@ class Face:
         self.base = (shoulder * 0.72, chest * 0.68)
         self.nose, self.lips, self.jaw = look.get('nose', 1.0), look.get('lips', 1.0), look.get('jaw', 0.0)
         self.woman, self.child = woman, child
-        self.neck = (0.0465 if woman else 0.049 if child else 0.0565) * neck
+        self.neck = (0.0435 if woman else 0.049 if child else 0.0515) * (1 + (neck - 1) * 0.75)
+        self.trap = 0.0 if child else (0.55 if woman else 0.9) + 1.2 * (neck - 1)
         self.code = CHILD if child else WOMAN if woman else MAN
 
     def skull(self, P):
@@ -94,6 +95,10 @@ class Face:
         neck = rod(Q, (0, -0.012, 1.38), (0, -0.006, 1.56), r * 1.05, r * 0.97)
         neck = join(neck, rod(Q, (0.016, 0.034, 1.44), (0.045, -0.016, 1.566), 0.0085, 0.008), 0.016)
         neck = join(neck, ell(Q, (0, -0.008, 1.372), (*self.base, 0.06)), 0.035)     # down to the collarbones
+        if self.trap:
+            # The slope from the neck to the shoulder.
+            t = self.trap
+            neck = join(neck, rod(Q, (0.026, -0.022, 1.462 + 0.012 * t), (0.092, -0.014, 1.412), 0.016 + 0.008 * t, 0.012 + 0.004 * t), 0.022)
         neck = join(neck, rod(Q, (0.012, 0.040, 1.418), (0.075, 0.018, 1.414), 0.006, 0.006), 0.016)
         d = join(d, neck, 0.012)
         if not soft:
@@ -333,6 +338,8 @@ class Scalp:
         for k in range(n):
             loop = [outer[i][k] for i in range(m)] + [inner[i][k] for i in range(m - 1, -1, -1)]
             rows.append([b.bm.verts.new(self.put(p)) for p in loop])
+            for v in rows[-1]:
+                v[b.look] = self.Vec((0, 0, k / (n - 1)))     # how near the tips, for the shader to thin them
         faces = []
         c = 2 * m
         for r0, r1 in zip(rows, rows[1:]):

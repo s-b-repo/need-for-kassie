@@ -85,7 +85,9 @@ export async function running(dir = dataDir()) {
     const { url, pid, root } = JSON.parse(readFileSync(note(dir), 'utf8'))
     if (root !== here || !/^http:\/\/127\.0\.0\.1:\d+\/#[0-9a-f]+$/.test(url)) return null
     process.kill(pid, 0)
-    const r = await fetch(new URL('/version.json', url), { signal: AbortSignal.timeout(1500) })
+    // A closed game refuses at once. A busy computer can take seconds to answer, and giving up on it early
+    // would start a second game on another address, where the garage looks empty.
+    const r = await fetch(new URL('/version.json', url), { signal: AbortSignal.timeout(15000) })
     return r.ok && (await r.json()).version ? url : null
   } catch { return null }
 }

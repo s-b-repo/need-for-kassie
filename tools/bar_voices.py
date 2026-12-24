@@ -1,29 +1,32 @@
 #!/usr/bin/env python3
 """The voices of the drunk friends outside the taverns (public/streetmoments.js, scenes marked bar).
 
-New lines are spoken by flite, the speech engine inside ffmpeg, so nothing leaves this machine; they are slurred
-and slowed here. The laughter is cut from the "Haha!" of two recorded lines of the game and layered into a group.
-Afrikaans is respelled for flite's English voices. Better: record a line elsewhere, save it over the same
-public/assets/voice-bar-*.ogg, and set its "seconds" in soundstage.json. Lines are not made again unless --all.
+New lines are spoken by a South African voice of Microsoft's online read-aloud service (tools/edge_voices.py: every line
+is sent there), Willem and Adri in Afrikaans and Luke in English, and slurred and slowed here. The laughter is cut
+from the "Haha!" of recorded lines of the game and layered into a group. Better: record a line elsewhere, save it over
+the same public/assets/voice-bar-*.ogg, and set its "seconds" in soundstage.json. Lines are not made again unless --all.
 
-    python3 tools/bar_voices.py [--all]
+    ~/voice-tools/edge/bin/python tools/bar_voices.py [--all]     a Python with edge-tts and numpy
 """
-import json, subprocess, sys
+import asyncio, json, subprocess, sys
 from pathlib import Path
 import numpy as np
 
+import edge_voices
+
 ASSETS = Path(__file__).resolve().parent.parent / 'public/assets'
+CACHE = Path.home() / '.cache/kassie-voices'
 RATE = 44100
-# id: text, meaning, language, rating, [(flite voice, respelling, pitch, tempo, seconds late)]
+# id: text, meaning, language, rating, [(voice, words, pitch, tempo, seconds late)]
 LINES = {
-    'bar-bliksem-1': ('Kom ons bliksem mekaar!', "Let's beat each other up!", 'Afrikaans', 'mild', [('awb', 'Kawm awns blixum, muh car!', 0.86, 0.86, 0)]),
-    'bar-bliksem-2': ('Kom ons bliksem mekaar!', "Let's beat each other up!", 'Afrikaans', 'mild', [('rms', 'Kawm awns blixum muh car!', 0.95, 0.84, 0)]),
-    'bar-bliksem-all': ('KOM ONS BLIKSEM MEKAAR!', "LET'S BEAT EACH OTHER UP!", 'Afrikaans', 'mild', [('awb', 'Kawm awns blixum muh car!', 0.84, 0.85, 0), ('rms', 'Kawm awns blixum muh car!', 0.98, 0.83, 0.06), ('awb', 'Kawm awns blixum muh car!', 1.04, 0.82, 0.11)]),
-    'bar-which': ('Stand still! Which one of you must I hit?', '', 'SA English', 'clean', [('rms', 'Stand still! Which one of you, must I hit?', 0.94, 0.86, 0)]),
-    'bar-hold': ('Hold my beer. No, wait. Hold ME.', '', 'SA English', 'clean', [('awb', 'Hold my beer. No, wait. Hold, me.', 0.86, 0.85, 0)]),
-    'bar-love': ('I love you, my bra. I really love you.', '', 'SA English', 'clean', [('rms', 'I love you, my brah. I really, love you.', 0.9, 0.8, 0)]),
-    'bar-wife': ("My wife said ten o'clock. She did not say which day.", '', 'SA English', 'clean', [('awb', "My wife said ten o'clock. She did not say, which day.", 0.88, 0.88, 0)]),
-    'bar-last': ('Last one! Last one! Just one more last one!', '', 'SA English', 'clean', [('rms', 'Last one! Last one! Just one more, last one!', 0.95, 0.9, 0)]),
+    'bar-bliksem-1': ('Kom ons bliksem mekaar!', "Let's beat each other up!", 'Afrikaans', 'mild', [('willem', 'Kom ons bliksem mekaar!', 0.94, 0.9, 0)]),
+    'bar-bliksem-2': ('Kom ons bliksem mekaar!', "Let's beat each other up!", 'Afrikaans', 'mild', [('willem', 'Kom ons bliksem mekaar!', 0.82, 0.84, 0)]),
+    'bar-bliksem-all': ('KOM ONS BLIKSEM MEKAAR!', "LET'S BEAT EACH OTHER UP!", 'Afrikaans', 'mild', [('willem', 'Kom ons bliksem mekaar!', 0.9, 0.92, 0), ('adri', 'Kom ons bliksem mekaar!', 1.0, 0.9, 0.05), ('willem', 'Kom ons bliksem mekaar!', 1.14, 0.94, 0.09)]),
+    'bar-which': ('Stand still! Which one of you must I hit?', '', 'SA English', 'clean', [('luke', 'Stand still! Which one of you must I hit?', 0.95, 0.92, 0)]),
+    'bar-hold': ('Hold my beer. No, wait. Hold ME.', '', 'SA English', 'clean', [('luke', 'Hold my beer. No, wait! Hold me!', 0.88, 0.94, 0)]),
+    'bar-love': ('I love you, my bra. I really love you.', '', 'SA English', 'clean', [('luke', 'I love you, my brah. I really love you.', 0.92, 0.88, 0)]),
+    'bar-wife': ("My wife said ten o'clock. She did not say which day.", '', 'SA English', 'clean', [('luke', "My wife said ten o'clock. She did not say which day.", 0.87, 0.95, 0)]),
+    'bar-last': ('Last one! Last one! Just one more last one!', '', 'SA English', 'clean', [('luke', 'Last one! Last one! Just one more last one!', 1.04, 0.95, 0)]),
 }
 # Single laughs in recorded clips: (file, from, to) in seconds.
 HA = [('voice-civ-pol-06.ogg', 0.07, 0.25), ('voice-civ-pol-06.ogg', 0.25, 0.72), ('voice-sbu-through-2.ogg', 0.03, 0.18), ('voice-sbu-through-2.ogg', 0.23, 0.62), ('voice-grab-held-1.ogg', 0.08, 0.27), ('voice-civ-pol-06.ogg', 0.25, 0.6)]
@@ -57,16 +60,11 @@ def trim(x):
 def spoken(takes):
     parts = []
     for voice, text, pitch, tempo, late in takes:
-        path = ASSETS / '.bar-line.txt'
-        path.write_text(text)
-        try:
-            x = read('-f', 'lavfi', '-i', f"flite=voice={voice}:textfile='{path}'")
-        finally:
-            path.unlink()
-        # A slow sway in the pitch, slurred edges, and the thin top taken off the synthetic voice.
-        x = filtered(x, f'rubberband=pitch={pitch}:tempo={tempo}:formant=preserved,vibrato=f=0.9:d=0.35,vibrato=f=5.2:d=0.12')
+        x = read('-i', str(CACHE / edge_voices.name(voice, text)))
+        # A slow sway in the pitch: he is not steady on his voice either.
+        x = filtered(x, f'rubberband=pitch={pitch}:tempo={tempo}:formant=preserved,vibrato=f=0.9:d=0.3')
         parts.append((late, x / (np.abs(x).max() + 1e-6)))
-    x = filtered(mix(parts), 'highpass=f=110,lowpass=f=4300,equalizer=f=900:t=q:w=1:g=3,acompressor=threshold=0.15:ratio=4:makeup=2,aecho=0.8:0.5:23|41:0.14|0.08')
+    x = filtered(mix(parts), 'highpass=f=110,lowpass=f=9000,equalizer=f=900:t=q:w=1:g=3,acompressor=threshold=0.15:ratio=4:makeup=2,aecho=0.8:0.5:23|41:0.14|0.08')
     return trim(x)
 
 
@@ -100,6 +98,10 @@ def save(name, x):
 
 
 def main():
+    CACHE.mkdir(parents=True, exist_ok=True)
+    failed = asyncio.run(edge_voices.fetch([dict(voice=t[0], text=t[1]) for l in LINES.values() for t in l[4]], CACHE))[1]
+    if failed:
+        sys.exit(f'{len(failed)} lines could not be fetched: {failed[0]}')
     path = ASSETS / 'soundstage.json'
     manifest = json.loads(path.read_text())
     have = {l['id']: l for l in manifest['lines']}

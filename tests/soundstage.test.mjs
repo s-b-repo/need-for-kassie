@@ -67,6 +67,31 @@ test('the installed manifest is complete and keeps the content rules', () => {
   for (const cue of cues) assert.ok(pickLine(manifest.lines, cue, 'mild'), cue + ' has a mild line')
 })
 
+test('the police radio counts the criminals Sbu finishes and holds a conversation about them', async () => {
+  const { s, started, tick } = await stage({ scanner: false })
+  const said = () => started.map((x) => x.buffer.name).filter((n) => n.startsWith('voice-kss-'))
+  const run = async (seconds) => { for (let i = 0; i < seconds * 4; i++) { tick(0.25); s.frame({ dt: 0.1, heat: 0, on: true }); await new Promise((r) => setImmediate(r)) } }
+  const first = (cue) => manifest.lines.find((l) => l.cues.includes(cue))
+  s.event('crook-down')
+  await run(1)
+  s.event('crook-down')
+  assert.deepEqual(said(), [], 'control waits to hear how many')
+  await run(30)
+  const talk = []
+  for (let l = first('crook-down-2'); l; l = manifest.lines.find((q) => q.id === l.next)) if (l.audio) talk.push(l.file)
+  assert.deepEqual(said(), talk, 'the case of two, every answer in order, without a scanner')
+  s.dispose()
+})
+
+test('every conversation on the radio leads somewhere, and an answer is never ruder than the line that asked', () => {
+  const by = new Map(manifest.lines.map((l) => [l.id, l]))
+  for (const l of manifest.lines) if (l.next) {
+    assert.ok(by.has(l.next), l.id + ' -> ' + l.next)
+    assert.ok(RATINGS.indexOf(by.get(l.next).rating) <= RATINGS.indexOf(l.rating), l.next)
+  }
+  for (const cue of ['crook-down-1', 'crook-down-2', 'crook-down-3', 'police-drama']) assert.ok(pickLine(manifest.lines, cue, 'clean'), cue)
+})
+
 test('ratings gate the swearing and recent lines are not repeated', () => {
   const strong = manifest.lines.filter((l) => l.rating === 'strong')
   assert.ok(strong.length >= 3)
