@@ -104,9 +104,9 @@ async function buildOne(target) {
   if (runtime) {
     const eDist = join(root, 'desktop/node_modules/electron/dist')
     if (existsSync(eDist)) {
-      cpSync(eDist, join(stageDir, 'desktop/node_modules/electron/dist'), { recursive: true })
+      cpSync(eDist, join(stageDir, 'desktop/node_modules/electron/dist'), { recursive: true, verbatimSymlinks: true }) // the macOS app is full of links
     } else {
-      console.warn(`Warning: Electron dist not found at ${eDist}; skipping bundled runtime.`)
+      throw new Error(`No Electron at ${eDist}. Run: cd desktop && npm ci && node node_modules/electron/install.js`)
     }
   }
 
@@ -142,7 +142,7 @@ async function buildOne(target) {
   } else if (process.platform === 'win32') {
     execFileSync('powershell', ['-NoProfile', '-Command', `Compress-Archive -Path '${stageDir}' -DestinationPath '${archive}' -Force`], { stdio: 'inherit' })
   } else {
-    execFileSync('zip', ['-r', '-q', '-5', archive, bundleName], { cwd: join(outRoot, 'stage'), stdio: 'inherit' })
+    execFileSync('zip', ['-r', '-y', '-q', '-5', archive, bundleName], { cwd: join(outRoot, 'stage'), stdio: 'inherit' })
   }
 
   rmSync(stageDir, { recursive: true, force: true })
