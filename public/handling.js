@@ -50,6 +50,8 @@ const AID = {
   hold: 25, // yaw pull, 1/s², per radian of rear slip beyond its peak
   spin: 6, // pull, 1/s, on yaw faster than the tyres can bend the path
 }
+const DRIFT_BITE = 0.8 // drift mode lets the engine push a sliding axle this far
+const CALM = 12.5 // m/s² off the line: up to here the aids ease the throttle by AID.ease, above it by more
 // Street cornering at env.corner = 1 (the open world, for every car in it), scaled by the aids: raw stays raw.
 const CORNER = {
   side: 0.5, // extra side grip; braking and drive keep their own
@@ -64,8 +66,9 @@ const CORNER = {
 const SUP = {}, SLOPE_SUP = {}
 // What drive() adds to a car. gear: −1 reverse, 0 engine dead, 1…6. rpm: 0…1 of the rev range.
 // pitch and roll in radians, pitch > 0 nose up, roll > 0 right side up. slip: 0 gripping … 1 sliding.
-// ax, ay: acceleration along the car and to its right, m/s². shift, lt, pv, rv are internal.
-const MOTION = { gear: 1, rpm: IDLE, pitch: 0, roll: 0, slip: 0, ax: 0, ay: 0, shift: 0, lt: 0, pv: 0, rv: 0 }
+// ax, ay: acceleration along the car and to its right, m/s². spool: 0…1 of a turbo's pressure, if the car has one.
+// shift, lt, pv, rv are internal.
+const MOTION = { gear: 1, rpm: IDLE, pitch: 0, roll: 0, slip: 0, ax: 0, ay: 0, shift: 0, lt: 0, pv: 0, rv: 0, spool: 0 }
 export const makeCar = (x = 0, z = 0, h = 0) => ({
   x, z, h, vx: 0, vz: 0, w: 0, steer: 0, speed: 0, slide: 0, tank: 1, fire: false, damage: 0, impact: 0,
   off: 0, wet: false, brake: false, handbrake: false, nx: 0, nz: 0, odo: 0, air: 0, flat: 0,
@@ -80,7 +83,17 @@ const BODY = { length: 4.3, width: 1.8, wheelbase: 2.6 }
 // input: { gas 0..1, brake 0..1, dir −1..1 (analog), hand, boost }.
 // env: { dt, grip (weather: 1 dry), assist (0 raw … 1 keyboard aids, the default), corner (0 the plain
 // tyres, the default … 1 street cornering) }.
-// body: { length, width, wheelbase, height }. spec: { top m/s, acc m/s², grip, power, duration, drive? }.
+// On a drag strip (drag.js) the car has two more: c.cut, the share of the drive that does not reach the road, and
+// c.box, for gears changed by hand: 0 holds the gear, 1 takes the next one, 2 does so without a gap in the drive.
+// Without them it is an automatic.
+// body: { length, width, wheelbase, height }. spec: { top m/s, acc m/s², grip, power, duration }, and what a garage can
+// change besides (model.js spec), each of which may be missing:
+//   drive   the front axle's share of the pull (0 rear-wheel drive, 1 front-wheel drive)
+//   couple  the share of what one axle cannot put down that the other one gets instead (1: all of it)
+//   geared  the top speed its gears were cut for, as a share of what the engine was built for (below 1: short gears,
+//           which pull harder and run out sooner)           turbo, lag  more pull at full pressure, and the seconds it takes
+//   brakes  how much harder it stops                        bite        the share of an axle's grip left for the engine
+//   sure    0 to 1: how much of what the verge costs is spared          while it corners at its limit
 // The brake pedal reverses a car that is standing, and the throttle stops one that is rolling back.
 export function drive(c, k, s, env, city, body = BODY) {
   const dt = env.dt
@@ -96,7 +109,9 @@ export function drive(c, k, s, env, city, body = BODY) {
   c.wet = city ? c.deck < 0.5 && !c.air && city.inWater(c.x, c.z) : false
   // Rubble where a building came down drags like rough ground.
   if (city?.down.size && c.deck < 0.5 && city.inBuilding(c.x, c.z, true)) c.off = max(c.off, 3)
-  const surface = c.wet ? 0.5 : c.off > 0.5 ? 0.72 : 1
+  // c.sure, 0 to 1: how much of what the verge costs a driver who has learnt it (ladder.js) is spared.
+  const sure = c.off > 0.5 ? max(c.sure ?? 0, s.sure ?? 0) : 0
+  const surface = c.wet ? 0.5 : c.off > 0.5 ? 0.72 + 0.28 * sure : 1
   const hurt = 1 - 0.45 * clamp(c.damage, 0, 1)
   // Shredded tyres from a spike strip: half the grip, half the top speed and no boost until they are done.
   const flat = c.flat > 0
@@ -108,28 +123,36 @@ export function drive(c, k, s, env, city, body = BODY) {
   const arcade = clamp(env.corner ?? 0, 0, 1) * aid, muSide = MU_SIDE * (1 + CORNER.side * arcade)
   const brakeF = AID.brakeF + (CORNER.brakeF - AID.brakeF) * arcade, brakeR = AID.brakeR + (CORNER.brakeR - AID.brakeR) * arcade
   const lean = LEAN / (1 + CORNER.side * arcade) // stiffer springs for the harder cornering
-  const letOff = AID.ease + (CORNER.ease - AID.ease) * arcade
+  let letOff = AID.ease + (CORNER.ease - AID.ease) * arcade
   const dead = c.damage >= 1
   const gas = dead ? 0 : clamp(+k.gas || 0, 0, 1), pedal = clamp(+k.brake || 0, 0, 1)
   const want = clamp(+k.dir || 0, -1, 1), hand = !!k.hand
   c.fire = !!k.boost && c.tank > 0 && vf > 5 && gas > 0 && !pedal && !flat
   c.tank = clamp(c.tank + dt * (c.fire ? -1 / s.duration : k.boost ? 0 : 0.05), 0, 1)
   // The speed the car is held to: damage, rough ground, water and flat tyres all lower it.
-  const top = (s.top + (c.fire ? s.power : 0)) * hurt * (c.off > 0.5 ? 0.55 : 1) * (c.wet ? 0.25 : 1) * (flat ? 0.5 : 1)
-  const drag = (c.off > 0.5 ? 2.2 : 0) + (c.wet ? 9 : 0)
+  const top = (s.top + (c.fire ? s.power : 0)) * hurt * (c.off > 0.5 ? 0.55 + 0.45 * sure : 1) * (c.wet ? 0.25 : 1) * (flat ? 0.5 : 1)
+  const drag = (c.off > 0.5 ? 2.2 * (1 - sure) : 0) + (c.wet ? 9 : 0)
   // Hills: gravity along the slope being climbed or descended.
   const slope = abs(vf) > 1.5 && !c.air ? G * clamp(c.vy / vf, -0.3, 0.3) : 0
   const flying = c.air > 0.05
 
-  // Engine and gearbox for this spec. Drag is sized so that full throttle in top gear settles at s.top.
-  const launch = LAUNCH * s.acc, pull = (POWER * launch * s.top) / PEAK
+  const front = clamp(s.drive ?? DRIVE_FRONT, 0, 1), couple = clamp(s.couple ?? 1, 0, 1), bite = max(s.bite ?? AID.traction, driftMode ? DRIFT_BITE : 0), brakes = s.brakes ?? 1
+
+  // Engine and gearbox for this spec. Drag is sized so that full throttle in top gear settles at s.top. Short gears
+  // (geared below 1) turn the same engine into more pull, long ones into less: the drag stays the body's own, but never
+  // so much that the car could not reach the speed its gears are cut for.
+  const geared = s.geared ?? 1, rated = s.top / geared, launch = (LAUNCH * s.acc) / geared, pull = (POWER * launch * rated) / PEAK
+  // The stronger the engine, the more of it the aids take away from a driver who holds full lock on full throttle:
+  // a tuned car then goes round the same corner as the one it was.
+  const strong = launch * (1 + (s.turbo ?? 0)) * (1 + 2 * (bite - AID.traction))
+  if (strong > CALM) letOff = 1 - (1 - letOff) * (CALM / strong) ** 2
   const last = s.top / REV_TOP, first = last / SPREAD
-  const air = max(0, (pull * torque(REV_TOP)) / last - ROLL) / (s.top * s.top)
+  const force = pull * torque(REV_TOP), sized = max(0, force / last - ROLL) / (s.top * s.top)
+  const air = geared === 1 ? sized : min(sized, max(0, (force * geared * REV_TOP) / rated - ROLL) / (rated * rated))
   // Chassis: axle distances from the centre of mass, its height, and the weight on each axle at rest.
   const L = body.wheelbase, a = L * (1 - NOSE), b = L * NOSE
   const tall = clamp(0.2 + 0.2 * (body.height ?? 1.5), 0.45, 0.68) / L
   const restF = G * NOSE, restR = G * (1 - NOSE), inertia = YAW_INERTIA * a * b
-  const front = clamp(s.drive ?? DRIVE_FRONT, 0, 1)
 
   const n = max(1, Math.ceil(dt / STEP - 1e-9)), h = dt / n
   const settle = 1 - exp(-h / 0.09), ease = 1 - exp(-h * 14)
@@ -146,10 +169,10 @@ export function drive(c, k, s, env, city, body = BODY) {
     const help = aid * real
 
     // ---- pedals and gearbox ----
-    const backing = pedal > 0 && u <= 0.8
+    const backing = !dead && pedal > 0 && u <= 0.8
     let thrust = 0, stop = 0, hold = 0
-    if (backing || u < -0.5) c.gear = -1
-    else if (dead) c.gear = 0
+    if (dead) c.gear = 0
+    else if (backing || u < -0.5) c.gear = -1
     else if (c.gear < 1) c.gear = 1
     c.shift = max(0, c.shift - h)
     let revs = dead ? 0 : IDLE
@@ -159,7 +182,9 @@ export function drive(c, k, s, env, city, body = BODY) {
       let top1 = last / RATIO ** (GEARS - c.gear)
       // A car handed a speed (a spawn, a shove) takes the gear that fits at once.
       while (c.gear < GEARS && u > top1 * 1.05) { c.gear++; top1 *= RATIO }
-      if (c.shift <= 0) {
+      if (c.box !== undefined) {
+        if (c.box > 0 && i === 0 && c.gear < GEARS) { c.gear++; top1 *= RATIO; c.shift = c.box > 1 ? HOLD - CUT : HOLD }
+      } else if (c.shift <= 0) {
         if (c.gear < GEARS && u / top1 > up) { c.gear++; top1 *= RATIO; c.shift = HOLD }
         else if (c.gear > 1 && (u * RATIO) / top1 < down) {
           do { c.gear--; top1 /= RATIO } while (c.gear > 1 && (u * RATIO) / top1 < down)
@@ -174,13 +199,17 @@ export function drive(c, k, s, env, city, body = BODY) {
         thrust = min(launch, (pull * torque(min(revs, 1))) / top1) * gas * hurt
         thrust *= clamp((1.03 - r) / 0.03, 0, 1) * clamp(1 - (u - top) / (0.03 * top + 0.5), 0, 1)
         if (c.shift > HOLD - CUT) thrust *= 0.1
+        if (c.cut) thrust *= 1 - c.cut
+        if (s.turbo) thrust *= 1 + s.turbo * c.spool
       } else hold = (0.3 + r) * 1.6 * sqrt(first / top1) * clamp(u / 2, 0, 1) // engine braking
     } else if (c.gear < 0) {
       revs = max(IDLE, abs(u) / first)
       if (backing) thrust = -7 * pedal * clamp((u + 11.5) / 1.5, 0, 1)
       else if (gas > 0) stop = gas
       else hold = 1.2 * clamp(-u / 2, 0, 1)
-    }
+    } else stop = pedal
+    // A turbo builds its pressure while the engine pulls, and loses it in a third of the time.
+    if (s.turbo) { const blow = thrust > 0 && revs > 0.35 ? gas : 0; c.spool += (blow - c.spool) * (1 - exp(-h / (blow > c.spool ? s.lag : s.lag / 3))) }
     c.rpm = clamp(c.rpm + (revs - c.rpm) * ease, 0, 1)
     let boost = c.fire && !flying ? 9 * clamp((top - u) / 2, 0, 1) : 0
 
@@ -219,18 +248,18 @@ export function drive(c, k, s, env, city, body = BODY) {
       const moved = clamp(c.lt * tall, 0.6 - restR, restF - 0.6)
       const loadF = restF - moved, loadR = restR + moved
       const muF = GRIP_F * mu * (1 - LOAD_FADE * (loadF / restF - 1)), muR = GRIP_R * mu * (1 - LOAD_FADE * (loadR / restR - 1))
-      const capF = MU_LONG * muF * loadF, capR = MU_LONG * muR * loadR
+      const grab = stop > 0 ? MU_LONG * brakes : MU_LONG, capF = grab * muF * loadF, capR = grab * muR * loadR
       // Front wheel: speed along it and across it.
       const sideF = v + a * c.w, alongF = u * cd + sideF * sd, acrossF = sideF * cd - u * sd
       const sideR = v - b * c.w
       const angleF = atan2(acrossF, abs(alongF))
       const slipF = tyre(angleF / PEAK_F), slipR = tyre(rearSlip / PEAK_R)
-      // Drive goes to the axles in the spec's shares. With both driven, what one cannot put down goes
-      // to the other. The handbrake holds the rear, so only the front share gets through.
+      // Drive goes to the axles in the spec's shares. What one cannot put down goes to the other, as far as the
+      // differential lets it. The handbrake holds the rear, so only the front share gets through.
       let driveF = thrust * front, driveR = hand ? 0 : thrust - driveF
-      if (!hand && front > 0 && front < 1) {
-        if (abs(driveF) > capF) { driveR += driveF - sign(driveF) * capF; driveF = sign(driveF) * capF }
-        else if (abs(driveR) > capR) { driveF += driveR - sign(driveR) * capR; driveR = sign(driveR) * capR }
+      if (!hand && couple > 0) {
+        if (abs(driveF) > capF) { driveR += (driveF - sign(driveF) * capF) * couple; driveF = sign(driveF) * capF }
+        else if (abs(driveR) > capR) { driveF += (driveR - sign(driveR) * capR) * couple; driveR = sign(driveR) * capR }
       }
       // Brakes and engine braking act against each wheel's rolling. The brakes share by axle load.
       const rollF = clamp(alongF / 0.3, -1, 1), rollR = clamp(u / 0.3, -1, 1)
@@ -238,8 +267,8 @@ export function drive(c, k, s, env, city, body = BODY) {
       const askR = driveR - rollR * (stop * BRAKES * capR + hold * (1 - front))
       // The friction circle. With aids, drive and braking give way to a tyre that is cornering hard;
       // raw, they take what they ask for and the tyre keeps only what is left for side force.
-      const mostF = 1 - help * (1 - (askF * alongF > 0 ? AID.traction : brakeF)) * slipF * slipF
-      const mostR = 1 - help * (1 - (askR * u > 0 ? AID.traction : brakeR)) * slipR * slipR
+      const mostF = 1 - help * (1 - (askF * alongF > 0 ? bite : brakeF)) * slipF * slipF
+      const mostR = 1 - help * (1 - (askR * u > 0 ? bite : brakeR)) * slipR * slipR
       // Raw, a wheel asked for more than it has spins or locks and holds a little less than its best.
       const overF = abs(askF) / capF, overR = abs(askR) / capR, past = 0.9 + 0.1 * aid
       const useF = clamp(askF / capF, -mostF, mostF) * (overF > 1 ? past : 1)
@@ -305,7 +334,7 @@ export function drive(c, k, s, env, city, body = BODY) {
     c.pv += (SPRING * SPRING * (PITCH * gx - c.pitch) - 2 * DAMP * SPRING * c.pv) * h
     c.pitch += c.pv * h
     c.rv += (SPRING * SPRING * (lean * ay - c.roll) - 2 * DAMP * SPRING * c.rv) * h
-    c.roll += c.rv * h
+    c.roll = clamp(c.roll + c.rv * h, -0.115, 0.115) // the bump stops
     const loose = flying ? 0 : real * max(clamp((grip - 1) / 1.5, 0, 1), clamp(spinning / 0.3, 0, 1)) * clamp(sp / 3, 0, 1)
     c.slip += (loose - c.slip) * ease
   }
@@ -339,8 +368,7 @@ export function drive(c, k, s, env, city, body = BODY) {
         if (hit > 0.5) {
           // A hit ahead or behind the centre turns the car away from the wall.
           c.w += clamp(((fx * probe.nz - fz * probe.nx) * o * hit) / 28, -2.5, 2.5)
-          c.nx = probe.nx; c.nz = probe.nz
-          if (hit >= c.impact) c.wall = probe.wall ?? c.wall
+          if (hit >= c.impact) { c.nx = probe.nx; c.nz = probe.nz; c.wall = probe.wall ?? c.wall }
         }
         c.impact = max(c.impact, hit)
       }
@@ -352,12 +380,12 @@ export function drive(c, k, s, env, city, body = BODY) {
       // The parapet of a raised deck. A hard square hit goes through it.
       const d = hypot(c.x - on.px, c.z - on.pz) || 1, nx = (c.x - on.px) / d, nz = (c.z - on.pz) / d, vn = c.vx * nx + c.vz * nz
       if (vn > 12) {
+        const hit = vn * 0.7
         c.through = 1.5
         c.vx -= 0.45 * vn * nx
         c.vz -= 0.45 * vn * nz
-        c.w += clamp((fx * nz - fz * nx) * vn * 0.04, -1.2, 1.2)
-        c.nx = -nx; c.nz = -nz
-        c.impact = max(c.impact, vn * 0.7)
+        c.w += clamp((fz * nx - fx * nz) * vn * 0.04, -1.2, 1.2)
+        if (hit >= c.impact) { c.nx = -nx; c.nz = -nz; c.impact = hit }
       }
       else {
         const push = 1 - on.margin
@@ -366,9 +394,8 @@ export function drive(c, k, s, env, city, body = BODY) {
         if (vn > 0) {
           c.vx -= 1.2 * vn * nx
           c.vz -= 1.2 * vn * nz
-          c.w += clamp((fx * nz - fz * nx) * vn * 0.05, -1.5, 1.5)
-          c.nx = -nx; c.nz = -nz
-          c.impact = max(c.impact, vn)
+          c.w += clamp((fz * nx - fx * nz) * vn * 0.05, -1.5, 1.5)
+          if (vn >= c.impact) { c.nx = -nx; c.nz = -nz; c.impact = vn }
         }
         on = city.surface(c.x, c.z, c.y, SUP)
       }

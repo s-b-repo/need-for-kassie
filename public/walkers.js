@@ -940,7 +940,7 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       const fullStep = dt >= 0.08
       for (let i = people.length - 1; i >= 0; i--) {
         const p = people[i]
-        if (p.e.dead || p._d2 > (p.path ? 122500 : 57600) || (p.path && p.leg >= p.path.length && p._d2 > 6400) || (people.length > want && p.state === UP && !p.pin && !p.drunk && !p.path && random() < 0.02)) { p.gone = true; drop(i); continue }
+        if (p.e.dead || p._d2 > (p.path ? 122500 : 57600) || (p.path && p.leg >= p.path.length && (p.leaves || p._d2 > 6400)) || (people.length > want && p.state === UP && !p.pin && !p.drunk && !p.path && random() < 0.02)) { p.gone = true; drop(i); continue }
         const v2 = p.vx * p.vx + p.vz * p.vz
         const urgent = p.path || p.state !== UP || p.fear > 0 || p.dodge > 0 || p.hop > 0 || v2 > p.pace * p.pace * 2.5
         if (!urgent && p._d2 >= 19600) {
@@ -1051,8 +1051,10 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     },
     // Somebody with their own way to go, off the pavements (crossers.js): path [{ x, z, run?, climb?, pace?, go?, look? }]
     // from its first point; go(p, dt) is asked until it says yes. e: a street of the tile they are on. Grown-ups only.
-    // Returns the person ({ x, z, state, leg, gone }) or null when there is no room.
-    send(e, path, { figure = null, top, legs, act = 0 } = {}) {
+    // Returns the person ({ x, z, state, leg, gone }) or null when there is no room. leaves: at the end of the path they
+    // are gone, through a door or into a car. redirect(p, path, leaves) sends somebody on another way from where they are.
+    redirect(p, path, leaves = false) { if (!p.gone) Object.assign(p, { path: [{ x: p.x, z: p.z }, ...path], leg: 1, face: null, leaves }) },
+    send(e, path, { figure = null, top, legs, act = 0, leaves = false } = {}) {
       if (people.length >= capacity) {
         let far = -1, fd = 3600
         for (let i = 0; i < people.length; i++) { const q = people[i]; if (!q.pin && !q.drunk && !q.path && q.state === UP && q._d2 > fd) { fd = q._d2; far = i } }
@@ -1065,12 +1067,22 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
       if (kind !== p.kind) wear(p, kind)
       if (top !== undefined) p.top = colour.setHex(top).toArray()
       if (legs !== undefined) p.legs = colour.setHex(legs).toArray()
-      Object.assign(p, { x: path[0].x, z: path[0].z, path, leg: 1, act, jog: false })
+      Object.assign(p, { x: path[0].x, z: path[0].z, path, leg: 1, act, jog: false, leaves })
       if (path[1]) p.h = atan2(path[1].x - p.x, p.z - path[1].z)
       p._d2 = 0
       people.push(p)
       dirty = true
       return p
+    },
+    // For whoever leads people about (taxipeople.js): gone, because he got into a taxi; free to walk the pavement
+    // again; and dressed for a part (a figure of FIGURES, the colours of the top and the trousers).
+    remove(p) { const i = people.indexOf(p); if (i >= 0) drop(i) },
+    release(p) { p.path = p.face = null; p.act = p.wait = 0; rejoin(p) },
+    dress(p, figure, top, legs) {
+      wear(p, max(0, FIGURES.indexOf(figure)))
+      p.top = colour.setHex(top).toArray()
+      p.legs = colour.setHex(legs).toArray()
+      dirty = true
     },
     // Something frightening at (x, z): everyone on their feet within `radius` runs from it for about
     // `seconds`, those further off a moment later. Returns how many took fright.

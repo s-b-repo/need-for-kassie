@@ -17,8 +17,8 @@ import { GADGETS, createTacticalRuntime } from '../public/tactical.js'
 import { buildCar } from '../public/cars3d.js'
 import { factory, playable } from '../public/model.js'
 
-test('streetFun: escalating street multiplier scales x1..x5 and decays cleanly', () => {
-  const m = createStreetMultiplier({ decay: 10, maxMult: 5 })
+test('streetFun: escalating street multiplier scales x1..x3 and decays cleanly', () => {
+  const m = createStreetMultiplier({ decay: 10 })
   assert.equal(m.mult, 1)
   assert.equal(m.status().active, false)
 
@@ -28,16 +28,16 @@ test('streetFun: escalating street multiplier scales x1..x5 and decays cleanly',
   assert.equal(h1.escalated, false)
 
   const h2 = m.hit('blitz', 1000)
-  assert.equal(h2.mult, 2)
-  assert.equal(h2.scaledCash, 2000)
-  assert.equal(h2.bonus, 1000)
+  assert.equal(h2.mult, 1.5)
+  assert.equal(h2.scaledCash, 1500)
+  assert.equal(h2.bonus, 500)
   assert.equal(h2.escalated, true)
 
   for (let i = 0; i < 6; i++) m.hit('duel', 500)
   assert.equal(m.mult, MULT_MAX)
   assert.equal(m.peak, MULT_MAX)
   assert.equal(m.status().active, true)
-  assert.equal(m.hit('takedown', 1000).scaledCash, 5000)
+  assert.equal(m.hit('takedown', 1000).scaledCash, 3000)
 
   assert.equal(m.tick(5), null)
   assert.ok(m.left > 0.45 && m.left < 0.55)
@@ -237,7 +237,6 @@ test('world.js, CSS, and HTML wire callouts, FX pools, disposal, memoized HUD, a
     'blitzGroup',
     'ROADBLOCK SHRED',
     'TAKEDOWN!',
-    'DUEL WON',
     'tactical.reduceCooldown',
     'hudMemo',
     'hitStopLeft',

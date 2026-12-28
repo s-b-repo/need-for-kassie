@@ -12,7 +12,7 @@
 //   MOVES                                   the dances, by name (for captions)
 //   const crew = createStreetCrew({ random })
 //     crew.dancing(hour, day)               out at the rank now?
-//     crew.tip(rand, wallet)                -> { ok, cost, line, challenge }   challenge: the crew wants a dance-off
+//     crew.tip(rand, wallet, worth)         -> { ok, cost, line, challenge }   challenge: the crew wants a dance-off
 //   const off = createDanceOff({ seed, bpm, bars, skill })   skill 0..1: the other dancer
 //     off.chart                             [{ t, key }] beats, seconds from the start; key 'left' | 'right' | 'up' | 'down'
 //     off.press(key, t)                     -> 'perfect' | 'good' | 'miss' | null (no beat near)
@@ -50,11 +50,11 @@ export function createStreetCrew({ random = Math.random } = {}) {
       const h = ((+hour % 24) + 24) % 24
       return (day === 0 || day === 6) ? h >= 9 && h < 19 : h >= 11 && h < 18
     },
-    tip(rand, wallet) {
+    tip(rand, wallet, worth = 1) {
       const n = Math.round(+rand || 0)
       if (n < 10) return { ok: false, cost: 0, text: 'Coins? Keep them for the taxi.' }
       if (!wallet || wallet.cash < n || !wallet.spend(n, 'Tip for the dancers')) return { ok: false, cost: n, text: 'Not enough cash.' }
-      tipped += n
+      tipped += n * worth
       const challenge = !challenged && tipped >= 300
       if (challenge) challenged = true
       return { ok: true, cost: n, challenge, line: challenge ? `dance-crew-challenge-0${1 + floor(random() * 2)}` : `dance-crew-thanks-0${1 + floor(random() * 3)}` }

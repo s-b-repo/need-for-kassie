@@ -1,29 +1,37 @@
 // Pure free-roam fun mechanics: glowing Cash Drop Beacons with escalating Hot Streaks,
 // Dynamic Speed Blitz checkpoint gates, Air/Drift/Close-Call Jackpots, Heat-Escape Bonus
-// scaling, Escalating Street Multiplier (x1..x5), and South African twin-tone Taxi Hoot.
+// scaling, Escalating Street Multiplier (x1..x3), and South African twin-tone Taxi Hoot.
+// What it pays is pocket money beside a race (racepay.js): the largest gate, with the multiplier at its top, is about
+// what a win on the N1 is worth, and it takes a row of them to get there.
 // Zero DOM or Three.js dependencies so Node tests can import directly.
 
 const { hypot, abs, sin, cos, max, min, floor, round, PI } = Math
 
-export const DROP_BASE_CASH = 2500
-export const DROP_STREAK_STEP = 1500
-export const DROP_MAX_CASH = 12500
-export const DROP_STREAK_BONUS = 15000
+export const DROP_BASE_CASH = 900
+export const DROP_STREAK_STEP = 500
+export const DROP_MAX_CASH = 4000
+export const DROP_STREAK_BONUS = 3500
 export const DROP_STREAK_EVERY = 3
 export const DROP_LIFE = 180
 export const DROP_PICK_RADIUS = 8
 export const DROP_MAX_DIST = 1200
 
-export const BLITZ_BASE_CASH = 4500
-export const BLITZ_STREAK_STEP = 2000
-export const BLITZ_MAX_CASH = 22000
+export const BLITZ_BASE_CASH = 1200
+export const BLITZ_STREAK_STEP = 600
+export const BLITZ_MAX_CASH = 6000
+export const BLITZ_OVER = 40 // for every km/h over what the gate asks
+export const BLITZ_OVER_MAX = 3000
+export const BLITZ_STREAK_BONUS = 3000
+export const BLITZ_STREAK_EVERY = 3
 export const BLITZ_LIFE = 45
 export const BLITZ_GATE_RADIUS = 10.5
 export const BLITZ_MAX_DIST = 1100
 export const BLITZ_MIN_KMH = 110
 export const BLITZ_MAX_KMH = 210
 
-export const MULT_MAX = 5
+// Half a step for every link: five in a row to the top.
+export const MULT_MAX = 3
+export const MULT_STEP = 0.5
 export const MULT_DECAY_SECONDS = 18
 
 export function createCashDrops({ rng = Math.random } = {}) {
@@ -120,7 +128,7 @@ export function createCashDrops({ rng = Math.random } = {}) {
   }
 }
 
-// Escalating Street Multiplier (x1..x5) linking drops, speed blitzes, duels, roadblocks & takedowns.
+// Escalating Street Multiplier (x1..x3) linking drops, speed blitzes, duels, roadblocks & takedowns.
 export function createStreetMultiplier({ decay = MULT_DECAY_SECONDS, maxMult = MULT_MAX } = {}) {
   let chain = 0
   let mult = 1
@@ -144,7 +152,7 @@ export function createStreetMultiplier({ decay = MULT_DECAY_SECONDS, maxMult = M
     hit(kind = 'action', baseCash = 0) {
       const prevMult = mult
       chain++
-      mult = min(maxMult, max(1, chain))
+      mult = min(maxMult, 1 + (chain - 1) * MULT_STEP)
       if (mult > peak) peak = mult
       timer = decay
       lastKind = String(kind)
@@ -272,8 +280,8 @@ export function createSpeedBlitz({ rng = Math.random } = {}) {
           streak++
           cleared++
           const overKmh = speedKmh - targetKmh
-          const speedBonus = min(15000, round(overKmh * 110))
-          const streakBonus = streak > 1 && streak % 3 === 0 ? 12000 : 0
+          const speedBonus = min(BLITZ_OVER_MAX, overKmh * BLITZ_OVER)
+          const streakBonus = streak % BLITZ_STREAK_EVERY === 0 ? BLITZ_STREAK_BONUS : 0
           const safeMult = max(1, min(MULT_MAX, Number(mult) || 1))
           const subtotal = baseCash + speedBonus + streakBonus
           const total = round(subtotal * safeMult)

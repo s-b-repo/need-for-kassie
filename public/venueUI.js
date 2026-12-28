@@ -53,7 +53,7 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
   Object.assign($('.sign').style, { background: colours[0], color: colours[1] })
   $('.sign').textContent = k.sign
   $('.where').textContent = suburb
-  let closed = false, busy = false, raided = false
+  let closed = false, busy = false, raided = false, danceOff = null, fadeTimer = null
   const say = (r) => { $('.text').textContent = r.text ?? ''; if (r.line) voice(r.line) }
   const state = () => {
     const im = blood ? impair(blood.bac) : null
@@ -62,6 +62,10 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
   function close() {
     if (closed) return
     closed = true
+    if (fadeTimer) { clearTimeout(fadeTimer); fadeTimer = null }
+    const activeDance = danceOff
+    danceOff = null
+    activeDance?.close?.()
     removeEventListener('keydown', key, true)
     host.remove()
     const r = visit.leave()
@@ -74,7 +78,18 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
     f.className = 'fade'; f.textContent = text
     shadow.append(f)
     requestAnimationFrame(() => f.classList.add('on'))
-    return new Promise((done) => setTimeout(() => { f.classList.remove('on'); setTimeout(() => { f.remove(); busy = false; done() }, 800) }, 3200))
+    return new Promise((done) => {
+      fadeTimer = setTimeout(() => {
+        if (closed) return done()
+        f.classList.remove('on')
+        fadeTimer = setTimeout(() => {
+          fadeTimer = null
+          f.remove()
+          busy = false
+          done()
+        }, 800)
+      }, 3200)
+    })
   }
   function leaveOnly(label = 'Back to the car') {
     $('.menu').replaceChildren()
@@ -86,7 +101,7 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
     if (busy || closed || raided) return
     const r = visit.order(id)
     if (r.ok && blood) for (const e of blood.step((r.minutes ?? 0) / 60)) onEffect(e)
-    if (r.fade) { voice(r.line); await fade(r.text); $('.text').textContent = '' } else say(r)
+    if (r.fade) { voice(r.line); await fade(r.text); if (closed) return; $('.text').textContent = '' } else say(r)
     if (r.effect) onEffect(r.effect)
     if (r.give && onItem(r.give) === false) $('.text').textContent = 'No room in the car for it. They keep your money anyway.'
     if (r.raid) { raided = true; onCharge(r.law); leaveOnly('Go with them'); return }
@@ -128,22 +143,27 @@ export function openVenue({ root = document.body, visit, suburb = '', blood = nu
     // Six minutes on the floor: the drinks keep working (venues.js dance() adds them to the visit).
     if (blood) for (const e of blood.step((d.minutes ?? 6) / 60)) onEffect(e)
     dancedOnce = busy = true
-    openDanceOff({
+    const handle = openDanceOff({
       root, title: 'Dance-off at the club', rival: d.rival, event,
       off: createDanceOff({ seed: d.seed, skill: d.skill }),
       onDone(r) {
+        danceOff = null
         busy = false
+        if (closed) return
         const paid = visit.danced(r)
         $('.text').textContent = !r ? 'You walk off the floor. Nobody saw. Everybody saw.'
           : paid.ok ? `The floor is yours. R${paid.prize} from the MC.` : 'Not tonight. The crowd claps you off anyway.'
         inside(); state()
       },
     })
+    if (busy && !closed) danceOff = handle
   }
   function key(e) {
-    if (closed || (busy && dancedOnce)) return
-    e.stopPropagation()
+    if (closed || danceOff) return
+    e.stopImmediatePropagation()
+    if (busy) return
     if (e.code === 'Escape') { e.preventDefault(); close(); return }
+    if (!visit.inside || raided) return
     const n = /^Digit([1-9])$/.exec(e.code)
     if (n) { const m = visit.menu()[+n[1] - 1]; if (m) { e.preventDefault(); order(m.id) } }
     if (e.code === 'KeyT' && visit.kind === 'strip') tip(50)

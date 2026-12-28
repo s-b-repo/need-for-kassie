@@ -2,6 +2,196 @@
 
 What changed in Need for Kassie, newest first. The changelog starts here; for anything older, see the git history.
 
+## 0.10.0 (28 December 2026)
+
+Everything changed since version 0.9.0.
+
+### Added
+
+**Instant 1-command install & zero-setup launchers**
+
+- **1-line instant installers for Windows, Linux and macOS:** run `irm https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.ps1 | iex` (Windows PowerShell) or `curl -fsSL https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.sh | sh` (Linux & macOS) to auto-detect OS/CPU, download the matching native desktop build (falling back to `portable-all-os.zip`), verify SHA-256 checksums, preserve user saves and map tiles across updates, create Desktop/Start Menu/application-launcher shortcuts and launch immediately. (`install.sh`, `install.ps1`)
+- **Zero-sudo / zero-admin automatic Node.js 24 LTS bootstrap:** both the instant installers and self-healing `run.sh` / `run.bat` launchers prefer a bundled `.node` runtime and automatically download and SHA-256-verify official portable Node.js 24 LTS from `nodejs.org` into `.node/` when Node 20+ is missing (with `--offline` respected and clear `https://nodejs.org/` fallback). (`run.sh`, `run.bat`, `desktop/main.cjs`)
+
+**Interactive garage, driving stunts, road language and living Gauteng**
+
+- **Interactive 3D Garage Showroom:** hold **REV** or **Space** to rev your car with RPM-true engine audio, chassis torque rock, exhaust backfire pops and turbo flutter; trigger **HONK**, cycle four **LIGHTS** modes (Lights On, High Beams, Hazards, Stealth), switch four **CAM** angles (Hero 3/4, Rear Exhaust, Wheel & Stance, Low Hero) and three lighting **MOOD** presets (Studio, Jozi Night, Wet Sheen) with an animated floor underglow pool, automatic rev blips when fitting engine/turbo/exhaust upgrades, and a golden class-up badge pulse. (`showroom.js`, `garage3d.js`, `game.js`)
+- **8-Slice Radial Quick-Action Toy Wheel** (**`** or the Toy Wheel button beside the gadget button): pointer aim or **1–8** for Flash Brights, Rev & Flame Pop, Car Dance, Hazards, Cycle Neon, Lights On/Off, Photo Mode and **GPS: Nearest Fun** (routes to the closest Speed Blitz, Stash Drop, roaming racer, un-3-starred strip, Kasi Spin Pitch or workshop). (`toywheel.js`)
+- **Contextual Action Cues and clickable Blitz/Stash GPS:** when free roam is calm, the nearest nearby opportunity (Outrun or Ladder racer, filmable scene, venue/car wash/bazaar, car guard, damaged-car workshop, fines, strip, spin pitch or unread text) shows as a single clickable action pill without ever overriding legal or robot prompts. The Speed Blitz / Stash Drop HUD badge shows live distance and time left and clicks straight to sat-nav GPS. (`actioncues.js`, `drivefeel.js`)
+- **Tactile dash:** live **PSI** boost-pressure or electric **kW** power micro-bar tucked under the shift strip (hidden on naturally aspirated cars), progressive shift lights, upshift gear pop, speed-milestone shimmer (`100` / `160` / `220` / `280 km/h`) and a clickable speed-limiter badge (`Off → 60 → 120 km/h`). (`dashfeel.js`)
+- **Photo Mode Car-Pose and composition tools:** four car-relative camera presets (**1–4**: Hero 3/4, Rear Exhaust, Wheel Stance, High Street), composition grids (**G**: Rule of thirds, Golden ratio, Center cross) and a live **Pose (P)** bar for front-wheel steering, lights/brakes/hazards/stealth, exhaust flames (backfire, boost, surge), neon pattern and clean car wash, restoring exact car state when closed. (`photomode.js`)
+- **Kasi spinning, line-lock burnouts, launch control and stunt chains:** hold **W+S** under 36 km/h for a line-lock burnout and Launch Control release surge; hold **W+S+A/D** for Kasi Gusheshe donut spinning (with extra bonus on classic RWD spinners), plus Rockford J-turns, switchback drift chains and touchdown drifts. (`stuntdrive.js`)
+- **Kinetic Shunt and Signature Takedowns:** press **/** or Right-click for a directional side or forward shunt lunge (22 % boost, 60 % incoming damage brace, 1.65× knockback), **Counter-Shunt Parry** against active KSS PIT or Box-in plays (`PIT COUNTER!` / `BOX BREAK!`), and Signature Takedown multipliers (`FLYOVER SEND!` ×2.0, `DROP CRUSH!` ×1.6, `TRAFFIC CHECK!` ×1.5, `WALL SLAM!` ×1.4, `SHUNT KO!` / `PIT SPINOUT!` ×1.35). (`shunt.js`)
+- **South African road language:** **]** flashes or holds high-beam brights (moves slower fast-lane traffic left onto the shoulder, dazzles oncoming KSS units at night and challenges Outrun runners); **;** single-taps a 2-blink SA *Sharp! Thanks* courtesy flash (+R50) or *Hazard Taunt* (+1.5 s Hustle combo extension) and double-taps continuous hazards (enabling a verge breakdown bluff below 3 stars); **-** and **=** run auto-cancelling left and right turn indicators. (`carlights.js`)
+- **Zero-menu Flash-to-Outrun battles:** flash brights (**]**) or hoot (**2**) near eight roaming Jozi street runners to launch an instant rolling-start distance battle — the leader calls the route across open Gauteng streets, pull 250 m clear to win, earn **+75 % HEAT OUTRUN** if KSS joins mid-duel, and chain Double-or-Nothing streaks within 5.5 s. (`outrun.js`, `outrunlife.js`)
+- **Domino roadblock breaches and Pursuit Breaker Multi-Crush:** clip the nose or tail of a non-armoured roadblock cruiser at speed (or while shunting) to keep 86 % speed, cut damage by 55 %, fling it into adjacent units (`DOMINO BREACH!`), refund boost and shave 5 s off gadget cooldown while 8-star armoured units stay solid; Pursuit Breaker drops scale bounties across multiple crushed cruisers (`DOUBLE-CRUSH!` / `MULTI-CRUSH!`) and kick up a 4 s KSS-blinding dust cloud. (`breach.js`)
+- **Anti-Lag Flame Purge and Push-Your-Luck Hustle Overclock** (**,**): anytime triple-pop exhaust flame burst (or electric arc pulse on the Igoli Hyper) that street crowds react to; mid-combo it spends 10 % boost to stack Overclock (+35 % / +75 % / +125 %), extends the decay timer by 2.5 s, escalates KSS alert risk at stacks 2–3, and allows a safe 85 % early cash-out when stopped unseen. (`hustlepush.js`)
+- **Kasi Spinning Crowd Ring and offline car dances:** six Gauteng Spin Pitches (Orlando West Spin Corner, Newtown Precinct Pitch, Alex Pan-Africa Ring, Tembisa Corner Pitch, Vosloorus Sunday Lot, Pretoria West Showground); donuts, rev-pops and offline solo **5–8** car dances (under 15 km/h) gather a safe 6–14 spectator ring climbing four Hype Tiers (*Curb Lookers* to *Gusheshe Legend*) with cheers, vuvuzelas, rolling tips up to R4 500, a Tier 3+ KSS noise timer, and instant scatter and voided tips if any pedestrian is hit. (`spinshow.js`, `spinshowlife.js`)
+- **Live drive-up Kasi car washes, street stands and interactive Gauteng bazaars:** non-blocking 4-second live foam/rinse car wash with wash attendants, spray SFX, live grime scrubbing and a 15-minute *Showroom Shine* buff; drive-up Chicken Dust, Hot Magwinya and Braaied Mielies stands; and interactive bazaar stops across all five historic Gauteng Indian Bazaars (Fordsburg, Marabastad, Laudium, Lenasia, Actonville: bunny chow & roti, samoosas, mithai, masala/atchar, oudh mirror charm and halaal butchery). (`kerbservice.js`, `kerbservicelife.js`, `traders.js`)
+- **Two-way street language and car-guard intel:** live pavement scenes react to hooting, brights and rev-pops (viral ×2 TikTok backdrop, pavement braai wors roll, drama heckles, preacher roasts); tipping an orange-bib car guard R20 (**G** away from robots) grants a 5-minute 180 m anti-smash-and-grab and anti-carjacking shield plus a minimap intel pin; double-hooting (**2, 2**) near traffic minibus taxis gets a stereo twin-tone hoot-back; stationary rev-pops draw youth cheers or elder scolding. (`streetvoice.js`, `streetvoicelife.js`, `streetmoments.js`, `oddballs.js`)
+- **Kasi Boot Sound System (113-BPM Amapiano & 104-BPM Kwaito):** toggle in **Pause → Services** for *Soweto Sunday* (113 BPM Amapiano synced to pedestrian dance motion) and *Jozi '98* (104 BPM Kwaito) with low-shelf sub-bass boost, DJ airhorn, expanding night ground bass rings, subtle chassis bounce, pavement dancing crowds and tips, and late-night quiet-suburb noise complaints. (`boombox.js`, `boomboxlife.js`, `beat.js`)
+- **Four spontaneous Jozi micro-encounters** in calm free roam, gated so they never collide with jobs, races, chases or protests: Weekend Lobola Wedding Convoy, Stranded Taxi / Gogo Emergency Relay, Township Street Diski (with 3D crate and ball props) and Lost Rental SUV. (`encounters.js`, `encounterslife.js`)
+
+**Gameplay, audio and visual engines**
+
+- **RPM-true per-vehicle engine synthesizer** (`engineAudio.js`): distinct engine pitch and harmonics per vehicle, electric inverter whine for the Igoli Hyper, gear-shift cuts, turbo spool and blow-off valve flutter, exhaust backfire pops and slow-motion pitch scaling.
+- **Dynamic chase camera** (`camfeel.js`): velocity-blended drift swing, corner apex look-ahead, boost/brake G pullback, subtle corner horizon roll (respecting reduced-motion preferences) and progressive wall clearance without roof-teleport flicker.
+- **Risk-reward nitro flow and 3-2-1-GO race grid launches** (`drivefeel.js`): drifting, oncoming speed and clean airtime landings refill boost; straightening out cleanly from a sustained drift fires an `APEX EXIT!` surge; open-world races add a 3-2-1-GO start gantry, green rev window on the shift bar, stationary grid revving with tyre smoke and `PERFECT LAUNCH!` / `GOOD LAUNCH` / `WHEELSPIN` grading.
+- **Pursuit and input readability:** police bust-proximity gauge (`#rw-bust`), minimap roadblock (solid red) and Kestrel stinger (dashed gold) hazard bars, stereo near-miss cues and multiplier-scaled Hustle audio, last-key-wins keyboard countersteering, and driving-mode gamepad D-pad shortcuts (`Up`: gadget, `Down`: hoot, `Left`: slow-mo, `Right`: records clerk / drag shift).
+- **Volumetric smoke, exhaust flares and persistent skidmarks:** 2-draw instanced billowing smoke clouds (day/night ambient shaded) and elongated exhaust backfire flares (`smokeFx.js`), plus 2-draw persistent surface-aware tyre skidmarks (dry tar, wet asphalt, red-earth off-road, snow ruts) and wet/snow/dust rooster-tail spray (`skidmarks.js`).
+
+**City systems, racing, taxi trade, law and property (since 0.9.0)**
+
+- **A warning when your progress is not being saved**, because the browser's storage is full or blocked. It goes away when saving works again. (`savewarn.js`)
+- **The taxi trade.** Real ranks with a marshal and a queue, fares, change, moods and tips, head counts by KSS, charters, five invented associations, stay-away days, a signwriter and passengers you can see in the seats. (`taxi.js`, `taxiwork.js`, `taxifeud.js`)
+- **A proper race day.** Four difficulties, seven ways to race, medals, splits, ghosts, car classes, records, a race of the day and full results. (`raceday.js`, `racebook.js`, `racemodes.js`, `ghosts.js`)
+- **Five cups** with points, carried-over damage, trophies and perks. (`cups.js`)
+- **The Street Ladder.** Sixteen named rivals with grudges, captains, stakes, calls and perks, who also cruise the city and can be challenged. (`ladder.js`, `streetracers.js`)
+- **Drag racing** at red robots, and drag nights on Fridays and Saturdays. (`drag.js`, `dragstrip.js`)
+- **Slipstream and slingshots** for you and your rivals. (`slipstream.js`)
+- **Driving for KSS in free roam.** Ten jobs, six ranks, probation, suspicion, tip-offs and a dash light. (`kss.js`, `kssjobs.js`)
+- **The story leaves its mark.** All 24 chapter rewards and both big choices now do something in free roam. (`legacy.js`)
+- **The slim jim, signal jammer and minister's dossier work.** (`handylife.js`)
+- **Papers** (**F10**): a money book, past messages, records, the ladder and the story. (`papers.js`, `money.js`)
+- **A calendar.** The clock shows the weekday, and days turn. (`worldclock.js`)
+- Every car is measured and has a class from D to S, the same in the garage, in races and in cups.
+- Front, rear and all-wheel drive, and a character of its own for every car.
+- Tuning: three engine stages, turbo, gears, brakes, springs, weight and differential, with figures before and after.
+- Three set-ups and three looks per car, also from F3 and the race start panel.
+- Damage stays with the car: mend it part by part in the garage, at six workshops or at five back-street panel beaters.
+- One roadside patch for R120, and a tow truck after a wreck.
+- Get to know a car: 20 levels, five small gifts, a nickname and a logbook.
+- Your own number plate on the car in the colours of nine provinces, and a plate flipper you can see turning.
+- Take a car for a minute's test drive before you buy it.
+- The KSS now search for you: they see, lose and look for your car in a ring that grows on the map.
+- Hide with your lights out, or change colour, plates or car out of sight to end a search.
+- Ten KSS officers with names, grudges, leave and promotions, on a new Officers page in the Papers.
+- Six police plays, each with a warning, a way out and a reward: box-in, PIT, rolling block, funnel, night net and Rhino ram.
+- Cloned plates last 30 minutes, and two offences somebody sees burn them.
+- Load-shedding now goes block by block, on a table you can look up on the map, in the Papers and on your phone.
+- Three jobs for when the lights are out: diesel for a club, guarding a substation, and stripping one for the Copper Kings.
+- The weather follows the season, and the twelve-hour forecast is what happens.
+- Hail, flooded dips, greasy first rain, mist, winter smoke, black ice and very rare snow.
+- No KSS helicopter in a storm, and a strike can take out your block's power.
+- Goals: three tasks a day and one a week, with a bonus for days in a row (J, then H).
+- A wall of honours: 32 new ones in bronze, silver and gold, and hints for the 19 street honours.
+- A logbook with one completion figure and four paid milestones.
+- Papers: new Docket and Licence pages, a Pay button for traffic fines, and a red mark in the pause menu when something is due.
+- Papers are grouped in folders, with a new page that lists every key.
+- Auntie Palesa teaches new players: 24 short lessons, one key each, can be switched off.
+- When it is quiet, the game says what you are closest to finishing.
+- Old saves get the honours they already earned in one payment.
+- Fronts are real places now: drive there, empty the till, bring supplies and stand at the door when it is raided.
+- One wash for all dirty money, in your own front.
+- People at your fronts have names, wages and requests, and tips come as texts you can drive to.
+- Street trade: buy at one crew's counter, sell at another's, at prices that change every day.
+- Networks have tails, watches, debts and favours, perks at 20 and 60 standing, and a rivalry every week.
+- Crew contracts at the top rank: three linked jobs, stars, a share, and one last job with a scene and a paint nobody sells.
+- Nobody carjacks you at the door of your own front.
+- Being caught with three stars or more now means the cells, a court date and a verdict; from six stars the car goes to the pound.
+- Break your car out of the pound at night, or pay for it at the gate or in the garage.
+- Leaving free roam with stars on counts as caught next time, and the game says so first.
+- New setting: Consequences, full or light.
+- The Gantry Office keeps an account of unpaid tolls and writes letters about it.
+- Officers ask for a suspended licence, and four testing yards let you drive the points off.
+- A camera watches the bus lane in rush hour.
+- 128 KSS stations, each with a commander, a habit and a memory of you, shown on the map.
+- The investigation is now a board with six kinds of evidence, and each has an answer.
+- Lie to a friend who was turned and KSS waits in the wrong place; tell the truth and they wait for you.
+- A full board brings a dawn raid with a cordon to break through.
+- Papers: Court has the dates, the precincts and the case on one page.
+- Petrol: a tank for every car, prices that change on the first Wednesday, attendants, queues, dark stations, jerry cans and an hourly service. Easy, real or off.
+- The seven shopkeepers remember you: up to 20% off, a credit book, gossip and a place to hide behind the shop.
+- Sauce runs: carry a pot across town without spilling it. Taste all seven sauces to become the Sauce Boss.
+- Mama Sugar opens in Orlando West, with boxes for a party, a constable at the roadside and four recorded scenes.
+- A stokvel with ten chairs: monthly-style payouts, swaps, loans, a treasurer who may run, and a party in December.
+- A Kasi page in the Papers, and a map search that finds shops and petrol with their prices.
+- Buy any of the 16 hideouts as a lock-up, with a roller door, a paint booth, a stash and a lookout. After three finds KSS come with a van.
+- Eight homes from R18 000 to R180 million: sleep, change clothes, store goods and hot money, and park your own cars outside.
+- Let the homes you do not live in to tenants with names and problems, and pay rates on everything you own.
+- An inverter keeps your windows lit in load-shedding, and the neighbours know it.
+- Own up to eight taxis with hired drivers who phone, hand in money and drive past you on the road.
+- Go home from the big map, and a Property page in the Papers.
+- Eight switches on the Tab map show or hide taxi ranks, racers, police, business, shops, homes, power cuts and cars. (`viewprefs.js`)
+- Bra Zakes phones again when his five jobs are done, for half the money.
+- You can leave a stokvel yourself.
+- Four new daily tasks and five new honours, for court, dawn raids, clean escapes, taxis of your own and sauce runs.
+
+### Changed
+
+- **Fair final-stretch AI racing and drag punch:** rival pacing replaces the stepped rubber-band curve with a smooth continuous curve that fades out over the final 300 m (`racefield.js`), rivals emit boost flames and drift trails, and drag-race Perfect Launches and Perfect Shifts trigger a tree flash, exhaust backfire and boosted audio punch (`dragrun.js`).
+- **Lighting, street surfaces and reactive post-FX:** Gaussian streetlamp and highway light pools, nighttime wet-road robot signal coronas and tarmac halos (`junctions.js`), sculpted rounded-chassis contact shadows with wheel-well pads and sill-hugging rail underglow, night traffic headlight glare, snow tyre-track ruts, concrete patina, water glints, koppie breakup, ACESFilmic 3D garage showroom lighting, rotating North (`N`) compass and depth vignette on the minimap, and reactive post-processing (`look.js`: boost radial rush and chroma, dashcam windshield raindrops, golden-hour solar scatter, slow-mo cool tint and close-pursuit blue/red wash).
+- **Rivals drive better.** They overtake, use boost, block and make mistakes under pressure. (`freeway.js`, `racefield.js`)
+- **Race purses are higher** and depend on difficulty, place and how often you have won there that day.
+- **The three big motorcade contracts have to be earned.** They want a street name and motorcade experience, have a waiting time, and pay 90 % in hot money.
+- **Messages wait their turn** instead of overwriting each other, and only one question is asked at a time. (`toasts.js`, `prompts.js`)
+- **A full business earns less, houses earn more.** All six fronts together make about R49 000 a minute left alone, down from R513 000. Rent is two to three times as high. Small businesses earn the same.
+- No more free exits from a chase: no travel or time skips with stars, a wreck is a bust or a walk, and unpaid fines stay on your record.
+
+### Fixed
+
+**Existing fixes since 0.9.0**
+
+- Traffic, street unrest, camera effects and sun shadows are remembered. They went back to the default at every start.
+- Online, **Y** sends a callout again when nothing new is on the phone.
+- A car you have to tail waits until you are near. It used to be out of reach within five seconds. The guard car in The Ledger's contract does the same.
+- An arrest car that cannot get closer now stops instead of driving on past its own officers.
+- A respray in the street no longer charges for the paint twice.
+- What street vendors sell you at the robots now reaches your pockets, and a window wash cleans the car.
+- The guide and README said the story has eight chapters. It has 24.
+
+**Physics, driving and streets (10 fixes)**
+
+- Wrecked or dead cars now brake cleanly in either direction and never engage reverse thrust (`handling.js`).
+- Bridge parapet impacts deflect the nose away from the barrier instead of pulling into it, and weaker secondary brushes no longer overwrite the primary impact normal (`handling.js`).
+- Stopping a fleeing hijacked car updates its world coordinates so distant stops no longer fail immediately (`crimes.js`).
+- Dark and flashing robot legal stops stay latched across fast frames or slow crossings, and `untilGreen` returns `null` for KSS-held robots (`signals.js`).
+- Reverse-side bus-lane lettering renders in true edge coordinates, and solid transit geometry sets `castShadow` directly (`transit.js`).
+- Parking-bay theft stays within the current road edge (`baddrivers.js`), and narrow-lane toll plazas mount and swing booms exclusively from outer concrete islands (`tollgates.js`).
+
+**Racing, drag nights, Street Ladder and Story (8 fixes)**
+
+- Maseko Cup runs use an isolated key so regular Cup wins no longer consume the weekly Maseko Cup cooldown (`legacylife.js`).
+- Drag-night semifinal transition panels reopen reliably if another overlay dismissed them (`dragstrip.js`), and post-finish rollout wrecks or timeouts never overwrite a completed drag win (`dragrun.js`).
+- Early Eliminator eliminations no longer promote the player over faster still-running rivals, pre-GO ladder abandons refund the stake without recording a loss (`ladderlife.js`), and winning an Eliminator before Gate 1 records as a win rather than DNF (`raceday.js`).
+- Wrecked race rivals stay out of sight and clear stop markers cleanly (`racefield.js`), and refusing the blue-side court deal records `'refused'` and passes the verdict to `blueside.hearing()` (`story.js`).
+
+**Police, court, gantries and taxi trade (9 fixes)**
+
+- Busted case, officer, manhunt and court consequences now fire only after bribe, sting and wrong-plate outcomes settle, with the court raid flag preserved (`caselife.js`, `officers.js`, `manhunt.js`, `courtlife.js`).
+- Emergency street resprays refuse lent cars and cancel if the vehicle swaps mid-spray (`manhunt.js`); despawned KSS units cleanly release named officers (`kssfaces.js`).
+- The fifth unpaid gantry dodge warns and ambushes behind the next gantry without double-counting (`gantrylife.js`), and court impound/return flows always target the booked vehicle (`courtlife.js`).
+- Taxi breakdowns tow before dismissing the phone event and wrap Tab-map drawing in `save()`/`restore()` (`taxifleetlife.js`), vehicle swaps clear ghost seated passengers (`taxiseats.js`), and charter/feud cooldowns save only after the route actually lays (`taxiwork.js`, `taxifeud.js`).
+
+**Empire, property, Mama Sugar, stokvel, trade and guilds (19 fixes)**
+
+- Papers shows the cousin's car wash when zero fronts are owned (`papers.js`); Mama Sugar clears stale carried boxes on reload/dispose, checks boot-only space, preserves Ledger-bought boxes and penalises driving past an unanswered roadside constable (`sugarlife.js`).
+- Multi-day property rate bills emit once per tick, `pistol`/`bluelight`/`dossier` cannot be stashed away, owned lock-ups with a paint booth prompt while hot and unseen, and departing tenants never emit ghost problems (`property.js`, `propertylife.js`, `propertypages.js`).
+- Guild cash-goal progress handles full safe integers and syncs live online peer identity (`guild.js`); stokvel split-pot payouts settle accurately and active heist chases pause expiry (`stokvel.js`, `stokvellife.js`).
+- Network front watches check actual headlight state (`networkLife.js`); empire wash top-ups, persisted raid rivals, robbery-adjusted net vault accounting, post-bribe bag confiscation and unpaid turf-tax/audit fallbacks all behave cleanly (`empire.js`, `empireLife.js`); street-trade boot overflow persists across saves (`tradeLife.js`).
+
+**World clock, nightlife, grid, weather, goals, visions, fuel, gunplay, adverts and profiles (13 fixes)**
+
+- Midnight saves near `23.9995` roll cleanly to day + 1 instead of writing `hour: 24` (`worldclock.js`); nightlife reads the in-game calendar day/date and announces drink absorption once per level step (`nightlife.js`), while venue dance-offs tear down cleanly and block leaked keys (`venueUI.js`).
+- Ongoing load-shedding outages spanning past `within` no longer report as a future outage (`grid.js`); manual storms use a monotonic ID (`climatelife.js`); jump drop height tracks below `y = 0` (`goalslife.js`); vision wall climbs avoid geometry leaks/double-disposal (`visions.js`); forecourt reprompts require stopping near pumps (`forecourt.js`); traffic gunshot wear survives intersection edge transitions (`gunwork.js`).
+- Paid ad slots reset shared state on dispose, abort stale async draws and retain sub-second view time across flushes (`adslots.js`); ad-network canvas draws always restore state in `finally` (`adnetwork.js`); profile migration includes `GARAGE_KEY` and never double-prefixes existing profile keys (`accounts.js`).
+
+**Core world, menus, visuals and garage (16 fixes)**
+
+- Fixed Just Because input overflow and negative-star clamping (`impulse.js`, `world.js`), online `mesh-world`/`mesh-start` listener replay and deferred start poses (`game.js`, `world.js`), online guild identity binding (`world.js`), simultaneous bust/wreck and chase-wreck double-tow/impound conflicts (`world.js`, `workshop.js`), emergency respray ownership adoption (`world.js`), cells modal key/travel/customizer locks (`world.js`), online consent overlay z-index/pause/Escape handling (`game.js`, `world.js`), local player car-dance animation (`world.js`), paid ad-slot wiring and known-peer/nightlife calendar sync (`world.js`), lent-car customizer guard (`world.js`), prop-drop/protest-bubble/freewill NaN guards (`world.js`), and workshop multi-part affordability checks and damage swap easing (`workshop.js`).
+- Fixed the KSS chopper searchlight clipping veil with Fresnel feathering and near-camera fade (`beams.js`), highway `lampPower` vertex shader declaration (`highway.js`), 3D garage Lights-tab glass speckle (`garage3d.js`), signal distance orphan-wrapping (`world.js`, `world.css`), dashcam REC / Blitz pill overlap, and solo race countdown gantry / toast overlap.
+
+**Online mesh, I2P, DHT and anti-cheat hardening (11 fixes)**
+
+- Streaming SAM v3 datagram framing discards oversized I2P payloads cleanly without control-line injection and preserves verifiable signed envelopes (`net/i2p.mjs`), wired into live mesh record sync and publishing (`net/bridge.mjs`, `net/mesh.mjs`).
+- Mesh connections enforce expected peer IDs without clobbering live sessions, fail closed on prototype-pollution keys and deep/array payloads in `mesh-world-event`, isolate `joinRandom()` to discovered room peers, and tear down links and pending joins idempotently on close (`net/mesh.mjs`, `net/bridge.mjs`).
+- Anti-cheat rejects non-increasing timestamps (`dt <= 0`) with a clock strike without updating last position or build, closing a teleport bypass (`public/anticheat.js`).
+- DHT lookups track failed nodes, prevent peer-ID overwrites on existing `host:port` entries and guard destroyed instances (`net/dht.mjs`); bridge resets held state and sequence cleanly on validation failure (`net/bridge.mjs`); remote cars render fallback meshes after dropped build packets and refresh Fair Game nameplate stripes live (`public/meshcars.js`); dance-off invites cancel cleanly after match completion (`public/netplay.js`).
+
+### Tests
+
+- Expanded the Node unit test suite to **1,993 tests** (100 % passing), adding regression suites across physics, game modes, law/taxi, empire/property, world systems, networking/anti-cheat and core world (`fix_physics_audit`, `fix_modes`, `fix_law_taxi`, `fix_empire`, `fix_systems`, `fix_net`, `fix_core_world`), plus unit and integration coverage for every new audio, camera, graphics, interactive feature and instant installer (`engine_audio`, `camfeel`, `drivefeel`, `graphics_vfx`, `showroom`, `toywheel`, `actioncues`, `dashfeel`, `stuntdrive`, `shunt`, `carlights`, `outrun`, `breach`, `hustlepush`, `spinshow`, `kerbservice`, `streetvoice`, `boombox`, `encounters`, `installer`).
+
 ## 0.9.0 (24 December 2026)
 
 Everything changed since version 0.8.0.

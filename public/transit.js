@@ -160,10 +160,10 @@ export function createTransit({ scene, city, ground, low = false, url = 'map/tra
         if (!r) continue
         counts.lanes++
         const n = laneCount(e), out = {}
-        for (let s = r.s0 + 18; s < r.s1 - 8; s += LETTERS)
+        for (let s = side ? r.s1 - 18 : r.s0 + 18; side ? s > r.s0 + 8 : s < r.s1 - 8; s += side ? -LETTERS : LETTERS)
           for (let k = 0; k < n; k++) {
             if (!((r.mask >> k) & 1)) continue
-            const p = along(e, side ? e.len - s : s, out), h = p.h + (side ? PI : 0), off = laneOffset(e, k)
+            const p = along(e, s, out), h = p.h + (side ? PI : 0), off = laneOffset(e, k)
             const x = p.x - cos(h) * off, z = p.z - sin(h) * off
             q.setFromAxisAngle(up, -h)
             at.set(x, surface(e, out, x, z) + 0.004, z)
@@ -302,8 +302,9 @@ export function createTransit({ scene, city, ground, low = false, url = 'map/tra
       if (!r || r.d > r.e.width / 2 + 9) continue
       view.blocks.push(...station(p.pts, solid, glass))
     }
-    for (const m of [mesh(paint, null, paintMat), mesh(solid.pos, solid.col, solidMat), mesh(glass.pos, null, glassMat)]) if (m) view.group.add(m)
-    if (view.group.children[1]) view.group.children[1].castShadow = true
+    const solidMesh = mesh(solid.pos, solid.col, solidMat)
+    if (solidMesh) solidMesh.castShadow = true
+    for (const m of [mesh(paint, null, paintMat), solidMesh, mesh(glass.pos, null, glassMat)]) if (m) view.group.add(m)
     group.add(view.group)
     views.set(tile.id, view)
     const list = busLetters(tile)

@@ -25,6 +25,7 @@
 import * as THREE from './three.module.min.js'
 import { along, flags as F, TILE } from './roam.js'
 import { streetPack } from './streetPack.js'
+import { lampPower } from './powermap.js'
 
 const { floor, min, max, abs, hypot, sqrt, PI, sin, cos, atan2, round } = Math
 
@@ -404,7 +405,7 @@ export function createHighway({ scene = null, low = false, proj = null, n1 = nul
   group.name = 'highway'
   scene?.add(group)
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.05 })
-  const glowMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false })
+  const glowMaterial = lampPower(new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }))
   const slots = {}
   const reachOf = (k) => PROPS[k].reach * (low ? 0.55 : 1)
   const capOf = (k) => (low ? PROPS[k].cap >> 1 : PROPS[k].cap)
@@ -427,18 +428,32 @@ export function createHighway({ scene = null, low = false, proj = null, n1 = nul
     slots[name] = { meshes }
   }
   for (const name of KINDS) dress(name, STANDIN[name]())
-  // Light falling on the road under each lamp, seen at night.
-  const poolGeo = (() => {
-    const g = new THREE.CircleGeometry(1, 20).rotateX(-PI / 2)
-    const c = []
-    for (let i = 0; i < g.attributes.position.count; i++) {
-      const d = hypot(g.attributes.position.getX(i), g.attributes.position.getZ(i))
-      c.push(...(d < 0.05 ? [0.55, 0.42, 0.26] : [0, 0, 0]))
+  // Light falling on the road under each lamp, seen at night: smooth Gaussian sodium falloff
+  // (replaces the faceted 20-segment linear circle with 2 triangles + zero polygon banding).
+  const poolTex = (() => {
+    const sz = 64, data = new Uint8Array(sz * sz * 4)
+    for (let y = 0; y < sz; y++) {
+      for (let x = 0; x < sz; x++) {
+        const u = ((x + 0.5) / sz) * 2 - 1, v = ((y + 0.5) / sz) * 2 - 1
+        const r2 = u * u + v * v, r = Math.sqrt(r2)
+        const fall = r >= 1 ? 0 : Math.exp(-r2 * 4.2) * (1 - r * r)
+        const core = Math.exp(-r2 * 10)
+        const o = (y * sz + x) * 4
+        data[o] = Math.min(255, Math.round(255 * (0.64 + 0.36 * core)))
+        data[o + 1] = Math.min(255, Math.round(255 * (0.47 + 0.42 * core)))
+        data[o + 2] = Math.min(255, Math.round(255 * (0.24 + 0.46 * core)))
+        data[o + 3] = Math.min(255, Math.round(255 * fall))
+      }
     }
-    g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3))
-    return g
+    const t = new THREE.DataTexture(data, sz, sz)
+    t.magFilter = t.minFilter = THREE.LinearFilter
+    t.needsUpdate = true
+    return t
   })()
-  const poolMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 })
+  const poolGeo = new THREE.PlaneGeometry(2.3, 2.3).rotateX(-PI / 2)
+  // lampPower() multiplies vColor.rgb in the vertex shader, so keep white vertex colors active.
+  poolGeo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(poolGeo.attributes.position.count * 3).fill(1), 3))
+  const poolMaterial = lampPower(new THREE.MeshBasicMaterial({ map: poolTex, vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }))
   const POOLS = low ? 120 : 260
   const poolMesh = new THREE.InstancedMesh(poolGeo, poolMaterial, POOLS)
   Object.assign(poolMesh, { name: 'highway-pools', frustumCulled: false, matrixAutoUpdate: false, count: 0 })
@@ -666,6 +681,7 @@ export function createHighway({ scene = null, low = false, proj = null, n1 = nul
     material.dispose()
     glowMaterial.dispose()
     poolGeo.dispose()
+    poolTex.dispose()
     poolMaterial.dispose()
     scene?.remove(group)
   }

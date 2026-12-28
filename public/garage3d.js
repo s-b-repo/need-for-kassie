@@ -2,7 +2,7 @@
 // slowly on the garage floor so every looks-only part can be seen. Drag to turn it by hand.
 //
 //   const turntable = await createTurntable(host)   null when this machine should keep the 2D art
-//   turntable.show(build, model)                    draws that build; false if it could not. model: a
+//   turntable.show(build, model, plate)             draws that build; false if it could not. plate: { text, prov }. model: a
 //                                                   units3d.js kind drawn instead, once its models load
 //   turntable.dispose()
 //
@@ -17,8 +17,10 @@ const KEY = 'kassie-garage-3d'
 const SOFTWARE = /SwiftShader|llvmpipe|Software/i
 const ASPECT = 960 / 425 // the 2D art's viewBox, so the floor layout does not move
 const TURN = 0.22 // radians a second while nobody holds it
-const GLOW = 0.4 // the underglow under the showroom's lamps
 const REST = 2.5 // seconds after a drag before it turns again
+const HERO_ANGLE = Math.PI - 0.62
+
+import { CAMERA_PRESETS, SHOWROOM_MOODS, showroomMoodById, cameraPresetById, lerpCameraPose } from './showroom.js'
 
 function choice() {
   try {
@@ -30,9 +32,11 @@ function choice() {
 
 export async function createTurntable(host, { force = choice() } = {}) {
   if (!host || typeof document === 'undefined' || force === 'off') return null
-  let THREE, buildCar, bodies, setCoat, finish, units
+  let THREE, buildCar, bodies, setCoat, finish, units, modelLights
   try {
-    ;[THREE, { buildCar, bodies }, { setCoat, finish }, units] = await Promise.all([import('./three.module.min.js'), import('./cars3d.js'), import('./carPaint.js'), import('./units3d.js')])
+    ;[THREE, { buildCar, bodies }, { setCoat, finish }, units, { lights: modelLights }] = await Promise.all([
+      import('./three.module.min.js'), import('./cars3d.js'), import('./carPaint.js'), import('./units3d.js'), import('./model.js'),
+    ])
   } catch {
     return null
   }
@@ -55,8 +59,8 @@ export async function createTurntable(host, { force = choice() } = {}) {
     return null
   }
   renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2))
-  renderer.toneMapping = THREE.NeutralToneMapping
-  renderer.toneMappingExposure = 1.05
+  renderer.toneMapping = THREE.ACESFilmicToneMapping
+  renderer.toneMappingExposure = 1.08
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = THREE.PCFSoftShadowMap
   renderer.setClearColor(0x000000, 0)
@@ -96,37 +100,110 @@ export async function createTurntable(host, { force = choice() } = {}) {
   Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 25 })
   key.shadow.radius = 4
   key.shadow.bias = -0.0005
-  scene.add(key, new THREE.HemisphereLight(0xbcd0ea, 0x2a2622, 0.4))
-  // The garage art is the floor: the canvas only adds the car's shadow on it.
+  // Warm Jozi-sunset rim light from behind-left (matching the skyline window behind the showroom)
+  // plus a crisp cool studio fill on the right to sculpt bodywork creases and wheel spokes.
+  const rim = new THREE.DirectionalLight(0xff9644, 1.35)
+  rim.position.set(-5.5, 4.2, -7.5)
+  const fill = new THREE.DirectionalLight(0x9ec4ff, 0.55)
+  fill.position.set(6.5, 3.2, 4.5)
+  const hemi = new THREE.HemisphereLight(0xbcd0ea, 0x2a2622, 0.42)
+  scene.add(key, rim, fill, hemi)
+  // The garage art is the floor: the canvas only adds the car's shadow and underglow bounce on it.
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.42 }))
   floor.receiveShadow = true
   scene.add(floor)
-  // And a soft dark pool under the body, where the sun's shadow alone would look too sharp.
+  // Sculpted rounded-chassis contact shadow with wheel-well darkening (replaces circular blot).
   const blot = document.createElement('canvas')
-  blot.width = blot.height = 64
+  blot.width = blot.height = 128
   const g = blot.getContext('2d')
-  const fade = g.createRadialGradient(32, 32, 4, 32, 32, 32)
-  fade.addColorStop(0, 'rgba(0,0,0,0.7)')
-  fade.addColorStop(1, 'rgba(0,0,0,0)')
-  g.fillStyle = fade
-  g.fillRect(0, 0, 64, 64)
+  const blotImg = g.createImageData(128, 128)
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+    const u = ((x + 0.5) / 128) * 2 - 1, v = ((y + 0.5) / 128) * 2 - 1
+    const qx = Math.max(0, Math.abs(u) - 0.34), qy = Math.max(0, Math.abs(v) - 0.5)
+    const sd = Math.hypot(qx, qy) - 0.14
+    const body = Math.max(0, Math.min(1, 1 - (sd + 0.06) / 0.44))
+    const soft = body * body * (3 - 2 * body)
+    const wx = Math.abs(u) - 0.34, wy = Math.abs(v) - 0.42
+    const wheel = Math.exp(-(wx * wx * 28 + wy * wy * 22)) * 0.25
+    const a = Math.min(1, soft * 0.72 + wheel * soft)
+    const o = (y * 128 + x) * 4
+    blotImg.data[o + 3] = Math.round(255 * a)
+  }
+  g.putImageData(blotImg, 0, 0)
   const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(blot), transparent: true, depthWrite: false }))
   pool.position.y = 0.004
-  scene.add(pool)
+  pool.renderOrder = -2
+  // Soft under-chassis coloured floor glow bounce that illuminates the garage floor art cleanly.
+  const glowCanvas = document.createElement('canvas')
+  glowCanvas.width = glowCanvas.height = 128
+  const gg = glowCanvas.getContext('2d')
+  const glowImg = gg.createImageData(128, 128)
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
+    const u = ((x + 0.5) / 128) * 2 - 1, v = ((y + 0.5) / 128) * 2 - 1
+    const qx = Math.max(0, Math.abs(u) - 0.28), qy = Math.max(0, Math.abs(v) - 0.44)
+    const d = Math.hypot(qx, qy)
+    const fall = Math.max(0, Math.min(1, 1 - d / 0.58))
+    const a = fall * fall * (3 - 2 * fall)
+    const o = (y * 128 + x) * 4
+    glowImg.data[o] = glowImg.data[o + 1] = glowImg.data[o + 2] = 255
+    glowImg.data[o + 3] = Math.round(255 * a)
+  }
+  gg.putImageData(glowImg, 0, 0)
+  const glowPool = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(glowCanvas), color: 0x000000, transparent: true, opacity: 0, depthWrite: false,
+      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
+      blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor,
+      blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    }),
+  )
+  glowPool.position.y = 0.006
+  glowPool.renderOrder = -1
+  glowPool.visible = false
 
   const camera = new THREE.PerspectiveCamera(24, ASPECT, 0.1, 100)
   const turn = new THREE.Group()
+  turn.add(pool, glowPool)
   scene.add(turn)
 
-  let car = null, shownKey = '', angle = Math.PI - 0.62, rest = 0, last = 0, frame = 0, live = true, drag = null
-  let wanted = '' // the newest show(), for a model that arrives late
+  let car = null, shownKey = '', shownPlate = '', angle = HERO_ANGLE, spinVel = 0, rest = 0, last = 0, frame = 0, live = true, drag = null
+  let wanted = '', glowHex = null, reachNow = 4.6, bodyH = 1.45
+  let moodGoal = SHOWROOM_MOODS[0]
+  const moodCur = { ...SHOWROOM_MOODS[0] }
+  let camGoal = { ...CAMERA_PRESETS[0] }
+  const camCur = { ...CAMERA_PRESETS[0] }
+  let angleGoal = null
+  const glowColorTmp = new THREE.Color()
+  const ctrl = {
+    glowMode: 'solid',
+    lights: true,
+    brake: false,
+    hazard: false,
+    dark: false,
+    backfire: 0,
+    boost: false,
+    brights: false,
+    rockRoll: 0,
+    rockPitch: 0,
+    revving: false,
+  }
+  function applyCamera() {
+    camera.position.set(0, reachNow * camCur.elev, reachNow * camCur.dist)
+    camera.lookAt(0, bodyH * camCur.lookY, 0)
+    if (Math.abs(camera.fov - camCur.fov) > 0.05) {
+      camera.fov = camCur.fov
+      camera.updateProjectionMatrix()
+    }
+  }
   function fit(v, own) {
     const body = own ? { length: own.hl * 2, width: own.hw * 2, height: own.height } : bodies[v] ?? bodies[1]
     // Frame the longest body the same size on screen, so a change of car reads as a change of car.
-    const reach = Math.max(4.6, body.length)
-    camera.position.set(0, reach * 0.34, reach * 1.72)
-    camera.lookAt(0, body.height * 0.36, 0)
-    pool.scale.set(body.width * 1.5, 1, body.length * 1.15)
+    reachNow = Math.max(4.6, body.length)
+    bodyH = body.height
+    applyCamera()
+    pool.scale.set(body.width * 1.56, 1, body.length * 1.24)
+    glowPool.scale.set(body.width * 2.0, 1, body.length * 1.42)
   }
   function size() {
     const w = canvas.clientWidth, h = canvas.clientHeight
@@ -144,19 +221,85 @@ export async function createTurntable(host, { force = choice() } = {}) {
     frame = 0
     if (!visible()) return
     const dt = last ? Math.min(0.1, (ms - last) / 1000) : 0
-    if (dt && dt < 1 / 32) {
-      // Thirty frames a second are plenty for a car on a turntable.
+    const fast = ctrl.revving || ctrl.backfire > 0.02 || ctrl.brights || angleGoal !== null
+    if (dt && dt < (fast ? 1 / 62 : 1 / 32)) {
+      // Thirty frames a second are plenty at rest; step up to 60 fps during live rev/backfire/camera slews.
       frame = requestAnimationFrame(draw)
       return
     }
     last = ms
+    const timeSec = ms / 1000
     if (!drag) {
-      if (rest > 0) rest -= dt
+      if (angleGoal !== null) {
+        const diff = angleGoal - angle - Math.PI * 2 * Math.round((angleGoal - angle) / (Math.PI * 2))
+        if (Math.abs(diff) < 0.008) {
+          angle = angleGoal
+          angleGoal = null
+          rest = REST
+        } else {
+          angle += diff * Math.min(1, dt * 7.5)
+        }
+      } else if (Math.abs(spinVel) > 0.005) {
+        angle += spinVel * dt
+        spinVel *= Math.exp(-dt * 5.2)
+      } else if (rest > 0) rest -= dt
       else angle += TURN * dt
     }
+    const camNext = lerpCameraPose({ ...camCur, angle }, { ...camGoal, angle }, dt)
+    camCur.elev = camNext.elev
+    camCur.dist = camNext.dist
+    camCur.lookY = camNext.lookY
+    camCur.fov = camNext.fov
+    applyCamera()
+
+    const mk = Math.min(1, dt * 6)
+    for (const k of ['key', 'hemi', 'rim', 'fill', 'env', 'glow', 'poolOp', 'night']) {
+      moodCur[k] += (moodGoal[k] - moodCur[k]) * mk
+    }
+    const flashBoost = ctrl.brights ? 0.35 : 0
+    key.intensity = moodCur.key + flashBoost
+    hemi.intensity = moodCur.hemi
+    rim.intensity = moodCur.rim
+    fill.intensity = moodCur.fill + flashBoost * 0.4
+    scene.environmentIntensity = moodCur.env
+    // Keep setCoat(1, 0) indoors (below 1.08 rain-bead threshold & night=0); only enable wet sheen in explicit 'wet' mood.
+    if (moodGoal.wet) setCoat(1.38, moodCur.night)
+    else setCoat(1, 0)
+
     turn.rotation.y = angle
-    car?.userData.update?.({ speed: 0, steer: drag ? 0 : Math.sin(ms / 2400) * 0.35, time: ms / 1000, dt, lights: true })
-    finish.glow = GLOW // free roam sets its own every frame, by the hour
+    if (car) {
+      car.rotation.z = ctrl.rockRoll
+      car.rotation.x = ctrl.rockPitch
+    }
+    car?.userData.update?.({
+      speed: 0,
+      steer: drag ? 0 : Math.sin(ms / 2400) * 0.35,
+      time: timeSec,
+      dt,
+      lights: ctrl.lights,
+      brake: ctrl.brake,
+      hazard: ctrl.hazard,
+      dark: ctrl.dark,
+      backfire: ctrl.backfire,
+      boost: ctrl.boost,
+      glowMode: ctrl.glowMode,
+    })
+    finish.glow = moodCur.glow
+    if (glowHex && !ctrl.dark) {
+      glowPool.visible = true
+      let op = moodCur.poolOp
+      if (ctrl.glowMode === 'pulse') op *= 0.45 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(timeSec * 8), 2)
+      else if (ctrl.glowMode === 'breathe') op *= 0.35 + 0.8 * (0.5 + 0.5 * Math.sin(timeSec * 2.4))
+      if (ctrl.glowMode === 'rainbow') {
+        glowColorTmp.setHSL((timeSec * 0.28) % 1, 1, 0.52)
+        glowPool.material.color.copy(glowColorTmp)
+      } else {
+        glowPool.material.color.set(glowHex)
+      }
+      glowPool.material.opacity = Math.min(0.9, op)
+    } else {
+      glowPool.visible = false
+    }
     if (size()) renderer.render(scene, camera)
     frame = requestAnimationFrame(draw)
   }
@@ -168,19 +311,33 @@ export async function createTurntable(host, { force = choice() } = {}) {
   }
   document.addEventListener('visibilitychange', wake)
   canvas.addEventListener('pointerdown', (e) => {
-    drag = { x: e.clientX, angle }
+    drag = { x: e.clientX, lastX: e.clientX, lastT: performance.now(), angle }
+    angleGoal = null
+    spinVel = 0
     canvas.setPointerCapture(e.pointerId)
     canvas.style.cursor = 'grabbing'
   })
   canvas.addEventListener('pointermove', (e) => {
     if (!drag) return
-    angle = drag.angle + ((e.clientX - drag.x) / Math.max(1, canvas.clientWidth)) * Math.PI * 2
+    const now = performance.now(), dtDrag = Math.max(0.008, (now - drag.lastT) / 1000)
+    const nextAngle = drag.angle + ((e.clientX - drag.x) / Math.max(1, canvas.clientWidth)) * Math.PI * 2
+    spinVel = Math.max(-6, Math.min(6, ((e.clientX - drag.lastX) / Math.max(1, canvas.clientWidth)) * Math.PI * 2 / dtDrag))
+    angle = nextAngle
+    drag.lastX = e.clientX
+    drag.lastT = now
   })
   const release = () => {
     drag = null
     rest = REST
     canvas.style.cursor = 'grab'
   }
+  canvas.addEventListener('dblclick', () => {
+    camGoal = { ...CAMERA_PRESETS[0] }
+    angleGoal = HERO_ANGLE
+    spinVel = 0
+    rest = REST
+    wake()
+  })
   canvas.addEventListener('pointerup', release)
   canvas.addEventListener('pointercancel', release)
   canvas.addEventListener('webglcontextlost', (e) => {
@@ -190,14 +347,14 @@ export async function createTurntable(host, { force = choice() } = {}) {
   })
 
   const table = {
-    show(build, model = null) {
+    show(build, model = null, plate = null) {
       if (!live || !build) return false
       try {
         const ready = model && units.unitsReady()
         const k = JSON.stringify(build) + (ready ? model : '')
         const mine = (wanted = JSON.stringify(build) + (model ?? ''))
         if (model && !ready)
-          units.loadUnits().then((ok) => { if (ok && live && wanted === mine && canvas.parentNode === host) table.show(build, model) })
+          units.loadUnits().then((ok) => { if (ok && live && wanted === mine && canvas.parentNode === host) table.show(build, model, plate) })
         if (k !== shownKey) {
           const special = ready ? units.buildUnit(model) : null
           const next = special ?? buildCar(build)
@@ -222,15 +379,50 @@ export async function createTurntable(host, { force = choice() } = {}) {
           car = next
           turn.add(car)
           shownKey = k
+          shownPlate = ''
           fit(build.vehicle, special?.userData.size)
+          const rawGlow = !special && build.glow ? modelLights?.[build.glow] : null
+          glowHex = rawGlow && rawGlow !== 'off' ? rawGlow : null
+          if (glowHex) glowPool.material.color.set(glowHex)
           setCoat(1, 0)
         }
+        const number = plate && !model ? plate.text + plate.prov : ''
+        if (number && number !== shownPlate) { car.userData.plate?.(plate.text, plate.prov); shownPlate = number }
         if (canvas.parentNode !== host || host.childNodes.length !== 1) host.replaceChildren(canvas)
         wake()
         return true
       } catch {
         return false
       }
+    },
+    // Switch showroom mood ('default'/'studio', 'lights'/'night', 'wet', or mood object).
+    setMood(mode = 'default') {
+      moodGoal = typeof mode === 'object' && mode ? mode : showroomMoodById(mode)
+      wake()
+    },
+    // Smoothly transition camera angle & framing to a showroom preset ('hero', 'rear', 'wheel', 'low').
+    setCamera(preset = 'hero') {
+      const p = typeof preset === 'object' && preset ? preset : cameraPresetById(preset)
+      camGoal = { ...p }
+      angleGoal = p.angle
+      spinVel = 0
+      rest = REST
+      wake()
+    },
+    // Live showroom car state from showroom.js (rev rock, exhaust flame, headlights/hazards, animated glowMode).
+    setControls(next = {}) {
+      if (next.glowMode !== undefined) ctrl.glowMode = next.glowMode
+      if (next.lights !== undefined) ctrl.lights = !!next.lights
+      if (next.brake !== undefined) ctrl.brake = !!next.brake
+      if (next.hazard !== undefined) ctrl.hazard = !!next.hazard
+      if (next.dark !== undefined) ctrl.dark = !!next.dark
+      if (next.backfire !== undefined) ctrl.backfire = Number(next.backfire) || 0
+      if (next.boost !== undefined) ctrl.boost = !!next.boost
+      if (next.brights !== undefined) ctrl.brights = !!next.brights
+      if (next.rockRoll !== undefined) ctrl.rockRoll = Number(next.rockRoll) || 0
+      if (next.rockPitch !== undefined) ctrl.rockPitch = Number(next.rockPitch) || 0
+      if (next.revving !== undefined) ctrl.revving = !!next.revving
+      wake()
     },
     get canvas() {
       return canvas
@@ -244,6 +436,9 @@ export async function createTurntable(host, { force = choice() } = {}) {
       pool.material.map.dispose()
       pool.material.dispose()
       pool.geometry.dispose()
+      glowPool.material.map.dispose()
+      glowPool.material.dispose()
+      glowPool.geometry.dispose()
       floor.geometry.dispose()
       floor.material.dispose()
       renderer.dispose()

@@ -13,12 +13,18 @@
 //                                      rub() crashes) and car.impact; true when it has just gone out
 //   wrecks.glide(r, dt)                out of sight (Racer.glide): a small chance it crashes out on its own
 //   wrecks.out(r)                      out of the race: leave it out of the places, never put it back on the line
+//   wrecks.retire(r)                   out by the rules of the race (an eliminator): it pulls over, and it is no news
+//                                      and nobody's takedown
 //   wrecks.state(r)                    { damage, smoke, limp, out, by, mistake }
 //   wrecks.news                        [{ type: 'mistake', racer, kind } | { type: 'out', racer, by, s }], drained
 //                                      by the host: by 'player' (a takedown), 'self', 'rival', 'traffic'
+//   r.skill                            this racer's own level, 0..1, when it is not the race's
+//   r.pressed                          seconds somebody has been right behind it (racefield.js): it tells on a driver
+//   r.nerves                           how much, when not PRESSED times as many mistakes
 //
 // Who wrecked it: the last to touch it in the 4 s before it went out (the player, a rival or traffic). A wall it
 // hits more than 1.5 s after the last touch is its own doing ('self'); shoved into a wall, it counts for the shover.
+// The same goes for traffic: a racer that meets it on its own is nobody's takedown.
 // Game choices, not measurements: how often racers err (MISTAKES), and the damage at which a car is out (OUT).
 
 export const OUT = 0.92 // car.damage (0..1) at which a racer is out
@@ -31,6 +37,7 @@ export const MISTAKES = {
   skill: 0.75, // the best crews (level 1) err a quarter as often as the worst
   hurt: 1.5, // a car at full damage errs 2.5 times as often
   town: 1.3, // city streets: walls closer, kerbs, junctions
+  pressed: 1.8, after: 3, // times as many with somebody in the mirrors for this many seconds
   away: 1 / 2200, // out of sight: a crash that ends its race, per second
 }
 const KINDS = {
@@ -39,7 +46,7 @@ const KINDS = {
   spin: [0.9, 1.1], // handbrake and full lock, then a late catch
   twitch: [0.6, 0.9], // a straight-line over-correction
 }
-const { min, max, abs, sin, PI } = Math
+const { min, max, sin, cos, PI } = Math
 const clamp = (v, a, b) => min(b, max(a, v))
 
 export function createRaceWrecks({ level = 0.5, town = false, random = Math.random, rate = 1 } = {}) {
@@ -50,6 +57,7 @@ export function createRaceWrecks({ level = 0.5, town = false, random = Math.rand
     if (!s) states.set(r, (s = { mistake: null, out: false, by: null, last: null, at: -Infinity, damage: 0 }))
     return s
   }
+  const skillOf = (r) => 1 - MISTAKES.skill * clamp(r.skill ?? level, 0, 1)
   const damageOf = (r) => clamp(+(r.car?.damage ?? st(r).damage) || 0, 0, 1)
   // How hard the bend ahead is: 0 on a straight, towards 1 where the line asks for a crawl.
   const bendOf = (r, grip) => {
@@ -59,8 +67,8 @@ export function createRaceWrecks({ level = 0.5, town = false, random = Math.rand
     } catch { return 0 }
   }
   function lambda(r, grip) {
-    const skill = 1 - MISTAKES.skill * clamp(level, 0, 1)
-    return MISTAKES.base * (MISTAKES.straight + MISTAKES.bend * bendOf(r, grip)) * skill * (1 + MISTAKES.hurt * damageOf(r)) * (town ? MISTAKES.town : 1) * rate
+    const press = (r.pressed ?? 0) > MISTAKES.after ? r.nerves ?? MISTAKES.pressed : 1
+    return MISTAKES.base * (MISTAKES.straight + MISTAKES.bend * bendOf(r, grip)) * skillOf(r) * press * (1 + MISTAKES.hurt * damageOf(r)) * (town ? MISTAKES.town : 1) * rate
   }
   function start(r, s, grip) {
     const bend = bendOf(r, grip), v = max(0, r.car?.speed ?? r.v ?? 0)
@@ -75,7 +83,12 @@ export function createRaceWrecks({ level = 0.5, town = false, random = Math.rand
   function steer(r, dt, grip = 1) {
     const s = st(r), k = r.input
     if (!k) return null
-    if (s.out) { Object.assign(k, { gas: 0, brake: 0.5, dir: 0, hand: false, boost: false }); return 'out' }
+    if (s.out) {
+      // The brake pedal of a car that stands is reverse: from a walking pace on, the handbrake holds it.
+      const c = r.car, rolls = c && Number.isFinite(c.vx) ? c.vx * sin(c.h) - c.vz * cos(c.h) > 1 : (c?.speed ?? 1) > 1
+      Object.assign(k, { gas: 0, brake: rolls ? 0.5 : 0, dir: 0, hand: !rolls, boost: false })
+      return 'out'
+    }
     if (!s.mistake && dt > 0 && r.car && random() < 1 - Math.exp(-lambda(r, grip) * dt)) start(r, s, grip)
     const m = s.mistake
     if (!m) return null
@@ -90,7 +103,11 @@ export function createRaceWrecks({ level = 0.5, town = false, random = Math.rand
       k.dir = catching ? -m.side * 0.8 : m.side
       k.gas = catching ? 0.3 : 0.8
       k.brake = 0
-    } else if (m.kind === 'twitch') k.dir = clamp(k.dir + m.side * 0.55 * sin(m.t * 2 * PI * 1.6), -1, 1)
+    } else if (m.kind === 'twitch') {
+      // The faster it goes the less wheel it takes: a wobble across its lane, not across the road.
+      const v = max(0, r.car?.speed ?? 0)
+      k.dir = clamp(k.dir + m.side * 0.55 * min(1, (20 / max(v, 1)) ** 2) * sin(m.t * 2 * PI * 1.6), -1, 1)
+    }
     const kind = m.kind
     if (m.left <= 0) s.mistake = null
     return kind
@@ -105,6 +122,8 @@ export function createRaceWrecks({ level = 0.5, town = false, random = Math.rand
   function touched(r, by = 'player') {
     const s = st(r)
     if (s.out) return
+    // Shoved into the traffic is the doing of whoever shoved.
+    if (by === 'traffic' && s.last && s.last !== 'traffic' && clock - s.at <= 1.5) return
     s.last = by
     s.at = clock
   }
@@ -132,7 +151,7 @@ export function createRaceWrecks({ level = 0.5, town = false, random = Math.rand
   function glide(r, dt) {
     const s = st(r)
     if (s.out || r.done || r.car || !(dt > 0)) return false
-    const p = MISTAKES.away * (1 - 0.6 * clamp(level, 0, 1)) * (town ? MISTAKES.town : 1) * (1 + MISTAKES.hurt * s.damage) * rate
+    const p = MISTAKES.away * (1 - 0.6 * clamp(r.skill ?? level, 0, 1)) * (town ? MISTAKES.town : 1) * (1 + MISTAKES.hurt * s.damage) * rate
     if (random() < 1 - Math.exp(-p * dt)) { s.damage = 1; return goOut(r, s, 'self') }
     return false
   }
@@ -144,8 +163,9 @@ export function createRaceWrecks({ level = 0.5, town = false, random = Math.rand
     frame,
     glide,
     out: (r) => !!states.get(r)?.out,
+    retire(r) { Object.assign(st(r), { out: true, mistake: null, by: 'rules' }); r.out = true },
     state(r) {
-      const s = st(r), d = s.out ? max(s.damage, OUT) : damageOf(r)
+      const s = st(r), d = s.out && s.by !== 'rules' ? max(s.damage, OUT) : damageOf(r)
       return { damage: d, smoke: d >= SMOKE, limp: d >= 0.25, out: s.out, by: s.by, mistake: s.mistake?.kind ?? null }
     },
     get news() { return news.splice(0) },

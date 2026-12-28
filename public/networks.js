@@ -25,7 +25,7 @@
 //   nets.drops(frontId, all) the drops a run from that front may go to, best first: [{ f, d }]; raided fronts
 //                            are left out unless `all`
 //   nets.frame(dt, { x, z, speed, night }, random)  ->  news[]
-//   nets.note(kind, { network })  ->  news[]   kind: 'job', 'cargo', 'runner-hit', 'crossed', 'squad-wrecked'
+//   nets.note(kind, { network })  ->  news[]   kind: 'job', 'cargo', 'runner-hit', 'crossed', 'raid', 'light', 'squad-wrecked'
 //   nets.offers(x, z, near)  work on offer (a run's `drops` are the fallbacks after `to`), picked up within `near` m (default 15 km); a run's drop is a front
 //                            of its own or of a network it supplies, or else a buyer in a suburb, and can be
 //                            routed from the pick-up (routable): [{ id, kind: 'run' | 'hit', network, against, name, text, from, to, d, pay, heat, vehicle }]
@@ -114,11 +114,36 @@ const EFFECT = {
   cargo: { standing: 8, influence: 0.05, rival: -4 },
   'runner-hit': { standing: -15, influence: -0.12, rival: 5, supplied: -0.04 },
   crossed: { standing: -10, influence: -0.08, rival: 3 },
+  // A KSS raid that somebody drove to their door, and a blue light that went on in front of it for no reason.
+  raid: { standing: -8, influence: -0.1, rival: 3, supplied: -0.03 },
+  light: { standing: -3 },
   'squad-wrecked': { standing: -5, influence: -0.03 },
+  // The other two kinds of work, a favour done or not done, and a debt brought in (networkLife.js).
+  tail: { standing: 6, rival: -2 },
+  watch: { standing: 5, rival: -2 },
+  favour: { standing: 8 },
+  refused: { standing: -4 },
+  debt: { standing: 5 },
 }
 const byId = Object.fromEntries(NETWORKS.map((n) => [n.id, n]))
 export const rivalsOf = (id) => LINKS.filter((l) => l[2] === 'rivals' && (l[0] === id || l[1] === id)).map((l) => (l[0] === id ? l[1] : l[0]))
 export const suppliedBy = (id) => LINKS.filter((l) => l[2] === 'supplies' && l[0] === id).map((l) => l[1])
+
+// What standing is good for: the second mark on the bar is worth more than the first. every: seconds of play between uses.
+export const USEFUL = 20, TRUSTED = 60
+export const PERKS = {
+  ghost: { name: 'Free plates', use: 'Fetch the plates', every: [1200, 600], text: ['A set of cloned plates every twenty minutes', 'A set of cloned plates every ten minutes'] },
+  ledger: { name: 'An escort', use: 'Call the escort', every: [7200, 3600], seconds: 90, text: ['A car behind you for 90 seconds, once in two hours. Whoever follows you has to get past it', 'The same car, once an hour'] },
+  copper: { name: 'Lights out', use: 'Put the lights out', every: [null, 1200], seconds: 120, text: ['10% more for cable', '20% more for cable, and the street lights round you out for two minutes, every twenty'] },
+  line: { name: 'The open road', text: ['No tolls', 'No tolls, and cigarettes at cost at any depot'] },
+  silk: { name: 'A better counter', text: ['8% more at every fence, and the wash a point cheaper', '15% more at every fence, and the wash two points cheaper'] },
+}
+export const levelOf = (s) => (s >= TRUSTED ? 2 : s >= USEFUL ? 1 : 0)
+// One pair of rivals is at it each week; whoever he helps first holds two suburbs more until Monday.
+export const WARS = LINKS.filter((l) => l[2] === 'rivals').map(([a, b]) => [a, b])
+export const SPOILS = 2
+export const weekOf = (day) => floor((day + 3) / 7) // days since 1970, a Thursday
+export const warOf = (week) => WARS[floor(hash(week, 77) * WARS.length)]
 
 function memory() {
   const m = new Map()
@@ -137,8 +162,10 @@ export function createNetworks({ places = [], world = null, storage = memory() }
   const influence = Object.fromEntries(NETWORKS.map((n) => [n.id, clamp(saved.influence?.[n.id] ?? 1, 0.2, 1.6)]))
   const known = new Set(saved.known ?? [])
   const raided = new Map(Object.entries(saved.raided ?? {}))
+  const used = Object.fromEntries(Object.entries(saved.used && typeof saved.used === 'object' ? saved.used : {}).filter(([k, v]) => Object.hasOwn(byId, k) && Number.isFinite(v) && v >= 0))
+  let war = Number.isInteger(saved.war?.week) ? { week: saved.war.week, side: warOf(saved.war.week).includes(saved.war.side) ? saved.war.side : null } : { week: null, side: null }
   const save = () => {
-    try { storage.setItem(KEY, JSON.stringify({ standing, influence: Object.fromEntries(Object.entries(influence).map(([k, v]) => [k, round(v * 1000) / 1000])), known: [...known], raided: Object.fromEntries(raided) })) } catch {}
+    try { storage.setItem(KEY, JSON.stringify({ used, war, standing, influence: Object.fromEntries(Object.entries(influence).map(([k, v]) => [k, round(v * 1000) / 1000])), known: [...known], raided: Object.fromEntries(raided) })) } catch {}
   }
 
   // Anchors and fronts in world metres.
@@ -161,11 +188,18 @@ export function createNetworks({ places = [], world = null, storage = memory() }
     for (const [ax, az] of anchors[ni]) s += exp(-((hypot(p.x - ax, p.z - az) / REACH) ** 2))
     return min(1.4, s) * (0.85 + 0.3 * hash(floor(p.x), floor(p.z) + ni))
   }))
-  const holders = () => places.map((p, i) => {
-    let best = null, top = HOLD
-    NETWORKS.forEach((n, ni) => { const v = presence[i][ni] * influence[n.id]; if (v >= top) { top = v; best = n.id } })
-    return best
-  })
+  const holders = () => {
+    const held = places.map((p, i) => {
+      let best = null, top = HOLD
+      NETWORKS.forEach((n, ni) => { const v = presence[i][ni] * influence[n.id]; if (v >= top) { top = v; best = n.id } })
+      return best
+    })
+    if (war.side) {
+      const other = warOf(war.week).find((id) => id !== war.side), ni = NETWORKS.findIndex((n) => n.id === war.side)
+      held.map((id, i) => ({ id, i })).filter((o) => o.id !== war.side).sort((a, b) => (b.id === other) - (a.id === other) || presence[b.i][ni] - presence[a.i][ni]).slice(0, SPOILS).forEach((o) => { held[o.i] = war.side })
+    }
+    return held
+  }
   let turf = holders()
 
   let here, watch = null, cooldown = 0, clock = 0, settle = 0
@@ -231,6 +265,36 @@ export function createNetworks({ places = [], world = null, storage = memory() }
     title: (id) => titleNow(id),
     known: (id) => known.has(id),
     turfAt,
+    // A perk: seconds of play until it can be used again (null: nothing to press at this standing), and using it.
+    level: (id) => levelOf(standing[id] ?? 0),
+    perkLeft(id, played) {
+      const every = PERKS[id]?.every?.[levelOf(standing[id] ?? 0) - 1]
+      return every ? max(0, used[id] === undefined ? 0 : used[id] + every - played) : null
+    },
+    usePerk(id, played) {
+      if (api.perkLeft(id, played) !== 0) return false
+      used[id] = played
+      save()
+      return true
+    },
+    // The war of the week: { week, pair, side }. week() says which week it is; help() counts the first work of the week.
+    get war() { return { ...war, pair: war.week === null ? null : warOf(war.week) } },
+    week(n) {
+      if (!Number.isInteger(n) || n === war.week) return []
+      const news = [{ type: 'war', pair: warOf(n) }]
+      war = { week: n, side: null }
+      shift(news)
+      save()
+      return news
+    },
+    help(id) {
+      if (war.week === null || war.side || !warOf(war.week).includes(id)) return []
+      const news = [{ type: 'war-side', network: id }]
+      war.side = id
+      shift(news)
+      save()
+      return news
+    },
     drops: (id, all = false) => { const f = fronts.find((q) => q.id === id); return f ? drops(f).filter((o) => all || usable(o.f)) : [] },
     frame(dt, car, random = Math.random) {
       const news = []
@@ -324,8 +388,19 @@ export function createNetworks({ places = [], world = null, storage = memory() }
       save()
       return { cash: round((1500 + 2500 * influence[f.network]) / 50) * 50, traced, news }
     },
+    // A raid by the KSS itself: the front is shut for a while, and everybody knows now where it was.
+    raid(frontId, minutes = 15) {
+      const f = fronts.find((q) => q.id === frontId)
+      if (!f) return false
+      raided.set(f.id, Date.now() + minutes * 60 * 1000)
+      known.add(f.id)
+      save()
+      return true
+    },
     reset() {
       for (const n of NETWORKS) { standing[n.id] = 0; influence[n.id] = 1 }
+      for (const k of Object.keys(used)) delete used[k]
+      war = { week: war.week, side: null }
       known.clear(); raided.clear(); turf = holders(); save()
     },
   }

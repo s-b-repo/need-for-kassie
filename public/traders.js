@@ -385,6 +385,25 @@ export function createTraders({ scene, world, ground = () => 0 }) {
     },
     settle(tile, city) { if (!live.has(tile)) put(tile, [], planStands(tile, city, ground), []) },
     blocks(x, z, reach) { const out = []; for (const t of live.values()) for (const b of t.blocks) if (abs(b.x - x) <= reach && abs(b.z - z) <= reach) out.push(b); return out },
+    // The nearest kerbside stand of one of these kinds: { kind, x, z } or null (tradeLife.js).
+    near(x, z, reach, kinds) {
+      let best = null, bd = reach
+      for (const t of live.values()) for (const s of t.stands) { const d = hypot(s.x - x, s.z - z); if (d < bd && kinds.includes(s.kind)) { bd = d; best = s } }
+      return best
+    },
+    // The nearest Indian bazaar shopfront (Fordsburg/Marabastad/Laudium/Lenasia/Actonville):
+    // { kind, x, z, nx, nz, d, name, sub, seed } or null (kerbservicelife.js).
+    nearShop(x, z, reach = 20, kinds = null) {
+      let best = null, bd = reach
+      for (const t of live.values()) for (const s of t.shops) {
+        if (kinds && !kinds.includes(s.kind)) continue
+        const d = hypot(s.x - x, s.z - z)
+        if (d < bd) { bd = d; best = s }
+      }
+      if (!best) return null
+      const meta = SHOPS[best.kind]?.[best.board] ?? [best.kind.toUpperCase(), '']
+      return { ...best, d: bd, name: meta[0], sub: meta[1] }
+    },
     people(car, { night = 0, wet = 0 } = {}) {
       const near = []
       for (const [tile, t] of live) for (const list of [t.shops, t.stands]) for (let i = 0; i < list.length; i++) {

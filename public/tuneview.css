@@ -1,0 +1,48 @@
+/* The car's figures (tuneview.js), in the garage, at the dealer and at a workshop: class badge, before and after, the pull. */
+.klass { display: inline-grid; place-items: center; width: 1.5em; height: 1.5em; border-radius: 0.3em; font: italic 800 1em/1 Barlow; color: #0c0f13; background: #9fb0c3; }
+.klass.kC { background: #7fd6a4; }
+.klass.kB { background: #6fc3ff; }
+.klass.kA { background: #ffce38; }
+.klass.kS { background: #ff7d5c; }
+.tv-class { display: flex; align-items: center; gap: 0.6rem; margin: 0.8rem 0 0.4rem; font: 700 1.15rem/1.2 Barlow; }
+.tv-class .klass { font-size: 1.5rem; }
+.tv-class .tv-to { color: #9fb0c3; font-weight: 500; }
+.tv-class small { display: block; font: 0.82rem/1.3 Space; color: #a9b8c9; }
+.tv-rows { width: 100%; border-collapse: collapse; font: 0.88rem/1.3 Space; color: #dbe4ee; }
+.tv-rows th { text-align: left; font-weight: 400; color: #b9c4d2; }
+.tv-rows td { text-align: right; padding: 0.24rem 0 0.24rem 0.6rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tv-rows td + td { width: 6.6rem; font-weight: 700; }
+.tv-rows td:nth-child(2) { color: #8c9bad; }
+.tv-rows .up td + td { color: #7be0a6; }
+.tv-rows .up td + td::before { content: '▲ '; font-size: 0.7em; }
+.tv-rows .down td + td { color: #ff9d86; }
+.tv-rows .down td + td::before { content: '▼ '; font-size: 0.7em; }
+.tv-graph { display: block; width: 100%; margin: 0.7rem 0 0.3rem; }
+.tv-graph path { fill: none; stroke: #ffce38; stroke-width: 2.4; stroke-linejoin: round; }
+.tv-graph .was { stroke: #93a3b5; stroke-width: 1.8; stroke-dasharray: 5 4; }
+.tv-graph .grid { stroke: #ffffff1c; stroke-width: 1; }
+.tv-graph text { font: 11px Space; fill: #a9b8c9; }
+.tv-shelf { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.45rem; margin: 0.5rem 0 0.7rem; }
+.tv-shelf span { display: grid; border: 1px solid #ffffff26; border-radius: 0.45rem; overflow: hidden; background: #ffffff08; }
+.tv-shelf .on { border-color: #ffce38; }
+.tv-shelf button { padding: 0.5rem 0.4rem; color: #fff; font: 700 0.9rem/1.25 Barlow, sans-serif; text-align: center; background: none; border: 0; cursor: pointer; }
+.tv-shelf button small { display: block; margin: 0; font: 0.74rem/1.3 Space; color: #a9b8c9; }
+.tv-shelf .on small { color: #ffce38; }
+.tv-shelf button + button { border-top: 1px solid #ffffff1c; font: 0.78rem/1.2 Space; color: #cfd9e4; }
+.tv-shelf button:not(:disabled):hover { background: #ffffff14; }
+.tv-shelf button:disabled { cursor: default; opacity: 0.75; }
+.tv-name { display: flex; align-items: center; gap: 0.7rem; margin: 0 0 0.6rem; font: 0.86rem/1.2 Space; color: #a9b8c9; }
+.tv-name input { flex: 1; min-width: 0; padding: 0.4rem 0.6rem; border: 1px solid #ffffff2e; border-radius: 0.35rem; background: #0c1016; color: #fff; font: 600 0.95rem/1.2 Barlow, sans-serif; }
+.tv-about { margin: 0 0 0.4rem; line-height: 1.4; }
+.tv-about span { display: block; font: 700 1.05rem/1.4 Barlow, sans-serif; color: #ffce38; }
+/* How well he knows a car (mastery.js): the ring on a card, and the page of one car. */
+.ms-ring circle { fill: none; stroke: #ffffff24; stroke-width: 4; }
+.ms-ring .on { stroke: #ffce38; }
+.ms-ring.full .on { stroke: #7be0a6; }
+.ms-ring text { font: 700 15px Barlow, sans-serif; fill: #fff; }
+.ms-card { grid-column: 1 / -1; display: flex; align-items: center; gap: 1rem; margin: 0.6rem 0; }
+.ms-card > div { flex: 1; display: grid; gap: 0.3rem; }
+.ms-card .ms-ring { flex: none; }
+.ms-card input { width: 100%; padding: 0.45rem 0.7rem; border: 1px solid #ffffff2e; border-radius: 0.35rem; background: #0c1016; color: #fff; font: 700 1.1rem/1.2 Barlow, sans-serif; }
+.ms-card small { font: 0.84rem/1.35 Space; color: #a9b8c9; }
+.ms-card > svg { flex: none; width: 4rem; height: 4rem; }

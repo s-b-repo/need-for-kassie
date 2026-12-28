@@ -8,6 +8,7 @@ import { activeStorage } from './accounts.js'
 //
 //   import { blueside, BLUE, BLUE_JOBS } from './blueside.js'
 //   blueside.joined              false until the deal; nothing is offered before it
+//   blueside.ends                how often the deal has been called off
 //   blueside.join(how)           the deal was taken ('court'); returns true the first time
 //   blueside.done(jobId)         a KSS job finished -> { rank, title, promoted, bonus, offers, issue, next } | null
 //                                issue: inventory.js items the new rank hands over (the dash light)
@@ -19,12 +20,47 @@ import { activeStorage } from './accounts.js'
 //   blueside.summary()           { joined, jobs, rank, title, rate, next, probation, top, ended, cases }
 //   blueside.hearing(verdict)    a court case was heard (saga.js courtCase verdict); counts `cases`
 //   blueside.rate()              the pay factor at the present rank
+//   blueside.once(what)          true the first time ever ('monday', 'brief-kss-ride' …): scenes play once
+//   blueside.knows(what)         whether that has been
+//   blueside.radio, listen(on)   the KSS radio that comes with the second rank, on or off
+//
+// The double life. Nobody stops Sbu from working for a crew as well; Mokoena only gets to hear of it.
+//   blueside.suspicion           0 to 100
+//   blueside.suspect(kind, { hidden, played })   'crew' | 'network' | 'seen' | 'bag' | 'tip' | 'duty' (SUSPICION)
+//                                -> { suspicion, added, event }; hidden: a hoodie or cloned plates halve it.
+//                                event 'warning' (once each time it climbs past WARN) or 'sting': the deal is over
+//   blueside.cool(dt)            played seconds: a point wears off every COOL
+//   blueside.tip(played)         a raid sold to the network it is meant for -> { ok, pay, why, event }
+//   blueside.tipIn(played)       seconds until he has something to sell again      blueside.tipPay()
+// The way in and the way back.
+//   courtDoor({ peak, docket, joined, ended, chapters, busts })   does this bust in free roam lead to a court case
+//   blueside.busted(court)       one more bust; blueside.busts counts them since the last one that ended in court
+//   blueside.refuse()            said no to the offer; blueside.refused counts them
+//   blueside.back(played)        null, or { open, wait, price }: what it takes to start again when the deal is off
+//   blueside.goBack(wallet, played)  pays for it and is on the payroll again, rank kept
+//   blueside.did(id)              how often he has done a job
+//   blueside.rest(what, wait, played), blueside.resting(what, played)   something that does not come again for a while
 //
 // Perks: docket is a factor on docket points for offences while on the blue side (the captain makes
 // calls); scanner: the KSS radio is heard without buying the scanner (soundstage.js scanner); chase:
 // a factor on how soon a patrol starts a chase for a minor offence (units know the car).
 // Probation: the first PROBATION jobs. Failing three of them sends the deal back to court: `ended`.
 export const PROBATION = 5
+// What makes Mokoena wonder: work for a crew, a run for a network or a load, being seen at it by a patrol, a bag of
+// evidence that came up short, a raid sold. A KSS job well done makes up for some of it, and so does a minister's
+// dossier on her desk (handylife.js).
+export const SUSPICION = { crew: 12, network: 8, seen: 20, bag: 15, tip: 25, duty: -6, dossier: -25 }
+export const WARN = 60, CALM = 30, COOL = 75
+// The end of it: stars, and a fine that takes at most half of what he has.
+export const STING = { stars: 4, fine: 6000 }
+// A bust in free roam that ends in court: one this big, or a docket this thick, and not more often than this.
+export const DOOR = { peak: 5, docket: 3, busts: 5, refused: 5000 }
+// What a network pays to hear of a raid, by rank, and the played seconds between two that are worth something.
+export const TIPS = { pay: [5000, 9000, 15000, 22000, 30000, 40000], wait: 1200 }
+// The way back: played seconds before anybody picks up the phone, and what it costs. Dearer every time.
+export const BACK = { failed: { wait: 2700, price: 8000 }, sting: { wait: 5400, price: 25000 }, most: 100000 }
+export const courtDoor = ({ peak = 0, docket = 0, joined = false, ended = false, chapters = 0, busts = DOOR.busts } = {}) =>
+  !joined && !ended && chapters >= 1 && busts >= DOOR.busts && (peak >= DOOR.peak || docket >= DOOR.docket)
 export const BLUE = {
   force: 'KSS',
   title: 'The blue side',
@@ -65,9 +101,15 @@ function memory() {
   return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)) }
 }
 const whole = (n) => (Number.isInteger(n) && n >= 0 ? Math.min(n, 9999) : 0)
+const seconds = (n) => (Number.isFinite(n) && n >= 0 ? n : 0)
 
 export function createBlueSide(storage = memory()) {
   let joined = false, jobs = 0, fails = 0, ended = false, how = '', cases = 0, last = ''
+  // suspicion and warned as above; ends: how often the deal was off, over: what for, endedAt and lastTip: played
+  // seconds; told: what plays or is said once; busts: since the last hearing; refused: offers turned down.
+  let suspicion = 0, warned = false, ends = 0, over = '', endedAt = 0, lastTip = -1, told = [], busts = DOOR.busts, refused = 0, radio = true
+  // did: how often each job was done. rests: played seconds at which a boss is out again, or the next bag moves.
+  let did = {}, rests = {}
   try {
     const s = JSON.parse(storage.getItem(key) ?? 'null')
     joined = !!s?.joined
@@ -77,10 +119,22 @@ export function createBlueSide(storage = memory()) {
     how = typeof s?.how === 'string' ? s.how.slice(0, 20) : ''
     cases = whole(s?.cases)
     last = typeof s?.last === 'string' ? s.last.slice(0, 20) : ''
+    suspicion = Math.min(100, seconds(s?.suspicion))
+    warned = !!s?.warned
+    ends = whole(s?.ends)
+    over = s?.over === 'sting' ? 'sting' : ended ? 'failed' : ''
+    endedAt = seconds(s?.endedAt)
+    lastTip = Number.isFinite(s?.lastTip) ? s.lastTip : -1
+    if (Array.isArray(s?.told)) told = s.told.filter((x) => typeof x === 'string').slice(0, 60)
+    if (Number.isInteger(s?.busts)) busts = whole(s.busts)
+    refused = whole(s?.refused)
+    radio = s?.radio !== false
+    for (const id of ids) if (whole(s?.did?.[id])) did[id] = whole(s.did[id])
+    for (const [what, at] of Object.entries(s?.rests ?? {}).slice(0, 20)) if (seconds(at)) rests[what] = at
   } catch {}
   const save = () => {
     try {
-      storage.setItem(key, JSON.stringify({ joined, jobs, fails, ended, how, cases, last }))
+      storage.setItem(key, JSON.stringify({ joined, jobs, fails, ended, how, cases, last, suspicion: Math.round(suspicion * 10) / 10, warned, ends, over, endedAt, lastTip, told, busts, refused, radio, did, rests }))
     } catch {}
     side.onchange?.()
   }
@@ -89,15 +143,27 @@ export function createBlueSide(storage = memory()) {
     const r = BLUE.ranks[rank() + 1]
     return joined && r ? { title: r.title, jobs: r.jobs, need: r.jobs - jobs } : null
   }
+  function finish(why, played) {
+    ended = true
+    over = why
+    ends++
+    endedAt = seconds(played)
+    // Nobody waits for him again before the time is served, however the drive ends.
+    suspicion = 0
+    warned = false
+  }
   const side = {
     onchange: null,
     get joined() { return joined && !ended },
     get ended() { return ended },
+    get ends() { return ends },
     join(via = 'court') {
       if (joined && !ended) return false
       joined = true
       ended = false
       fails = 0
+      suspicion = 0
+      warned = false
       how = String(via)
       save()
       return true
@@ -112,14 +178,15 @@ export function createBlueSide(storage = memory()) {
       if (!side.joined || !ids.has(jobId)) return null
       const before = rank()
       jobs = Math.min(9999, jobs + 1)
+      did[jobId] = Math.min(9999, side.did(jobId) + 1)
       save()
       const now = rank(), gained = BLUE.ranks.slice(before + 1, now + 1)
       return { rank: now, title: BLUE.ranks[now].title, promoted: now > before, bonus: gained.reduce((s, r) => s + (r.bonus ?? 0), 0), offers: gained.flatMap((r) => r.offers ?? []), issue: gained.flatMap((r) => r.issue ?? []), next: next() }
     },
-    failed(jobId) {
+    failed(jobId, played = 0) {
       if (!side.joined || !ids.has(jobId) || jobs >= PROBATION) return { ended: false }
       fails++
-      if (fails >= 3) ended = true
+      if (fails >= 3) finish('failed', played)
       save()
       return { ended, fails }
     },
@@ -132,6 +199,78 @@ export function createBlueSide(storage = memory()) {
       })
       return { bonus }
     },
+    did: (jobId) => did[jobId] ?? 0,
+    rest(what, wait, played = 0) {
+      for (const k in rests) if (rests[k] <= played) delete rests[k]
+      rests[what] = seconds(played) + wait
+      save()
+    },
+    // Never longer than an hour, should the played time of this save have been lost.
+    resting: (what, played = 0) => Math.min(3600, Math.max(0, (rests[what] ?? 0) - played)),
+    knows: (what) => told.includes(what),
+    get radio() { return radio },
+    listen(on) { radio = !!on; save(); return radio },
+    once(what) {
+      if (told.includes(what)) return false
+      told.push(what)
+      save()
+      return true
+    },
+    get suspicion() { return Math.round(suspicion) },
+    suspect(kind, { hidden = false, played = 0 } = {}) {
+      const by = SUSPICION[kind]
+      if (!side.joined || !by) return { suspicion: side.suspicion, added: 0, event: null }
+      const was = suspicion
+      suspicion = Math.min(100, Math.max(0, suspicion + (by > 0 && hidden && kind !== 'tip' && kind !== 'bag' ? Math.ceil(by / 2) : by)))
+      let event = null
+      const at = suspicion
+      if (at >= 100) { event = 'sting'; finish('sting', played) }
+      else if (at >= WARN && !warned) { event = 'warning'; warned = true }
+      else if (at < CALM) warned = false
+      save()
+      return { suspicion: Math.round(at), added: Math.round(at - was), event }
+    },
+    // Not written every frame: with whatever is saved next (keep).
+    cool(dt) {
+      if (!side.joined || !(suspicion > 0) || !(dt > 0)) return
+      suspicion = Math.max(0, suspicion - dt / COOL)
+      if (suspicion < CALM) warned = false
+    },
+    keep: save,
+    tipPay: () => TIPS.pay[rank()],
+    tipIn: (played = 0) => (lastTip < 0 || played < lastTip ? 0 : Math.max(0, lastTip + TIPS.wait - played)),
+    tip(played = 0) {
+      if (!side.joined) return { ok: false, why: 'You do not drive for KSS' }
+      if (side.tipIn(played) > 0) return { ok: false, why: 'No raid worth selling yet' }
+      const pay = side.tipPay()
+      lastTip = seconds(played)
+      return { ok: true, pay, ...side.suspect('tip', { played }) }
+    },
+    get busts() { return busts },
+    // court: this one ended before the magistrate, so the count starts again.
+    busted(court = false) {
+      busts = court ? 0 : Math.min(9999, busts + 1)
+      save()
+      return busts
+    },
+    get refused() { return refused },
+    refuse() {
+      refused = Math.min(9999, refused + 1)
+      last = 'refused'
+      save()
+      return refused
+    },
+    back(played = 0) {
+      if (!joined || !ended) return null
+      const b = BACK[over] ?? BACK.failed, wait = Math.max(0, Math.min(b.wait, endedAt + b.wait - played))
+      return { open: wait <= 0, wait, price: Math.min(BACK.most, b.price * Math.max(1, ends)), why: over || 'failed' }
+    },
+    goBack(wallet, played = 0) {
+      const b = side.back(played)
+      if (!b?.open || !wallet?.spend(b.price, BLUE.force + '  •  the way back')) return false
+      side.join('back')
+      return true
+    },
     get cases() { return cases },
     hearing(verdict = '') {
       cases = Math.min(9999, cases + 1)
@@ -139,12 +278,16 @@ export function createBlueSide(storage = memory()) {
       save()
       return cases
     },
-    summary: () => ({ joined: side.joined, ended, how, cases, last, jobs, rank: rank(), title: side.title(), rate: side.rate(), next: next(), probation: side.joined && jobs < PROBATION ? { left: PROBATION - jobs, fails } : null, top: BLUE.ranks.length - 1 }),
+    summary: () => ({ joined: side.joined, ended, how, cases, last, jobs, rank: rank(), title: side.title(), rate: side.rate(), next: next(), probation: side.joined && jobs < PROBATION ? { left: PROBATION - jobs, fails } : null, top: BLUE.ranks.length - 1, suspicion: side.suspicion, refused }),
     reset() {
-      joined = false
-      jobs = fails = cases = 0
-      ended = false
-      how = last = ''
+      joined = warned = ended = false
+      jobs = fails = cases = suspicion = ends = endedAt = refused = 0
+      busts = DOOR.busts
+      lastTip = -1
+      told = []
+      did = {}
+      rests = {}
+      how = last = over = ''
       save()
     },
   }

@@ -157,6 +157,7 @@ export function createCorruption(storage = memory()) {
 //   traps.frame(dt, car, road, heat, place)  every frame. car { x, z, h, speed }; road: what city.nearestRoad
 //       gives for the car ({ e } with e.kind, e.speed m/s) or null; place(x, z) -> a roadside point
 //       { x, z, h } for the unit, or null. Returns news, a list of { name, ... } (see below).
+//   traps.often   1, or 2 where they come twice as often
 //   traps.unit    { x, z, h } while a trap is set, for the host to draw a parked patrol and an officer
 //   traps.state   'none' | 'set' | 'flagged' | 'stopped'
 //   traps.ticket  { fine, bribe, over } once stopped: the fine, the cooldrink and the km/h over the limit
@@ -170,6 +171,7 @@ export function createTraps({ random = Math.random } = {}) {
   let wait = TRAP.every[0] + random() * (TRAP.every[1] - TRAP.every[0])
   let state = 'none', unit = null, flagged = 0, over = 0, limit = 0, ticket = null, idle = 0
   const traps = {
+    often: 1, // times as many of them (precinctlife.js)
     get state() { return state },
     get unit() { return unit },
     get ticket() { return ticket },
@@ -183,7 +185,7 @@ export function createTraps({ random = Math.random } = {}) {
       const d = unit ? Math.hypot(car.x - unit.x, car.z - unit.z) : Infinity
       if (state === 'none') {
         if (heat > 0 || !road || road.e.kind > MAIN) return news
-        if ((wait -= dt) > 0) return news
+        if ((wait -= dt * traps.often) > 0) return news
         const p = place(car.x + Math.sin(car.h) * TRAP.ahead, car.z - Math.cos(car.h) * TRAP.ahead)
         if (!p) { wait = 5; return news }
         unit = p

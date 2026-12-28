@@ -3,7 +3,7 @@
 // a text that wants an answer is answered with 1, 2 or 3 while it is showing. Nothing marks a text as
 // odd: noticing that is the player's job.
 //
-//   const phone = createPhone({ root, inbox, onReply, onRead, enabled, side })
+//   const phone = createPhone({ root, inbox, onReply, onRead, enabled, taken, side })
 //     root      where to put it (the HUD root; document.body by default)
 //     inbox     () => messages, oldest first: [{ id, from, text, weird, replies, answered, read }]
 //               (investigation.js inv.inbox)
@@ -11,10 +11,14 @@
 //     onRead    (id) => void: a text was seen in the open phone (inv.read)
 //     enabled   () => boolean: false while a story choice, cut scene or menu has the keys (story.js uses
 //               the digits too); the phone then ignores keys but still shows texts
+//     taken     () => boolean: true while a question on the HUD has the keys 1 to 3 (prompts.js, a street
+//               call): a text that slid in leaves them alone, and can still be answered with the phone open
+//     spare     () => boolean: true while Y does something else when there is nothing new on the phone (a
+//               callout online): the phone then takes it only when it is open or a text waits
 //     side      'right' (default) or 'left'
 //   phone.notify(message)   a new text: slide it in (and keep it until answered, if it wants an answer)
 //   phone.open() / close() / toggle() / refresh() / dispose()
-//   phone.isOpen, phone.el
+//   phone.isOpen, phone.el, phone.asking (a text on the screen waits for 1, 2 or 3)
 //
 // Keys, taken only while the phone or a text with replies is showing, and only when enabled():
 //   Y toggles the phone; 1-3 answer the newest unanswered text; Escape closes an open phone.
@@ -37,6 +41,7 @@ const CSS = `
 .ph-replies { margin: 0.55rem 0 0; display: grid; gap: 0.3rem; }
 .ph-replies button { all: unset; cursor: pointer; display: grid; grid-template-columns: 1.4rem 1fr; gap: 0.4rem; align-items: baseline; font-size: 0.85rem; line-height: 1.3; padding: 0.3rem 0.45rem; border-radius: 0.45rem; background: #ffffff0d; }
 .ph-replies button:hover, .ph-replies button:focus-visible { background: #ffba2633; }
+.ph-replies small { grid-column: 2; font-size: 0.72rem; color: #9fb0c4; }
 .ph-replies kbd { font: 600 0.8rem Barlow, 'Barlow Condensed', sans-serif; color: #ffba26; }
 .ph-open { padding: 0.8rem; max-height: 60vh; overflow: auto; display: grid; gap: 0.55rem; }
 .ph-open h2 { margin: 0 0 0.2rem; font: 600 0.8rem Barlow, 'Barlow Condensed', sans-serif; letter-spacing: 0.16em; text-transform: uppercase; color: #8f9aa6; display: flex; justify-content: space-between; }
@@ -56,7 +61,7 @@ const el = (tag, cls, text) => {
 }
 const colourOf = (name) => cast[name]?.colour ?? '#e9edf2'
 
-export function createPhone({ root = null, inbox = () => [], onReply = null, onRead = null, enabled = () => true, side = 'right' } = {}) {
+export function createPhone({ root = null, inbox = () => [], onReply = null, onRead = null, enabled = () => true, taken = () => false, spare = () => false, side = 'right' } = {}) {
   const host = el('div', 'phone-host')
   const shadow = host.attachShadow({ mode: 'open' })
   const style = el('style')
@@ -83,6 +88,7 @@ export function createPhone({ root = null, inbox = () => [], onReply = null, onR
       const b = el('button')
       b.type = 'button'
       b.append(el('kbd', '', String(i + 1)), el('span', '', r.text))
+      if (r.hint) b.append(el('small', '', r.hint))
       b.addEventListener('click', () => answer(m, i))
       box.append(b)
     })
@@ -167,15 +173,15 @@ export function createPhone({ root = null, inbox = () => [], onReply = null, onR
     else stack.textContent = ''
     refresh()
   }
+  // The digits answer only a text on screen: the open phone's waiting one, or the toast's own.
+  const asked = () => (open ? pending() : toastFor?.replies?.length && !toastFor.answered ? toastFor : null)
   const keys = (e) => {
     if (!alive || !enabled()) return
     const digit = ['Digit1', 'Digit2', 'Digit3', 'Numpad1', 'Numpad2', 'Numpad3'].indexOf(e.code)
     let mine = false
-    if (e.code === 'KeyY') mine = true
+    if (e.code === 'KeyY') mine = open || !!toast || list().some((m) => !m.read) || !spare()
     else if (e.code === 'Escape' && open) mine = true
-    // The digits answer only a text on screen: the open phone's waiting one, or the toast's own.
-    const asked = open ? pending() : toastFor?.replies?.length && !toastFor.answered ? toastFor : null
-    if (digit >= 0 && asked) mine = true
+    if (digit >= 0 && asked() && (open || !taken())) mine = true
     if (!mine) return
     e.preventDefault()
     e.stopImmediatePropagation()
@@ -191,6 +197,7 @@ export function createPhone({ root = null, inbox = () => [], onReply = null, onR
   return {
     el: host,
     get isOpen() { return open },
+    get asking() { return !!asked() },
     notify,
     refresh,
     open: () => setOpen(true),

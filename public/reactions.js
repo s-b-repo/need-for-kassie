@@ -292,7 +292,8 @@ export function createBubbles({ layer = null, city = null, speak = null } = {}) 
   const remove = (i) => list.splice(i, 1)[0].el?.remove()
   return {
     list,
-    say(p, text, meaning = '', mood = '', seconds = 0) {
+    // recorded: false for a line nobody has spoken into assets/talk (taxiwork.js), so that the page does not ask for it.
+    say(p, text, meaning = '', mood = '', seconds = 0, recorded = true) {
       if (!text) return
       const old = list.findIndex((b) => b.p === p)
       if (old >= 0) remove(old)
@@ -304,7 +305,7 @@ export function createBubbles({ layer = null, city = null, speak = null } = {}) 
         el.hidden = true
         layer.append(el)
       }
-      speak?.(p, text)
+      if (recorded) speak?.(p, text)
       list.push({ p, el, text, left: seconds || 1.7 + text.length * 0.05 })
       if (list.length > 7) remove(0)
     },

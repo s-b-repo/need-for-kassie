@@ -38,6 +38,7 @@
 // Space: x east, y up, z south. A model's length is its x, its front (door side) +z.
 import * as THREE from './three.module.min.js'
 import { streetPack } from './streetPack.js'
+import { power, POWER_VERTEX } from './powermap.js'
 import { LOOKS, height as lookHeight } from './looks.js'
 
 const HIP = 2 // added to a hipped roof's inset (the ridge's distance from each end, a share of the length)
@@ -293,7 +294,8 @@ const round255 = (x) => Math.round(max(0, min(1, x)) * 255)
 export const FAR_TRIANGLES = 14
 
 // ---- shading --------------------------------------------------------------------------------------
-const PARS_V = /* glsl */ `
+const PARS_V = POWER_VERTEX + /* glsl */ `
+varying float vPower;
 attribute vec4 paint;
 attribute vec4 aWall;
 attribute vec4 aRoof;
@@ -370,6 +372,7 @@ vTrim = aTrim;
   vec3 dwWN = normalize(mat3(modelMatrix) * (dwIm * (objectNormal / vec3(dot(dwIm[0], dwIm[0]), dot(dwIm[1], dwIm[1]), dot(dwIm[2], dwIm[2])))));
 #endif
   vDwP = dwWorld.xyz;
+  vPower = powerAt(dwWorld.xz);
   // Across the corrugations: level, along the face.
   vec3 t = cross(dwWN, vec3(0.0, 1.0, 0.0));
   t = dot(t, t) < 0.01 ? vec3(1.0, 0.0, 0.0) : normalize(t);
@@ -380,6 +383,9 @@ vTrim = aTrim;
 }
 `
 const PARS_F = /* glsl */ `
+varying float vPower;
+// Bulbs with power; without, a paraffin lamp or a candle in one home of eight (powermap.js).
+float dwLit(float home) { return vPower > 0.5 ? step(0.42, home) : 0.55 * step(0.88, home); }
 uniform float uNight;
 uniform float uLow;
 uniform float uSnow;
@@ -486,7 +492,7 @@ if (roofed && vRoof.a > 5.5) {
     float pane = step(0.3, wu) * step(wu, 0.72) * step(1.0, storey) * step(storey, 2.15) * step(vDwY, vDwTop - 0.15) * step(0.0, vDwY);
     pane *= 1.0 - smoothstep(0.35, 0.9, fwidth(u) / 1.4);
     dwC = mix(dwC, vec3(0.045, 0.055, 0.065), pane * 0.85);
-    if (fract(vTrim.a * 7.13) > 0.42) dwGlow = vec3(1.0, 0.6, 0.28) * 0.3 * uNight * pane;
+    dwGlow = vec3(1.0, 0.6, 0.28) * 0.3 * uNight * pane * dwLit(fract(vTrim.a * 7.13));
   }
 #endif
   // Rain splash and dust low on the wall.
@@ -497,7 +503,7 @@ if (roofed && vRoof.a > 5.5) {
 } else if (dwKind > 3.5 && dwKind < 4.5) {
   dwRough = 0.12;
   // A bulb behind a curtain in a little over half the homes.
-  if (fract(vTrim.a * 7.13) > 0.42) dwGlow = vec3(1.0, 0.6, 0.28) * 0.45 * uNight;
+  dwGlow = vec3(1.0, 0.6, 0.28) * 0.45 * uNight * dwLit(fract(vTrim.a * 7.13));
 }
 diffuseColor.rgb = dwC;
 // Settled snow on the roof sheets (kind 3); walls and windows keep their own weather.
@@ -542,7 +548,7 @@ export function createDwellings({ scene = null, low = false, stamp = '', base, l
   const group = new THREE.Group()
   group.name = 'dwellings'
   scene?.add(group)
-  const uniforms = { uNear: { value: new THREE.Vector3(0, 0, -1) }, uNight: { value: 0 }, uLow: { value: low ? 1 : 0 }, uSnow: { value: 0 } }
+  const uniforms = { uNear: { value: new THREE.Vector3(0, 0, -1) }, uNight: { value: 0 }, uLow: { value: low ? 1 : 0 }, uSnow: { value: 0 }, ...power.uniforms }
   const nearMaterial = material(false, uniforms), farMaterial = material(true, uniforms)
   const reach = low ? NEAR * 0.6 : NEAR, cap = low ? CAP >> 1 : CAP
   const tiles = new Map() // tile -> { entries, byIndex, far }

@@ -192,6 +192,7 @@ export const EVENTS = {
   'vip-draft': { me: 'player-draft', meSay: 0.8 },
   // Load-shedding, e-tolls, SA pitstops, and potholes.
   'loadshed-dark': { sfx: 'riser', gain: 0.45, me: 'loadshed-dark', meSay: 1, wait: 40 },
+  hail: { sfx: 'crash-light', gain: 0.09, wait: 0.1 }, // one stone among many (climatelife.js)
   'loadshed-on': { me: 'loadshed-on', meSay: 1, wait: 40 },
   'toll-dodged': { sfx: 'whoosh', gain: 0.7, me: 'toll-dodged', meSay: 0.85, wait: 12 },
   'toll-exempt': { me: 'toll-exempt', meSay: 0.7, wait: 20 },
@@ -372,7 +373,7 @@ export function createSoundstage({
     return loading.get(key)
   }
 
-  function play(name, level = 1, rate = 1) {
+  function play(name, level = 1, rate = 1, pan = 0) {
     const buffer = buffers.get(name)
     if (!buffer || !audio || !sound() || gone) return null
     const src = audio.createBufferSource(), g = audio.createGain()
@@ -380,8 +381,15 @@ export function createSoundstage({
     src.playbackRate.value = rate
     g.gain.value = level
     src.connect(g)
-    g.connect(bus.sfx)
-    src.onended = () => { src.disconnect?.(); g.disconnect?.() }
+    const panned = pan && audio.createStereoPanner ? audio.createStereoPanner() : null
+    if (panned) {
+      panned.pan.value = clamp(pan, -0.85, 0.85)
+      g.connect(panned)
+      panned.connect(bus.sfx)
+    } else {
+      g.connect(bus.sfx)
+    }
+    src.onended = () => { src.disconnect?.(); g.disconnect?.(); panned?.disconnect?.() }
     src.start()
     return src
   }
@@ -767,7 +775,16 @@ export function createSoundstage({
       const which = Array.isArray(e.sfx) ? e.sfx[min(e.sfx.length - 1, floor(random() * e.sfx.length))] : e.sfx
       // Something that says how far away it is (a shot from a car down the road) is quieter further off.
       const far = Number.isFinite(+detail?.distance) && detail.distance !== null ? clamp(1.15 - +detail.distance / 90, 0.2, 1) : 1
-      play(which, (e.gain ?? 1) * far)
+      let rate = 1, pan = 0
+      if (name === 'close-pass') {
+        pan = detail?.side === 'right' ? 0.65 : detail?.side === 'left' ? -0.65 : 0
+        rate = clamp(1 + min(max(1, +detail?.streak || 1) - 1, 6) * 0.06, 1, 1.38)
+      } else if (name === 'thread') {
+        rate = clamp(1.06 + min(max(1, +detail?.streak || 1) - 1, 6) * 0.06, 1.06, 1.44)
+      } else if (name === 'hustle-mult') {
+        rate = clamp(0.95 + min(max(1, +detail?.mult || 1) - 1, 7) * 0.055, 0.95, 1.35)
+      }
+      play(which, (e.gain ?? 1) * far, rate, pan)
     }
     if (e.cue && (e.say === undefined || random() < e.say)) {
       // A known car gets its own greeting, from the street and from the units, about half the time.

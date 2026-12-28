@@ -172,7 +172,7 @@ test('updates add nothing to the scene, the shadow box follows the focus and dis
   const renderer = { toneMapping: 0, toneMappingExposure: 1, shadowMap: {} }
   const weather = createWeather({ scene, renderer, camera: new THREE.PerspectiveCamera() })
   const count = scene.children.length
-  assert.ok(count > 1 && count <= 7)
+  assert.ok(count > 1 && count <= 9)
   const focus = new THREE.Vector3(48211.3, 0, -30990.7)
   for (const kind of kinds) {
     weather.set(kind)

@@ -337,6 +337,21 @@ const ICONS = {
       g.stroke()
     }
   },
+  jerry(g) {
+    // A red can with a cross pressed into it and a short spout.
+    g.fillStyle = '#23262d'
+    g.fillRect(28, 14, 14, 12)
+    g.lineWidth = 6
+    g.strokeStyle = '#8f1f16'
+    g.strokeRect(46, 16, 24, 14)
+    round(g, 22, 26, 56, 60, 8)
+    fill(g, '#c8392b')
+    line(g, '#7d1a12', 3)
+    g.beginPath()
+    g.moveTo(32, 38); g.lineTo(68, 76)
+    g.moveTo(68, 38); g.lineTo(32, 76)
+    line(g, '#9c281d', 5)
+  },
   slimjim(g) {
     // A long flat bar with a hook, and a screwdriver across it.
     g.save()
@@ -369,6 +384,47 @@ const ICONS = {
     disc(g, 34, 63, 5, '#ff3b3b')
     g.fillStyle = '#5a6068'
     g.fillRect(46, 58, 24, 4); g.fillRect(46, 66, 24, 4)
+  },
+  oranges(g) {
+    // A net bag, five oranges showing through, knotted at the top.
+    for (const [x, y] of [[36, 46], [58, 42], [30, 66], [52, 66], [70, 62]]) { disc(g, x, y, 13, '#f08a1c'); disc(g, x - 4, y - 5, 3, '#ffc873') }
+    g.strokeStyle = 'rgba(200,40,40,0.65)'
+    g.lineWidth = 2
+    for (let i = 0; i < 6; i++) {
+      g.beginPath(); g.moveTo(18 + i * 13, 34); g.lineTo(30 + i * 13, 82); g.stroke()
+      g.beginPath(); g.moveTo(30 + i * 11, 34); g.lineTo(16 + i * 11, 82); g.stroke()
+    }
+    g.beginPath(); g.moveTo(24, 34); g.quadraticCurveTo(50, 22, 78, 34)
+    line(g, '#c8392b', 4)
+    round(g, 44, 12, 12, 16, 4)
+    fill(g, '#c8392b')
+  },
+  peanuts(g) {
+    // A twist of newspaper, nuts heaped over the rim.
+    g.beginPath(); g.moveTo(24, 40); g.lineTo(76, 40); g.lineTo(52, 90); g.closePath()
+    fill(g, '#e8e2d2')
+    g.strokeStyle = '#9a9484'; g.lineWidth = 2
+    for (const [x0, y, x1] of [[32, 50, 66], [36, 59, 62], [41, 68, 58]]) { g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke() }
+    for (const [x, y, a] of [[34, 36, 0.4], [48, 30, -0.5], [62, 34, 0.7], [44, 40, 1.2], [58, 41, -0.2], [70, 40, 0.5]]) {
+      g.save(); g.translate(x, y); g.rotate(a)
+      disc(g, -4.5, 0, 6, '#c08a4a'); disc(g, 4.5, 0, 6, '#c08a4a')
+      g.fillStyle = '#a5723a'; g.fillRect(-1, -4, 2, 8)
+      g.restore()
+    }
+  },
+  dossier(g) {
+    // A buff folder with a red seal and a ribbon, papers sticking out.
+    g.save(); g.translate(50, 52); g.rotate(-0.08)
+    g.fillStyle = '#f4f1e8'; g.fillRect(-26, -36, 54, 66)
+    round(g, -32, -28, 64, 62, 4)
+    fill(g, '#c9a15e')
+    round(g, -32, -36, 26, 12, 4)
+    fill(g, '#c9a15e')
+    g.strokeStyle = '#8e6c36'; g.lineWidth = 2; g.strokeRect(-24, -16, 48, 2)
+    g.fillStyle = '#8f1d22'; g.fillRect(-3, 6, 6, 26)
+    disc(g, 0, 6, 11, '#b3262c')
+    disc(g, 0, 6, 6, '#8f1d22')
+    g.restore()
   },
   pistol(g) {
     // A plain dark pistol side on: slide, frame, trigger guard and grip, no maker's marks.

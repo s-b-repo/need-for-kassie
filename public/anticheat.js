@@ -57,28 +57,29 @@ export function createReferee({ specOf = () => ({ top: 75, accel: 16 }), now = (
     if (last && u.t > last.t && u.t - last.t < MIN_GAP) return { ok: false, flags: ['stale'], score: p.score, verdict: p.score >= KICK ? 'kick' : p.score >= WARN ? 'warn' : 'ok' }
     if (last && u.seq - last.seq > 1e6) strike('schema')
     // The car's last build: a state without one is judged as the car it last said it was.
-    if (u.build !== undefined) p.build = u.build
-    const spec = specOf(p.build) ?? { top: 75, accel: 16 }
+    const build = u.build !== undefined ? u.build : p.build
+    const spec = specOf(build) ?? { top: 75, accel: 16 }
     const top = spec.top * boost * margin
     const speed = Math.hypot(u.vx, u.vz)
     if (speed > top) strike('speed')
     if (last) {
       const dt = (u.t - last.t) / 1000
-      if (dt <= 0) strike('clock')
-      else {
-        const moved = Math.hypot(u.x - last.x, u.z - last.z)
-        const could = (Math.max(speed, Math.hypot(last.vx, last.vz)) + spec.top * 0.15) * dt + 3
-        if (u.recover) {
-          if (t - p.resets < RESET_GAP) strike('resets')
-          p.resets = t
-          if (moved > could + RESET_REACH) { if (t - p.travel < TRAVEL_GAP) strike('travel'); p.travel = t }
-          p.trail = []
-        } else {
-          if (moved > could) strike('teleport')
-          const dv = Math.hypot(u.vx - last.vx, u.vz - last.vz)
-          if (dv / dt > spec.accel * 2.5 + 25 && dt > 0.02) strike('accel')
-          if (!u.air && (u.y - last.y) / dt > 30) strike('climb')
-        }
+      if (dt <= 0) {
+        strike('clock')
+        return verdict(p, flags, false)
+      }
+      const moved = Math.hypot(u.x - last.x, u.z - last.z)
+      const could = (Math.max(speed, Math.hypot(last.vx, last.vz)) + spec.top * 0.15) * dt + 3
+      if (u.recover) {
+        if (t - p.resets < RESET_GAP) strike('resets')
+        p.resets = t
+        if (moved > could + RESET_REACH) { if (t - p.travel < TRAVEL_GAP) strike('travel'); p.travel = t }
+        p.trail = []
+      } else {
+        if (moved > could) strike('teleport')
+        const dv = Math.hypot(u.vx - last.vx, u.vz - last.vz)
+        if (dv / dt > spec.accel * 2.5 + 25 && dt > 0.02) strike('accel')
+        if (!u.air && (u.y - last.y) / dt > 30) strike('climb')
       }
       // The ground really covered over the last TRAIL ms of our clock, whatever speed the car claims.
       if (!u.recover) {
@@ -96,6 +97,7 @@ export function createReferee({ specOf = () => ({ top: 75, accel: 16 }), now = (
     p.lows.push([t, p.low])
     while (p.lows.length > 1 && t - p.lows[0][0] > 10000) p.lows.shift()
     if (p.lows[0][1] - p.low > GAIN) { strike('clock'); p.lows = [[t, p.low]] }
+    if (u.build !== undefined) p.build = u.build
     p.last = { seq: u.seq, t: u.t, x: u.x, y: u.y, z: u.z, vx: u.vx, vz: u.vz }
     return verdict(p, flags, true)
   }

@@ -151,7 +151,39 @@ export function junctionDetails(scene,ground,nodeY,low) {
   lamp.count=0
   lamp.frustumCulled=false
   scene.add(lamp)
+  // Soft radial glow texture shared by traffic signal coronas & wet-tarmac signal reflection pools.
+  const glowTex=(()=>{
+    const sz=64,data=new Uint8Array(sz*sz*4)
+    for(let y=0;y<sz;y++)for(let x=0;x<sz;x++){
+      const u=((x+.5)/sz)*2-1,v=((y+.5)/sz)*2-1,r2=u*u+v*v
+      const a=r2>=1?0:Math.exp(-r2*4.6)*(1-r2)
+      const o=(y*sz+x)*4
+      data[o]=data[o+1]=data[o+2]=255
+      data[o+3]=Math.round(255*a)
+    }
+    const t=new THREE.DataTexture(data,sz,sz)
+    t.magFilter=t.minFilter=THREE.LinearFilter
+    t.needsUpdate=true
+    return t
+  })()
+  const halo=new THREE.InstancedMesh(new THREE.PlaneGeometry(.92,.92),new THREE.MeshBasicMaterial({
+    map:glowTex,transparent:true,opacity:.32,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,
+  }),360)
+  halo.name='robot-signal-halos'
+  halo.count=0
+  halo.frustumCulled=false
+  halo.renderOrder=2
+  scene.add(halo)
+  const groundGlow=new THREE.InstancedMesh(new THREE.PlaneGeometry(6.2,6.2).rotateX(-PI/2),new THREE.MeshBasicMaterial({
+    map:glowTex,transparent:true,opacity:0,depthWrite:false,blending:THREE.AdditiveBlending,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3,
+  }),160)
+  groundGlow.name='robot-ground-glow'
+  groundGlow.count=0
+  groundGlow.frustumCulled=false
+  groundGlow.renderOrder=-1
+  scene.add(groundGlow)
   const colors={red:new THREE.Color(4,.045,.015),green:new THREE.Color(.015,3.4,.35),amber:new THREE.Color(3,1.3,.025)}
+  const haloColors={red:new THREE.Color(1,.14,.06),green:new THREE.Color(.08,1,.32),amber:new THREE.Color(1,.64,.08)}
   const matrix=new THREE.Matrix4()
   let ox=Infinity,oz=Infinity,oldVersion=-1
   function rebuild(nodes,car,version) {
@@ -185,9 +217,14 @@ export function junctionDetails(scene,ground,nodeY,low) {
     }
     paint.setDrawRange(0,i);vertices.needsUpdate=true
   }
-  function update(nodes,car,version,traffic,closed) {
+  function update(nodes,car,version,traffic,closed,env=null) {
     rebuild(nodes,car,version)
-    let count=0, nn=0, na=0
+    let count=0, gcount=0, nn=0, na=0
+    const night=Math.min(1,Math.max(0,env?.night??.25))
+    const wet=Math.min(1,Math.max(0,env?.wet??0))
+    halo.material.opacity=.18+.44*night+.18*wet
+    const showGround=night>.18||wet>.35
+    groundGlow.material.opacity=showGround?(night*.18+wet*(.08+.22*night)):0
     for(const b of boards)b.mesh.visible=false
     const blink=Math.floor(traffic.time*2)%2
     for(const n of nodes) {
@@ -214,16 +251,36 @@ export function junctionDetails(scene,ground,nodeY,low) {
         }
         if(kind==='dark'||kind==='metro'||(kind==='flash'&&!blink)||count>=360)continue
         const code=kind==='flash'?'red':signal(n,h,traffic.time,traffic.signalMode)
-        matrix.makeRotationY(-h).setPosition(x-sin(h)*.301,y+(code==='red'?3.94:code==='green'?3.26:3.6),z+cos(h)*.301)
+        const ly=y+(code==='red'?3.94:code==='green'?3.26:3.6)
+        matrix.makeRotationY(-h).setPosition(x-sin(h)*.301,ly,z+cos(h)*.301)
         lamp.setMatrixAt(count,matrix)
-        lamp.setColorAt(count++,colors[code])
+        lamp.setColorAt(count,colors[code])
+        matrix.makeRotationY(-h).setPosition(x-sin(h)*.316,ly,z+cos(h)*.316)
+        halo.setMatrixAt(count,matrix)
+        halo.setColorAt(count,haloColors[code])
+        count++
+        if(showGround&&dist<110&&gcount<160){
+          matrix.makeTranslation(x-sin(h)*1.3,y+.08,z+cos(h)*1.3)
+          groundGlow.setMatrixAt(gcount,matrix)
+          groundGlow.setColorAt(gcount,haloColors[code])
+          gcount++
+        }
       }
     }
     lamp.count=count
-    if(count)lamp.instanceMatrix.needsUpdate=lamp.instanceColor.needsUpdate=true
+    halo.count=count
+    halo.visible=count>0
+    groundGlow.count=gcount
+    groundGlow.visible=gcount>0&&groundGlow.material.opacity>.005
+    if(count){
+      lamp.instanceMatrix.needsUpdate=lamp.instanceColor.needsUpdate=true
+      halo.instanceMatrix.needsUpdate=halo.instanceColor.needsUpdate=true
+    }
+    if(gcount)groundGlow.instanceMatrix.needsUpdate=groundGlow.instanceColor.needsUpdate=true
   }
-  return {update, lamp, lines, boards, dispose(){
+  return {update, lamp, halo, groundGlow, lines, boards, dispose(){
     for(const b of boards)b.dispose()
-    for(const m of [lamp,lines]){m.removeFromParent();m.geometry.dispose();m.material.dispose();m.dispose?.()}
+    glowTex.dispose()
+    for(const m of [lamp,halo,groundGlow,lines]){m.removeFromParent();m.geometry.dispose();m.material.dispose();m.dispose?.()}
   }}
 }

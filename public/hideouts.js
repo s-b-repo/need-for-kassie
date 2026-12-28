@@ -16,7 +16,12 @@
 //                              'hideout-clear' (the chase ended while laid low)
 //   hide.burnt(id)             seconds left on a burnt spot (0 when it is usable)
 //   hide.burn(id, seconds)     KSS learnt of a spot some other way (a secret tail followed the car in:
-//                              Blender's investigation.js): burnt for `seconds` (BURN by default)
+//                              Blender's investigation.js): burnt for `seconds` (burnFor by default)
+//   hide.burnFor               how long a spot stays burnt from now on: BURN, unless somebody knows better
+//   hide.colourOf(id)          its square on the two maps
+//   hide.keeper                who looks after the spots he has bought (propertylife.js), or null: { has(id), hot(id) seconds,
+//                              found(id) somebody followed him in, door(id) a door that shuts, careless seconds, settle
+//                              seconds }. The rules for all the others do not change
 //
 // What the host does while `laying` (world.js): set car.hidden = true, so that Pursuit treats the car as out
 // of sight of the air unit and of units further than 45 m; take `cool` times the normal cooling off the heat
@@ -63,12 +68,18 @@ export function createHideouts(world, list = HIDEOUTS) {
   })
   const burnt = new Map() // id -> seconds left
   let settle = 0, inside = null, told = null, watched = 0, laying = false
+  const mine = (id) => !!hide.keeper?.has(id)
   const hide = {
     spots,
-    burnt: (id) => Math.max(0, burnt.get(id) ?? 0),
-    burn(id, seconds = BURN) {
+    burnt: (id) => Math.max(0, burnt.get(id) ?? 0, mine(id) ? hide.keeper.hot(id) : 0),
+    burnFor: BURN,
+    // On both maps: grey while KSS knows it, gold when it is his own.
+    colourOf: (id) => (hide.burnt(id) > 0 ? '#5d6573' : mine(id) ? '#ffc23d' : '#b78cff'),
+    keeper: null,
+    burn(id, seconds = hide.burnFor) {
       if (!spots.some((s) => s.id === id)) return false
-      burnt.set(id, Math.max(burnt.get(id) ?? 0, +seconds || BURN))
+      if (mine(id)) { hide.keeper.found(id); return true }
+      burnt.set(id, Math.max(burnt.get(id) ?? 0, +seconds || hide.burnFor))
       return true
     },
     nearest(x, z) {
@@ -94,14 +105,16 @@ export function createHideouts(world, list = HIDEOUTS) {
       laying = false
       let state = 'none'
       if (spot) {
+        // Behind a door of his own only somebody who sees him go in knows where he went.
+        const own = mine(spot.id), door = own && hide.keeper.door(spot.id)
         if (hide.burnt(spot.id)) state = 'burnt'
-        else if (watched > 0 && chase.heat >= 1 && car.speed < 6) {
-          burnt.set(spot.id, BURN)
+        else if ((door ? chase.seen : watched > 0) && chase.heat >= 1 && car.speed < 6) {
+          burnt.set(spot.id, own ? hide.keeper.careless : hide.burnFor)
           state = 'burnt'
           news.push({ name: 'hideout-burnt', spot })
         } else if (car.speed < 1 && !chase.seen) {
           settle += dt
-          state = settle >= SETTLE ? 'laying' : 'settling'
+          state = settle >= (door ? hide.keeper.settle : SETTLE) ? 'laying' : 'settling'
           laying = state === 'laying'
           if (laying && !was) news.push({ name: 'hideout-in', spot })
         } else settle = 0

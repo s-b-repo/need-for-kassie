@@ -18,6 +18,7 @@
 import * as THREE from './three.module.min.js'
 import { loadAtlas } from './textures.js'
 import { FRONTS, dressWall, loadFronts } from './streetFronts.js'
+import { power, POWER_VERTEX } from './powermap.js'
 
 const { floor, min, max, abs, hypot, sqrt, PI, sin, cos, round } = Math
 export const LIGHTS = 8
@@ -331,6 +332,7 @@ uniform sampler2D uNeonSigns;
 uniform sampler2D uNeonGlow;
 uniform vec2 uNeonGrid;
 uniform float uNeonOn, uNeonTime;
+varying float vPower;
 varying vec4 vPaint;
 varying vec3 vTint;
 varying vec4 vTile;
@@ -405,8 +407,10 @@ const PROP_COLOUR = /* glsl */ `
     gNeon = own * 1.05 * uNeonOn * hum;
     gNeonGloss = 0.6;
   }
+  // Load-shedding: all of it goes dark but the warning lights, which have batteries.
+  if (kind < 3.5 || kind > 4.5) gNeon *= vPower;
 `
-const HOLO_VERTEX = /* glsl */ `
+const HOLO_VERTEX = POWER_VERTEX + /* glsl */ `
 attribute vec3 tint;
 attribute vec4 tile;
 varying vec2 vUv;
@@ -417,7 +421,7 @@ void main() {
   vUv = uv; vTint = tint; vTile = tile;
   vec4 eye = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
   vFar = -eye.z;
-  gl_Position = projectionMatrix * eye;
+  gl_Position = powerAt((modelMatrix * instanceMatrix[3]).xz) > 0.5 ? projectionMatrix * eye : vec4(2.0, 2.0, 2.0, 1.0);
 }`
 const HOLO_FRAGMENT = /* glsl */ `
 uniform sampler2D uNeonGlow;
@@ -450,7 +454,7 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`
 
-const HALO_VERTEX = /* glsl */ `
+const HALO_VERTEX = POWER_VERTEX + /* glsl */ `
 attribute vec3 tint;
 attribute vec4 tile;
 varying vec2 vUv;
@@ -464,7 +468,7 @@ void main() {
   // Seen edge on, a pool of light on the pavement would pile up into a bright bar. Let it go.
   vec3 flat_ = normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * vec3(0.0, 0.0, 1.0));
   vTile.x *= mix(1.0, smoothstep(0.03, 0.3, abs(dot(flat_, normalize(eye.xyz)))), tile.y);
-  gl_Position = projectionMatrix * eye;
+  gl_Position = powerAt((modelMatrix * instanceMatrix[3]).xz) > 0.5 ? projectionMatrix * eye : vec4(2.0, 2.0, 2.0, 1.0);
 }`
 const HALO_FRAGMENT = /* glsl */ `
 uniform float uNeonOn, uNeonTime, uNeonFog, uNeonWet;
@@ -569,10 +573,10 @@ export function createNeon({ scene, low = false, density = 1, anisotropy = 4, ba
   const material = new THREE.MeshStandardMaterial({ roughness: 0.62, metalness: 0.25 })
   material.customProgramCacheKey = () => 'kassie-neon-props'
   material.onBeforeCompile = (s) => {
-    Object.assign(s.uniforms, { uNeonSigns: uniforms.uNeonSigns, uNeonGlow: uniforms.uNeonGlow, uNeonGrid: uniforms.uNeonGrid, uNeonOn: uniforms.uNeonOn, uNeonTime: uniforms.uNeonTime })
+    Object.assign(s.uniforms, { uNeonSigns: uniforms.uNeonSigns, uNeonGlow: uniforms.uNeonGlow, uNeonGrid: uniforms.uNeonGrid, uNeonOn: uniforms.uNeonOn, uNeonTime: uniforms.uNeonTime, ...power.uniforms })
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\n' + PROP_VERTEX)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPaint = paint; vTint = tint; vTile = tile; vFace = uv;')
+      .replace('#include <common>', '#include <common>\n' + POWER_VERTEX + '\nvarying float vPower;\n' + PROP_VERTEX)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPaint = paint; vTint = tint; vTile = tile; vFace = uv; vPower = powerAt((modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz);')
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\n' + PROP_FRAGMENT)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + PROP_COLOUR)
@@ -581,13 +585,13 @@ export function createNeon({ scene, low = false, density = 1, anisotropy = 4, ba
   }
   const holoMaterial = new THREE.ShaderMaterial({
     vertexShader: HOLO_VERTEX, fragmentShader: HOLO_FRAGMENT,
-    uniforms: { uNeonGlow: uniforms.uNeonGlow, uNeonGrid: uniforms.uNeonGrid, uNeonOn: uniforms.uNeonOn, uNeonTime: uniforms.uNeonTime, uNeonReach: uniforms.uNeonReach, uNeonFog: uniforms.uNeonFog },
+    uniforms: { uNeonGlow: uniforms.uNeonGlow, uNeonGrid: uniforms.uNeonGrid, uNeonOn: uniforms.uNeonOn, uNeonTime: uniforms.uNeonTime, uNeonReach: uniforms.uNeonReach, uNeonFog: uniforms.uNeonFog, ...power.uniforms },
     blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide,
   })
 
   const haloMaterial = new THREE.ShaderMaterial({
     vertexShader: HALO_VERTEX, fragmentShader: HALO_FRAGMENT,
-    uniforms: { uNeonOn: uniforms.uNeonOn, uNeonTime: uniforms.uNeonTime, uNeonFog: uniforms.uNeonFog, uNeonWet: uniforms.uNeonWet },
+    uniforms: { uNeonOn: uniforms.uNeonOn, uNeonTime: uniforms.uNeonTime, uNeonFog: uniforms.uNeonFog, uNeonWet: uniforms.uNeonWet, ...power.uniforms },
     blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   })
 
@@ -750,7 +754,7 @@ export function createNeon({ scene, low = false, density = 1, anisotropy = 4, ba
         const l = lights[i]
         if (l.b?.down || l.dead) continue
         const dx = l.x - x, dz = l.z - z
-        if (dx * dx + dz * dz < 90000) near.push(l)
+        if (dx * dx + dz * dz < 90000 && power.at(l.x, l.z)) near.push(l)
       }
     }
   }

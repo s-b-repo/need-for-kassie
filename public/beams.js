@@ -184,6 +184,135 @@ export function createBeams(THREE, { width = 1.8, length = 4.4, height = 0.72, r
   }
 }
 
+// Helicopter volumetric searchlight cone + soft Gaussian ground pool.
+// Fixes the hard-edged diagonal clipping veil seen when the chase camera approaches or enters a
+// flat-opacity cylinder: radial edge^3 Fresnel feathering dissolves the cone silhouette to zero,
+// and near-camera distance fading prevents a bright sheet from slashing across the viewport.
+export function createSearchlight(THREE, { radius = 6.5, segments = 28 } = {}) {
+  const coneGeo = new THREE.CylinderGeometry(0.14, 1, 1, segments, 1, true)
+  coneGeo.translate(0, -0.5, 0)
+  const coneMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uStrength: { value: 0.14 },
+      uTime: { value: 0 },
+      uColour: { value: new THREE.Color(0.82, 0.91, 1.0) },
+    },
+    vertexShader: /* glsl */ `
+      varying float vAlong;
+      varying vec3 vNormal;
+      varying vec3 vView;
+      varying float vCamDist;
+      void main() {
+        vAlong = clamp(-position.y, 0.0, 1.0);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vNormal = normalize(normalMatrix * normal);
+        vView = normalize(-mv.xyz);
+        vCamDist = length(mv.xyz);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying float vAlong;
+      varying vec3 vNormal;
+      varying vec3 vView;
+      varying float vCamDist;
+      uniform float uStrength;
+      uniform float uTime;
+      uniform vec3 uColour;
+      void main() {
+        float edge = clamp(abs(dot(normalize(vNormal), normalize(vView))), 0.0, 1.0);
+        float radial = edge * edge * edge;
+        float camFade = smoothstep(4.5, 14.5, vCamDist);
+        float headFade = smoothstep(0.0, 0.06, vAlong);
+        float tailFade = 1.0 - smoothstep(0.74, 1.0, vAlong) * 0.6;
+        float spread = 0.26 + 0.74 * (1.0 - vAlong) * (1.0 - vAlong);
+        float mote = 0.93 + 0.07 * sin(vAlong * 24.0 - uTime * 2.1);
+        float a = uStrength * radial * camFade * headFade * tailFade * spread * mote;
+        gl_FragColor = vec4(uColour * a, 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.FrontSide,
+    toneMapped: false,
+    fog: false,
+  })
+  const cone = new THREE.Mesh(coneGeo, coneMat)
+  cone.name = 'chopper-searchlight-cone'
+  cone.frustumCulled = false
+  cone.renderOrder = 3
+
+  const poolGeo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
+  const poolMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uPoolStrength: { value: 0.34 },
+      uColour: { value: new THREE.Color(0.82, 0.91, 1.0) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vLocal;
+      void main() {
+        vLocal = position.xz;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec2 vLocal;
+      uniform float uPoolStrength;
+      uniform vec3 uColour;
+      void main() {
+        float r2 = dot(vLocal, vLocal);
+        if (r2 >= 1.0) discard;
+        float r = sqrt(r2);
+        float rim = 1.0 - smoothstep(0.16, 1.0, r);
+        float core = exp(-r2 * 4.2);
+        float fall = (0.34 * rim * rim + 0.66 * core) * (1.0 - smoothstep(0.82, 1.0, r));
+        vec3 tint = mix(uColour, vec3(1.0, 0.99, 0.95), core * 0.65);
+        gl_FragColor = vec4(tint * (fall * uPoolStrength), 1.0);
+      }`,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+    fog: false,
+  })
+  const pool = new THREE.Mesh(poolGeo, poolMat)
+  pool.name = 'chopper-searchlight-pool'
+  pool.frustumCulled = false
+  pool.renderOrder = -1
+
+  const down = new THREE.Vector3(0, -1, 0)
+  const aim = new THREE.Vector3()
+  function update({ from, target, night = 0, haze = 0, wet = 0, time = 0, lit = true, radius: rad = radius } = {}) {
+    const show = !!lit && night > 0.2
+    cone.visible = pool.visible = show
+    if (!show) return
+    const n = smooth(0.2, 0.55, night)
+    const air = 0.11 + Math.min(1, haze * 700) * 0.08 + Math.min(1, wet) * 0.09
+    coneMat.uniforms.uStrength.value = n * air
+    coneMat.uniforms.uTime.value = time
+    poolMat.uniforms.uPoolStrength.value = n * (0.28 + Math.min(1, wet) * 0.12)
+    if (from && target) {
+      const dx = target.x - from.x, dy = target.y - from.y, dz = target.z - from.z
+      const d = Math.hypot(dx, dy, dz) || 1
+      cone.position.set(from.x, from.y, from.z)
+      cone.scale.set(rad, d, rad)
+      cone.quaternion.setFromUnitVectors(down, aim.set(dx / d, dy / d, dz / d))
+      pool.position.set(target.x, target.y + 0.12, target.z)
+      pool.scale.setScalar(rad)
+    }
+  }
+  function dispose() {
+    cone.removeFromParent()
+    pool.removeFromParent()
+    coneGeo.dispose()
+    coneMat.dispose()
+    poolGeo.dispose()
+    poolMat.dispose()
+  }
+  return { cone, pool, update, dispose }
+}
+
 function mergeTwo(THREE, a, b) {
   const g = new THREE.BufferGeometry()
   for (const name of ['position', 'normal']) {

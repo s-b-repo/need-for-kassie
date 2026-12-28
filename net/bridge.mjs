@@ -93,10 +93,15 @@ export function cleanRoom(room) {
   return ROOM_RE.test(r) ? r : null
 }
 function hasUnsafeKey(v, depth = 0) {
-  if (!v || typeof v !== 'object' || depth > 5) return false
+  if (!v || typeof v !== 'object') return false
+  if (depth > 5) return true
+  if (Array.isArray(v)) {
+    for (const item of v) if (hasUnsafeKey(item, depth + 1)) return true
+    for (const k of Object.keys(v)) if (BAD_KEYS.has(k)) return true
+    return false
+  }
   for (const k of Object.keys(v)) {
-    if (BAD_KEYS.has(k)) return true
-    if (hasUnsafeKey(v[k], depth + 1)) return true
+    if (BAD_KEYS.has(k) || hasUnsafeKey(v[k], depth + 1)) return true
   }
   return false
 }
@@ -144,6 +149,9 @@ export class MeshPeer {
     this.options = options
     this.mesh = null
     this.i2p = null
+    this.i2pPublishedAt = 0
+    this.held = null
+    this.recover = false
     this.seq = 0
     this.last = 0
     this.run = 0 // goes up at every join and stop: a join that finds it changed was overtaken
@@ -184,6 +192,11 @@ export class MeshPeer {
         if (!check.ok) return
         this.emit({ type: 'mesh-world-event', map: stamp, event: check.event, from: m.from })
       })
+      this.mesh.on('tick', () => {
+        if (!this.i2p || !this.mesh) return
+        const publish = !this.i2pPublishedAt || Date.now() - this.i2pPublishedAt >= 4 * 60e3
+        this.syncI2p({ publish })
+      })
     }
     const room = msg.room ? cleanRoom(msg.room) : null
     if (msg.room && !room) return this.emit({ type: 'mesh-error', message: 'Room code must be 4 to 12 letters or digits.' })
@@ -194,24 +207,77 @@ export class MeshPeer {
     }
     this.i2p?.stop()
     this.i2p = null
+    this.i2pPublishedAt = 0
+    this.held = null
+    this.recover = false
     if (i2pPort) {
       try {
-        this.i2p = createI2pDiscovery({ host: '127.0.0.1', port: i2pPort, compat: this.options?.compat, topic: room ?? 'open' })
-        await this.i2p.start()
+        const i2pOpts = {
+          host: '127.0.0.1',
+          port: i2pPort,
+          compat: this.options?.compat,
+          topic: room ?? 'open',
+          difficulty: this.options?.difficulty,
+          ...(this.options?.i2p ?? {}),
+        }
+        const destinations = [
+          ...(Array.isArray(this.options?.i2pDestinations) ? this.options.i2pDestinations : []),
+          ...(Array.isArray(this.options?.i2p?.destinations) ? this.options.i2p.destinations : []),
+          ...(Array.isArray(msg.i2pDestinations) ? msg.i2pDestinations : []),
+        ]
+        if (destinations.length) i2pOpts.destinations = destinations
+        if (typeof msg.i2pDestination === 'string') i2pOpts.destination = msg.i2pDestination
+        else if (typeof this.options?.i2pDestination === 'string') i2pOpts.destination = this.options.i2pDestination
+        const makeI2p = this.options?.createI2p ?? createI2pDiscovery
+        const disc = makeI2p(i2pOpts)
+        this.i2p = disc
+        await disc.start()
+        if (run !== this.run) {
+          disc.stop()
+          if (this.i2p === disc) this.i2p = null
+          return
+        }
       } catch {
         this.i2p = null
       }
     }
     if (run !== this.run) return
+    const extraTargets = this.syncI2p({ publish: false })
     const mesh = this.mesh
     let w
-    try { w = await mesh.joinRandom({ room }) } catch (e) { if (run !== this.run) return; throw e }
+    try { w = await mesh.joinRandom({ room, extraTargets }) } catch (e) { if (run !== this.run) return; throw e }
     if (run !== this.run) return
+    this.held = null
+    this.recover = false
+    this.syncI2p({ publish: true })
     // The world knows its shared start pose; the page also learns this machine's map stamp.
     const start = this.mesh.world?.start
     if (w.created) this.emit({ type: 'mesh-start', start }) // a created world's creator is told the start
     this.emit({ type: 'mesh-world', world: w.world, members: w.members, created: !!w.created, me: this.mesh.me.id,
       map: this.mapStamp(), start, room: room ?? null, i2p: this.i2p?.stats() ?? { status: 'off', host: '127.0.0.1', port: null } })
+  }
+
+  // Exchange signed peer discovery records with the optional loopback I2P adapter (never gameplay packets).
+  syncI2p({ publish = false } = {}) {
+    if (!this.i2p || !this.mesh) return []
+    const targets = []
+    try {
+      for (const d of this.i2p.discover()) {
+        const signed = d?.r && d?.s ? d : d?.signed
+        if (!signed) continue
+        const rec = this.mesh.book.add(signed) ?? this.mesh.book.get(signed?.r?.id)
+        if (rec && rec.id !== this.mesh.me.id) {
+          for (const a of rec.addrs) targets.push(a)
+        }
+      }
+    } catch {}
+    if (publish && this.i2p.stats?.().status === 'ready') {
+      try {
+        const res = this.i2p.publishRecord(this.mesh.record())
+        if (res?.ok) this.i2pPublishedAt = Date.now()
+      } catch {}
+    }
+    return targets
   }
 
   // The map stamp: the third ':'-separated part of the compat string (protocol:version:stamp).
@@ -239,24 +305,34 @@ export class MeshPeer {
       this.recover ||= u?.recover === true // and so does word of a reset
       return
     }
-    if (this.recover && u && typeof u === 'object') u = { ...u, recover: true }
-    const shots = this.held?.length ? this.held.concat(Array.isArray(u?.shots) ? u.shots : []).slice(-4) : u?.shots
-    this.held = null
-    const s = clean(shots === u?.shots ? u : { ...u, shots }, ++this.seq, t)
+    const base = u && typeof u === 'object' ? u : null
+    const payload = base
+      ? {
+          ...base,
+          ...(this.recover ? { recover: true } : {}),
+          ...(this.held?.length ? { shots: this.held.concat(Array.isArray(base.shots) ? base.shots : []).slice(-4) } : {}),
+        }
+      : u
+    const s = clean(payload, this.seq + 1, t)
     if (!s) return
+    this.seq++
+    this.held = null
     this.last = t
     this.recover = false
     this.mesh.send(s)
   }
   status() {
     const m = this.mesh
-    this.emit({ type: 'mesh-status', online: !!m, world: m?.world?.id ?? null, room: m?.room ?? null, members: m?.world ? [...m.world.members] : [],
+    this.emit({ type: 'mesh-status', online: !!m, world: m?.world?.id ?? null, room: m?.room ?? null,
+      me: m?.me?.id ?? null, map: this.mapStamp() ?? null, members: m?.world ? [...m.world.members] : [],
       peers: m ? m.peers().map((p) => ({ id: p.id, rtt: p.rtt == null ? null : Math.round(p.rtt), relayed: p.path.startsWith('relay:') })) : [],
       i2p: this.i2p?.stats() ?? { status: 'off', host: '127.0.0.1', port: null } })
   }
   async stop() {
     this.run++
     this.recover = false
+    this.held = null
+    this.i2pPublishedAt = 0
     this.i2p?.stop()
     this.i2p = null
     const m = this.mesh

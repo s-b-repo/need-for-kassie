@@ -6,6 +6,7 @@
 import * as THREE from './three.module.min.js'
 import { flags as F, rng, laneCount, laneOffset, laneWidth } from './roam.js'
 import { applySurfaces } from './surfaces.js'
+import { power, POWER_VERTEX } from './powermap.js'
 import { BRICK as BLOCKS, RAW, bareVerge, heaveAt, rng as dice, streetSeed, surfaceOf, unmarked } from './roadwear.js'
 import { Terrain, drape } from './terrain.js'
 import { LOOKS, style as lookStyle, shopfront, SIGN_WORDS } from './looks.js'
@@ -471,12 +472,62 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
   const shop = shopAtlas()
   shop.anisotropy = min(4, anisotropy)
   const signs = new THREE.MeshStandardMaterial({ map: shop, emissiveMap: shop, emissive: 0xffffff, emissiveIntensity: 0.08, roughness: 0.6 })
+  // The shop signs of a block without power are only boards (powermap.js).
+  signs.customProgramCacheKey = () => 'kassie-shop-signs'
+  signs.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, power.uniforms)
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vPower;\n' + POWER_VERTEX).replace('#include <begin_vertex>', '#include <begin_vertex>\nvPower = powerAt((modelMatrix * vec4(position, 1.0)).xz);')
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vPower;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 0.1 + 0.9 * vPower;')
+  }
   road.anisotropy = anisotropy
   const roads = new THREE.MeshStandardMaterial({ map: road, vertexColors: true, roughness: 0.85, metalness: 0.04, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })
   const paving = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
   const land = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })
   const roofs = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 })
   const concrete = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide })
+  concrete.customProgramCacheKey = () => 'kassie-concrete-patina'
+  concrete.onBeforeCompile = (s) => {
+    s.uniforms.uWet = uniforms.uWet
+    s.uniforms.uSnow = uniforms.uSnow
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vConcWorld;\nvarying vec3 vConcNorm;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvConcWorld = (modelMatrix * vec4(position, 1.0)).xyz;\nvec3 _cn = mat3(modelMatrix) * normal;\nvConcNorm = length(_cn) > 1e-5 ? normalize(_cn) : vec3(0.0, 1.0, 0.0);')
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uWet, uSnow;
+        varying vec3 vConcWorld;
+        varying vec3 vConcNorm;
+        float cHash(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.5);
+          return fract(p.x * p.y);
+        }
+        float cNoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(cHash(i), cHash(i + vec2(1.0, 0.0)), f.x), mix(cHash(i + vec2(0.0, 1.0)), cHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float span = vConcWorld.x + vConcWorld.z;
+        // Cast-concrete formwork panel seams, tie-rod shadows, and vertical rainwater runoff streaks.
+        float seamV = 1.0 - smoothstep(0.015, 0.055, abs(fract(span / 2.4) - 0.5) * 2.4);
+        float seamH = 1.0 - smoothstep(0.012, 0.045, abs(fract(vConcWorld.y / 1.25) - 0.5) * 1.25);
+        float panel = cHash(floor(vec2(span / 2.4, vConcWorld.y / 1.25)));
+        float grain = cNoise(vec2(span * 1.3, vConcWorld.y * 1.7));
+        float streak = cNoise(vec2(span * 2.6, vConcWorld.y * 0.22));
+        float vertical = 1.0 - abs(vConcNorm.y);
+        float stain = smoothstep(0.42, 0.85, streak) * vertical;
+        diffuseColor.rgb *= (0.91 + 0.14 * panel + 0.08 * (grain - 0.5)) * (1.0 - 0.13 * max(seamV, seamH) * vertical - 0.16 * stain);
+        float concWet = uWet * (0.45 + 0.55 * max(0.0, vConcNorm.y) + 0.35 * stain);
+        diffuseColor.rgb *= 1.0 - 0.26 * min(1.0, concWet);
+        float concSnow = uSnow * smoothstep(0.55, 0.92, vConcNorm.y) * (0.72 + 0.28 * grain);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.81, 0.84, 0.89), concSnow);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        float rSpan = vConcWorld.x + vConcWorld.z;
+        float rGrain = cNoise(vec2(rSpan * 1.3, vConcWorld.y * 1.7));
+        float rWet = min(1.0, uWet * (0.45 + 0.55 * max(0.0, vConcNorm.y)));
+        roughnessFactor = mix(mix(0.84, 0.96, rGrain), 0.38, rWet * (1.0 - uSnow * 0.8));`)
+  }
   const water = new THREE.MeshStandardMaterial({ color: 0x26444e, roughness: 0.09, metalness: 0.42, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
   water.onBeforeCompile = (s) => {
     s.uniforms.uTime = uniforms.uTime
@@ -487,10 +538,17 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         vec2 w = vWorld.xz * 0.45;
         float rip = sin(w.x * 1.7 + uTime * 1.3) * cos(w.y * 2.1 - uTime * 1.1) + 0.48 * sin((w.x + w.y) * 4.3 + uTime * 2.2) + 0.22 * cos((w.x * 2.7 - w.y * 3.1) + uTime * 1.8);
-        normal = normalize(normal + vec3(dFdx(rip), 0.0, dFdy(rip)) * 2.6);`)
+        // Fine wind-driven capillary ripples that add crisp sparkle close to the shoreline.
+        float cap = 0.14 * sin(w.x * 9.3 - w.y * 6.7 + uTime * 3.4) + 0.09 * cos(w.x * 13.1 + w.y * 11.4 - uTime * 4.1);
+        float wScale = 1.0 - smoothstep(40.0, 220.0, length(vViewPosition));
+        normal = normalize(normal + vec3(dFdx(rip + cap * wScale), 0.0, dFdy(rip + cap * wScale)) * 2.6);`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float wF = pow(max(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 0.0), 4.0);
-        totalEmissiveRadiance += mix(vec3(0.28, 0.42, 0.56), vec3(0.03, 0.04, 0.06), uNight) * wF * 0.45;`)
+        vec3 wView = normalize(vViewPosition);
+        float wF = pow(max(1.0 - clamp(dot(normal, wView), 0.0, 1.0), 0.0), 4.0);
+        // Subtle crisp sun/moon specular glint across capillary wave crests.
+        float wCrest = smoothstep(0.92, 0.995, abs(normal.y) + 0.06 * sin(vWorld.x * 3.7 + vWorld.z * 2.9 + uTime * 2.6));
+        vec3 wGlint = mix(vec3(0.42, 0.36, 0.26), vec3(0.10, 0.14, 0.22), uNight) * (wCrest * wF * 0.38);
+        totalEmissiveRadiance += mix(vec3(0.28, 0.42, 0.56), vec3(0.03, 0.04, 0.06), uNight) * wF * 0.45 + wGlint;`)
   }
   // Walls: one material, windows drawn in the fragment shader from metres along the wall and height.
   const walls = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 })

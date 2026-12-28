@@ -40,6 +40,7 @@ export class DHT {
     this.secrets = [randomBytes(16), randomBytes(16)]
     this.rotated = now()
     this.limits = new Map() // ip -> { tokens, at }
+    this.destroyed = false
     this.stats = { queries: 0, replies: 0, dropped: 0 }
   }
 
@@ -90,6 +91,7 @@ export class DHT {
 
   // ---- wire -------------------------------------------------------------------------------------
   query(host, port, q, a = {}) {
+    if (this.destroyed) return Promise.reject(new Error('closed'))
     return new Promise((resolve, reject) => {
       let t
       do t = randomBytes(2).toString('hex'); while (this.pending.has(t))
@@ -172,7 +174,7 @@ export class DHT {
 
   async lookup(target, { peers: wantPeers = true } = {}) {
     target = Buffer.from(target)
-    const seen = new Map(), asked = new Set(), found = new Map(), tokens = new Map()
+    const seen = new Map(), asked = new Set(), failed = new Set(), found = new Map(), tokens = new Map()
     for (const n of this.closest(target, K * 2)) seen.set(key(n.host, n.port), n)
     // Asynchronous Kademlia: PARALLEL queries in flight, the next-closest unasked node starts as soon as
     // one answers or times out, so one dead node never stalls the rest. At most MAX_QUERIES in all.
@@ -180,23 +182,28 @@ export class DHT {
     let inflight = 0, budget = MAX_QUERIES
     await new Promise((done) => {
       const pump = () => {
-        for (const n of [...seen.values()].sort(nearer(target)).slice(0, K)) {
-          if (inflight >= PARALLEL || budget <= 0) break
-          const k = key(n.host, n.port)
-          if (asked.has(k)) continue
-          asked.add(k)
-          inflight++
-          budget--
-          this.query(n.host, n.port, wantPeers ? 'get_peers' : 'find_node', wantPeers ? { info_hash: target } : { target }).then((r) => {
-            replied.add(k)
-            if (Buffer.isBuffer(r.token)) tokens.set(k, r.token)
-            for (const c of unpackNodes(r.nodes)) if (usable(c.host, c.port, this.lan) && !c.id.equals(this.id) && seen.size < 2000) seen.set(key(c.host, c.port), c)
-            if (Array.isArray(r.values)) for (const v of r.values.slice(0, REPLY_PEERS)) {
-              if (!Buffer.isBuffer(v) || v.length !== 6) continue
-              const p = unpackPeer(v)
-              if (usable(p.host, p.port, this.lan)) found.set(key(p.host, p.port), p)
-            }
-          }, () => {}).finally(() => { inflight--; pump() })
+        if (!this.destroyed) {
+          for (const n of [...seen.values()].filter((x) => !failed.has(key(x.host, x.port))).sort(nearer(target)).slice(0, K)) {
+            if (inflight >= PARALLEL || budget <= 0) break
+            const k = key(n.host, n.port)
+            if (asked.has(k)) continue
+            asked.add(k)
+            inflight++
+            budget--
+            this.query(n.host, n.port, wantPeers ? 'get_peers' : 'find_node', wantPeers ? { info_hash: target } : { target }).then((r) => {
+              replied.add(k)
+              if (Buffer.isBuffer(r.token)) tokens.set(k, r.token)
+              for (const c of unpackNodes(r.nodes)) {
+                const ck = key(c.host, c.port)
+                if (usable(c.host, c.port, this.lan) && !c.id.equals(this.id) && !seen.has(ck) && seen.size < 2000) seen.set(ck, c)
+              }
+              if (Array.isArray(r.values)) for (const v of r.values.slice(0, REPLY_PEERS)) {
+                if (!Buffer.isBuffer(v) || v.length !== 6) continue
+                const p = unpackPeer(v)
+                if (usable(p.host, p.port, this.lan)) found.set(key(p.host, p.port), p)
+              }
+            }, () => { failed.add(k) }).finally(() => { inflight--; pump() })
+          }
         }
         if (inflight === 0) done()
       }
@@ -217,6 +224,7 @@ export class DHT {
   // Up to n good nodes to save for the next run's bootstrap.
   saved(n = 64) { return this.closest(this.id, n).map(({ host, port }) => ({ host, port })) }
   destroy() {
+    this.destroyed = true
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error('closed')) }
     this.pending.clear()
   }

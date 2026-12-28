@@ -601,6 +601,19 @@ export function buildChopper(kind = 'kss', opts = {}) {
   tail.name = 'tail-rotor'
   tail.position.copy(tailHub)
   group.add(rotor, disc, tail)
+  // Soft additive searchlight lens flare sprite anchored at the chopper's spotlight housing.
+  let searchHalo = null
+  const searchMap = glowTexture()
+  if (searchMap && spec.light) {
+    searchHalo = new THREE.Sprite(keep(new THREE.SpriteMaterial({
+      map: searchMap, color: 0xdbeaff, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0, toneMapped: false,
+    })))
+    searchHalo.name = 'searchlight-halo'
+    searchHalo.position.set(spec.light[0], spec.light[1], spec.light[2])
+    searchHalo.scale.setScalar(2.6)
+    searchHalo.visible = false
+    group.add(searchHalo)
+  }
   function update(s = {}) {
     const dt = Number.isFinite(s.dt) ? s.dt : 0.016, time = Number(s.time) || 0, night = Number(s.night) || 0
     const spin = Number.isFinite(s.spin) ? Math.max(0, Math.min(1, s.spin)) : 1
@@ -615,6 +628,11 @@ export function buildChopper(kind = 'kss', opts = {}) {
     g[L.strobe] = t < 0.04 || (t > 0.1 && t < 0.14) ? 9 : 0.3
     g[L.navRed] = g[L.navGreen] = 2.5
     g[L.search] = s.sees ? (night > 0.25 ? 9 : 2.5) : 0.4
+    if (searchHalo) {
+      const lit = !!s.sees && night > 0.2
+      searchHalo.visible = lit
+      searchHalo.material.opacity = lit ? 0.55 + 0.35 * Math.min(1, (night - 0.2) * 2) : 0
+    }
   }
   group.userData = {
     kind, model: name, rotor, tail, disc, update, lamps: gains.value, lampNames: pack.lamps,

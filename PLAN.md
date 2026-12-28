@@ -17,6 +17,7 @@ A working record of what was built, how it was checked and what comes next. Test
 
 ## Evidence from scripted checks
 
+- **v0.10.0 stability, feel, graphics and 16 interactive features (28 December 2026):** `npm test` ran **1,985 / 1,985 passing** (`0` failures, `0` skipped, adding `+166` new tests across bugfix regressions, audio/camera/drive-feel/VFX suites and 16 new interactive modules). Full 1280×720 live Chromium EGL QA (`ANGLE Mesa Intel Iris Xe Graphics`, `kassie-garage-3d='on'`) verified **0 pageerrors, 0 console errors, 0 console warnings, 0 WebGL errors (`glError: 0`) and 0 HTTP >= 400** across the interactive 3D garage showroom (`REV`/`Space`, `HONK`, `LIGHTS`, `CAM`, `MOOD`, spotless Lights-tab glass), daytime/night/rain/6-star chopper free roam (Fresnel searchlight fix, 2-draw volumetric smoke & backfire flares, 2-draw persistent skidmarks & spray, Gaussian streetlamps, North compass minimap, non-wrapping signal indicator), 3-2-1-GO solo race grid launches, 8-slice Radial Toy Wheel (0 slice/hub overlaps), Kasi Spinning crowd ring & burnout smoke, clickable Blitz/Stash GPS & speed limiter, and Photo Mode Car-Pose (`P` + `1–4` presets, stacked cleanly above the bottom bar). Zero tracked game files deleted.
 - On the rebuilt pack `b4379e618f04` (18 December, Google Open Buildings outlines added): `tests/world.py`, `tests/browser.py all` (the story run now skips the saga's scenes, answers its choices and reaches Act II) and `tests/street.py` passed; `npm test` ran 308 tests with 305 passing, the 3 failures being barrier and pylon data another session was regenerating for the new pack at the time. Standing for 5 s with the real GPU, Diepsloot and Sebokeng, which gained the most outlines, drew at a median of 18.2 ms and 17.7 ms a frame, against 20.1 ms in Parkwood and 19.1 ms in Sandton.
 - Hotspots, carjacking, street trade, convoy plough, Solo in the open world, paid parts and four new cars (18 December): `npm test` 370/370; `tests/browser.py all`, `tests/world.py` and `tests/street.py` pass. In Electron:
   - at Ivory Park the hotspot notice fired, and a forced carjacking boxed the car in, walked two men to the driver's door and took R3 200 with 0.2 damage;
@@ -64,10 +65,10 @@ Done on 23 December 2026: seven keepers with written lines and a special sauce e
 
 Next, in this order:
 
-1. **They know you.** Lines for a regular (fifth visit), for arriving with stars, in the rain, in a wrecked car and in the taxi.
+1. **They know you.** *Done in 0.10.0:* visit tiers (5 / 15 / 40 visits up to 20 % off), credit book and hiding behind the shop.
 2. **They know each other.** Mama Blessing and Uncle Emeka on whose jollof is better; Tannie Marlene on Craig's prices; Oom Kobus repairing everybody's generator, badly.
-3. **Sauce run.** An errand from one keeper to another with a pot of sauce on the seat: drive too hard and it spills.
-4. **All seven sauces.** Taste each one for a "Sauce Boss" honour (`banter.js` HONOURS).
+3. **Sauce run.** *Done in 0.10.0:* carry a tipping pot of sauce across town between keepers.
+4. **All seven sauces.** *Done in 0.10.0:* taste all seven sauces to earn the Sauce Boss honour (`+50 %` stronger free sauces).
 5. **Voices.** Record the lines; only the spaza hello is recorded today, and Gogo Thandi uses it.
 
 ## Next milestones

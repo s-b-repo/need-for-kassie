@@ -12,12 +12,12 @@
 // the time, 2 bulletproof always). Otherwise a bag of cash goes through the window. Nobody is hurt.
 //
 //   const robots = createRobots(city)
-//   robots.frame(dt, car, { night, glass, open, cash, danger, random }) every frame. danger 0..1: how bad the area
+//   robots.frame(dt, car, { night, glass, open, cash, danger, wet, random }) every frame. wet: in the rain they sell umbrellas. danger 0..1: how bad the area
 //   is for car crime (the host's hotspot zone); it raises the chance of a smash-and-grab and spreads it to
 //   junctions that are not known for it. open: the passenger window is already smashed (carDamage.js
 //   effects().windows.left), so there is no glass to hold. car { x, z, h, speed }. Returns news:
 //     'robot-ask' { kind, sign, item }   at the window; show the prompt (G to give, amount `ask`)
-//     'robot-thanks' { kind, amount }    after a give
+//     'robot-thanks' { kind, amount, item }    after a give; item: what a vendor sold
 //     'robot-ignored' { kind }           the car drove off while they were at the window
 //     'robot-grab' { held }              a smash-and-grab try; held: the glass held
 //     'robot-grabbed' { lost }           it got through: `lost` rand gone (the host takes it from the wallet)
@@ -91,12 +91,12 @@ export function createRobots(city) {
       asked.timer = 2.5
       given += amount
       const r = { ok: true, amount, kind: asked.kind }
-      robots.pending.push({ name: 'robot-thanks', kind: asked.kind, amount })
+      robots.pending.push({ name: 'robot-thanks', kind: asked.kind, amount, item: asked.item })
       asked = null
       return r
     },
     pending: [],
-    frame(dt, car, { night = 0, glass = 0, open = false, cash = 0, danger = 0, random = Math.random } = {}) {
+    frame(dt, car, { night = 0, glass = 0, open = false, cash = 0, danger = 0, wet = 0, random = Math.random } = {}) {
       dt = Math.max(0, Math.min(0.25, +dt || 0))
       const news = robots.pending.splice(0)
       // The junction the car is at or coming up to, if it has a robot.
@@ -135,7 +135,7 @@ export function createRobots(city) {
             p.state = 'window'
             p.timer = p.kind === 'washer' ? STAY + 2.5 : STAY
             asked = p
-            news.push({ name: 'robot-ask', kind: p.kind, sign: p.sign, item: p.item, ask: ASK[p.kind] })
+            news.push({ name: 'robot-ask', kind: p.kind, sign: p.sign, item: p.item = p.kind === 'vendor' && wet > 0.3 ? 'an umbrella' : p.item, ask: ASK[p.kind] })
           } else { p.x += (dx / d) * Math.min(d, WALK * dt); p.z += (dz / d) * Math.min(d, WALK * dt) }
         } else if (p.state === 'window') {
           p.x = wx; p.z = wz

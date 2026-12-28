@@ -19,8 +19,9 @@
 # Half-written files (the audio installer and downloads write *.part, then move it into place).
 *.part
 
-# Installed packages.
+# Installed packages and auto-bootstrapped portable Node.js runtime.
 node_modules/
+/.node/
 
 # Python and editor leftovers.
 __pycache__/

@@ -193,6 +193,51 @@ function falloff() {
   return t
 }
 
+// Sculpted rounded-chassis contact shadow with deeper wheel-well pockets so cars sit solidly
+// grounded on sunlit tarmac instead of floating over a circular blob.
+function chassisShadow() {
+  const sz = 64, data = new Uint8Array(sz * sz * 4)
+  for (let y = 0; y < sz; y++) for (let x = 0; x < sz; x++) {
+    const u = ((x + 0.5) / sz) * 2 - 1, v = ((y + 0.5) / sz) * 2 - 1
+    const qx = Math.max(0, Math.abs(u) - 0.36), qy = Math.max(0, Math.abs(v) - 0.52)
+    const sd = Math.hypot(qx, qy) - 0.14
+    const body = Math.max(0, Math.min(1, 1 - (sd + 0.06) / 0.44))
+    const soft = body * body * (3 - 2 * body)
+    // Four subtle darker contact pads directly under the tyres.
+    const wx = Math.abs(u) - 0.36, wy = Math.abs(v) - 0.42
+    const wheel = Math.exp(-(wx * wx * 28 + wy * wy * 22)) * 0.28
+    const alpha = Math.min(1, soft * 0.88 + wheel * soft)
+    const off = (y * sz + x) * 4
+    data[off] = data[off + 1] = data[off + 2] = 255
+    data[off + 3] = Math.round(255 * alpha)
+  }
+  const t = new THREE.DataTexture(data, sz, sz)
+  t.magFilter = t.minFilter = THREE.LinearFilter
+  t.needsUpdate = true
+  return t
+}
+
+// Soft anisotropic star-glare texture for nighttime headlamp & taillight bloom ribbons.
+function glareTexture() {
+  const sz = 64, data = new Uint8Array(sz * sz * 4)
+  for (let y = 0; y < sz; y++) for (let x = 0; x < sz; x++) {
+    const u = ((x + 0.5) / sz) * 2 - 1, v = ((y + 0.5) / sz) * 2 - 1
+    const r2 = u * u + v * v
+    const core = Math.exp(-r2 * 14)
+    const halo = Math.exp(-r2 * 4.5) * 0.48
+    const streak = Math.exp(-(v * v * 36 + u * u * 2.8)) * 0.52
+    const edge = Math.max(0, 1 - r2)
+    const a = Math.min(1, (core + halo + streak) * edge)
+    const off = (y * sz + x) * 4
+    data[off] = data[off + 1] = data[off + 2] = 255
+    data[off + 3] = Math.round(255 * a)
+  }
+  const t = new THREE.DataTexture(data, sz, sz)
+  t.magFilter = t.minFilter = THREE.LinearFilter
+  t.needsUpdate = true
+  return t
+}
+
 // shadows: the car bodies cast sun shadows (one more depth-only draw a batch). Wheels, lamps
 // and the ground decals never do. limit: how many cars at most, reach: out to how many metres.
 // parked: cars standing with nobody in them, so no lamps lit, no brake lights and no beams.
@@ -222,11 +267,16 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
   const fleet=kinds.map((name,k)=>model(k,(part,g,m)=>batch(name+'-'+part,g,m,1,cast),bodyMaterial,paintMaterial))
   const tyres=batch('commuter-wheels',wheel(),bodyMaterial,6)
   const lenses=batch('commuter-lights',new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({toneMapped:false}),4)
-  const tf=falloff(), ground=new THREE.PlaneGeometry(1,1).rotateX(-pi/2)
+  const tf=falloff(), sf=chassisShadow(), gf=glareTexture(), ground=new THREE.PlaneGeometry(1,1).rotateX(-pi/2)
   const shadows=batch('commuter-contact',ground,new THREE.MeshBasicMaterial({
-    map:tf,color:0x02040c,transparent:true,depthWrite:false,opacity:.9
+    map:sf,color:0x02040c,transparent:true,depthWrite:false,opacity:.92
   }))
   shadows.renderOrder=-2
+  // Subtle anisotropic headlamp & brake-light glare sprites at night for cinematic traffic ribbons.
+  const glare=batch('commuter-glare',new THREE.PlaneGeometry(1,1),new THREE.MeshBasicMaterial({
+    map:gf,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,toneMapped:false,opacity:0
+  }),4)
+  glare.renderOrder=2
   // Dipped beams on the road (beams.js fan: a flat band with the kerb-side reach), and the tail lamps'
   // red on the road behind, brighter under braking. The same material as the contact shadows (a map, no
   // colour per car), so no new program is built when the first car lights up at dusk.
@@ -319,6 +369,7 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
       lastDusk=dusk
       pools.material.opacity=.42*dusk
       tails.material.opacity=brakes.material.opacity=.55*dusk
+      glare.material.opacity=.58*dusk
       lamps.setRGB(.4+.6*dusk,.43+.54*dusk,.45+.31*dusk)
     }
     const blink=!parked&&Math.floor(clock*2.6)%2===0
@@ -360,7 +411,13 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
           le[4]=0; le[5]=l[4]; le[6]=0; le[7]=0
           le[8]=0; le[9]=0; le[10]=.018; le[11]=0
           le[12]=s*l[0]; le[13]=l[1]; le[14]=l[2]; le[15]=1
-          place(lenses,tmp.multiplyMatrices(base,local),hazard||turn===s?amber:j?tail:dark?unlit:lamps)
+          const lc=hazard||turn===s?amber:j?tail:dark?unlit:lamps
+          place(lenses,tmp.multiplyMatrices(base,local),lc)
+          if(dusk>0&&(j?!dark||braking:!dark)){
+            const gw=j?(braking?.95:.62):1.15, gh=j?(braking?.52:.34):.52
+            le[0]=gw; le[5]=gh; le[10]=1; le[14]=l[2]+(j?.04:-.04)
+            place(glare,tmp.multiplyMatrices(base,local),lc)
+          }
         }
       }
       le[0]=data.width*2.06; le[1]=0; le[2]=0; le[3]=0

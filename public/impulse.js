@@ -16,6 +16,7 @@
 //   free.frame(dt, { lean, speed, busy }) -> null or how it ended: { name, stars, views, cash, followers, rank, left }
 //                                     lean: -1, 0 or 1, the key held. Driving off or trouble ends it: left: true
 //   free.quit(), free.active (what to draw), free.state
+//   free.pull                         how quickly followers come: 1, unless people know him from somewhere else
 import { along } from './roam.js'
 import { stage } from './streetmoments.js'
 
@@ -80,25 +81,33 @@ export function createImpulse(storage = memory(), { random = Math.random } = {})
   const step = (hit) => { run.n++; run.last = hit; if (hit) run.hits++ }
   function press(k) {
     if (!run) return
-    if (run.act.kind === 'beat') { step(Math.abs(run.at - run.mark) <= run.wide / 2); if (run.n < BEATS) beat() }
-    else if (run.act.kind === 'talk' && k >= 0 && k < 3) { step(k === run.right); if (run.n < run.act.rounds.length) round() }
+    if (run.act.kind === 'beat') {
+      if (run.n >= BEATS) return
+      step(Math.abs(run.at - run.mark) <= run.wide / 2)
+      if (run.n < BEATS) beat()
+    } else if (run.act.kind === 'talk' && k >= 0 && k < 3) {
+      if (run.n >= run.act.rounds.length) return
+      step(k === run.right)
+      if (run.n < run.act.rounds.length) round()
+    }
   }
   function end(left = false) {
     const { act, hits, t, duet } = run
-    const stars = left ? 0 : act.kind === 'beat' ? (hits >= BEATS ? 3 : hits >= 6 ? 2 : hits >= 4 ? 1 : 0) : act.kind === 'talk' ? hits : t >= STAND ? 3 : t >= 8 ? 2 : t >= 4.5 ? 1 : 0
+    const rawStars = left ? 0 : act.kind === 'beat' ? (hits >= BEATS ? 3 : hits >= 6 ? 2 : hits >= 4 ? 1 : 0) : act.kind === 'talk' ? hits : t >= STAND ? 3 : t >= 8 ? 2 : t >= 4.5 ? 1 : 0
+    const stars = Math.min(3, Math.max(0, rawStars))
     run = null
     if (left) return { id: act.id, name: act.name, left: true, stars: 0, views: 0, cash: 0, followers, rank: 0, text: '' }
     const was = rankOf(followers), views = Math.round(([300, 6000, 18000, 45000][stars] * (0.7 + 0.6 * random()) * worth(act.id) * (duet ? DUET : 1)) / 100) * 100
     const cash = stars ? Math.min(1500, Math.round(((60 + views / 60) * (1 + RANKS[was][2])) / 10) * 10) : 0
-    if (stars) followers = count(followers + views * 0.02)
+    if (stars) followers = count(followers + views * 0.02 * free.pull)
     best[act.id] = Math.max(best[act.id], stars)
     recent = [...recent, act.id].slice(-6)
     try { storage.setItem(KEY, JSON.stringify({ best, followers, recent })) } catch {}
     const now = rankOf(followers)
     return { id: act.id, name: act.name, left: false, stars, views, cash, followers, rank: now > was ? now : 0, text: stars ? act.win : act.lose }
   }
-  return {
-    press, worth,
+  const free = {
+    press, worth, pull: 1,
     get active() {
       if (!run) return null
       const { act, n, hits, last, at, mark, wide, x, t, mood, say } = run
@@ -139,10 +148,11 @@ export function createImpulse(storage = memory(), { random = Math.random } = {})
       return run.t >= STAND ? end() : null
     },
   }
+  return free
 }
 
 // Sbu on the pavement beside his car, with onlookers. spot: what walkers.hold takes, or null for nowhere to stand.
-export function createSbu({ city, walkers, random = Math.random }) {
+export function createSbu({ city, walkers, random = Math.random, look = () => 'locs' }) {
   let spot = null, view = null, serial = 0
   const who = (role) => walkers.people.find((p) => spot && p.pin === spot.key && p.role === role)
   return {
@@ -155,7 +165,7 @@ export function createSbu({ city, walkers, random = Math.random }) {
       if (!hit || !fits(hit.e)) return false
       const talk = act.kind === 'talk'
       const def = { cast: [
-        ['sbu', 0, 0, talk ? 'other' : -90, act.pose, 'locs', { top: 0xffce38, legs: 0x1b1b24 }],
+        ['sbu', 0, 0, talk ? 'other' : -90, act.pose, look() ?? 'locs', { top: 0xffce38, legs: 0x1b1b24 }],
         ['other', 1.3, 0.1, 'sbu', talk ? 'fold' : 'still', [...WOMEN, ...MEN]],
         ['fan', -1.9, 0.6, 'sbu', 'film', random() < 0.5 ? WOMEN : MEN],
         ...(talk ? [] : [['late', 2.7, 0.7, 'sbu', 'fold', random() < 0.5 ? WOMEN : MEN]]),

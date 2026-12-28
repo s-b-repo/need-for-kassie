@@ -66,12 +66,14 @@ BitTorrent client does. The bridge refuses to start until the page sends `consen
 | Layer | What it stops |
 | --- | --- |
 | DoH quorum (2 of 3 resolvers) | A poisoned DNS answer steering the player into an attacker's swarm |
-| Strict bencode, reply matching, per-IP rate limits, no private addresses from strangers (DHT) | Malformed packets, spoofed replies, floods, being used to scan the player's LAN |
+| Strict bencode, reply matching, per-IP rate limits, no private addresses from strangers, failed-node tracking and peer-ID overwrite guards (DHT) | Malformed packets, spoofed replies, floods, peer-table poisoning, being used to scan the player's LAN |
 | Ed25519 identities with proof of work (18 bits), a fresh one each time the player goes online | Cheap fake players (Sybils); linking a player's addresses from one session to the next |
 | Signed records, newer sequence wins, freshness limits | Forged or replayed player information |
 | Hybrid X25519 + ML-KEM-768 handshake, mutual signatures, pinned peer id | Eavesdropping (including later by quantum computers), impersonation, man-in-the-middle |
 | ChaCha20-Poly1305 frames, 1024-frame replay window, keys per direction | Tampering, replay, reflection |
-| Strict message shapes, 40 KB message cap (a welcome carries up to 70 records of about 400 bytes), sealed fragments with bounded reassembly | Parser abuse, memory exhaustion |
+| Strict message shapes, 40 KB message cap (a welcome carries up to 70 records of about 400 bytes), sealed fragments with bounded reassembly, fail-closed depth and prototype-key checks (including arrays) on `mesh-world-event` | Parser abuse, prototype pollution, memory exhaustion |
+| Expected peer-ID checks on connect, live-session overwrite guards, room-isolated `joinRandom()` filtering and idempotent `close()` teardown | Session clobbering, cross-room leakage, zombie worlds |
+| Optional loopback-only (`127.0.0.1` / `::1`) I2P SAM v3 discovery with streaming oversized-datagram discard and strict signed-record allow-listing (`net/i2p.mjs`) | SAM control-line injection, gameplay-packet smuggling over I2P |
 | Per-session incoming limits (states 30 a second, other messages 10); a welcome or full only from the member asked; one 'you' address vote per peer | Floods, a stranger answering a join, address poisoning |
 | Half-open handshakes expire after 5 s, strangers' half-open answers are capped at 32, all HELLOs share one budget (40 a second), a peer holds at most 4 links, and eviction never removes a world member | Slot exhaustion by strangers |
 | Both sides dialling at once: the larger id answers, the smaller keeps its own dial | Crossed sessions after a hole punch |
@@ -81,8 +83,19 @@ BitTorrent client does. The bridge refuses to start until the page sends `consen
 | Relays see only sealed packets and are rate-limited per pair | A relay reading, forging or flooding traffic |
 
 The bridge, not the page, stamps the sequence number and time on the player's own states. It also
-strips unknown fields, keeps only the model's own build parts, and refuses builds the game would not
-allow. A state the 20-a-second limit skips passes its shots on to the next one.
+strips unknown fields, keeps only the model's own build parts, refuses builds the game would not
+allow, and clears held states without advancing the sequence when validation fails. A state the
+20-a-second limit skips passes its shots on to the next one.
+
+### Optional I2P SAM v3 discovery
+
+Players who run a local I2P router can supply its loopback SAM v3 port (for example `7656`) in the
+online dialog or under **F7** (`net/i2p.mjs`). I2P is strictly opt-in and **discovery-only**: it
+exchanges compact signed peer records (`net/records.mjs`) over `127.0.0.1` or `::1` and feeds
+verified records into the mesh address book (`net/bridge.mjs`). Gameplay packets (`mesh-car`,
+positions, shots, chat, world events and guild payloads) are never sent or accepted over I2P.
+Oversized SAM datagrams are discarded in streaming fashion without buffering untrusted bytes as SAM
+control lines, and an unreachable SAM bridge degrades cleanly without disturbing regular multiplayer.
 
 ### Seventy players
 
@@ -99,7 +112,9 @@ allow. A state the 20-a-second limit skips passes its shots on to the next one.
 - **Staying alive.** Each player sends a fresh signed record to its sessions every 4 minutes, because
   records expire after 10. A member nobody has heard from for 90 s has left, with or without a `bye`.
 - **Rebuilds.** Another player's car is rebuilt at most once every 3 s (`public/meshcars.js`), however
-  often its build changes.
+  often its build changes. If initial build packets are dropped, `meshcars.js` falls back cleanly
+  after 40 received packets so the peer is still drawn, and Fair Game nameplate stripes refresh live
+  whenever a driver toggles **9**.
 - **Shots.** Another player's traced shots are limited to 5 a second, 8 at once (`public/netplay.js`).
 
 ### Anti-cheat
@@ -113,8 +128,9 @@ Every player referees every other player's car from the states it receives (`pub
   an honest player one strike at most.
 - A reset (`recover`, sent when the car jumps more than 60 m in a frame) may move the car, but only
   once every 4 s, and further than 400 m only once a minute.
-- States closer together than 25 ms of the sender's time are dropped unrefereed: a flood earns
-  nothing.
+- States with non-increasing timestamps (`dt <= 0`) draw a clock strike and are rejected without
+  updating the peer's last position or build, preventing timestamp-replay teleports. States closer
+  together than 25 ms of the sender's time are dropped unrefereed: a flood earns nothing.
 - Each odd frame adds a weighted strike, and strikes fade with time. A crash or a lag spike is
   forgiven; a pattern is not.
 - At 14 points the cheater is kicked and banned for 30 minutes, and the other members are told.

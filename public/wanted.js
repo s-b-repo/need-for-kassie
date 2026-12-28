@@ -1,7 +1,7 @@
 // The docket: what KSS has on file against Sbu's car. A chase (roam.js Pursuit) ends when he gets away; the
 // docket does not. It is saved, it fills with every offence and with every second a unit has him in sight,
 // and it never empties by itself. Its level is permanent: the bar can be worked back down to the floor of
-// the level in a hideout (hideouts.js), but only a bent docket clerk (corruption.js) takes a level away.
+// the level in a hideout (hideouts.js), but only a bent docket clerk (corruption.js) or a magistrate takes a level away.
 // While he stays at large with a level of two or more, the docket creeps up a little anyway.
 //
 //   const docket = createWanted(localStorage)
@@ -10,7 +10,10 @@
 //   docket.lay(dt)             time laid low in a hideout: the bar drains towards the level's floor
 //   docket.drop()              a bought level: back to the floor of the level below  ->  the new level
 //                              (never below `marked`: a shooting stays)
+//   docket.ease(points)        struck out by a magistrate (court.js)  ->  { gone, down }
 //   docket.marked              the level shootings have marked the docket at; docket.shootings: how many
+//   docket.scale               1, or less for somebody the KSS pays (blueside.js perks): a factor on the points of
+//                              everything but shootings
 //   docket.level, .title, .bar (0..1 within the level), .points, .next ({ title, need } or null)
 //   docket.charges             { charge: count } for the docket card
 //   docket.effects             what the level changes in a chase (see `effects` below)
@@ -66,6 +69,7 @@ const events = {
   sting: [() => 40, 'Bribing an undercover officer'],
   convoy: [(d) => (+d.level >= 2 ? 45 : 15), 'Obstructing a VIP convoy'],
   'evaded-trap': [() => 10, 'Failing to stop'],
+  'fuel-theft': [() => 12, 'Leaving a pump without paying'],
   // Shootings (gunplay.js). Each jumps the docket at least one level (SHOOTINGS) and marks it.
   shooting: [() => 40, 'Discharging a firearm in public'],
   'shot-unit': [() => 120, 'Shooting at a KSS vehicle'],
@@ -129,6 +133,7 @@ export function createWanted(storage = memory()) {
     return floor > before
   }
   const docket = {
+    scale: 1,
     get points() { return points },
     get level() { return floor },
     get title() { return ranks[floor].title },
@@ -155,6 +160,7 @@ export function createWanted(storage = memory()) {
       // A shooting: at least up to the next level, and the docket is marked there.
       const shot = SHOOTINGS.includes(name)
       if (shot && floor < TOP) gained = Math.max(gained, ranks[floor + 1].points - points)
+      if (!shot) gained = Math.round(gained * docket.scale * 10) / 10
       const up = add(gained)
       if (shot) marked = Math.max(marked, floor)
       charges[e[1]] = Math.min(9999, (charges[e[1]] ?? 0) + 1)
@@ -169,7 +175,7 @@ export function createWanted(storage = memory()) {
       if (seen && heat >= 1) gain += dt * IN_SIGHT * Math.min(8, heat)
       else if (!hidden && heat < 1 && floor >= 2) gain += dt * AT_LARGE * floor
       if (!gain) return false
-      const up = add(gain)
+      const up = add(gain * docket.scale)
       if (up || (since += dt) > 5) save()
       return up
     },
@@ -188,6 +194,15 @@ export function createWanted(storage = memory()) {
       points = ranks[floor].points
       save()
       return floor
+    },
+    // Struck out by a magistrate: points go, and the level with them, but never below what a shooting marked. Returns the
+    // points that went and whether the level came down.
+    ease(n) {
+      const was = points, level = floor
+      points = Math.max(ranks[marked].points, points - Math.max(0, +n || 0))
+      floor = Math.max(marked, levelOf(points))
+      save()
+      return { gone: Math.round(was - points), down: floor < level }
     },
     save,
   }

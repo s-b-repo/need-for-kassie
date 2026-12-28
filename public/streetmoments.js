@@ -507,9 +507,10 @@ export function createMoments({ scene, city, ground, random = Math.random, walke
         if (busy || speed > 2.5 || dist(m) > NEAR + 4) { filming = null; say('You lost the shot', 2) }
         else if ((filming.t += dt) >= FILM) {
           m.filmed = true; filming = null
-          const got = clip(m.def, random)
+          const got = clip(m.def, random), mult = m.bonus ?? 1
+          const views = round(got.views * mult), cash = round(got.cash * mult)
           cue('photo')
-          pay(got.cash, m.def.title + '  ·  ' + got.views.toLocaleString('en-ZA').replace(/,/g, ' ') + ' views')
+          pay(cash, m.def.title + '  ·  ' + views.toLocaleString('en-ZA').replace(/,/g, ' ') + ' views')
         }
       }
       spots.length = 0
@@ -545,6 +546,27 @@ export function createMoments({ scene, city, ground, random = Math.random, walke
       filming = { m, t: 0 }
       say('Filming  ·  hold still', FILM)
       return true
+    },
+    // React to the player's hoot, rev or brights beside a live pavement scene (streetvoicelife.js).
+    poke(from = car, how = 'hoot') {
+      if (!from) return null
+      let best = null, bd = NEAR + 2
+      for (const m of live) {
+        const d = hypot(m.x - from.x, m.z - from.z)
+        if (d < bd && actors(m).length > 0) { bd = d; best = m }
+      }
+      if (!best) return null
+      const cast = actors(best)
+      for (const p of cast) p.face = Math.atan2(from.x - p.x, from.z - p.z)
+      return {
+        id: best.id,
+        title: best.def.title,
+        kind: best.def.bar ? 'bar' : best.def.free ? 'free' : best.id,
+        x: best.x, z: best.z, d: bd, how,
+        filmed: best.filmed,
+        cast,
+        boost(mult = 2) { best.bonus = max(best.bonus ?? 1, +mult || 1) },
+      }
     },
     clear() { while (live.length) strike(live[0]); spots.length = 0; wait = 6; barWait = 3 },
     dispose() {

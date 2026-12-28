@@ -113,7 +113,7 @@ with sync_playwright() as pw:
         a.reload()
         a.click('#lights')
         a.wait_for_selector('[aria-label="glow Hot pink"].chosen')
-        assert '238' in a.inner_text('#spec')
+        assert '216' in a.inner_text('#spec')
         a.click('#reset')
         for car, name in [(2,'Coupe'),(1,'Hatch'),(3,'Bakkie'),(4,'Rally')]:
             a.click('#car%d' % car)
@@ -200,7 +200,7 @@ with sync_playwright() as pw:
         a.click('#car2')
         a.click('#course')
         a.click('#heat')
-        assert a.get_attribute('#heat', 'aria-pressed') == 'true' and '2 250' in a.inner_text('#track0').replace(' ', ' ')
+        assert a.get_attribute('#heat', 'aria-pressed') == 'true' and '6 750' in a.inner_text('#track0').replace(' ', ' ')
         a.click('#track0')
         assert 'kss heat' in a.inner_text('#distance').lower()
         a.click('#race')

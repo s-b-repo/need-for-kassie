@@ -78,6 +78,9 @@ try:
         print("Metro response", js("[__roam.car.speed,__roam.chase.heat,__roam.chase.units.length]"),flush=True)
         key("Escape")
         page.get_by_text("Leave free roam").click()
+        # With a star on him the police remember it: he is told so first, and may go all the same.
+        page.get_by_text("KSS is still behind you").wait_for(timeout=20000)
+        page.get_by_role("button",name="Go to the garage").click()
         # The Daily Gogga (frontpage.js) stays up until it is read, if the drive was long enough for one.
         try:
             page.wait_for_selector(".gogga-close",timeout=20000)

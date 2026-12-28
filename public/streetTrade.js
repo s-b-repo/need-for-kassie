@@ -11,7 +11,9 @@
 //
 //   const trade = createStreetTrade({ scene, city, ground, shops, ranks, random })
 //       shops: the shops.json document; ranks: [[x, z]] mapped taxi ranks
-//   trade.update(dt, car, { night, rain })  ->  spots for walkers.hold, near the car
+//   trade.update(dt, car, { night, rain, power })  ->  spots for walkers.hold, near the car
+//       power(kind, x, z): how a place keeps going in load-shedding (grid.js trading). Its sign burns with power or a
+//       generator, a candle makes it a warm board, and where it is shut nobody stands outside
 //   trade.near(x, z, reach)                 the nearest placed site: { kind, x, z, d } or null
 //   trade.dispose()
 import * as THREE from './three.module.min.js'
@@ -30,6 +32,7 @@ export const LOOK = {
 const REACH = 230 // metres: how far from the car the street trade is drawn
 const PEOPLE = 140 // and how far its people are put out
 const CAP = { sign: 60, post: 120, stall: 90 }
+const SHINE = { mains: 1, generator: 1, candle: 0.35, shut: 0 }
 const roadFor = (e) => e && !e.dead && e.kind >= 1 && e.kind <= 8 && !e.lift && e.kind !== 0
 
 // Where a place's sign, pavement and stalls go. Pure apart from the city queries, so it can be tested
@@ -153,7 +156,13 @@ export function createStreetTrade({ scene, city, ground, shops, ranks = [], rand
   for (const k of KINDS) {
     const map = label(LOOK[k])
     const material = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.6 })
+    material.customProgramCacheKey = () => 'kassie-trade-sign'
+    material.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float aPower;\nvarying float vPower;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvPower = aPower;')
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vPower;').replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vPower > 0.9 ? vec3(1.0) : vPower * vec3(1.0, 0.62, 0.3);')
+    }
     const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(2.4, 0.75, 0.07), material, CAP.sign)
+    mesh.geometry.setAttribute('aPower', new THREE.InstancedBufferAttribute(new Float32Array(CAP.sign).fill(1), 1))
     mesh.count = 0; mesh.frustumCulled = false
     group.add(mesh)
     boards.set(k, mesh)
@@ -182,6 +191,9 @@ export function createStreetTrade({ scene, city, ground, shops, ranks = [], rand
       const off = (k - (n - 1) / 2) * 2.6 + (p.kind === 'rank' || p.kind === 'market' ? 0 : 3.2)
       const x = a.wx + along[0] * off + a.nx * 0.3, z = a.wz + along[1] * off + a.nz * 0.3
       if (city.inBuilding(x, z) || city.inBuilding(x + a.nx * 0.6, z + a.nz * 0.6)) continue
+      // A row at a bend or a corner would run on into the road.
+      const road = city.nearestRoad(x, z, 14, roadFor)
+      if (road && hypot(road.x - x, road.z - z) < (road.e.width ?? 7) / 2 + 0.7) continue
       out.push({ x, z, h: a.face, tarp: TARPS[floor(hash(p.i * 7 + k, p.x) * TARPS.length)] })
     }
     return out
@@ -209,6 +221,7 @@ export function createStreetTrade({ scene, city, ground, shops, ranks = [], rand
           const y = ground(a.sx, a.sz)
           q.setFromAxisAngle(up, PI - a.face) // local +z, the board's face, toward the road
           m4.compose(v.set(a.sx, y + a.top, a.sz), q, s.set(1, 1, 1))
+          mesh.geometry.attributes.aPower.array[mesh.count] = SHINE[p.power]
           mesh.setMatrixAt(mesh.count++, m4)
           if (a.mount === 'post' && posts.count + 2 <= CAP.post) {
             for (const side of [-1, 1]) {
@@ -230,7 +243,7 @@ export function createStreetTrade({ scene, city, ground, shops, ranks = [], rand
     }
     for (const mesh of [...boards.values(), posts, stalls, tarps]) mesh.instanceMatrix.needsUpdate = true
     tarps.instanceColor.needsUpdate = true
-    for (const [k, mesh] of boards) mesh.material.emissiveIntensity = night * LOOK[k].glow
+    for (const [k, mesh] of boards) { mesh.material.emissiveIntensity = night * LOOK[k].glow; mesh.geometry.attributes.aPower.needsUpdate = true }
   }
   // Who is there now. Keys are stable while nothing changes, so walkers.hold keeps the same people.
   function people(car, night, rain) {
@@ -238,7 +251,7 @@ export function createStreetTrade({ scene, city, ground, shops, ranks = [], rand
     const shift = floor(clock / 150) // a fresh drunk now and then
     for (const p of near) {
       const a = p.at
-      if (hypot(a.wx - car.x, a.wz - car.z) > PEOPLE) continue
+      if (hypot(a.wx - car.x, a.wz - car.z) > PEOPLE || p.power === 'shut') continue
       const r = hash(p.i, 11), dark = night > 0.5
       // Traders keep the day; most pack up after dark and in rain.
       if (!dark && rain < 0.5) for (const [k, st] of (p.stalls ?? []).entries()) {
@@ -261,7 +274,7 @@ export function createStreetTrade({ scene, city, ground, shops, ranks = [], rand
   return {
     group,
     get sites() { return near },
-    update(dt, car, { night = 0, rain = 0 } = {}) {
+    update(dt, car, { night = 0, rain = 0, power = null } = {}) {
       clock += dt || 0
       if ((wait -= dt || 0) > 0) return spots
       wait = 0.5
@@ -269,7 +282,9 @@ export function createStreetTrade({ scene, city, ground, shops, ranks = [], rand
       for (const p of all) {
         if (Math.abs(p.x - car.x) > REACH || Math.abs(p.z - car.z) > REACH) continue
         if (hypot(p.x - car.x, p.z - car.z) > REACH) continue
-        if (sited(p)) near.push(p)
+        if (!sited(p)) continue
+        p.power = power ? power(p.kind, p.x, p.z) : 'mains'
+        near.push(p)
       }
       draw(night)
       spots = people(car, night, rain)
@@ -279,7 +294,7 @@ export function createStreetTrade({ scene, city, ground, shops, ranks = [], rand
       let best = null
       for (const p of near) {
         const d = hypot(p.at.wx - x, p.at.wz - z)
-        if (d < reach && (!best || d < best.d)) best = { kind: p.kind, x: p.at.wx, z: p.at.wz, d }
+        if (d < reach && (!best || d < best.d)) best = { kind: p.kind, x: p.at.wx, z: p.at.wz, d, power: p.power }
       }
       return best
     },

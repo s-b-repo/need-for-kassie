@@ -1,4 +1,4 @@
-import { paints, lights } from './model.js'
+import { OWN_COLOUR,paints, lights } from './model.js'
 
 const colours = ['#070c13', '#fbae19', '#ef362b', '#0269b0', '#009858']
 const join = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('')
@@ -496,6 +496,7 @@ function bakkie(b,p,wheel){
 export const OFFICIAL='#111419'
 export function vehiclePaint(b){
  if(b.official)return OFFICIAL
+ if(OWN_COLOUR[b.coat])return OWN_COLOUR[b.coat]
  const p=paints[b.paint]
  if(b.vehicle!==7)return p
  return '#'+p.slice(1).match(/../g).map(v=>(15+Math.floor(parseInt(v,16)*.18)).toString(16).padStart(2,'0')).join('')

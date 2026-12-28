@@ -239,7 +239,8 @@ export function createAdSlots({ manifest = null, url = SOURCES, base = null, sto
   const rectOf = (k) => [((k % ATLAS.cols) * ATLAS.w) / CANVAS[0], 1 - ((floor(k / ATLAS.cols) + 1) * ATLAS.h) / CANVAS[1], ATLAS.w / CANVAS[0], ATLAS.h / CANVAS[1]]
   const tallOf = (k) => [(k * TALL.w) / CANVAS[0], 0, TALL.w / CANVAS[0], TALL.h / CANVAS[1]]
   async function take(json) {
-    creatives = (json?.creatives ?? []).filter((c) => c && typeof c.id === 'string' && /^[\w-]{1,64}$/.test(c.id)).slice(0, ATLAS.cols * ATLAS.rows)
+    if (gone) return 0
+    let list = (json?.creatives ?? []).filter((c) => c && typeof c.id === 'string' && /^[\w-]{1,64}$/.test(c.id)).slice(0, ATLAS.cols * ATLAS.rows)
     rotate = max(0, +json?.rotate || 0)
     report = typeof json?.report === 'string' && /^\/(?![\/\\])/.test(json.report) ? json.report : null
     // Pictures: same site only, drawn to fill their cell (cropped to its shape, never stretched).
@@ -265,6 +266,7 @@ export function createAdSlots({ manifest = null, url = SOURCES, base = null, sto
           img.decoding = 'async'
           img.src = blob
           await img.decode()
+          if (gone) return false
           const s = max(W / img.naturalWidth, H / img.naturalHeight), w = img.naturalWidth * s, h = img.naturalHeight * s
           ctx.save()
           ctx.beginPath()
@@ -277,32 +279,35 @@ export function createAdSlots({ manifest = null, url = SOURCES, base = null, sto
           if (blob) URL.revokeObjectURL(blob)
         }
       }
-      for (const c of creatives) {
+      for (const c of list) {
+        if (gone) return 0
         let shown = false
         for (const [file, tall] of [[c.image, false], [c.tall, true]]) {
           if (!named(file)) continue
           try {
-            if (tall) { await draw(file, t * TALL.w, ATLAS.rows * ATLAS.h, TALL.w, TALL.h); talls.set(c.id, t++) }
-            else { await draw(file, (k % ATLAS.cols) * ATLAS.w, floor(k / ATLAS.cols) * ATLAS.h, ATLAS.w, ATLAS.h); cells.set(c.id, k++) }
+            if (tall) { await draw(file, t * TALL.w, ATLAS.rows * ATLAS.h, TALL.w, TALL.h); if (gone) return 0; talls.set(c.id, t++) }
+            else { await draw(file, (k % ATLAS.cols) * ATLAS.w, floor(k / ATLAS.cols) * ATLAS.h, ATLAS.w, ATLAS.h); if (gone) return 0; cells.set(c.id, k++) }
             shown = true
           } catch (e) {
+            if (gone) return 0
             console.warn('adslots: no picture for', c.id, tall ? '(tall)' : '', e?.message ?? e)
           }
         }
         if (shown) ok.push(c)
       }
-      creatives = ok
+      if (gone) return 0
+      list = ok
       texture.needsUpdate = true
     } else {
-      creatives = creatives.filter((c) => named(c.image) || named(c.tall))
+      list = list.filter((c) => named(c.image) || named(c.tall))
       let k = 0, t = 0
-      for (const c of creatives) {
+      for (const c of list) {
         if (named(c.image)) cells.set(c.id, k++)
         if (named(c.tall)) talls.set(c.id, t++)
       }
     }
     shownPeriod = period()
-    sponsors = creatives
+    sponsors = list
     relist()
     return sponsors.length
   }
@@ -467,7 +472,10 @@ export function createAdSlots({ manifest = null, url = SOURCES, base = null, sto
       }
       storage?.setItem?.(k, JSON.stringify(all))
     } catch {}
-    for (const [id, c] of tally.counts) sent.set(id, { views: c.views, seconds: c.seconds })
+    for (const id of Object.keys(counts)) {
+      const c = tally.counts.get(id)
+      if (c) sent.set(id, { views: c.views, seconds: c.seconds })
+    }
     if (report && allowed()) {
       const json = JSON.stringify(body)
       try {
@@ -495,7 +503,7 @@ export function createAdSlots({ manifest = null, url = SOURCES, base = null, sto
     net = null
     relist()
   }
-  return {
+  const api = {
     texture, ready, assign, show, hide, measure, totals, flush, attach,
     get creatives() { return creatives },
     get network() { return net },
@@ -503,6 +511,7 @@ export function createAdSlots({ manifest = null, url = SOURCES, base = null, sto
     changed(fn) { listeners.add(fn); return () => listeners.delete(fn) },
     dispose() {
       gone = true
+      if (shared === api) shared = null
       try { net?.dispose?.() } catch {}
       unnet?.()
       net = null
@@ -511,8 +520,13 @@ export function createAdSlots({ manifest = null, url = SOURCES, base = null, sto
       texture.dispose()
       shown.clear()
       listeners.clear()
+      sponsors = []
+      creatives = []
+      cells.clear()
+      talls.clear()
     },
   }
+  return api
 }
 
 // One per page, made the first time something asks for it.

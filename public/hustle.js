@@ -29,7 +29,11 @@
 // fine }, 'pothole', 'crash' { strength (m/s, as soundstage) }, 'escaped' { peak }, 'busted' { peak },
 // 'stars' { stars }, 'rammed-unit', 'rammed-block', 'vip-obstructed', 'vip-rammed', 'knocked', 'offence',
 // 'fine' { amount, paid }, 'gift' (gave at a robot), 'bribe-accepted', 'suspended' (licence), 'takedown' { kind }
-// (takedowns.js), 'board' (boards.js), 'zone' { stars, threeStars } (zones.js). Others are ignored.
+// (takedowns.js), 'board' (boards.js), 'zone' { stars, threeStars } (zones.js), 'slingshot' (slipstream.js),
+// 'overtake' (by a street racer, or by a rival in a race). Others are ignored.
+//
+//   hustle.pays = false   banks count as ever and pay no cash: in a race they are style, a share of the purse
+//   styleOf(points)       that share: 1 % for every STYLE_POINTS, STYLE_MOST at most
 import { caption, tierOf, HONOURS } from './banter.js'
 
 export const WINDOW = 4 // s a combo stays open after the last trick
@@ -39,27 +43,29 @@ export const CASH = 1 / 20 // rand per banked point
 export const POINTS = {
   'close-pass': 60, thread: 160, scrape: 25, 'red-light': 90, 'camera-flash': 70, pothole: 15,
   escaped: 400, 'rammed-unit': 250, 'rammed-block': 500, 'vip-obstructed': 200, 'vip-rammed': 300,
-  takedown: 600, board: 150, zone: 250,
+  takedown: 600, board: 150, zone: 250, slingshot: 180, overtake: 80,
 }
+export const STYLE_POINTS = 1000, STYLE_MOST = 25
+export const styleOf = (points) => Math.min(STYLE_MOST, Math.floor(Math.max(0, points || 0) / STYLE_POINTS))
 // Points a second while the trick lasts, paid when it ends.
 export const RATE = { drift: 80, oncoming: 45, speed: 30 }
 const DRIFT_SPEED = 11, DRIFT_SLIP = 0.26, ONCOMING_SPEED = 14, FAST = 50 // m/s; rad
 const REPEAT = [1, 0.75, 0.5, 0.35]
 const KEY = 'need-for-kassie:hustle:1'
-const TOTALS = ['potholes', 'cameras', 'convoy', 'threads', 'driftMetres', 'airSeconds', 'oncomingMetres', 'crashes', 'gifts', 'bribes', 'suspended', 'takedowns', 'boards', 'threeStarZones']
+const TOTALS = ['potholes', 'cameras', 'convoy', 'threads', 'driftMetres', 'airSeconds', 'oncomingMetres', 'crashes', 'gifts', 'bribes', 'suspended', 'takedowns', 'boards', 'threeStarZones', 'sauces']
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) } }
 const freshRun = () => ({
   topKmh: 0, metres: 0, crashes: 0, potholes: 0, cameras: 0, fines: 0, finesUnpaid: 0, threads: 0, closePasses: 0,
   peakStars: 0, escapes: 0, busted: false, convoy: 0, rammed: 0, bestHustle: 0, airSeconds: 0, driftMetres: 0,
-  oncomingMetres: 0, knocked: 0, cleanMetres: 0, banked: 0, cash: 0,
+  oncomingMetres: 0, knocked: 0, cleanMetres: 0, banked: 0, cash: 0, duty: 0,
 })
 
 export function createHustle(storage = memory(), { rating = 'strong', rng = Math.random } = {}) {
   let saved = {}
   try { saved = JSON.parse(storage.getItem(KEY) ?? '{}') ?? {} } catch {}
   const life = { best: +saved.best || 0, totals: Object.fromEntries(TOTALS.map((k) => [k, +saved.totals?.[k] || 0])), honours: { ...(saved.honours ?? {}) } }
-  let run = freshRun(), clock = 0, sinceSave = 0
+  let run = freshRun(), clock = 0, sinceSave = 0, pays = true
   // The open combo.
   let live = false, score = 0, chain = 0, timer = 0, recent = [], events = []
   // Tricks that last: [points so far, seconds since it was last true].
@@ -99,7 +105,7 @@ export function createHustle(storage = memory(), { rating = 'strong', rng = Math
     life.best = Math.max(life.best, total)
     run.bestHustle = Math.max(run.bestHustle, total)
     run.banked += total
-    const cash = Math.round(total * CASH)
+    const cash = pays ? Math.round(total * CASH) : 0
     run.cash += cash
     out.push({ type: 'bank', total, cash, title: tierOf(total).title, best })
     close()
@@ -168,7 +174,10 @@ export function createHustle(storage = memory(), { rating = 'strong', rng = Math
         if (+detail.stars > 0) add(`zone-${Math.min(3, +detail.stars)}`, POINTS.zone * +detail.stars, out)
         if (+detail.threeStars >= 0) t.threeStarZones = Math.max(t.threeStarZones, +detail.threeStars)
         break
+      case 'slingshot': case 'overtake': add(kind, POINTS[kind], out); break
+      case 'kss-job': run.duty++; break // a job for the KSS: the paper wonders who it was
       case 'gift': t.gifts++; break
+      case 'sauce': t.sauces = Math.max(t.sauces, +detail.n || 0); break // how many keepers' sauces he has tasted
       case 'bribe-accepted': t.bribes++; break
       case 'suspended': t.suspended++; break
       default: return out
@@ -233,6 +242,7 @@ export function createHustle(storage = memory(), { rating = 'strong', rng = Math
   return {
     event,
     frame,
+    get pays() { return pays }, set pays(v) { pays = !!v },
     reset() { close(); air = 0; clean = 0; run = freshRun() },
     save,
     get state() {

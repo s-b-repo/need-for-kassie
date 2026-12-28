@@ -10,12 +10,13 @@ function resolveNode() {
   if (process.env.NFK_NODE && existsSync(process.env.NFK_NODE)) return process.env.NFK_NODE
   const candidates = process.platform === 'win32'
     ? [
+        path.join(root, '.node', 'node.exe'),
         path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'),
         path.join(process.env.LOCALAPPDATA || '', 'Programs', 'nodejs', 'node.exe'),
       ]
     : process.platform === 'darwin'
-      ? ['/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node']
-      : ['/usr/local/bin/node', '/usr/bin/node']
+      ? [path.join(root, '.node', 'bin', 'node'), '/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node']
+      : [path.join(root, '.node', 'bin', 'node'), '/usr/local/bin/node', '/usr/bin/node']
   for (const c of candidates) {
     if (c && existsSync(c)) return c
   }

@@ -133,15 +133,20 @@ export function createAdNetwork({ sdk, config = sdk?.config, consent = true } = 
     const a = ads.get(id), c = a && canvasOf(a)
     if (!c || !ctx) return false
     const s = max(w / c.width, h / c.height), cw = c.width * s, ch = c.height * s
+    let saved = false
     try {
       ctx.save()
+      saved = true
       ctx.beginPath()
       ctx.rect(x, y, w, h)
       ctx.clip()
       ctx.drawImage(c, x + (w - cw) / 2, y + (h - ch) / 2, cw, ch)
-      ctx.restore()
       return true
-    } catch { return false }
+    } catch {
+      return false
+    } finally {
+      if (saved) try { ctx.restore() } catch {}
+    }
   }
   function seen(id, v) {
     const a = ads.get(id)

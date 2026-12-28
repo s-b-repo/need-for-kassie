@@ -8,6 +8,8 @@ export const paints = [
   '#ff458c',
   '#e1e6ec',
 ]
+// Two paint finishes that bring their own colour, whatever paint is under them (contracts.js FINALES).
+export const OWN_COLOUR = { 8: '#8fa3b8', 9: '#6e0a16' }
 export const lights = [
   'off',
   '#ff4326',
@@ -23,38 +25,41 @@ export const lights = [
   '#e8f4ff',
   '#ffd700',
 ]
+// top, acc and grip are added to what the engine and the tyres give (spec below). drive is the front wheels' share of
+// the pull: without it the four share it, near 1 the front wheels pull, near 0 the rear ones push. couple: how much of
+// what those cannot put down reaches the other two (handling.js).
 // 0–4 are drivable. 5–8 belong to the fictional Kassie Street Squad (KSS) and are driven by the game only.
 export const vehicles = [
   { name: 'Vaya 16', body: 'Minibus taxi', top: -3, acc: 1, grip: -0.06, response: 7.2, voice: 0.75 },
   { name: 'Spaza GT', body: 'Hatchback', top: -1, acc: 0, grip: 0.1, response: 11, voice: 1.15 },
-  { name: 'Kairo R7', body: 'Coupé', top: 3, acc: -1, grip: 0, response: 9, voice: 1 },
-  { name: 'Veld 4×4', body: 'Bakkie', top: -5, acc: 2, grip: 0.03, response: 8, voice: 0.82, tough: 0.5 },
-  { name: 'Highveld RS', body: 'Rally hatch', top: 1, acc: 1, grip: 0.14, response: 12, voice: 1.27 },
+  { name: 'Kairo R7', body: 'Coupé', top: 3, acc: -1, grip: 0.09, response: 9, voice: 1 },
+  { name: 'Veld 4×4', body: 'Bakkie', top: -3, acc: 3, grip: 0.03, response: 8, voice: 0.82, tough: 0.5 },
+  { name: 'Highveld RS', body: 'Rally hatch', top: 6, acc: 4, grip: 0.14, response: 12, voice: 1.27 },
   { name: 'KSS Patrol', body: 'Patrol van', top: -6, acc: 0, grip: -0.04, response: 7, voice: 0.72 },
   { name: 'KSS Metro', body: 'Response hatch', top: -2, acc: 1, grip: 0.1, response: 11, voice: 1.1 },
   { name: 'KSS Ghost', body: 'Unmarked coupé', top: 2, acc: 0, grip: 0.05, response: 10, voice: 0.95 },
   { name: 'KSS 08', body: 'Patrol bakkie', top: -5, acc: 2, grip: 0.03, response: 8, voice: 0.8 },
   // Added after the KSS units, so saved builds and unit numbers keep their meaning. All invented names:
   // ibhubesi is isiZulu for lion, ingwe for leopard.
-  { name: 'Bafana 1.6', body: 'Family saloon', top: -2, acc: 0, grip: 0, response: 9, voice: 0.9 },
-  { name: 'Kasi Turbo', body: 'Hot hatch', top: 1, acc: 2, grip: 0.12, response: 12.5, voice: 1.2 },
-  { name: 'Bhubesi SS', body: 'Muscle saloon', top: 4, acc: 3, grip: -0.04, response: 8.5, voice: 0.68 },
-  { name: 'Ingwe X1', body: 'Supercar', top: 7, acc: 2, grip: 0.18, response: 13, voice: 1.35 },
+  { name: 'Bafana 1.6', body: 'Family saloon', top: -2, acc: 0, grip: 0, response: 9, voice: 0.9, drive: 0.25 },
+  { name: 'Kasi Turbo', body: 'Hot hatch', top: 1, acc: 3, grip: 0.12, response: 12.5, voice: 1.2, drive: 1, couple: 0.75 },
+  { name: 'Bhubesi SS', body: 'Muscle saloon', top: 9, acc: 6, grip: 0.02, response: 8.5, voice: 0.68, drive: 0.25 },
+  { name: 'Ingwe X1', body: 'Supercar', top: 10, acc: 5, grip: 0.18, response: 13, voice: 1.35, drive: 0.1 },
   // 13 to 16 are won, never bought (rewards.js): no price in career.js. shisa is isiZulu for hot,
   // inkosi for king, phezulu for up high, inyathi for buffalo. tough scales the speed a wall hit takes
   // off (lower is tougher): the Inyathi shrugs off more than the Veld 4×4.
-  { name: 'Shisa Spinner', body: 'Spinner', top: 0, acc: 2, grip: -0.1, response: 11, voice: 1.05 },
-  { name: 'Inkosi Royale', body: 'Luxury saloon', top: 5, acc: 1, grip: 0.02, response: 8, voice: 0.6 },
-  { name: 'Phezulu TA', body: 'Time-attack coupé', top: 6, acc: 3, grip: 0.24, response: 14, voice: 1.4 },
+  { name: 'Shisa Spinner', body: 'Spinner', top: 0, acc: 3, grip: -0.1, response: 11, voice: 1.05, drive: 0.3 },
+  { name: 'Inkosi Royale', body: 'Luxury saloon', top: 7, acc: 3, grip: 0.08, response: 8, voice: 0.6, drive: 0.2 },
+  { name: 'Phezulu TA', body: 'Time-attack coupé', top: 6, acc: 4, grip: 0.24, response: 14, voice: 1.4, drive: 0.15 },
   { name: 'Inyathi Armour', body: 'Armoured bakkie', top: -4, acc: 1, grip: 0.04, response: 7.5, voice: 0.7, tough: 0.35 },
   // 17 to 20: new fictional South African icons appended after 0..16 so saves keep their vehicle IDs.
   // indlovu is isiZulu for elephant; iGoli is Johannesburg's City of Gold.
-  { name: 'Kasi Box 325', body: 'Box-shape spinner', top: 2, acc: 2, grip: -0.06, response: 11.5, voice: 1.08 },
-  { name: 'Indlovu V8', body: 'Armoured VIP SUV', top: 1, acc: 2, grip: 0.05, response: 8, voice: 0.65, tough: 0.38 },
-  { name: 'Tlokwe Slam', body: 'Slammed double-cab', top: 0, acc: 3, grip: 0.06, response: 9.2, voice: 0.86, tough: 0.52 },
+  { name: 'Kasi Box 325', body: 'Box-shape spinner', top: 2, acc: 3, grip: 0, response: 11.5, voice: 1.08, drive: 0.3 },
+  { name: 'Indlovu V8', body: 'Armoured VIP SUV', top: 6, acc: 4, grip: 0.11, response: 8, voice: 0.65, tough: 0.38 },
+  { name: 'Tlokwe Slam', body: 'Slammed double-cab', top: 0, acc: 3, grip: 0.06, response: 9.2, voice: 0.86, tough: 0.52, drive: 0.15 },
   { name: 'Igoli Hyper', body: 'Electric hyper-GT', top: 8, acc: 6, grip: 0.22, response: 14.5, voice: 1.85 },
   // 21: a berg wind is the hot, dry wind that blows down off the escarpment.
-  { name: 'Bergwind R', body: 'Sports hatch', top: 2, acc: 1, grip: 0.15, response: 12.2, voice: 1.12 },
+  { name: 'Bergwind R', body: 'Sports hatch', top: 2, acc: 2, grip: 0.15, response: 12.2, voice: 1.12, drive: 0.8 },
 ]
 // The cars a player can own and drive, by vehicle number; 5 to 8 are the KSS units. playable is the
 // count of the first five, kept for code that predates the later cars. 13 to 16 are reward cars:
@@ -74,7 +79,7 @@ export const parts = {
   boost: ['Sport', 'Burst', 'Endurance'],
   // Looks only: none of these changes how a car drives. The names are the general ones; the
   // garage renames a few for a body they do not suit (garageNames below).
-  coat: ['Gloss', 'Metallic', 'Matte', 'Pearl', 'Chrome', 'Satin', 'Candy', 'Obsidian'],
+  coat: ['Gloss', 'Metallic', 'Matte', 'Pearl', 'Chrome', 'Satin', 'Candy', 'Obsidian', 'No name', 'Bound red'], // the last two: contracts.js FINALES
   tint: ['Clear', 'Smoke', 'Limo', 'Gold mirror', 'Ice blue', 'Emerald', 'Crimson', 'Violet', 'Bronze mirror', 'Chameleon'],
   stance: ['Standard', 'Lowered', 'Lifted'],
   front: ['Standard', 'Splitter', 'Nudge bar', 'Aero bumper'],
@@ -88,6 +93,14 @@ export const parts = {
   armour: ['None', 'Plated', 'Armoured'],
   glass: ['Standard', 'Laminated', 'Bulletproof'],
   casing: ['Air', 'Run-flat', 'Solid rubber'],
+  // Tuning (see `tuning` below): what the workshop does under the bonnet.
+  stage: ['Standard', 'Stage 1', 'Stage 2', 'Stage 3'],
+  turbo: ['None', 'Quick turbo', 'Big turbo'],
+  gears: ['Standard', 'Short', 'Long'],
+  brakes: ['Standard', 'Sport', 'Race'],
+  springs: ['Standard', 'Soft', 'Hard'],
+  weight: ['Full trim', 'Stripped'],
+  diff: ['Standard', 'Limited slip', 'Locked'],
 }
 // Parts added after the first saves were written and the first peers paired. A build that
 // lacks one of them is a build with the standard part: see known() and whole().
@@ -98,7 +111,10 @@ export const later = ['coat', 'tint', 'stance', 'front', 'roof', 'kit', 'exhaust
 // rides a spike strip out in 8 seconds instead of 26, and solid rubber cannot be spiked at all, at the cost
 // of grip and top speed.
 export const protection = ['armour', 'glass', 'casing']
-const optional = [...later, ...protection]
+// Tuning, a third list for the same reason: a build without one of them is the car as it came. The stages of the engine
+// each beat the one below; the others give something and take something (spec below, bench.js measures it).
+export const tuning = ['stage', 'turbo', 'gears', 'brakes', 'springs', 'weight', 'diff']
+const optional = [...later, ...protection, ...tuning]
 // A few of those are renamed for a body they do not suit: a taxi carries a ladder rack where a
 // coupé carries a roof rack, and a bakkie takes a bull bar where a hatch takes a splitter.
 // Keyed by vehicle, each list is the same length and order as the part's own; an absent key
@@ -133,8 +149,9 @@ const BED = ['Stock', 'Tonneau', 'Sports bar', 'Canopy', 'Load hoops']
 export const wingNames = { 0: ['Stock', 'Lip', 'Roof wing', 'Rear ladder', 'Air-con pod'], 3: BED, 16: BED, 19: BED }
 // The name of option i of a part on this vehicle.
 export const partName = (vehicle, k, i) => ((k === 'wing' ? wingNames[vehicle] : garageNames[vehicle]?.[k]) ?? parts[k])?.[i]
-// How hard each spoiler presses the car down (and so how much top speed it costs).
-const DOWNFORCE = [0, 1, 2, 1, 2]
+// What each spoiler costs in top speed (m/s) and gives in grip. A lip is the cheap middle; the ducktail is nearly free on
+// the straight, the GT wing holds the bend, the swan neck holds it best and pays for it on the freeway.
+export const WINGS = [{ drag: 0, grip: 0 }, { drag: 1, grip: 0.055 }, { drag: 2, grip: 0.11 }, { drag: 0.5, grip: 0.04 }, { drag: 2.5, grip: 0.15 }]
 export const stock = {
   vehicle: 0,
   paint: 7,
@@ -159,6 +176,13 @@ export const stock = {
   armour: 0,
   glass: 0,
   casing: 0,
+  stage: 0,
+  turbo: 0,
+  gears: 0,
+  brakes: 0,
+  springs: 0,
+  weight: 0,
+  diff: 0,
 }
 export const factory = [
   stock,
@@ -201,11 +225,13 @@ export const valid = (b) => known(b) && drivable.includes(b.vehicle)
 export function spec(b) {
   const chassis = vehicles[b.vehicle]
   const armour = b.armour ?? 0, casing = b.casing ?? 0
-  const top = chassis.top + [76, 70, 83][b.engine] - DOWNFORCE[b.wing] - [0, 2, -2][b.tyres] - [0, 3, 7][armour] - [0, 0, 3][casing]
-  return {
+  const wing = WINGS[b.wing], stage = b.stage ?? 0, turbo = b.turbo ?? 0, gears = b.gears ?? 0, springs = b.springs ?? 0, diff = b.diff ?? 0
+  const cut = [0, -6, 5][gears]
+  const top = chassis.top + [76, 74, 83][b.engine] + [0, 2, 4, 7][stage] + cut - wing.drag - [0, 2, -2][b.tyres] - [0, 3, 7][armour] - [0, 0, 3][casing]
+  const s = {
     top,
-    acc: chassis.acc + [14, 17, 12][b.engine] - [0, 1.5, 3][armour],
-    grip: chassis.grip + [1, 1.25, 0.84][b.tyres] + DOWNFORCE[b.wing] * 0.055 - [0, 0.03, 0.12][casing],
+    acc: chassis.acc + [14, 17, 12][b.engine] + [0, 1.2, 2.6, 4.2][stage] + (b.weight ? 1 : 0) - [0, 1.5, 3][armour],
+    grip: chassis.grip + [1, 1.25, 0.84][b.tyres] + wing.grip + (springs === 2 ? 0.04 : 0) - [0, 0.03, 0.12][casing],
     power: [20, 29, 15][b.boost],
     duration: [4, 2.9, 6][b.boost],
     // The share of every hit's damage the plating takes off (handling.js, roam.js).
@@ -213,7 +239,19 @@ export function spec(b) {
     glass: b.glass ?? 0,
     casing,
   }
+  // What drive() (handling.js) takes for granted is only written down where the car differs from it.
+  if (chassis.drive !== undefined) s.drive = chassis.drive
+  if (chassis.couple !== undefined || diff) s.couple = 1 - (1 - (chassis.couple ?? 1)) * [1, 0.5, 0][diff]
+  if (diff) s.bite = [0, 0.53, 0.6][diff]
+  if (turbo) { s.turbo = [0, 0.08, 0.17][turbo]; s.lag = [0, 0.4, 0.9][turbo] }
+  if (cut) s.geared = top / (top - cut)
+  if (b.brakes) s.brakes = [1, 1.08, 1.16][b.brakes]
+  if (springs === 1) s.sure = 0.4
+  if (b.weight) s.frail = 1.25 // a stripped car takes a quarter more from every knock (world.js)
+  return s
 }
+// Which wheels are driven, in words.
+export const driveOf = (vehicle) => { const d = vehicles[vehicle]?.drive; return d === undefined ? 'All-wheel drive' : d > 0.5 ? 'Front-wheel drive' : 'Rear-wheel drive' }
 export const tracks = [
   {
     name: 'Jozi Gold',

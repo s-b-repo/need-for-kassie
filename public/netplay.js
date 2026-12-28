@@ -112,6 +112,7 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
     dance = null
     oldPanel?.close?.()
     invites.cancel?.()
+    me = null
     pvp = false
     emote = 'none'
     shots = []
@@ -122,7 +123,11 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
   const onMessage = (m) => {
     if (m?.type === 'mesh-left') { board.show([]); pings.clear(); return forget() }
     if (!active()) return
-    if (m?.type === 'mesh-status') { pings.clear(); for (const p of m.peers ?? []) if (p?.id) pings.set(p.id, p) }
+    if (m?.type === 'mesh-status') {
+      if (typeof m.me === 'string') me = m.me
+      pings.clear()
+      for (const p of m.peers ?? []) if (p?.id) pings.set(p.id, p)
+    }
     if (m?.type === 'mesh-world') joinedAt = Date.now()
     // Somebody new (not the crowd that was there when we joined), or somebody gone.
     if (m?.type === 'mesh-join' && typeof m.id === 'string' && Date.now() - joinedAt > 5000) say(streetName(m.id) + ' is in the kasi', 3)
@@ -186,6 +191,7 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
       versus: () => readDance(states.get(peer)).dscore ?? 0,
       onDone: (r) => {
         panel = null
+        invites.cancel()
         say(r ? `Dance-off: ${r.score} to ${r.rival}. ${r.won ? 'You win' : r.draw ? 'A draw' : 'They win'}` : 'You walked off the floor', 5)
         // Walked off: their game still names us for a while, and that is not a new invite.
         if (!r) { dance = null; walked.add(peer) }
@@ -216,7 +222,7 @@ export function createNetplay({ scene, root = globalThis.document?.body, online 
       sendIn = SEND_EVERY
       const score = dance ? dance.off.score : null
       // While dancing, keep naming the partner: the other game may not have seen the invite yet.
-      const st = stateOf(c, build(), { emote: stuck ? 'rev' : emote, invite: dance ? dance.peer : invites.to, ...(score !== null ? { dscore: score } : {}) }, { pvp, shots })
+      const st = stateOf(c, build(), { emote: stuck ? 'rev' : emote, invite: panel && dance ? dance.peer : invites.to, ...(score !== null ? { dscore: score } : {}) }, { pvp, shots })
       if (jumped) { st.recover = true; jumped = false }
       online.send(st)
       shots = []

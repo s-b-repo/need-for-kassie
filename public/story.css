@@ -37,6 +37,8 @@
 .sk-goal{display:flex;align-items:center;gap:1rem;margin:2.2rem 0 1.4rem;border-top:1px solid #fff3;padding-top:1.4rem;width:100%}
 .sk-goal b{font-weight:700;font-size:1.14rem}
 .sk-goal small{margin-left:auto;color:#bbdbd4;text-align:right}
+/* What a chapter's reward does in free roam (legacy.js). */
+.sk-card .sk-earned{margin:-.5rem 0 1.4rem;font-size:1.08rem;line-height:1.4;color:#ffd98a}
 .sk-primary{
   width:24rem;min-height:4.3rem;background:var(--accent);border-radius:.5rem;color:#191507;
   font:italic 800 1.95rem Barlow;text-transform:uppercase;

@@ -176,7 +176,28 @@ const menuTune = [
   [[2, 10], [6, 7], [9, 14]], [[4, 12], [8, 10], [12, 8]],
 ]
 
-export function rhythm(ctx) {
+// Extended Kasi groove tracks (opt-in via rhythm(ctx, { extended: true }) or grooveRhythm(ctx)):
+//   4  "Soweto Sunday"       113 BPM, D minor   Amapiano log-drum groove (locked to walkers.js 113 BPM!)
+//   5  "Jozi '98"            104 BPM, F minor   Kwaito bounce
+export const GROOVE_TRACKS = [
+  { index: 4, id: 'amapiano', name: 'Soweto Sunday', bpm: 113 },
+  { index: 5, id: 'kwaito', name: "Jozi '98", bpm: 104 },
+]
+const pianoChords = [[-3, 0, 4, 9], [-5, -1, 2, 7], [-7, -3, 0, 5], [-5, -2, 2, 7]]
+const pianoLogs = [
+  [[0, -3], [3, -3], [6, 0], [10, -3], [14, 2]],
+  [[0, -5], [3, -5], [7, -1], [11, -5], [14, 0]],
+  [[0, -7], [4, -7], [6, -3], [10, -7], [13, -5]],
+  [[0, -5], [3, -2], [6, -5], [9, 2], [12, 0], [14, -3]],
+]
+const kwaitoSubs = [
+  [[0, 0], [6, 0], [10, 3], [14, -2]],
+  [[0, 0], [4, 3], [8, 0], [13, -2]],
+  [[0, 3], [6, 3], [10, 5], [14, 3]],
+  [[0, -2], [6, -2], [10, 0], [14, -2]],
+]
+
+export function rhythm(ctx, { extended = false } = {}) {
   const master = ctx.createGain()
   master.gain.value = 0
   // Turned down on its own while somebody speaks (duck), whatever the master is doing.
@@ -188,7 +209,18 @@ export function rhythm(ctx) {
   tone.type = 'lowpass'
   tone.Q.value = -3
   tone.frequency.value = 6000
-  tone.connect(master)
+  let bassShelf = null
+  if (extended && typeof ctx.createBiquadFilter === 'function') {
+    const shelf = ctx.createBiquadFilter()
+    if (shelf && shelf.gain) {
+      shelf.type = 'lowshelf'
+      shelf.frequency.value = 85
+      shelf.gain.value = 0
+      tone.connect(shelf)
+      shelf.connect(master)
+      bassShelf = shelf
+    } else tone.connect(master)
+  } else tone.connect(master)
   // Only the upper voices spread out. Keep the kick and bass centred.
   const stereo = [-0.46, 0, 0.46].map((pan) => {
     const side = ctx.createStereoPanner()
@@ -442,8 +474,73 @@ export function rhythm(ctx) {
     if (section >= 4 && !breakdown && bar % 4 === 3 && n === 7) hit('whistle', swung, 0.06, 0, -1)
   }
 
+  function amapiano(at, i) {
+    const n = i % 16, bar = floor(i / 16) % 64
+    const b = bar % 8, pattern = bar % 4, section = floor(bar / 8)
+    const hot = drive > 0.45
+    const breakdown = (section === 3 || section === 6) && b < 4
+    const drop = section >= 1 && !breakdown
+    const last = b === 7 && n >= 12
+    const swung = at + (n % 2 ? 0.017 : 0)
+
+    if (n === 0 && bar % 2 === 0) hit('mist', at, 0.14, pianoChords[pattern][0] - 12, bar % 2 ? 1 : -1)
+    if (n === 0 || (b % 2 === 1 && n === 10))
+      pianoChords[pattern].forEach((note, k) => {
+        hit('keys', swung + k * 0.008, n === 0 ? 0.16 : 0.09, note, (k % 3) - 1)
+      })
+    if (b === 7 && n === 8) hit('rush', at, 0.13, 0, 1)
+    if (!breakdown && !last && n % 4 === 0) hit('kick', at, n === 0 ? 0.78 : 0.64)
+    // Signature tumbling Amapiano log drums synced to walkers.js 113 BPM dance groove.
+    if (drop && !last) {
+      for (const [pos, note] of pianoLogs[pattern]) {
+        if (pos !== n) continue
+        hit('log', swung, 0.58 + 0.1 * drive, note)
+        if (hot && n >= 10) hit('log', swung + step * 0.5, 0.34, note + 12, (n % 3) - 1)
+      }
+    }
+    if (last) hit('log', swung, 0.48, [-3, 0, 4, 9][n - 12], (n % 3) - 1)
+    // Crisp high-swing Amapiano shakers & woody rim-clicks.
+    if (!last) {
+      if (n % 2 === 0) hit('tick', at, n % 4 === 2 ? 0.18 : 0.11, 2, 1)
+      else hit('tick', swung, 0.08, 0, -1)
+      if (n === 6 || n === 14) hit('hiss', swung, 0.13, 1, 1)
+      if (n === 3 || n === 11) hit('wood', swung, 0.12, n === 3 ? 3 : 0, n === 3 ? -1 : 1)
+      if (!breakdown && (n === 4 || n === 12)) hit('clap', swung + 0.005, 0.24)
+    }
+    if (drop && bar % 4 === 3 && n === 6) hit('whistle', swung, 0.11, -3, -1)
+  }
+
+  function kwaito(at, i) {
+    const n = i % 16, bar = floor(i / 16) % 64
+    const b = bar % 8, pattern = bar % 4, section = floor(bar / 8)
+    const hot = drive > 0.45
+    const breakdown = (section === 3 || section === 6) && b < 4
+    const last = b === 7 && n >= 12
+    const swung = at + (n % 2 ? 0.015 : 0)
+    const root = [0, 0, 3, -2][pattern]
+
+    if (n === 0 && bar % 2 === 0) hit('mist', at, 0.16, root - 12, -1)
+    if (!last && (!breakdown ? n % 4 === 0 : n === 0 || n === 8)) hit('kick', at, n === 0 ? 0.94 : 0.78)
+    if (!last && !breakdown) {
+      for (const [pos, note] of kwaitoSubs[pattern]) {
+        if (pos !== n) continue
+        hit('sub', swung, 0.68, note)
+        if (hot && pos === 10) hit('log', swung, 0.42, note)
+      }
+    }
+    if (!breakdown && !last && (n === 4 || n === 12)) hit('clap', swung + 0.006, 0.42)
+    if (!last && n % 4 === 2) hit(n === 14 ? 'hiss' : 'tick', at, 0.2, 0, 1)
+    if (!last && (n === 3 || n === 9)) hit('wood', swung, 0.14, n === 3 ? 2 : -2, -1)
+    if (!breakdown && !last && ((pattern % 2 === 0 && n === 2) || (pattern % 2 === 1 && n === 10))) {
+      hit('horn', swung, 0.22, root, 1)
+      hit('stab', swung + 2 * step, 0.14, root - 12, -1)
+    }
+    if (!last && bar % 2 === 1 && n === 14) hit('chant', swung, 0.22, root - 12, 0)
+    if (last && n !== 15) hit('tom', swung, 0.46, 8 - (n - 12) * 3, n - 13)
+  }
+
   // Trim keeps the two new pieces at or below the level of the first.
-  const tracks = [
+  const baseTracks = [
     { name: 'Last taxi', bpm: 126, trim: 1, score: taxi,
       voices: ['kick', 'tom', 'iron', 'clap', 'tick', 'hiss', 'rush', 'sub', 'horn', 'pluck', 'mist'] },
     { name: 'Robots on amber', bpm: 122, trim: 1, score: amber,
@@ -453,6 +550,13 @@ export function rhythm(ctx) {
     { name: 'Garage lights', bpm: 112, trim: 0.9, score: lights,
       voices: ['kick', 'log', 'keys', 'wood', 'clap', 'tick', 'hiss', 'rush', 'pluck', 'whistle', 'mist'] },
   ]
+  const extraTracks = [
+    { name: 'Soweto Sunday', bpm: 113, trim: 0.88, score: amapiano,
+      voices: ['kick', 'log', 'keys', 'wood', 'clap', 'tick', 'hiss', 'rush', 'whistle', 'mist'] },
+    { name: "Jozi '98", bpm: 104, trim: 0.86, score: kwaito,
+      voices: ['kick', 'sub', 'log', 'tom', 'wood', 'clap', 'tick', 'hiss', 'horn', 'stab', 'chant', 'mist'] },
+  ]
+  const tracks = extended ? baseTracks.concat(extraTracks) : baseTracks
   function prepare(i) {
     voices ??= kit(ctx)
     tracks[i].voices.forEach(voices)
@@ -516,6 +620,17 @@ export function rhythm(ctx) {
     bed.gain.setTargetAtTime(1, now + seconds, 0.35)
   }
   play.names = tracks.map((t) => t.name)
+  if (extended) {
+    play.bass = (db = 0) => {
+      if (!bassShelf?.gain) return 0
+      const clamped = max(-6, min(10, Number(db) || 0))
+      bassShelf.gain.setTargetAtTime ? bassShelf.gain.setTargetAtTime(clamped, ctx.currentTime, 0.08) : (bassShelf.gain.value = clamped)
+      return clamped
+    }
+    Object.defineProperty(play, 'bpm', { get: () => tracks[active]?.bpm ?? 113, enumerable: true })
+  }
   Object.defineProperty(play, 'current', { get: () => selected, enumerable: true })
   return play
 }
+
+export const grooveRhythm = (ctx) => rhythm(ctx, { extended: true })

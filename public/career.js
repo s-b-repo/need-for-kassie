@@ -56,10 +56,13 @@ export function createWallet(storage = memory()) {
     } catch {
       stored = false
     }
+    if (amount) try { wallet.onmove?.(amount, String(label)) } catch {}
     wallet.onchange?.()
   }
   const wallet = {
     onchange: null,
+    // The open world keeps a book of it (money.js): (amount, label), above zero coming in, below going out.
+    onmove: null,
     get cash() {
       return cash
     },

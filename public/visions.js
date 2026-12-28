@@ -18,6 +18,7 @@
 //   v.held                     the host's car must stand still (and online shows its wheels turning)
 //   v.wake(why)                'busted' | 'left': cut it short
 //   v.next()                   the next of Bra Zakes's jobs, or null; v.start(id); v.active; v.done
+//   v.again()                  one of them once more for half the pay when all are done, or null; v.start(id, true)
 //   v.dispose()
 import * as THREE from './three.module.min.js'
 
@@ -45,6 +46,14 @@ export const JOBS = [
   { id: 'buffet', title: 'The full buffet', gives: { shrooms: 2 }, needs: 'wall', goal: 14, pay: 16000,
     text: 'Last one, skhokho. Same wall, but bring me fourteen golden mushrooms off it on the way to the roof. Amagata will be behind you. Or will they?' },
 ]
+// The same jobs once more. He has told the story to everybody by then.
+export const AGAIN = {
+  zol: 'Ntwana, they still talk about that Friday at the rank. Two bankies, in your car already. Same thing: knock down twelve of whatever runs in the road.',
+  phuza: 'Zakes here. Gogo brewed again, and nobody else can drive after it. Three cartons. Dodge ten taxis, the ones that are not there.',
+  hadeda: 'The birds are back, ntwana. One tub, under the seat. Chase away ten. You know how they get.',
+  wall: 'My cousin does not believe me about the building. Eat, wait for the colours, drive up it. I will film from the bottom.',
+  buffet: 'The full buffet, one more time. Fourteen golden mushrooms and the roof. After this we both drink water for a week.',
+}
 const KEY = 'need-for-kassie:visions:1'
 
 const SHOUTS = {
@@ -211,7 +220,7 @@ export function createVisions({ scene, root = globalThis.document?.body, storage
     const group = new THREE.Group()
     group.matrixAutoUpdate = false
     group.matrix.makeBasis(r, up, n).setPosition(at)
-    const box = new THREE.Mesh(keep(new THREE.BoxGeometry(TOWER.half * 2 + 4, TOWER.height, 12)), towerMaterial())
+    const box = new THREE.Mesh(new THREE.BoxGeometry(TOWER.half * 2 + 4, TOWER.height, 12), towerMaterial())
     box.position.set(0, TOWER.height / 2, -6)
     group.add(box)
     const things = []
@@ -411,7 +420,12 @@ export function createVisions({ scene, root = globalThis.document?.body, storage
     get done() { return [...saved.done] },
     get best() { return saved.best },
     next: () => (job ? null : JOBS.find((j) => !saved.done.includes(j.id)) ?? null),
-    start(id) { job = JOBS.find((j) => j.id === id) ?? null; rest = 0; return job },
+    again() {
+      if (job || JOBS.some((j) => !saved.done.includes(j.id))) return null
+      const j = JOBS[floor(random() * JOBS.length) % JOBS.length]
+      return { ...j, text: AGAIN[j.id], pay: j.pay / 2, again: true }
+    },
+    start(id, again = false) { const j = JOBS.find((x) => x.id === id); job = j ? (again ? { ...j, pay: j.pay / 2 } : j) : null; rest = 0; return job },
     quit() { job = null },
     took(effect, level = 1) {
       if (!SHOUTS[effect] || wall) return

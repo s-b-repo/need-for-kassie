@@ -21,6 +21,9 @@
 //                              (news 'vip-shoved'), { role, rel } when the player hits a convoy car, else null
 //   vip.spawn(car, tier, opts) start a convoy ('deputy' | 'minister' | 'cabinet'); returns true when it could
 //   vip.tier, vip.title, vip.minister, vip.dossier, vip.principal, vip.hurt, vip.brokenRole, vip.grabbed
+//   vip.due                    seconds until the next one is on its way, or null while one is
+//   vip.route = { x, z, h }    where the next one is to come by, for somebody who knows its route: a place on a
+//                              main road (without it, wherever the player is)
 //   vip.racing                 true while it is not a convoy but ministers racing each other (the 'night' tier):
 //                              no escort, no siren, two abreast, and they get it wrong now and then. frame's
 //                              opts.night lets them out; staying ahead of them for LEAD seconds is 'vip-outrun'
@@ -127,6 +130,9 @@ TIERS.night = {
   tough: 16,
 }
 export const TIER_ORDER = ['deputy', 'minister', 'cabinet', 'state']
+// The president's own motorcade is met by chance only by somebody with a docket this thick, this often, and then its
+// dossier is worth what the papers pay, not what the big contract does.
+export const STATE = { docket: 3, share: 0.03, met: 90000 }
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 
 // The points and road heights of an edge in the direction of travel from `node` (a node key).
@@ -156,8 +162,11 @@ export function createBlueLights(city, { random = Math.random } = {}) {
   let brokenAge = 0, toldBroken = false, dossierHold = 0, dossierTaken = false
   const cars = []
   let runners = [], led = 0, outrun = false
+  let met = false // on the road by itself, not called up
+  const worth = () => (met ? Math.min(tier.dossier, STATE.met) : tier.dossier)
   const pickRandomTier = (night) => {
     if (night && random() < 0.6) return 'night'
+    if (vip.docket >= STATE.docket && random() < STATE.share) return 'state'
     const r = random()
     return r < 0.25 ? 'deputy' : r < 0.8 ? 'minister' : 'cabinet'
   }
@@ -168,12 +177,15 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     clearAhead: null,
     plough: null,
     blockedBy: null,
+    route: null,
+    docket: 0, // the level of his docket (wanted.js), for who he meets
+    get due() { return path ? null : Math.max(0, wait) },
     get on() { return !!path },
     get racing() { return !!path && !!tier.race },
     get tier() { return tier.id },
     get title() { return tier.title },
     get minister() { return tier.minister },
-    get dossier() { return tier.dossier },
+    get dossier() { return worth() },
     get hurt() { return hurt.slice() },
     get grabbed() { return dossierTaken },
     get brokenRole() {
@@ -190,7 +202,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     clear() {
       path = null
       cars.length = 0
-      vip.siren = vip.clearAhead = vip.plough = vip.blockedBy = null
+      vip.siren = vip.clearAhead = vip.plough = vip.blockedBy = vip.route = null
       vip.draft = false
       tier = TIERS.minister
       tripLimit = TRIP
@@ -206,7 +218,8 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       led = 0
       wait = EVERY[0] + random() * (EVERY[1] - EVERY[0])
     },
-    // Start a convoy on the main road the player is on, BEHIND metres back. Returns true when it could.
+    // Start a convoy on the main road the player is on, BEHIND metres back. Returns true when it could. dry: only whether
+    // it could, for somebody who wants to know where the next one can come by.
     spawn(car, which = 'minister', opts = {}) {
       const chosen = TIERS[which] ?? TIERS.minister
       const roles = chosen.roles
@@ -249,7 +262,9 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       }
       if (!opts.forced && behind < BEHIND + GAP * (roles.length - 1) + 20) return false
       if (behind < GAP * (roles.length - 1) + 20 && !opts.ahead) return false
+      if (opts.dry) return true
       tier = chosen
+      met = false
       tripLimit = Number.isFinite(opts.trip) && opts.trip > 400 ? opts.trip : chosen.trip
       const cum = [0]
       for (let i = 1; i < xs.length; i++) cum.push(cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]))
@@ -278,7 +293,10 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       if (!path) {
         if (heat > 0 || opts?.hold) return news
         if ((wait -= dt * (opts?.night ? 1.6 : 1)) > 0) return news
-        if (!vip.spawn(car, pickRandomTier(opts?.night))) { wait = 6; return news }
+        const which = pickRandomTier(opts?.night), route = vip.route
+        vip.route = null
+        if (!(route && vip.spawn(route, which, { forced: true })) && !vip.spawn(car, which)) { wait = 6; return news }
+        met = true
       }
       extend()
       if (tier.race) return raceFrame(dt, car, opts, news)
@@ -325,7 +343,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
         brokenAge += dt
         if (!toldBroken) {
           toldBroken = true
-          news.push({ name: 'vip-broken', role: roles[brokenAt], dossier: tier.dossier, tier: tier.id, title: tier.title })
+          news.push({ name: 'vip-broken', role: roles[brokenAt], dossier: worth(), tier: tier.id, title: tier.title })
         }
       }
       const decel = blockedBy ? 24 : 9
@@ -361,7 +379,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
           dossierHold += dt
           if (dossierHold >= 3) {
             dossierTaken = true
-            news.push({ name: 'vip-dossier', amount: tier.dossier, tier: tier.id, title: tier.title })
+            news.push({ name: 'vip-dossier', amount: worth(), tier: tier.id, title: tier.title })
           }
         } else dossierHold = Math.max(0, dossierHold - dt * 0.5)
       }

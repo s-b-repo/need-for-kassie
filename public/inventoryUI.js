@@ -5,7 +5,9 @@
 //   const panel = openInventory({ root, inv, vehicle, ctx, onUse, onClose })
 //     root     the element to draw over (the game's own root)
 //     inv      an inventory.js inventory;  vehicle: the model.js index of the car (boot space)
-//     ctx()    the moment, for inv.use: { hidden, boost, broken, chase }
+//     ctx()    the moment, for inv.use: { hidden, boost, broken, chase, blue }
+//     shelf()    the sauces he has tasted: [{ name, colour, have }], or null
+//     hint(id)   a line about the thing as it stands now, or ''
 //     onUse(result, id)   after a use that worked: the host plays the effect or does the event
 //     onClose()           once, when the panel shuts
 //   panel.close(), panel.refresh(), panel.open (false once shut)
@@ -35,17 +37,25 @@ button.item.risk::after { content: ''; position: absolute; top: 6px; left: 6px; 
 .detail { margin-top: 12px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.1); min-height: 70px; }
 .detail p { margin: 4px 0; color: #ddd7ca; }
 .detail .law { color: #ff8b7e; font-size: 12px; }
+.detail .now { color: #9fe3b0; }
 .row { display: flex; gap: 8px; margin-top: 8px; }
 .row button { all: unset; cursor: pointer; padding: 6px 12px; border-radius: 6px; background: #f2b33d; color: #15161a; font-weight: 600; }
 .row button.quiet { background: rgba(255,255,255,0.1); color: #f1eee6; }
 .row button:disabled { opacity: 0.4; cursor: default; }
 .row button:focus-visible { outline: 2px solid #fff; }
+.shelf { display: flex; align-items: flex-end; gap: 7px; margin-top: 14px; padding: 0 4px 0; border-bottom: 4px solid #6b4a2c; }
+.jar { position: relative; width: 15px; height: 25px; border-radius: 4px 4px 2px 2px; border: 1px solid rgba(255,255,255,0.35); box-sizing: border-box; }
+.jar::before { content: ''; position: absolute; left: 3px; right: 3px; top: -6px; height: 5px; border-radius: 2px 2px 0 0; background: #d9b23a; }
+.jar::after { content: ''; position: absolute; left: 1px; right: 1px; top: 8px; height: 8px; background: rgba(255,250,235,0.85); }
+.jar.no { background: rgba(255,255,255,0.05); border-style: dashed; }
+.jar.no::before, .jar.no::after { opacity: 0.12; }
+.shelf small { margin: 0 0 6px auto; font-size: 11px; color: #ddd7ca; }
 .empty { color: #a9a39a; padding: 18px 0; text-align: center; }
 .keys { margin-top: 10px; font-size: 11px; color: #8f897f; }
 .toast { min-height: 18px; margin-top: 6px; font-size: 12px; color: #9fe3b0; }
 .toast.bad { color: #ff8b7e; }
 `
-export function openInventory({ root = document.body, inv, vehicle = 1, ctx = () => ({}), onUse = () => {}, onClose = () => {} } = {}) {
+export function openInventory({ root = document.body, inv, vehicle = 1, ctx = () => ({}), hint = () => '', shelf = () => null, onUse = () => {}, onClose = () => {} } = {}) {
   const host = document.createElement('div')
   host.dataset.panel = 'inventory'
   const shadow = host.attachShadow({ mode: 'open' })
@@ -58,6 +68,8 @@ export function openInventory({ root = document.body, inv, vehicle = 1, ctx = ()
   shadow.append(style, wrap)
   root.append(host)
   let selected = inv.list()[0]?.id ?? null, message = '', bad = false, open = true
+  // What a search would hold against him: not what the KSS itself has signed out to him.
+  const charge = (item) => (item.issued === 'blue' && ctx().blue ? null : item.law)
   const el = (tag, cls, text) => {
     const e = document.createElement(tag)
     if (cls) e.className = cls
@@ -96,7 +108,7 @@ export function openInventory({ root = document.body, inv, vehicle = 1, ctx = ()
     if (!list.length) wrap.append(el('div', 'empty', 'Nothing on you. Fronts, the black market and the corner shops sell things.'))
     const grid = el('div', 'grid')
     for (const { id, n, item } of list) {
-      const b = el('button', 'item' + (item.law && !LAWS[item.law]?.warn ? ' risk' : ''))
+      const b = el('button', 'item' + (charge(item) && !LAWS[item.law]?.warn ? ' risk' : ''))
       b.type = 'button'
       b.setAttribute('aria-pressed', String(id === selected))
       b.setAttribute('aria-label', `${item.name}, ${n}`)
@@ -109,14 +121,24 @@ export function openInventory({ root = document.body, inv, vehicle = 1, ctx = ()
       grid.append(b)
     }
     wrap.append(grid)
+    const jars = shelf()
+    if (jars?.some((j) => j.have)) {
+      const row = el('div', 'shelf')
+      for (const j of jars) { const b = el('span', j.have ? 'jar' : 'jar no'); b.title = j.have ? j.name : 'Not tasted yet'; b.setAttribute('role', 'img'); b.setAttribute('aria-label', b.title); if (j.have) b.style.background = j.colour; row.append(b) }
+      const n = jars.filter((j) => j.have).length
+      row.append(el('small', '', n === jars.length ? 'Sauce Boss: every free sauce is half as strong again' : `Sauces tasted: ${n} of ${jars.length}`))
+      wrap.append(row)
+    }
     const it = ITEMS[selected]
     const detail = el('div', 'detail')
     if (it) {
       detail.append(el('strong', '', it.name))
       if (it.about) detail.append(el('p', '', it.about))
+      if (hint(selected)) detail.append(el('p', 'now', hint(selected)))
       if (it.use?.effect) detail.append(el('p', '', `${EFFECTS[it.use.effect].name} for ${EFFECTS[it.use.effect].seconds} s.`))
-      if (it.kind === 'cargo') detail.append(el('p', '', 'Cargo: the crew pays when it reaches the drop.'))
-      if (it.law) detail.append(el('p', 'law', LAWS[it.law].warn ? 'A search: four bankies or fewer is a warning; more is dealing.' : `If KSS finds it: ${LAWS[it.law].label}${LAWS[it.law].court ? ', and court' : ''}.`))
+      if (it.kind === 'cargo') detail.append(el('p', '', 'Cargo: a crew pays when it reaches the drop. If it is yours, a fence takes it: F10, Trade.'))
+      if (it.law && !charge(it)) detail.append(el('p', '', 'Signed out in your name: a search does not mind it.'))
+      else if (it.law) detail.append(el('p', 'law', LAWS[it.law].warn ? 'A search: four bankies or fewer is a warning; more is dealing.' : `If KSS finds it: ${LAWS[it.law].label}${LAWS[it.law].court ? ', and court' : ''}.`))
       const row = el('div', 'row')
       const u = el('button', '', 'Use')
       u.type = 'button'

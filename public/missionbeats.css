@@ -14,6 +14,8 @@ body > .mb-view .mb-talk { bottom: auto; top: 7rem; }
 .mb-told { border-left-color: #8fa3b5; }
 .mb-told p { font-style: italic; color: #d5dde6; }
 .mb-hush { visibility: hidden; }
+/* Somebody in the street is being loud (soundstage.js, the same place): the line on the phone moves up. */
+#roam-world:has(#stage-line:not([hidden])) .mb-talk { bottom: 12.8rem; }
 .mb-in { animation: mb-in .22s ease-out; }
 @keyframes mb-in { from { opacity: 0; transform: translate(-50%, .5rem); } }
 .mb-task {

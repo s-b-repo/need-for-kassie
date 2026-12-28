@@ -26,6 +26,8 @@ const includeElectron = args.includes('--include-electron')
 const outRoot = resolve(root, flagVal('out', `releases/v${pkg.version}`))
 
 const BASE_MEMBERS = [
+  'install.sh',
+  'install.ps1',
   'run.sh',
   'run.bat',
   'Need-for-Kassie.desktop',
@@ -95,7 +97,7 @@ async function buildOne(target) {
     if (!existsSync(src)) continue
     cpSync(src, join(stageDir, rel), { recursive: true, filter: shouldCopy })
   }
-  for (const sh of ['run.sh', 'Need-for-Kassie.desktop', 'Play.sh', 'Launch-Linux.sh', 'Launch-macOS.command', 'tools/get-map.sh']) {
+  for (const sh of ['install.sh', 'run.sh', 'Need-for-Kassie.desktop', 'Play.sh', 'Launch-Linux.sh', 'Launch-macOS.command', 'tools/get-map.sh']) {
     const p = join(stageDir, sh)
     if (existsSync(p)) try { chmodSync(p, 0o755) } catch {}
   }
@@ -117,13 +119,18 @@ async function buildOne(target) {
       `Need for Kassie v${pkg.version} (${label})`,
       '100% fictional Gauteng street-racing & syndicate game.',
       '',
-      'Requirements: Node.js 24+ (with OpenSSL 3.5+ for encrypted P2P multiplayer).',
+      'Requirements: Zero manual setup! If Node.js 20+ is not installed, run.sh / run.bat automatically downloads',
+      '              portable Node.js 24 LTS into ./.node (verified via SHASUMS256.txt, no admin/sudo needed).',
       'Map pack: if it is not included, the first start builds it by itself (about 150 MB download, shown in the game).',
       '',
       'Launch:',
       '  Windows : double-click run.bat',
       '  Linux   : double-click Need-for-Kassie.desktop, or run: sh run.sh',
       '  macOS   : double-click Launch-macOS.command (if Gatekeeper warns, run: xattr -dr com.apple.quarantine .)',
+      '',
+      'Instant install / update (keeps saves safe):',
+      '  Windows (PowerShell) : irm https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.ps1 | iex',
+      '  Linux / macOS        : curl -fsSL https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.sh | sh',
       '',
       'Notes: Unsigned builds show OS warnings on first launch (Windows SmartScreen / macOS Gatekeeper).',
       'Ads: In-world billboards and posters only. No full-screen pop-up ads.',

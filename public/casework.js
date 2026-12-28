@@ -4,12 +4,13 @@
 // host is touched except through the functions it hands over.
 //
 //   const cases = createCasework({ scene, root, storage, say, cue, raise, burn, owns, bent, wallet, audio, sound,
-//                                  enabled, low, blocked, random })
+//                                  enabled, taken, low, blocked, random })
 //     say(text, seconds) / cue(name, detail)   the host's subtitle and soundstage event
 //     raise(level, cap)  chase.raise (a warrant)        burn(id)  hideouts.js burn
 //     owns(id)           reputation.js owns (the dispatcher's number)   bent  corruption.js   wallet  career.js
 //     audio, sound()     the AudioContext and whether sound is on (the phone's buzz)
 //     enabled()          false while a panel, a story scene or photo mode has the keys
+//     taken()            true while a question on the HUD has the keys 1 to 3 (phone.js)
 //     blocked(x0, z0, x1, z1)   city.blocked: a building between two points (optional)
 //   cases.frame(dt, ctx)  once a frame, in free roam and jobs:
 //     ctx { car: { x, y, z, h, vx, vz }, level: docket.level, marked: docket.marked, heat: chase.heat,
@@ -20,6 +21,7 @@
 //                              investigation's, answered through onAnswer(choice id); returns its id
 //   cases.close(id)            that text can no longer be answered (the offer ran out)
 //   cases.tail                 the tail car now: { mesh, s, gap } or null (tests, the minimap)
+//   cases.listen = (news) => bool   caselife.js sees the investigation's news first; true: it is dealt with
 //   cases.phone, cases.inv, cases.dispose()
 //
 // The tail drives the player's own trail (the line his car has drawn), so it takes his turns: it needs no
@@ -110,7 +112,7 @@ function buzz(audio) {
 
 export function createCasework({
   scene = null, root = null, storage, say = () => {}, cue = () => {}, raise = () => {}, burn = () => {},
-  owns = () => false, bent = null, wallet = null, audio = null, sound = () => true, enabled = () => true,
+  owns = () => false, bent = null, wallet = null, audio = null, sound = () => true, enabled = () => true, taken = () => false, spare = () => false,
   low = false, blocked = null, random = Math.random, build = buildCar,
 } = {}) {
   const inv = createInvestigation(storage, { random })
@@ -134,7 +136,7 @@ export function createCasework({
     else inv.read(id)
   }
   if (root && typeof document !== 'undefined')
-    phone = createPhone({ root, inbox, onReply: reply, onRead: read, enabled })
+    phone = createPhone({ root, inbox, onReply: reply, onRead: read, enabled, taken, spare })
   const trail = createTrail()
   // The tail on the road, and one leaving it (dropping back after the tail ends, or handing over).
   let tail = null, leaving = [], waiting = null, swapPending = false, ctxNow = {}
@@ -169,6 +171,8 @@ export function createCasework({
     leaving.push(t)
   }
   function act(n) {
+    // Somebody else may take it from here (caselife.js: the raid, the ambush, the decoy).
+    if (cases.listen?.(n)) return
     if (n.type === 'message') {
       phone?.notify(n.message)
       if (sound()) buzz(audio)
@@ -200,6 +204,7 @@ export function createCasework({
       burn(n.hideout)
       say('The car behind you saw where you went in. This hideout is burnt', 5)
     } else if (n.type === 'warrant') {
+      inv.raidOver()
       raise(4, 5)
       cue('wanted-up')
       say('A warrant is out for you. The KSS Tactical team is on its way', 6)
@@ -224,8 +229,9 @@ export function createCasework({
     if (t.s < trail.start) t.s = trail.start
   }
 
-  return {
+  const cases = {
     inv,
+    listen: null, // (news) => true when it is dealt with
     get phone() { return phone },
     get tail() { return tail && { mesh: tail.mesh, s: tail.s, gap: tail.gap, x: tail.x, z: tail.z } },
     note(name, detail) { handle(inv.note(name, detail)) },
@@ -360,6 +366,7 @@ export function createCasework({
       call = null
       const r = bent.use('dispatcher-tail', { level, pay: (n, l) => wallet?.spend?.(n, l), tipoff: inv.tipoff() })
       if (!r?.ok) return say(r?.why === 'cash' ? 'Not enough cash: ' + money(r.price) : r?.why ?? 'No answer', 3)
+      inv.glance(3)
       cue('dispatcher')
       say('Dispatcher: “' + r.line + '”', 6)
     },
@@ -374,5 +381,6 @@ export function createCasework({
       phone = null
     },
   }
+  return cases
 }
 const money = (n) => 'R' + Math.round(n).toLocaleString('en-ZA')

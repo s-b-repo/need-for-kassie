@@ -28,6 +28,8 @@ const allowed = (rating = 'strong') => (v) => RATING[v[1] ?? 'clean'] <= (RATING
 export const CAPTIONS = {
   'close-pass': [['YOH, NTWANA! TOO CLOSE'], ['HE SAID VOETSEK. YOU DIDN’T HEAR'], ['SHAVED'], ['CLOSE ENOUGH TO SWAP NUMBERS'], ['PAINT: STILL ATTACHED'], ['THAT WAS A HAIRCUT'], ['CLOSER THAN FAMILY AT A FUNERAL BUFFET'], ['HE FELT THAT IN HIS EXCESS'], ['HAIBO!'], ['WHISKER']],
   thread: [['SKHOKHO THROUGH THE GAP'], ['VAYA, VAYA, VAYA!'], ['THREADED THE NEEDLE'], ['GAP? WHAT GAP?'], ['MILLIMETRE MERCHANT'], ['YOH. YOH. YOH.'], ['THROUGH THE EYE OF THE TAXI'], ['SQUEEZED IN LIKE A 16-SEATER']],
+  slingshot: [['SLINGSHOT!'], ['THANKS FOR THE LIFT'], ['FREE AIR, NO E-TOLL'], ['TUCKED IN, POPPED OUT'], ['CATAPULT, KASI STYLE']],
+  overtake: [['SALA KAHLE!'], ['AFTER YOU. NO, AFTER ME'], ['MIRROR, SIGNAL, GONE'], ['SEE YOU AT THE NEXT ROBOT'], ['WAVE GOODBYE']],
   scrape: [['SWAPPING PAINT'], ['SIDE HUSTLE'], ['SPARKS ARE A FEATURE'], ["PANEL BEATER'S BONUS"]],
   drift: [['SPIN IT LIKE A GUSHESHE'], ['MAJITA, WATCH THIS'], ['SIDEWAYS IS A DIRECTION'], ['PROPER SPINNING, BRA'], ['TYRES: CRYING'], ['PARALLEL PARKING, BUT ANGRY'], ['SPINNING LIKE A PRESS STATEMENT'], ['SMOKE SHOW, NO TICKET']],
   air: [['PHEZULU! UP, UP!'], ['AIRTIME (NOT THE PREPAID KIND)'], ['CLEARED FOR TAKEOFF'], ['GRAVITY IS ON LEAVE'], ['PLEASE RETURN YOUR SEAT TO UPRIGHT'], ['THAT POTHOLE WAS A RAMP']],
@@ -124,6 +126,9 @@ const STORIES = [
   // [weight(stats), headline, sub]
   [(s) => (s.peakStars >= 8 && s.escapes ? 100 : 0), 'ARMY LOSES ONE CAR', 'Defence spokesperson: "It was a very small car and a very big Gauteng."'],
   [(s) => (s.busted && s.peakStars >= 6 ? 90 : 0), '{stars}-STAR MENACE STOPPED AT LAST', 'KSS: "We were always in control." Witnesses: "They were not."'],
+  // Who he drives for is nobody's business, so the paper only wonders.
+  [(s) => (s.duty >= 3 ? 72 : 0), 'WHO IS THE DRIVER THE KSS WILL NOT NAME?', 'Spokesperson: "What driver?" That makes {duty} jobs since the last edition.'],
+  [(s) => (s.duty ? 52 : 0), 'MYSTERY DRIVER HELPS KSS', 'Nobody saw a face. Everybody saw the {car}.'],
   [(s) => (s.convoy ? 80 + s.convoy : 0), 'MINISTER LATE FOR OWN ROAD SAFETY SPEECH', 'Convoy held up by "a vehicle with no respect for blue lights", says aide.'],
   [(s) => (s.topKmh >= 200 ? 60 + (s.topKmh - 200) / 5 : 0), 'LOCAL DRIVER DOES {kmh} KM/H, BLAMES ROBOT FOR BEING RED', 'Neighbours describe the {car} as "mostly a sound".'],
   [(s) => (s.escapes && s.peakStars >= 4 ? 55 + 5 * s.peakStars : 0), 'KSS LOSE {car} AGAIN', 'Spokesperson blames "a very fast car" and "the roads, generally".'],
@@ -159,10 +164,10 @@ const ADS = [
 const fill = (text, v) => text.replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '')
 
 export function frontPage(stats = {}, { rng = Math.random, car = 'car', place = 'Jozi', date = null } = {}) {
-  const s = { topKmh: 0, metres: 0, crashes: 0, potholes: 0, cameras: 0, fines: 0, finesUnpaid: 0, threads: 0, closePasses: 0, peakStars: 0, escapes: 0, busted: false, convoy: 0, rammed: 0, bestHustle: 0, airSeconds: 0, driftMetres: 0, ...stats }
+  const s = { topKmh: 0, metres: 0, crashes: 0, potholes: 0, cameras: 0, fines: 0, finesUnpaid: 0, threads: 0, closePasses: 0, peakStars: 0, escapes: 0, busted: false, convoy: 0, rammed: 0, bestHustle: 0, airSeconds: 0, driftMetres: 0, duty: 0, ...stats }
   const v = {
     car: car.toUpperCase(), carName: car, place, stars: s.peakStars, kmh: Math.round(s.topKmh), cameras: s.cameras, potholes: s.potholes,
-    hustle: fmt(s.bestHustle), crashes: s.crashes, fines: fmt(s.finesUnpaid || s.fines), drift: fmt(s.driftMetres), km: Math.round(s.metres / 1000),
+    hustle: fmt(s.bestHustle), crashes: s.crashes, fines: fmt(s.finesUnpaid || s.fines), drift: fmt(s.driftMetres), km: Math.round(s.metres / 1000), duty: s.duty,
   }
   const ranked = STORIES.map(([w, head, sub]) => ({ w: w(s), head, sub })).filter((x) => x.w > 0).sort((a, b) => b.w - a.w)
   const lead = ranked[0]
@@ -274,5 +279,6 @@ export const HONOURS = [
   { id: 'cooldrink', title: 'Cooldrink Economy', text: 'Have 5 bribes accepted.', test: (r, l) => l.bribes >= 5 },
   { id: 'fleet-manager', title: 'KSS Fleet Manager', text: 'Take down 25 units in total.', test: (r, l) => l.takedowns >= 25 },
   { id: 'billboard', title: 'Out-of-Home Media Critic', text: 'Smash 50 ad boards.', test: (r, l) => l.boards >= 50 },
+  { id: 'sauce-boss', title: 'Sauce Boss', text: 'Taste the special sauce of all seven keepers.', test: (r, l) => l.sauces >= 7 },
   { id: 'zone-master', title: 'Zone Defence', text: 'Hold three stars on 7 zones.', test: (r, l) => l.threeStarZones >= 7 },
 ]

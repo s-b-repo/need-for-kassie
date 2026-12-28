@@ -12,7 +12,7 @@
 //
 //   const crimes = createCrimes({ scene, city, ground, random, walkers, bubbles, buildCar, looks, storage, say, pay, cue })
 //     looks()  a build for a parked car
-//   crimes.frame(dt, { car, busy, wet, night })    before walkers.update
+//   crimes.frame(dt, { car, busy, often })    before walkers.update. often: 1, or more where it is dark
 //   crimes.struck(hit)      a walkers.hits entry of the player's: true when it was a crook, so not an offence
 //   crimes.alarm(car, how)  'hoot' | 'whistle': how many crooks heard it
 //   crimes.spawn(id, x, z), crimes.live, crimes.state { stopped, helped, rank, title }, crimes.clear(), crimes.dispose()
@@ -292,7 +292,7 @@ export function createCrimes({ scene, city, ground, random = Math.random, walker
     if (into > 1.5 && c.age > (c.bumped ?? 0)) { c.bumped = c.age + 0.8; cue('impact', { speed: into }) }
     if (r.moving && into > 3) {
       r.moving = false; r.v = 0
-      Object.assign(c, { e: r.e, s: r.s, side: r.dir > 0 ? 1 : -1, t: 0 })
+      Object.assign(c, { e: r.e, s: r.s, side: r.dir > 0 ? 1 : -1, x: r.x, z: r.z, t: 0 })
       // Out of both doors and away.
       for (let i = 0; i < (c.inside ?? 0); i++) {
         const side = i ? -1 : 1, at = { x: r.x + cos(r.h) * 1.5 * side, z: r.z + sin(r.h) * 1.5 * side, h: r.h }
@@ -310,6 +310,7 @@ export function createCrimes({ scene, city, ground, random = Math.random, walker
     c.phase = 'over'; c.t = 0
     const good = c.down > 0 || !!c.back || (!!c.empty && c.scared > 0)
     c.good = good
+    cue('crime-over', { id: c.id, good: good && !c.wronged, x: c.x, z: c.z })
     if (good && !c.wronged) {
       const before = rankOf(stopped)
       stopped++; save()
@@ -331,7 +332,7 @@ export function createCrimes({ scene, city, ground, random = Math.random, walker
     spawn(id, x = car?.x, z = car?.z) { return setOut(id, x, z) },
     frame(dt, ctx) {
       car = ctx.car
-      if (!ctx.busy && !live.length && (wait -= dt) <= 0) {
+      if (!ctx.busy && !live.length && (wait -= dt * (ctx.often ?? 1)) <= 0) {
         wait = 1.5
         if (!bag.length) { const all = Object.keys(CRIMES); while (all.length) bag.push(all.splice(floor(random() * all.length) % all.length, 1)[0]) }
         const a = (car.h ?? 0) + (random() - 0.5) * 1.1, d = 85 + random() * 70
@@ -343,7 +344,7 @@ export function createCrimes({ scene, city, ground, random = Math.random, walker
       for (let i = live.length - 1; i >= 0; i--) {
         const c = live[i], v = c.victim, d = c.ride?.moving ? hypot(c.ride.x - car.x, c.ride.z - car.z) : hypot(c.x - car.x, c.z - car.z)
         c.age += dt
-        if (c.phase !== 'over' && (d > LOST || c.e.dead)) { if (c.told) say(c.def.lost, 3); strike(c); continue }
+        if (c.phase !== 'over' && (d > LOST || c.e.dead)) { if (c.told) { say(c.def.lost, 3); cue('crime-over', { id: c.id, good: false, x: c.x, z: c.z }) } strike(c); continue }
         if (c.phase === 'over' && (d > 130 || c.t > 45 || c.e.dead)) { strike(c); continue }
         // They stand their ground when the rest of the pavement runs.
         for (const p of [...c.crooks, v]) if (p?.crime && isUp(p) && p.path && p.fear > 0) p.fear = 0

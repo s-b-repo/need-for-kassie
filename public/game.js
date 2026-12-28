@@ -20,6 +20,7 @@ import {
   garageNames,
   wingNames,
   whole,
+  tuning,
 } from './model.js'
 import { coupe } from './coupe.js'
 import { garage, preview, draw, clock } from './art.js'
@@ -30,19 +31,42 @@ import { createMapSetup } from './mapsetup.js'
 import { createReputation } from './reputation.js'
 import { campaign, stages as CHAPTERS } from './story.js'
 import { wallet, money, purse } from './career.js'
+import { purseOf } from './legacy.js'
 import { sprints } from './sprints.js'
 import { createUpgrades } from './upgrades.js'
 import { segment, STATION } from './banter.js'
 import { crime, paths as CREWS, pathNames } from './crime.js'
+import { blueside, BLUE, DOOR } from './blueside.js'
 import { adult, confirm as confirmAge, LABEL as RATED, CONTAINS } from './rating.js'
 import { createRewards, rewardVehicles } from './rewards.js'
 import { createTakedowns } from './takedowns.js'
 import { createZones } from './zones.js'
+import { createRacebook, MEDALS } from './racebook.js'
+import { basePurse, HEAT } from './racepay.js'
+import { createGhosts } from './ghosts.js'
+import { createRaceView, raceTime } from './raceview.js'
+import { createRecordroom } from './recordroom.js'
+import { createGoals } from './goals.js'
+import { createCups } from './cups.js'
+import { record as dashRecord } from './dash.js'
 import { CONSENT as ADS_CONSENT, CONSENT_KEY as ADS_KEY, NETWORK_ORDER } from './adnetwork.js'
 import { createAccounts } from './accounts.js'
-import { loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS, PROVINCES, PROVINCE_CODES } from './saFeatures.js'
+import { createSaveWarning } from './savewarn.js'
+import { loadControls, saveControls, GLOW_MODES, GLOW_MODE_LABELS, PROVINCES, PROVINCE_CODES, formatPlate, cleanPlate } from './saFeatures.js'
 import { GADGETS, gadgetById, createTacticalStore, armourHud } from './tactical.js'
 import { SERVICES, serviceOf } from './services.js'
+import { letterOf, measure } from './bench.js'
+import { createTunes } from './tunes.js'
+import { createWear, bill, mend } from './carwear.js'
+import { createMastery, PERKS as KNOWING, ring } from './mastery.js'
+import { createEmpire } from './empire.js'
+import { createCourt } from './court.js'
+import { createWorldClock } from './worldclock.js'
+import { combine, createLegacy, LEFT } from './legacy.js'
+import { figures, graph, hint, shelf, badge, about, PART_ABOUT, PART_LABELS, TUNE_ROWS } from './tuneview.js'
+import { createEngineVoice } from './engineAudio.js'
+import { createShowroom, UPGRADE_REV_PARTS } from './showroom.js'
+import { createClassTracker } from './dashfeel.js'
 
 const $ = (id) => document.getElementById(id)
 // Local profiles on this PC (accounts.js): no passwords, no online accounts — each named
@@ -57,6 +81,7 @@ try {
   accountManager = createAccounts()
 }
 acctStorage = accountManager.storageFor(accountManager.activeId())
+createSaveWarning()
 const GARAGE_KEY = 'need-for-kassie:garage:1'
 let saved = {}
 try {
@@ -80,10 +105,23 @@ try { shop = createUpgrades(acctStorage) } catch { shop = createUpgrades() }
 let tacticalShop
 try { tacticalShop = createTacticalStore(acctStorage) } catch { tacticalShop = createTacticalStore() }
 if (saved.paid !== 1) fleet.forEach((build, i) => { if (wallet.owns(i)) shop.adopt(build) })
+// Three set-ups and three looks for every car (tunes.js).
+let tunes = createTunes(acctStorage)
+// What is broken on each (carwear.js), and how well he knows them (mastery.js). Free roam writes to all three, so they are
+// read afresh when he comes home.
+let wear = createWear(acctStorage), mastery = createMastery(acctStorage)
+const reread = () => { tunes = createTunes(acctStorage); wear = createWear(acctStorage); mastery = createMastery(acctStorage); mending = null }
+let mending = null // the jobs ticked on the page My car: a Set of ids
+function repairCut() {
+  let cut = 0
+  try { cut = createEmpire(acctStorage).perks().repairDiscount } catch {}
+  try { if (createLegacy(acctStorage).has('lifts')) cut = Math.max(cut, combine(cut, LEFT.repair)) } catch {}
+  return cut
+}
 const PRICED = Object.keys(parts).filter((k) => k !== 'vehicle')
 // The four reward cars (rewards.js) are won, never bought: no price, a 'Won by' line while locked.
 const rewards = createRewards(acctStorage)
-let zoneCount = 0
+let zoneCount = 0, zoneData = null
 function rewardState() {
   const state = { progress: Number(acctStorage.getItem('need-for-kassie:career:2')) || 0, zoneCount }
   try { state.reputation = createReputation(acctStorage).level } catch {}
@@ -97,7 +135,7 @@ const owns = (i) => (prize(i) ? rewards.owned(i) : wallet.owns(i))
 const rewardCheck = () => rewards.check(rewardState())
 fetch('map/zones.json')
   .then((r) => r.json())
-  .then((d) => { zoneCount = d?.zones?.length ?? 0; if (rewardCheck().length && mode === 'garage') update() })
+  .then((d) => { zoneData = d; zoneCount = d?.zones?.length ?? 0; if (rewardCheck().length && mode === 'garage') update() })
   .catch(() => {})
 rewardCheck()
 // The parts fitted to a build that are not bought yet, with what each costs.
@@ -119,7 +157,7 @@ const PART_NAMES = {
   paint: 'Body paint', glow: 'Underglow', graphics: 'Livery', rims: 'Wheels', finish: 'Wheel finish', wing: 'Spoiler',
   engine: 'Engine', tyres: 'Tyres', boost: 'Boost kit', coat: 'Paint finish', tint: 'Glass tint', stance: 'Stance',
   front: 'Front end', roof: 'Roof', kit: 'Body kit', exhaust: 'Exhaust', calipers: 'Calipers', glowZone: 'Glow zone', headlight: 'Headlights', armour: 'Armour',
-  glass: 'Glass', casing: 'Tyre casing',
+  glass: 'Glass', casing: 'Tyre casing', ...PART_LABELS,
 }
 const optionName = (k, i) => (k === 'paint' ? COLOURS[0][i] : k === 'glow' ? COLOURS[1][i] : parts[k]?.[i]) ?? String(i)
 // b is the car on the garage floor. unit is a services.js vehicle on show, which can't be driven.
@@ -128,7 +166,9 @@ const optionName = (k, i) => (k === 'paint' ? COLOURS[0][i] : k === 'glow' ? COL
 let b = (Number.isInteger(saved.car) && fleet[saved.car]) || fleet[0],
   unit = null,
   records = fleet.map((_, i) => (Array.isArray(saved.records?.[i]) ? saved.records[i] : [])),
-  id = Number.isInteger(saved.id) && tracks[saved.id] ? saved.id : 0
+  id = Number.isInteger(saved.id) && tracks[saved.id] ? saved.id : 0,
+  // The town course a solo race runs on. Only the first three have an arcade track (id) as well, for a peer race.
+  course = sprints.some((c) => c.id === saved.course) ? saved.course : sprints.find((c) => c.track === id).id
 let station = Number.isInteger(saved.station) && saved.station >= 0 && saved.station < stationCount ? saved.station : 0
 let bannerTimer
 // Between songs on the open road the station talks first (banter.js segment): a traffic report about the
@@ -168,7 +208,10 @@ let music = saved.music === true,
 const best = () => records[b.vehicle] ?? (records[b.vehicle] = [])
 const shown = () => unit?.build ?? b
 // The car taken to a race. A locked car on the floor never leaves the garage.
-const ride = () => paidOnly(owns(b.vehicle) ? b : fleet[0])
+const ride = () => paidOnly(owns(b.vehicle) && !pounded(b.vehicle) ? b : garaged()[0] ?? fleet[0])
+// In the KSS pound (court.js): not to be driven until it is paid for or fetched. There is always another one.
+const pounded = (i) => createCourt(acctStorage).holds(i)
+const garaged = () => fleet.filter((f, i) => owns(i) && !pounded(i))
 let sound = saved.sound !== false,
   tab = 0,
   kind = 'solo',
@@ -202,6 +245,7 @@ function save() {
       fleet,
       car: b.vehicle,
       id,
+      course,
       records,
       sound,
       music,
@@ -214,14 +258,17 @@ function save() {
   }
 }
 // A Solo course is raced on the open world's streets: its length there (sprints.js), not the arcade track's.
-const solo = (i) => sprints.find((c) => c.track === i)
-const courseLength = (i) => solo(i)?.metres ?? tracks[i].length
+const solo = () => sprints.find((c) => c.id === course)
+const skyline = (c) => c.track ?? ({ Pretoria: 1, Centurion: 1, Soweto: 2 }[c.city] ?? 0) // the picture of a course: one of the three towns
 function route() {
-  const t = tracks[id]
-  $('distance').textContent =
-    t.city + '  /  ' + (courseLength(id) / 1000).toFixed(2) + ' km' + (heat ? '  /  KSS heat' : '')
-  $('track').textContent = t.name
-  preview($('preview'), id)
+  const c = solo()
+  $('distance').textContent = c.city + '  /  ' + (c.metres / 1000).toFixed(2) + ' km' + (heat ? '  /  KSS heat' : '')
+  $('track').textContent = c.name
+  preview($('preview'), skyline(c))
+}
+function choose(c) {
+  course = c.id
+  id = c.track ?? id
 }
 const icons = [
   'M2 22V6Q2 3 6 3H40Q44 3 46 9L50 16V22H46A6 6 0 0 0 34 22H17A6 6 0 0 0 5 22ZM6 6V13H15V6ZM18 6V13H27V6ZM30 6V13H36V6ZM39 6V13H46L42 6Z',
@@ -243,13 +290,29 @@ const FLEET_CATS = {
   prizes: [13, 14, 15, 16],
 }
 let fleetCat = 'all', inView = ''
+// The class on each card. Measuring eighteen cars takes a moment, so it is done one at a time while nothing else is.
+const klass = []
+let classing = 0
+function classCards() {
+  clearTimeout(classing)
+  const cards = [...$('fleet').querySelectorAll('[data-class]')]
+  const next = () => {
+    const el = cards.shift()
+    if (!el || !el.isConnected) return
+    const i = +el.dataset.class, was = klass[i]
+    klass[i] = letterOf(owns(i) ? paidOnly(fleet[i]) : factory[i])
+    if (was !== klass[i]) el.innerHTML = badge(klass[i])
+    classing = setTimeout(next, 0)
+  }
+  classing = setTimeout(next, 30)
+}
 let driveControls = loadControls(acctStorage)
 function strip() {
   const service = unit && serviceOf(unit)
   const allow = FLEET_CATS[fleetCat]
   const list = allow ? drivable.filter((i) => allow.includes(i)) : drivable
-  const card = (key, i, name, on, price = '') =>
-    `<button id="${key}" aria-label="${name}" aria-pressed="${on}"${price ? ' class="locked"' : ''}><svg viewBox="0 0 52 28"><path fill-rule="evenodd" d="${icon(i)}"/><circle cx="11" cy="22" r="4"/><circle cx="40" cy="22" r="4"/></svg><span>${name}${price ? '<small>' + price + '</small>' : ''}</span></button>`
+  const card = (key, i, name, on, price = '', mine = false) =>
+    `<button id="${key}" aria-label="${name}" aria-pressed="${on}"${price ? ' class="locked"' : ''}><svg viewBox="0 0 52 28"><path fill-rule="evenodd" d="${icon(i)}"/><circle cx="11" cy="22" r="4"/><circle cx="40" cy="22" r="4"/></svg>${mine ? `<u data-class="${i}">${klass[i] ? badge(klass[i]) : ''}</u>` + (mastery.of(i).xp > 0 ? `<s>${ring(mastery.of(i), 24)}</s>` : '') : ''}<span>${name}${price ? '<small>' + price + '</small>' : ''}</span></button>`
   const was = $('fleet').querySelector('.fleet-rail')?.scrollLeft ?? 0
   const catBar = unit ? '<button data-service="">‹ &nbsp;My cars</button>' : [
     ['all', 'All'], ['street', 'Street'], ['perf', 'Performance'], ['heavy', 'Bakkie & SUV'], ['prizes', 'Prizes'],
@@ -258,9 +321,10 @@ function strip() {
     `<div class="fleet-cats">${catBar}${SERVICES.map((s) => `<button class="service" id="${s.id}" data-service="${s.id}" aria-pressed="${s === service}" title="On show only. Fictional.">${s.name}</button>`).join('')}<span></span><button data-scroll="-1" aria-label="Earlier cars">‹</button><button data-scroll="1" aria-label="More cars">›</button></div><div class="fleet-rail">` +
     (service
       ? service.units.map((u) => card(u.id, u.build.vehicle, u.name, u === unit))
-      : list.map((i) => card('car' + i, i, vehicles[i].name, b.vehicle === i, owns(i) ? '' : prize(i) ? 'Prize' : money(wallet.price(i))))
+      : list.map((i) => card('car' + i, i, vehicles[i].name, b.vehicle === i, owns(i) ? (pounded(i) ? 'In the pound' : '') : prize(i) ? 'Prize' : money(wallet.price(i)), true))
     ).join('') +
     '</div>'
+  classCards()
   // Keep the strip where it was, and bring a newly chosen car into view.
   const rail = $('fleet').querySelector('.fleet-rail'), chosen = $(unit?.id ?? 'car' + b.vehicle)
   rail.scrollLeft = was
@@ -285,6 +349,7 @@ function arrive() {
 }
 function selectCar(i) {
   b = fleet[i]
+  mending = null
   unit = null
   arrive()
 }
@@ -318,6 +383,8 @@ function label() {
       ? 'View only'
       : !owns(b.vehicle)
         ? prize(b.vehicle) ? 'Locked' : 'Buy &nbsp;' + money(wallet.price(b.vehicle))
+        : pounded(b.vehicle)
+          ? 'In the pound'
         : unpaid(b).length
           ? 'Buy parts &nbsp;' + money(unpaid(b).reduce((t, p) => t + p.price, 0))
           : kind === 'multi'
@@ -331,11 +398,177 @@ function label() {
 // The car on the garage floor in 3D (garage3d.js) once it has loaded. Until then, and on a machine
 // that should not run it, the 2D art.
 let turntable = null
+const showroom = createShowroom({ build: b })
+const classTrack = createClassTracker()
+let showroomVoice = null, showroomRaf = 0, showroomLast = 0, spaceRevving = false
+$('coupe').insertAdjacentHTML(
+  'afterend',
+  `<div id="showroom-bar" role="toolbar" aria-label="Showroom controls">` +
+    `<button id="sr-rev" type="button" title="Hold to rev engine (Space)"><i></i><span>Rev</span></button>` +
+    `<button id="sr-honk" type="button" title="Sound horn">Honk</button>` +
+    `<button id="sr-lights" type="button" title="Cycle headlights &amp; hazards">Lights On</button>` +
+    `<button id="sr-cam" type="button" title="Cycle showroom camera angle">Hero 3/4</button>` +
+    `<button id="sr-mood" type="button" title="Cycle showroom lighting mood">Studio</button>` +
+  `</div>`,
+)
+function syncShowroomBar(snap = null) {
+  const revBtn = $('sr-rev')
+  if (!revBtn) return
+  const pct = snap ? snap.rpmPct : 0
+  revBtn.classList.toggle('active', showroom.revving)
+  revBtn.firstElementChild.style.transform = `scaleX(${(pct / 100).toFixed(3)})`
+  $('sr-lights').textContent = showroom.lightMode.label
+  $('sr-lights').classList.toggle('active', showroom.lightMode.id !== 'on')
+  $('sr-cam').textContent = showroom.camera.label
+  $('sr-cam').classList.toggle('active', showroom.camera.id !== 'hero')
+  $('sr-mood').textContent = showroom.mood.label
+  $('sr-mood').classList.toggle('active', showroom.mood.id !== 'studio')
+  $('coupe').classList.toggle('revving', !turntable && showroom.revving)
+}
+function pushShowroomState(snap) {
+  turntable?.setControls?.({
+    glowMode: driveControls.glowMode,
+    lights: snap.lights,
+    brake: snap.brake,
+    hazard: snap.hazard,
+    dark: snap.dark,
+    backfire: snap.backfire,
+    boost: snap.boostFlame,
+    brights: snap.brights,
+    rockRoll: snap.rockRoll,
+    rockPitch: snap.rockPitch,
+    revving: snap.revving,
+  })
+}
+function ensureShowroomVoice() {
+  if (!sound || !audio) return null
+  if (!showroomVoice) showroomVoice = createEngineVoice(audio, { electric: showroom.electric })
+  else showroomVoice.setElectric(showroom.electric)
+  return showroomVoice
+}
+function silenceShowroom() {
+  spaceRevving = false
+  showroom.silence()
+  if (showroomRaf) { cancelAnimationFrame(showroomRaf); showroomRaf = 0 }
+  showroomLast = 0
+  showroomVoice?.update({ dead: true }, { on: false })
+  const settled = showroom.step(0)
+  pushShowroomState(settled)
+  syncShowroomBar(settled)
+}
+function showroomTick(ms) {
+  showroomRaf = 0
+  if (mode !== 'garage' || document.hidden) return silenceShowroom()
+  const dt = showroomLast ? Math.min(0.05, (ms - showroomLast) / 1000) : 1 / 60
+  showroomLast = ms
+  const s = showroom.step(dt, { time: ms / 1000 })
+  pushShowroomState(s)
+  syncShowroomBar(s)
+  if (sound && audio && s.audioActive) {
+    const v = ensureShowroomVoice()
+    v?.update(s.voiceState, { on: true, rainGain: 0 })
+    if (s.pop > 0) v?.pop(s.pop)
+    if (s.bov > 0) v?.bov(s.bov)
+  } else {
+    showroomVoice?.update({ dead: true }, { on: false })
+  }
+  const busy = s.audioActive || s.backfire > 0.01 || Math.abs(s.rockRoll) > 0.0005 || s.brights || showroom.revving
+  if (busy) showroomRaf = requestAnimationFrame(showroomTick)
+  else showroomLast = 0
+}
+function wakeShowroom() {
+  if (mode !== 'garage' || document.hidden) return
+  if (!showroomRaf) {
+    showroomLast = 0
+    showroomRaf = requestAnimationFrame(showroomTick)
+  }
+}
+function playShowroomHorn(kind = 'car') {
+  if (!sound || !audio) return
+  try {
+    const t = audio.currentTime, out = audio.createGain()
+    out.connect(audio.destination)
+    out.gain.setValueAtTime(0.001, t)
+    out.gain.linearRampToValueAtTime(0.075, t + 0.02)
+    out.gain.setValueAtTime(0.075, t + 0.21)
+    out.gain.exponentialRampToValueAtTime(0.001, t + 0.34)
+    for (const freq of kind === 'taxi' ? [392, 494] : [415, 523]) {
+      const o = audio.createOscillator()
+      o.type = 'sawtooth'
+      o.frequency.setValueAtTime(freq, t)
+      o.connect(out)
+      o.start(t)
+      o.stop(t + 0.36)
+    }
+  } catch {}
+}
+function chime(notes = [523.25, 659.25, 783.99, 1046.5]) {
+  if (!sound || !audio) return
+  try {
+    const t = audio.currentTime, out = audio.createGain()
+    out.gain.setValueAtTime(0.068, t)
+    out.gain.exponentialRampToValueAtTime(0.001, t + notes.length * 0.075 + 0.24)
+    out.connect(audio.destination)
+    notes.forEach((f, idx) => {
+      const o = audio.createOscillator()
+      o.type = 'triangle'
+      o.frequency.setValueAtTime(f, t + idx * 0.07)
+      o.connect(out)
+      o.start(t + idx * 0.07)
+      o.stop(t + idx * 0.07 + 0.22)
+    })
+  } catch {}
+}
+const startShowroomRev = () => {
+  if (mode !== 'garage' || gated || !$('overlay').hidden) return
+  unlock()
+  showroom.setRev(true)
+  wakeShowroom()
+}
+const stopShowroomRev = () => {
+  if (!showroom.revving) return
+  showroom.setRev(false)
+  wakeShowroom()
+}
+$('sr-rev').addEventListener('pointerdown', (e) => { e.preventDefault(); e.currentTarget.setPointerCapture?.(e.pointerId); startShowroomRev() })
+for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) $('sr-rev').addEventListener(ev, stopShowroomRev)
+$('sr-honk').onclick = () => {
+  unlock()
+  const h = showroom.honk()
+  playShowroomHorn(h.kind)
+  $('coupe').classList.remove('honk-flash')
+  void $('coupe').offsetWidth
+  $('coupe').classList.add('honk-flash')
+  wakeShowroom()
+}
+$('sr-lights').onclick = () => {
+  showroom.cycleLights()
+  const s = showroom.step(0)
+  pushShowroomState(s)
+  syncShowroomBar(s)
+  wakeShowroom()
+}
+$('sr-cam').onclick = () => {
+  const p = showroom.cycleCamera()
+  turntable?.setCamera?.(p)
+  syncShowroomBar()
+}
+$('sr-mood').onclick = () => {
+  const m = showroom.cycleMood()
+  turntable?.setMood?.(m)
+  syncShowroomBar()
+}
 import('./garage3d.js')
   .then((m) => m.createTurntable($('coupe')))
   .then((t) => {
     turntable = t
-    if (t && mode === 'garage') update()
+    if (t && mode === 'garage') {
+      const mood = showroom.setTabDim(tab === 1)
+      t.setMood?.(mood)
+      t.setCamera?.(showroom.camera)
+      pushShowroomState(showroom.step(0))
+      update()
+    }
   })
   .catch(() => {})
 // A crew that hands a car over, for the small print under a locked car.
@@ -344,6 +577,23 @@ const earnedBy = (i) => {
   return c && !c.reached ? '  •  or earn it: ' + c.crew + ' ' + c.title : ''
 }
 let previewGadget = driveControls.gadget
+// The car as it stood when it was rolled in: what every figure on the page is compared with. Paying for parts, or
+// turning to another car, starts afresh.
+let cameIn = null, touched = ''
+const before = () => {
+  if (cameIn?.vehicle !== b.vehicle) { cameIn = owns(b.vehicle) ? paidOnly(b) : { ...factory[b.vehicle] }; touched = '' }
+  return cameIn
+}
+function quickFigures(v) {
+  const now = measure(v), was = unit ? now : measure(before())
+  const tier = unit ? { celebrate: false } : classTrack.check(v.vehicle, now.letter, now.index)
+  if (tier.celebrate && mode === 'garage') chime()
+  const one = (k, digits, label, better) => {
+    const a = was[k].toFixed(digits), z = now[k].toFixed(digits), d = z - a
+    return `<div>${z} <small>${label}</small>${d ? `<small class="${d * better > 0 ? 'up' : 'down'}">${d > 0 ? '+' : '−'}${Math.abs(d).toFixed(digits)}</small>` : ''}</div>`
+  }
+  return `<div class="klassy${tier.celebrate ? ' class-up' : ''}">${badge(now.letter)}<small>${now.index}</small></div>` + one('top', 0, 'km/h', 1) + one('t100', 2, 's to 100', -1) + one('t402', 2, 's on 402 m', -1) + one('grip', 2, 'g in a bend', 1)
+}
 function update() {
   // The lists below are written afresh: the button in use keeps its focus.
   const at = [...$('parts').querySelectorAll('button')].indexOf(document.activeElement)
@@ -374,22 +624,19 @@ function redraw() {
     ...(garageNames[b.vehicle] ?? {}),
   }
   const s = spec(v)
-  if (!turntable?.show(v, unit?.model)) $('coupe').innerHTML = coupe(v)
+  showroom.setBuild(v)
+  if (!turntable?.show(v, unit?.model, unit || !owns(b.vehicle) ? null : { text: formatPlate(driveControls.plateProv, driveControls.plateText, b.vehicle), prov: driveControls.plateProv })) $('coupe').innerHTML = coupe(v)
+  pushShowroomState(showroom.step(0))
+  syncShowroomBar()
   // A unit with its own model has no garage figures: its build here is only the 2D stand-in.
   $('spec').innerHTML = unit?.model ? '' :
-    '<div>' +
-    Math.round(s.top * 3.6) +
-    ' <small>km/h</small></div><div>' +
-    ((27.78 / s.acc) * 1.04).toFixed(2) +
-    's <small>0–100</small></div><div>' +
-    s.duration +
-    's <small>boost</small></div>'
+    quickFigures(v)
   const rows =
     tab === 0
       ? ['graphics', 'rims', 'wing', 'stance', 'front', 'roof', 'kit', 'exhaust']
       : tab === 1
         ? ['glowZone', 'headlight', 'tint', 'coat', 'finish', 'calipers']
-        : ['engine', 'tyres', 'boost', ...protection]
+        : [...TUNE_ROWS.filter((k) => k !== 'wing'), ...protection]
   const labels = {
     graphics: 'Livery',
     rims: 'Wheels',
@@ -411,6 +658,7 @@ function redraw() {
     armour: 'Armour',
     glass: 'Glass',
     casing: 'Tyre casing',
+    ...Object.fromEntries(tuning.map((k) => [k, PART_LABELS[k]])),
   }
   // The crew part a row is still waiting on, for its small print.
   const opens = (k) => {
@@ -422,7 +670,7 @@ function redraw() {
   }
   const names = COLOURS
   // A part not bought for this car yet shows what it costs.
-  const tag = (k, i = b[k]) => { const p = unit ? 0 : shop.price(b.vehicle, k, i); return p > 0 ? '  ·  ' + money(p) : '' }
+  const tag = (k, i = b[k]) => { const p = unit ? 0 : shop.price(b.vehicle, k, i); return p > 0 ? '  · ' + money(p).replace(/ /g, '&nbsp;') : '' }
   const swatchRow = (k, j) => `<div class="color">${j ? 'Underglow' : 'Body paint'}<small>${names[j][b[k]]}${tag(k)}</small></div>
  <div class="swatch">${parts[k].map((v, i) => `<button data-part="${k}" data-i="${i}" class="${b[k] === i ? 'chosen' : ''}" aria-label="${k} ${names[j][i]}" title="${names[j][i]}" style="background:${v === 'off' ? '#18212b' : v}">${v === 'off' ? '∅' : ''}</button>`).join('')}</div>`
   const paintSwatches = swatchRow('paint', 0)
@@ -441,8 +689,29 @@ function redraw() {
     `<span class="head">Unique tactical ability &amp; spike protection</span>` +
     `<div class="row">Gadget · Key 1<button data-gadget="1" aria-label="Tactical gadget"><b>‹</b>${curGadget.name}${gadgetEquipped ? '' : gadgetOwned ? ' · Owned' : ' · ' + money(curGadget.price)}<b>›</b></button></div>` +
     `<p class="tactical-desc">${curGadget.desc}</p>` +
-    gadgetAction +
-    `<div class="row">Plate province<button data-prov="1" aria-label="Plate province"><b>‹</b>${driveControls.plateProv} · ${PROVINCES[driveControls.plateProv]}<b>›</b></button></div>`
+    gadgetAction
+  const plateRows =
+    `<div class="row">Plate province<button data-prov="1" aria-label="Plate province"><b>‹</b>${driveControls.plateProv} · ${PROVINCES[driveControls.plateProv]}<b>›</b></button></div>` +
+    `<label class="tv-name">Number<input data-plate="1" maxlength="8" placeholder="KX 24 FT" value="${driveControls.plateText}" spellcheck="false" autocomplete="off" aria-label="Number plate, eight letters or figures at most"></label>`
+  // The page of one car: how well he knows it, what is written in its logbook, what is broken and what that costs.
+  function carPage() {
+    if (!owns(b.vehicle)) return '<p class="unit">Not yours yet. What you do with a car is written down here from the day you drive it out.</p>'
+    const m = mastery.of(b.vehicle), jobs = bill(wear.of(b.vehicle), b.vehicle, { cut: repairCut() })
+    mending ??= new Set(jobs.map((j) => j.id))
+    const sum = jobs.reduce((n, j) => n + (mending.has(j.id) ? j.price : 0), 0)
+    return `<div class="ms-card">${ring(m, 64)}<div><input data-carname="1" maxlength="14" placeholder="Give it a name" value="${m.name}" spellcheck="false" autocomplete="off" aria-label="The name of this car"><small>${m.next ? 'Level ' + m.level + '  ·  ' + m.next + ' points to the next one' : 'You know all there is to know about it'}</small></div></div>` +
+      `<p class="tactical-desc">${m.km < 100 ? m.km.toFixed(1) : Math.round(m.km)} km  ·  ${m.races} ${m.races === 1 ? 'race' : 'races'}, ${m.wins} won${m.top ? '  ·  fastest ' + m.top + ' km/h' : ''}</p>` +
+      '<span class="head">What is broken</span>' +
+      (jobs.length
+        ? jobs.map((j) => `<div class="row"><span>${j.label}<small>${j.state}</small></span><button class="mend" data-mend="${j.id}" aria-pressed="${mending.has(j.id)}"><b>${mending.has(j.id) ? '✓' : ''}</b>${money(j.price)}</button></div>`).join('') +
+          `<button class="domend" data-domend="1"${!sum || sum > wallet.cash ? ' disabled' : ''}>${!sum ? 'Tick what must be done' : (sum > wallet.cash ? 'You need ' : 'Mend it for ') + money(sum)}</button>`
+        : '<p class="tactical-desc">Not a scratch worth paying for.</p>') +
+      '<span class="head">Number plate</span>' + plateRows +
+      '<span class="head">What it gives back</span>' +
+      KNOWING.map((p) => `<div class="row know${m.level >= p.level ? ' got' : ''}"><span>${p.text}</span><small>${m.level >= p.level ? 'Yours' : 'Level ' + p.level}</small></div>`).join('') +
+      '<p class="tactical-desc">10 points a kilometre, 60 a race and 120 more for a win, 80 a star on a strip, 40 a takedown, 30 a delivery.</p>' +
+      (m.log.length ? '<span class="head">Its days</span>' + m.log.map((l) => `<div class="row know"><span>${esc(l.text)}</span><small>Day ${l.day}</small></div>`).join('') : '')
+  }
   const def = armourHud(v, s, 0, 0)
   const stats = [
     ['Top speed', Math.round(s.top * 3.6) + ' km/h', s.top / 90],
@@ -458,20 +727,24 @@ function redraw() {
     .join('')
   $('parts').innerHTML = unit
     ? `<p class="unit">${unit.about}</p><p class="unit">${serviceOf(unit).about}</p>` + (unit.model ? '' : stats)
-    : (tab === 0 ? paintSwatches : tab === 1 ? '<span class="head">Underglow, headlights, tint &amp; gloss — also editable live in-game (F3)</span>' + lightSwatches : '') +
+    : tab === 3 ? carPage()
+    : (tab === 0 ? '<span class="head">Three looks for this car</span>' + shelf(tunes, 'look', b) + paintSwatches : tab === 1 ? '<span class="head">Underglow, headlights, tint &amp; gloss — also editable live in-game (F3)</span>' + lightSwatches
+        : '<span class="head">Three set-ups for this car</span>' + shelf(tunes, 'setup', b) + '<span class="head">Engine, gears &amp; chassis</span>') +
       rows
         .map((k) => {
-          const gate = later.includes(k) || protection.includes(k) ? opens(k) : null
+          const gate = later.includes(k) || protection.includes(k) || k === 'stage' ? opens(k) : null
           const extra = k === 'casing' && b.casing === 2 ? ' <small class="badge">Spike-proof</small>' : k === 'armour' && (b.armour ?? 0) > 0 ? ` <small class="badge">${def.short}</small>` : ''
           return (
             (k === 'stance' ? '<span class="head">Body &amp; trim · looks only</span>' : '') +
+            (k === 'armour' ? '<span class="head">Measured on a dry, level road</span>' + figures(before(), b) + graph(before(), b) + (hint(b) ? `<p class="tactical-desc">${hint(b)}</p>` : '') : '') +
             (k === 'armour' ? '<span class="head">Armour &amp; spike-proof tyres</span>' : '') +
-            `<div class="row">${labels[k]}${extra}${gate ? `<small>${gate.crew} · ${gate.title}</small>` : ''}` +
-            `<button data-part="${k}" aria-label="${labels[k]}"><b>‹</b>${options[k][b[k]]}${tag(k)}<b>›</b></button></div>`
+            `<div class="row">${labels[k]}${extra}${gate ? `<small>${k === 'stage' ? 'Stage 3: five jobs for a crew, or a captain beaten' : gate.crew + ' · ' + gate.title}</small>` : ''}` +
+            `<button data-part="${k}" aria-label="${labels[k]}"><b>‹</b>${options[k][b[k] ?? 0]}${tag(k)}<b>›</b></button></div>` +
+            (tab === 2 && k === touched && PART_ABOUT[k] ? `<p class="tactical-desc">${PART_ABOUT[k][b[k] ?? 0]}</p>` : '')
           )
         })
         .join('') +
-      (tab === 2 ? techBlock + stats : '')
+      (tab === 2 ? techBlock : '')
   save()
 }
 // The next part of this kind a crew has opened: a locked one is stepped over, never fitted.
@@ -526,15 +799,68 @@ $('parts').onclick = (e) => {
     update()
     return
   }
+  if (btn.dataset.fit) {
+    // On the garage floor a part not paid for goes on as well, like any other part tried on: Buy parts names it.
+    const kind = btn.dataset.kind, r = tunes.fit(kind, b.vehicle, +btn.dataset.fit, b, { owns: (part, level) => crime.unlocked(part, level) })
+    if (!r) return
+    Object.assign(b, r.build)
+    if (r.extra) {
+      driveControls = { ...driveControls, glowMode: r.extra.glowMode, plateProv: r.extra.prov, plateText: r.extra.text }
+      saveControls(acctStorage, driveControls)
+    }
+    return update()
+  }
+  if (btn.dataset.keep) {
+    const kind = btn.dataset.kind
+    tunes.keep(kind, b.vehicle, +btn.dataset.keep, b, { extra: { glowMode: driveControls.glowMode, prov: driveControls.plateProv, text: driveControls.plateText } })
+    return update()
+  }
+  if (btn.dataset.mend) {
+    if (mending.has(btn.dataset.mend)) mending.delete(btn.dataset.mend)
+    else mending.add(btn.dataset.mend)
+    return update()
+  }
+  if (btn.dataset.domend) {
+    const jobs = bill(wear.of(b.vehicle), b.vehicle, { cut: repairCut() }).filter((j) => mending.has(j.id))
+    if (jobs.length && wallet.spend(jobs.reduce((n, j) => n + j.price, 0), 'Maseko Motor Works: repairs')) {
+      wear.keep(b.vehicle, mend(wear.of(b.vehicle), jobs.map((j) => j.id)))
+      mending = null
+      beep(1040)
+    }
+    return update()
+  }
   const k = btn.dataset.part
+  if (!k) return
+  touched = k
   b[k] = btn.dataset.i !== undefined ? +btn.dataset.i : nextFree(k, e.target.textContent === '‹' ? -1 : 1)
   update()
+  if (UPGRADE_REV_PARTS.has(k)) {
+    unlock()
+    showroom.blip({ strength: 0.76, duration: 0.44 })
+    wakeShowroom()
+  }
 }
-$('looks').onclick = $('lights').onclick = $('tune').onclick = (e) => {
-  tab = e.target.id === 'lights' ? 1 : e.target.id === 'tune' ? 2 : 0
+$('parts').onchange = (e) => {
+  if (e.target.dataset.carname) { mastery.name(b.vehicle, e.target.value); return update() }
+  if (e.target.dataset.plate) {
+    driveControls.plateText = cleanPlate(e.target.value)
+    saveControls(acctStorage, driveControls)
+    return update()
+  }
+  if (e.target.dataset.name === undefined) return
+  tunes.name(e.target.dataset.kind, b.vehicle, +e.target.dataset.name, e.target.value)
+  update()
+}
+$('looks').onclick = $('lights').onclick = $('tune').onclick = $('mycar').onclick = (e) => {
+  tab = e.target.id === 'lights' ? 1 : e.target.id === 'tune' ? 2 : e.target.id === 'mycar' ? 3 : 0
+  mending = null
+  $('parts').scrollTop = 0
   $('looks').classList.toggle('active', tab === 0)
   $('lights').classList.toggle('active', tab === 1)
   $('tune').classList.toggle('active', tab === 2)
+  $('mycar').classList.toggle('active', tab === 3)
+  turntable?.setMood?.(showroom.setTabDim(tab === 1))
+  syncShowroomBar()
   update()
 }
 $('reset').onclick = () => {
@@ -704,6 +1030,7 @@ $('audio').onclick = () => {
   playMusic?.(musicOn(), level)
   engine(false)
   siren(false)
+  if (!sound) silenceShowroom()
   save()
   beep()
 }
@@ -719,9 +1046,12 @@ async function startMusic() {
   probe.close()
   if (free && !audio) unlock()
 }
-document.addEventListener('click', () => {
+document.addEventListener('click', (e) => {
   unlock()
-  if (mode === 'garage') beep(760)
+  if (mode !== 'garage') return
+  const btn = e.target?.closest?.('button')
+  if (btn?.id === 'sr-rev' || btn?.id === 'sr-honk' || (btn?.dataset?.part && UPGRADE_REV_PARTS.has(btn.dataset.part))) return
+  beep(760)
 })
 function modal(caption, title, html) {
   $('overlay').hidden = false
@@ -737,8 +1067,10 @@ $('overlay').onclick = (e) => {
 const row = (label, v) => '<div class="row">' + label + '<b>' + v + '</b></div>'
 // Text from outside the game (place and street names from OpenStreetMap, kept in saves) goes into HTML escaped.
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+let overlayCleanup = null
 function clear(keepStage = false) {
   cancelAnimationFrame(animation)
+  silenceShowroom()
   engine(false, keepStage)
   siren(false)
   if (socket.readyState === 1 && mode !== 'garage') send({ type: 'stop' })
@@ -748,6 +1080,9 @@ function clear(keepStage = false) {
   units = []
   world++
   $('overlay').hidden = $('drive').hidden = true
+  $('overlay').style.zIndex = ''
+  $('close').onclick = back
+  if (overlayCleanup) { const fn = overlayCleanup; overlayCleanup = null; fn() }
   keys.clear()
   loader?.done(true)
   loader = null
@@ -759,6 +1094,8 @@ function home() {
   story.hide()
   mode = 'garage'
   $('garage').hidden = false
+  turntable?.setMood?.(showroom.setTabDim(tab === 1))
+  reread()
   route()
   rewardCheck()
   update()
@@ -794,13 +1131,22 @@ $('story').onclick = () => {
   $('garage').hidden = true
   story.open()
 }
-$('records').onclick = () =>
-  modal(
-    vehicles[b.vehicle].name + ' / Personal bests',
-    'Records',
-    tracks.map((t, i) => row(t.name, best()[i] ? clock(best()[i]) : '—')).join('') +
-      '<p>Fastest solo finishes saved in this browser.</p>',
-  )
+// The race book page by page (recordroom.js), read afresh each time: free roam writes it with a copy of its own.
+let raceView = null, freeways = null
+$('records').onclick = () => {
+  const carName = (i) => vehicles[i]?.name ?? 'Car'
+  raceView ??= createRaceView({ el: (tag, cls = '', text = '') => Object.assign(document.createElement(tag), { className: cls, textContent: text }), money, carName })
+  const room = createRecordroom({
+    book: createRacebook(acctStorage), ghosts: createGhosts(acctStorage), cups: createCups(acctStorage), view: raceView, money, carName, courses: () => sprints, freeways: () => freeways ?? [],
+    strips: () => createZones(zoneData, acctStorage).list,
+    dash: () => drivable.map((vehicle) => ({ vehicle, time: dashRecord(vehicle, undefined, acctStorage) })).filter((r) => r.time).sort((x, y) => x.time - y.time),
+    race: (c) => { choose(c); $('solo').click(); home() },
+    raceLabel: (c, town) => (town ? 'Take this course' : ''),
+  })
+  modal('Every race remembered', 'Records', '')
+  $('dialogContent').append(room.node())
+  if (!freeways) Promise.all(['n1', 'n14'].map((f) => fetch('map/' + f + '.json').then((r) => r.json()).then((d) => (d.routes ?? []).map((x) => ({ ...x, road: f.toUpperCase() }))).catch(() => []))).then((all) => { freeways = all.flat(); if ($('dialogContent').querySelector('.rr')) room.draw() })
+}
 // Crews: where Sbu stands with Ghost Plates and The Ledger, and what each rank gives (crime.js).
 $('controls').insertAdjacentHTML('afterend', '<button id="crews">Crews</button>')
 function crews() {
@@ -831,14 +1177,42 @@ function crews() {
       )
     })
     .join('')
+  // The other side (blueside.js): the same card, or how anybody gets there.
+  const kss = blueside.summary()
+  const blue =
+    `<h3 style="margin:1.3rem 0 0.4rem;font:italic 800 1.6rem Barlow;color:#5fb4ff">KSS <small style="font:normal 0.85rem Space;color:#b9c4d2">${kss.joined ? 'The blue side' : kss.ended ? 'The deal is off' : 'They have not asked you yet'}</small></h3>` +
+    (kss.joined || kss.jobs
+      ? row('Rank', kss.title + '  ·  ' + kss.jobs + (kss.jobs === 1 ? ' job' : ' jobs')) +
+        row('Pay for KSS work', '×' + kss.rate) +
+        row('Next rank', kss.next ? kss.next.title + ' in ' + kss.next.need + (kss.next.need === 1 ? ' job' : ' jobs') : 'The top') +
+        BLUE.ranks
+          .slice(1)
+          .map((r, j) => row((j + 1 <= kss.rank ? '✓ ' : '') + r.title + '  ·  ' + r.jobs + ' jobs', money(r.bonus)))
+          .join('')
+      : '') +
+    `<p>${kss.joined ? 'In free roam press J, then K. She must not hear too much about the work you do for the others.' : kss.ended ? 'There is a way back, and it has a price: press J in free roam, then K.' : 'A captain in Marshalltown collects drivers. She comes to the cells when a chase of ' + DOOR.peak + ' stars or more ends in handcuffs, or when the docket is thick enough.'}</p>`
   modal(
     'Free roam work',
     'Crews',
     html +
+      blue +
       '<p>Crew work is on the job board in free roam: press J, then 9 for Ghost Plates or 0 for The Ledger. Every job counts towards the next rank. A rank pays a bonus once, raises what the crew pays, and can hand over a car or open garage parts nobody sells. Working against a crew costs standing with it, never what a rank already gave. Both crews and everyone in them are invented.</p>',
   )
 }
 $('crews').onclick = crews
+// What is on the list for today (goals.js): read here, done out there.
+$('crews').insertAdjacentHTML('beforebegin', '<button id="goals">Goals</button>')
+$('goals').onclick = () => {
+  const goals = createGoals(acctStorage), line = (t) => row((t.done ? '✓ ' : '') + t.text + '  ·  ' + t.title, t.done ? 'Done' : Math.floor(t.have) + ' of ' + t.of + '  ·  ' + money(t.pay))
+  modal(
+    'Free roam',
+    'Goals',
+    goals.today.length
+      ? goals.today.map(line).join('') + (goals.week ? '<h3>This week</h3>' + line(goals.week) : '') + row('Days in a row', goals.streak + (goals.streak ? '  ·  tasks pay ×' + goals.rate : ''))
+          + '<p>In free roam press J, then H: the wall of honours, the logbook and what is closest are there too.</p>'
+      : '<p>Three small tasks a day and one for the week. The first three are waiting in free roam: press J, then H.</p>',
+  )
+}
 // Local profiles (accounts.js): several named saves on this PC. No passwords and no online
 // accounts — a profile is just a name, and its cash, cars, story and free-roam progress are
 // kept separate in this browser on this computer. Switching reloads into that profile.
@@ -942,26 +1316,29 @@ $('controls').onclick = () =>
       '</div><p>Press the accelerator just as GO appears for a quick launch. Hold the centre through fast bends to earn extra boost. Rivals can pass through each other. In a police heat, steer around KSS units and keep moving. A peer race pauses for both drivers, three times a race.</p>' +
       '<p class="credit">Free-roam streets and buildings: map data © OpenStreetMap contributors, ODbL 1.0. 3D rendering: three.js, MIT licence. The Kassie Street Squad and all people in the story are fictional.</p>',
   )
+// The town courses of the open world. The purse is what a win pays on Pro; how hard, and which way to race, is asked at
+// the start (raceday.js). Freeway races start from the job board there.
 function courses() {
+  const mine = createRacebook(acctStorage), at = (c) => (c.track === null ? 'sprint-' + c.id : 'track' + c.track)
   modal(
     'Gauteng sprint series',
     'Choose course',
-    tracks
-      .map(
-        (t, i) =>
-          `<button class="choice" id="track${i}" aria-pressed="${i === id}"><canvas width="300" height="140"></canvas><div class="trackName"><small>${t.city} · ${t.level} · ${money(purse(i, true, heat))} purse</small><strong>${t.name}</strong></div><span>${(courseLength(i) / 1000).toFixed(2)} km</span><b>›</b></button>`,
-      )
+    sprints
+      .map((c) => {
+        const k = mine.course(c.id), so = [k?.best && 'Best ' + raceTime(k.best.time), k?.medal && MEDALS[k.medal].name, k?.races && 'Won ' + k.wins + ' of ' + k.races].filter(Boolean).join(' · ')
+        return `<button class="choice" id="${at(c)}" aria-pressed="${c.id === course}"><canvas width="300" height="140"></canvas><div class="trackName"><small>${c.city} · ${money(basePurse(c).purse * (heat ? 1 + HEAT : 1))} purse</small><strong>${c.name}</strong><em>${so || 'Not raced yet'}</em></div><span>${(c.metres / 1000).toFixed(2)} km</span><b>›</b></button>`
+      })
       .join('') +
       `<button class="choice" id="heat" aria-pressed="${heat}"><div class="trackName"><small>Solo option · KSS is told at the start · +50% purse</small><strong>Police heat</strong></div><span>${heat ? 'On' : 'Off'}</span></button>`,
   )
-  tracks.forEach((t, i) => preview($('track' + i).firstElementChild, i))
-  tracks.forEach(
-    (t, i) =>
-      ($('track' + i).onclick = () => {
-        id = i
-        home()
-      }),
-  )
+  for (const c of sprints) {
+    const b = $(at(c))
+    preview(b.firstElementChild, skyline(c))
+    b.onclick = () => {
+      choose(c)
+      home()
+    }
+  }
   $('heat').onclick = () => {
     heat = !heat
     save()
@@ -1053,7 +1430,7 @@ function pair() {
   modal(
     'Two drivers   /   Direct TLS',
     'Peer race',
-    '<p>Host on an address your rival can reach. The host chooses the course. Use 127.0.0.1 only for two windows on this device.</p><select id="ip"></select><div class="pair"><button class="action" id="host">Host race</button><button class="action" id="join">Join race</button></div>',
+    '<p>Host on an address your rival can reach. The host chooses the course: ' + tracks[id].name + '. Use 127.0.0.1 only for two windows on this device.</p><select id="ip"></select><div class="pair"><button class="action" id="host">Host race</button><button class="action" id="join">Join race</button></div>',
   )
   ips.forEach((ip) => $('ip').add(new Option(ip, ip)))
   $('host').onclick = () => {
@@ -1092,23 +1469,50 @@ function dealer() {
   modal(
     'Maseko Motor Works  /  Dealer',
     vehicles[i].name,
-    row('Price', money(price)) +
+    `<p class="tv-about"><span>${about(i).drive}</span>${about(i).line}</p>` + figures(factory[i]) +
+      row('Price', money(price)) +
       row('Your cash', money(wallet.cash)) +
       (short > 0
         ? `<p id="short">You need ${money(short)} more. Win solo sprints and story chapters to earn it.</p>`
         : `<button class="action" id="buy">Buy for ${money(price)}</button>`) +
+      '<button class="choice" id="trial">Drive it for a minute first</button>' +
       '<button class="choice" id="exit">Not now</button>',
   )
   $('exit').onclick = home
+  $('trial').onclick = () => testDrive(i)
   if ($('buy'))
     $('buy').onclick = () => {
       if (wallet.buy(i)) {
-        beep(1040)
+        chime()
         // A new car comes as it left the factory: parts tried on it in the showroom are not included.
+        cameIn = null
         Object.assign(b, paidOnly(b))
+        home()
+        showroom.blip({ strength: 0.92, duration: 0.7, startup: true })
+        wakeShowroom()
+        return
       }
       home()
     }
+}
+// A minute in the car as it stands in the window, on the street, and back to this page (trial.js).
+function testDrive(i) {
+  explore(null, () => { home(); selectCar(i); dealer() }, { ...factory[i] }, null, 60)
+}
+// The car stands in the pound: pay for it here, or drive another and fetch it at night (courtlife.js).
+function poundOffice() {
+  const court = createCourt(acctStorage), i = b.vehicle, fee = court.fee(i, createWorldClock(acctStorage).total), short = fee - wallet.cash
+  modal('KSS  /  The pound', vehicles[i].name,
+    '<p>KSS put it on a truck and took it. It costs R600 more for every day it stands there, for ten days at most. In free roam you can also fetch it at the gate, and at night only two patrols watch it.</p>' +
+      row('To pay', money(fee)) + row('Your cash', money(wallet.cash)) +
+      (short > 0 ? `<p id="short">You need ${money(short)} more. Take another car so long.</p>` : `<button class="action" id="release">Pay ${money(fee)}</button>`) +
+      '<button class="choice" id="other">Take another car</button><button class="choice" id="exit">Back to the garage</button>')
+  $('exit').onclick = home
+  $('other').onclick = () => { home(); selectCar(garaged()[0]?.vehicle ?? 0) }
+  if ($('release')) $('release').onclick = () => {
+    if (wallet.spend(fee, 'The pound')) { court.release(i); beep(1040) }
+    home()
+  }
 }
 // Parts on the car that are not bought yet: buy them, take them off, or go back. Never charged silently.
 function checkout() {
@@ -1116,7 +1520,8 @@ function checkout() {
   modal(
     'Maseko Motor Works  /  Parts',
     vehicles[b.vehicle].name,
-    list.map((p) => row(PART_NAMES[p.k] + ': ' + optionName(p.k, p.level), money(p.price))).join('') +
+    (measure(paidOnly(b)).index !== measure(b).index ? figures(paidOnly(b), b) : '') +
+      list.map((p) => row(PART_NAMES[p.k] + ': ' + optionName(p.k, p.level), money(p.price))).join('') +
       row('Total', money(total)) +
       row('Your cash', money(wallet.cash)) +
       (short > 0
@@ -1126,6 +1531,7 @@ function checkout() {
   )
   $('exit').onclick = home
   $('unfit').onclick = () => {
+    cameIn = null
     Object.assign(b, paidOnly(b))
     home()
   }
@@ -1133,8 +1539,13 @@ function checkout() {
     $('buyparts').onclick = () => {
       let ok = true
       for (const p of list) ok = shop.buy(b.vehicle, p.k, p.level, wallet).ok && ok
-      if (ok) beep(1040)
+      cameIn = null
+      if (ok) chime()
       home()
+      if (ok) {
+        showroom.blip({ strength: 0.88, duration: 0.6, startup: true })
+        wakeShowroom()
+      }
     }
 }
 // ---- online world ---------------------------------------------------------------------------------
@@ -1143,7 +1554,9 @@ function checkout() {
 // under --offline; the bridge refuses without consent: true.
 const consentKey = 'need-for-kassie:online-consent:1'
 let meshOn = false,
-  meshPoll = 0
+  meshPoll = 0,
+  meshWorldMsg = null,
+  meshStartMsg = null
 const meshListeners = new Set()
 function meshPill(text) {
   let pill = $('mesh-pill')
@@ -1179,9 +1592,13 @@ function meshKeep(members) {
   meshJoin()
 }
 function meshJoin() {
+  meshWorldMsg = null
+  meshStartMsg = null
   send({ type: 'mesh-join', consent: true, ...(meshRoom.length >= 4 ? { room: meshRoom } : {}), ...(meshI2pPort ? { i2pPort: Number(meshI2pPort) } : {}) })
 }
 function meshMessage(m) {
+  if (meshOn && m?.type === 'mesh-world') meshWorldMsg = m
+  else if (meshOn && m?.type === 'mesh-start') meshStartMsg = m
   for (const fn of meshListeners) try { fn(m) } catch {}
   if (!meshOn) return
   if (m.type === 'mesh-status' && m.online) meshKeep(m.members.length)
@@ -1220,12 +1637,14 @@ function joinOnline(stay = false, room = meshRoom, i2pPort = meshI2pPort) {
 // Free roam's listeners stay: going offline mid-drive keeps the world, and its netplay hears it went.
 function leaveOnline() {
   meshOn = false
+  meshWorldMsg = null
+  meshStartMsg = null
   clearInterval(meshPoll)
   send({ type: 'mesh-leave' })
   meshPill(null)
   for (const fn of meshListeners) try { fn({ type: 'mesh-left' }) } catch {}
 }
-function goOnline(stay = false) {
+function goOnline(stay = false, hold = null) {
   let agreed = false
   try { agreed = acctStorage.getItem(consentKey) === 'yes' } catch {}
   if (agreed) return joinOnline(stay)
@@ -1242,10 +1661,23 @@ function goOnline(stay = false) {
   // Asked from inside free roam (U): the question is raised over #roam-world (a later absolute section,
   // so on top; moving the overlay would trip explore()'s cover observer), and × and "Not now" only shut
   // it: back() would end the drive.
-  if (stay) $('overlay').style.zIndex = '5'
-  const shut = $('close').onclick
-  const done = () => { $('overlay').hidden = true; $('overlay').style.zIndex = ''; $('close').onclick = shut }
-  if (stay) { $('close').onclick = done; $('mesh-later').onclick = done }
+  if (stay) {
+    $('overlay').style.zIndex = '5'
+    hold?.(true)
+  }
+  const releaseHold = () => { if (stay) hold?.(false) }
+  const done = () => {
+    if (overlayCleanup === releaseHold) overlayCleanup = null
+    $('overlay').hidden = true
+    $('overlay').style.zIndex = ''
+    $('close').onclick = back
+    releaseHold()
+  }
+  if (stay) {
+    overlayCleanup = releaseHold
+    $('close').onclick = done
+    $('mesh-later').onclick = done
+  }
   $('mesh-agree').onclick = () => {
     const code = $('mesh-room-in')?.value ?? meshRoom
     const i2pVal = $('mesh-i2p-in')?.value ?? meshI2pPort
@@ -1256,7 +1688,7 @@ function goOnline(stay = false) {
 }
 const mapSetup = createMapSetup({ root: $('garage') })
 // Free roam lives in world.js, which loads on first use together with three.js and the map.
-async function explore(mission = null, after = null, drive = ride(), race = null) {
+async function explore(mission = null, after = null, drive = ride(), race = null, trial = 0) {
   unlock(true)
   clear()
   const token = world
@@ -1264,8 +1696,8 @@ async function explore(mission = null, after = null, drive = ride(), race = null
   modal('Gauteng  /  1:1 streets', 'Loading map…', '<p>Reading street and building tiles.</p>')
   // The loading screen stands over that dialog, which still holds Esc and Close until the world is there.
   const screen = (loader = loadingScreen(document.querySelector('main'), {
-    place: race ? tracks[race.track].city : 'Gauteng  /  1:1 streets',
-    title: race ? tracks[race.track].name : mission ? 'Story' : 'Free roam',
+    place: race ? solo().city : 'Gauteng  /  1:1 streets',
+    title: race ? solo().name : mission ? 'Story' : trial ? 'Test drive' : 'Free roam',
     path: icon(drive.vehicle), paint: paints[drive.paint], chased: !!(race?.heat || mission),
     onBack: () => $('close').click(),
   }))
@@ -1299,6 +1731,8 @@ async function explore(mission = null, after = null, drive = ride(), race = null
       storage: acctStorage,
       upgrades: shop,
       tactical: tacticalShop,
+      // His cars, for the garage at home and for the day the pound has one. drive: he has taken this one, so it is the one the garage opens with.
+      garage: { cars: () => drivable.filter(owns).map((i) => ({ ...paidOnly(fleet[i]) })), drive: (vehicle) => { b = fleet[vehicle]; save() } },
       onBuildChange(nextBuild) {
         if (valid(nextBuild) && fleet[nextBuild.vehicle]) {
           Object.assign(fleet[nextBuild.vehicle], whole(nextBuild))
@@ -1310,6 +1744,7 @@ async function explore(mission = null, after = null, drive = ride(), race = null
       },
       race,
       mission,
+      trial,
       audio: audio ?? null,
       sound: () => sound,
       music: playMusic ?? null,
@@ -1322,14 +1757,20 @@ async function explore(mission = null, after = null, drive = ride(), race = null
       online: {
         send: (u) => meshOn && send({ type: 'mesh-state', u }),
         event: (ev) => meshOn && send({ type: 'mesh-world-event', event: ev }),
-        on: (fn) => meshListeners.add(fn),
+        on: (fn) => {
+          meshListeners.add(fn)
+          if (meshOn) {
+            if (meshStartMsg) try { fn(meshStartMsg) } catch {}
+            if (meshWorldMsg) try { fn(meshWorldMsg) } catch {}
+          }
+        },
         off: (fn) => meshListeners.delete(fn),
         get active() { return meshOn },
         get room() { return meshRoom },
         setRoom(code) { meshRoom = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12); try { acctStorage.setItem('need-for-kassie:room:1', meshRoom) } catch {} },
         get i2pPort() { return meshI2pPort },
         setI2pPort(port) { meshI2pPort = cleanI2pUi(port); try { acctStorage.setItem('need-for-kassie:i2p-port:1', meshI2pPort) } catch {} },
-        toggle: () => (meshOn ? leaveOnline() : goOnline(true)),
+        toggle: (hold) => (meshOn ? leaveOnline() : goOnline(true, hold)),
       },
       exit: (result) => {
         if (closed || token !== world) return
@@ -1363,10 +1804,11 @@ $('race').onclick = () => {
   unlock()
   if (unit) return
   if (!owns(b.vehicle)) return dealer()
+  if (pounded(b.vehicle)) return poundOffice()
   if (unpaid(b).length) return checkout()
   // Solo is the chosen course on the real streets of the open world, rivals, traffic and all (sprints.js);
-  // the purse is the same, and the player stays in free roam after the finish.
-  kind === 'multi' ? pair() : kind === 'roam' ? explore() : kind === 'online' ? goOnline() : explore(null, null, ride(), { id: solo(id)?.id ?? null, track: id, heat })
+  // the panel there says what it pays, and the player stays in free roam after the finish.
+  kind === 'multi' ? pair() : kind === 'roam' ? explore() : kind === 'online' ? goOnline() : explore(null, null, ride(), { id: course, track: solo().track, heat })
 }
 function begin(net, delay, chapter = null) {
   mode = net ? 'online' : 'solo'
@@ -1485,11 +1927,15 @@ function back() {
   else home()
 }
 $('close').onclick = back
-window.onblur = () => keys.clear()
+window.onblur = () => {
+  keys.clear()
+  if (spaceRevving || showroom.revving) stopShowroomRev()
+}
 // Keep the garage save (builds, records, settings) current when the page goes away.
 window.addEventListener('pagehide', () => leaving || save())
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && !leaving) save()
+  if (document.hidden) silenceShowroom()
 })
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && mode === 'solo' && !paused) pause()
@@ -1515,6 +1961,15 @@ window.onkeydown = (e) => {
     cards[cards.findIndex((c) => c.getAttribute('aria-pressed') === 'true') + (side ? 1 : -1)]?.click()
     return
   }
+  if (mode === 'garage' && $('overlay').hidden && !gated && e.code === 'Space' && !e.repeat) {
+    const tag = document.activeElement?.tagName
+    if (!['BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'A'].includes(tag)) {
+      e.preventDefault()
+      spaceRevving = true
+      startShowroomRev()
+      return
+    }
+  }
   if (mode === 'garage' && $('overlay').hidden && /^Digit[1-9]$/.test(e.code))
     selectCar(drivable[Number(e.code.slice(-1)) - 1])
   if (!gated && !(roaming && $('rw-panel')?.hidden === false)) {
@@ -1528,7 +1983,13 @@ window.onkeydown = (e) => {
   if (!e.repeat && (e.code === 'KeyW' || e.code === 'ArrowUp')) launchKey = performance.now() - start
   keys.add(e.code)
 }
-window.onkeyup = (e) => keys.delete(e.code)
+window.onkeyup = (e) => {
+  keys.delete(e.code)
+  if (e.code === 'Space' && spaceRevving) {
+    spaceRevving = false
+    stopShowroomRev()
+  }
+}
 function results(net) {
   const win = self.done && !self.busted && (!rival.done || self.time < rival.time)
   stage?.event(self.busted ? 'busted' : win ? 'job-won' : 'job-lost')
@@ -1556,7 +2017,8 @@ function results(net) {
     save()
     stage?.event('new-best')
   }
-  const pay = net || self.busted ? 0 : purse(id, win, units.length > 0)
+  // What the story's race parts and season pass add to it (legacy.js).
+  const { pay, why } = net || self.busted ? { pay: 0, why: '' } : purseOf(acctStorage, purse(id, win, units.length > 0), win)
   if (pay) wallet.earn(pay, tracks[id].name + (win ? ' win' : ' start fee'))
   if (net)
     setTimeout(() => {
@@ -1580,7 +2042,7 @@ function results(net) {
         ? ''
         : self.busted
           ? row('Purse', 'Forfeited')
-          : row(win ? 'Purse' : 'Start fee', '<span id="pay">+' + money(pay) + '</span>')) +
+          : row((win ? 'Purse' : 'Start fee') + (why ? '  •  ' + why : ''), '<span id="pay">+' + money(pay) + '</span>')) +
       (self.busted ? '<p>KSS units boxed you in. Keep moving when one is close.</p>' : '') +
       '<button class="action" id="again">' +
       (net ? 'New pairing' : 'Race again') +

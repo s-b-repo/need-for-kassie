@@ -11,6 +11,7 @@
 //                   one that falls on a Sunday moves to the Monday)
 //   season(date)    'summer' | 'autumn' | 'winter' | 'spring' (southern hemisphere)
 //   sun(date)       { rise, set } in hours, Johannesburg, to a few minutes
+//   declination(date)  where the sun stands, for the sky of that day (weather.js)
 //   storm(date, hour)  the chance of a Highveld thunderstorm that hour: summer afternoons, hardly ever in winter
 //   school(date)    true in the (approximate) Gauteng public school holidays
 //
@@ -67,6 +68,9 @@ export function sun(date) {
   return { rise: 6.05 - 0.85 * k, set: 18.22 + 0.78 * k }
 }
 
+// How far south the sun stands, in degrees, for weather.js: -23.4 at the December solstice, 23.4 in June.
+export const declination = (date) => -23.4 * cos((2 * PI * (dayOfYear(date) - 355)) / 365)
+
 // Highveld thunderstorms build on summer afternoons and break between two and seven; the winter is dry.
 const STORM_MONTH = [0.32, 0.28, 0.22, 0.12, 0.04, 0.01, 0.01, 0.02, 0.05, 0.14, 0.24, 0.3]
 export function storm(date, hour) {
@@ -81,8 +85,8 @@ export function school(date) {
   return (m === 11 && d >= 10) || (m === 0 && d <= 14) || (m === 2 && d >= 28) || (m === 3 && d <= 7) || (m === 5 && d >= 27) || (m === 6 && d <= 21) || (m === 9 && d >= 3 && d <= 12)
 }
 
-const festive = (date) => (date.getMonth() === 11 && date.getDate() >= 15) || (date.getMonth() === 0 && date.getDate() <= 6)
-const monthEnd = (date) => date.getDate() >= 25 || date.getDate() === 1
+export const festive = (date) => (date.getMonth() === 11 && date.getDate() >= 15) || (date.getMonth() === 0 && date.getDate() <= 6)
+export const monthEnd = (date) => date.getDate() >= 25 || date.getDate() === 1
 
 export function traffic(date, hour, { freeway = false } = {}) {
   const h = ((floor(hour) % 24) + 24) % 24, wd = date.getDay(), off = holiday(date)

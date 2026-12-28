@@ -707,3 +707,35 @@ test('hush: the pause menu silences the stage and the held line goes on where it
   assert.equal(started.length, count)
   s.dispose()
 })
+
+test('close-pass, thread, and hustle-mult scale playback pitch with streak/multiplier and stereo-pan near misses', async () => {
+  const { s, started, tick } = await stage()
+  tick(10)
+  s.event('close-pass', { side: 'left', streak: 1 })
+  const leftPass = started.at(-1)
+  assert.equal(leftPass.buffer.name, 'sfx-whoosh.ogg')
+  assert.ok(leftPass.to[0].to[0].pan.value < -0.5, 'left near-miss pans left')
+  const rate1 = leftPass.playbackRate.value
+
+  tick(1)
+  s.event('close-pass', { side: 'right', streak: 5 })
+  const rightPass = started.at(-1)
+  assert.ok(rightPass.to[0].to[0].pan.value > 0.5, 'right near-miss pans right')
+  assert.ok(rightPass.playbackRate.value > rate1 + 0.18, 'higher close-pass streak raises pitch')
+
+  tick(1)
+  s.event('thread', { streak: 4 })
+  const thr = started.at(-1)
+  assert.equal(thr.buffer.name, 'sfx-whoosh.ogg')
+  assert.ok(thr.playbackRate.value > rate1 + 0.18)
+
+  tick(1)
+  s.event('hustle-mult', { mult: 2 })
+  const m2 = started.at(-1)
+  tick(1)
+  s.event('hustle-mult', { mult: 7 })
+  const m7 = started.at(-1)
+  assert.equal(m7.buffer.name, 'sfx-combo-up.ogg')
+  assert.ok(m7.playbackRate.value > m2.playbackRate.value + 0.2, 'higher combo multiplier raises chime pitch')
+  s.dispose()
+})

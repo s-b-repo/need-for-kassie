@@ -99,13 +99,13 @@ test('eighteen cars are drivable (four of them won) and four KSS units are reser
   assert.equal(new Set(vehicles.map((v) => v.name)).size, 22)
   assert.ok(!known({ ...stock, vehicle: 22 }) && !known(null) && !valid({ ...stock, vehicle: 2.5 }) && !valid({ ...stock, vehicle: 6 }))
 })
-test('the bakkie launches hardest and shrugs off barriers, the rally hatch grips best', () => {
+test('the bakkie out-launches the town cars and shrugs off barriers, the rally hatch is worth its price', () => {
   const s = factory.slice(0, playable).map((b) => spec({ ...stock, vehicle: b.vehicle }))
   const [taxi, hatch, coupe, bakkie, rally] = s
-  assert.ok(s.every((x) => bakkie.acc >= x.acc) && bakkie.acc > taxi.acc)
+  assert.ok([taxi, hatch, coupe].every((x) => bakkie.acc > x.acc) && rally.acc > bakkie.acc)
   assert.ok(s.every((x) => bakkie.top <= x.top))
   assert.ok(s.every((x) => rally.grip >= x.grip) && rally.grip > hatch.grip)
-  assert.ok(coupe.top > rally.top && rally.top > hatch.top)
+  assert.ok(rally.top > coupe.top && coupe.top > hatch.top)
   const scrape = (vehicle) => {
     const c = car(7.3)
     c.v = 50

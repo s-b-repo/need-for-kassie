@@ -53,27 +53,84 @@ void main() {
 const DASHCAM = /* glsl */ `
 uniform sampler2D inputBuffer;
 uniform float uLens, uGrain, uTime, uVignette, uRush, uNight;
+uniform float uChroma, uRain, uGolden, uSlowmo, uPursuit;
+uniform vec3 uSunGlow; // xy: screen UV of low sun, z: golden forward-scatter weight
 varying vec2 vUv;
 float hash(vec2 p) {
   vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
   q += dot(q, q.yzx + 33.33);
   return fract((q.x + q.y) * q.z);
 }
+// Analytic windshield raindrop beads & trails (runs only when dashcam is active in rain).
+vec3 rainDrops(vec2 uv, float t, float scale) {
+  vec2 aspect = vec2(1.75, 1.0);
+  vec2 st = uv * aspect * scale;
+  float col = floor(st.x);
+  float seed = hash(vec2(col, scale));
+  st.y += t * (0.45 + seed * 0.45) + seed * 17.3;
+  vec2 id = floor(st);
+  vec2 f = fract(st) - 0.5;
+  float h = hash(id + scale * 19.1);
+  if (h < 0.46) return vec3(0.0);
+  float wx = (hash(id + 7.1) - 0.5) * 0.52 + sin(st.y * 1.4 + h * 6.283) * 0.08;
+  float wy = (fract(t * (0.28 + h * 0.35) + h * 9.7) - 0.5) * 0.65;
+  vec2 d = f - vec2(wx, wy);
+  float drop = smoothstep(0.24, 0.04, length(d * vec2(1.0, 1.45)));
+  // Thin wet trail above the bead as gravity pulls it down the windscreen.
+  float trail = smoothstep(0.11, 0.015, abs(d.x)) * smoothstep(-0.02, 0.06, d.y) * (1.0 - smoothstep(0.06, 0.44, d.y)) * 0.42;
+  return vec3(d * (drop * 1.15 + trail * 0.35), max(drop, trail));
+}
 void main() {
   // A wide dashcam lens bows straight lines and splits colour towards the corners.
   vec2 c = vUv - 0.5;
   float r2 = dot(c, c);
   vec2 uv = 0.5 + c * (1.0 + uLens * r2) / (1.0 + uLens * 0.5);
-  vec2 fringe = c * r2 * uLens * 0.012;
+  float rainBead = 0.0;
+  if (uRain > 0.01) {
+    vec3 r1 = rainDrops(uv, uTime, 8.5);
+    vec3 r2d = rainDrops(uv + vec2(0.37, 0.19), uTime * 1.22, 15.0);
+    uv = clamp(uv + (r1.xy * 0.022 + r2d.xy * 0.013) * uRain, 0.002, 0.998);
+    rainBead = clamp(r1.z * 0.7 + r2d.z * 0.5, 0.0, 1.0) * uRain;
+  }
+  vec2 fringe = c * (r2 * uLens * 0.012 + smoothstep(0.04, 0.45, r2) * uChroma);
   vec3 col = vec3(texture2D(inputBuffer, uv + fringe).r, texture2D(inputBuffer, uv).g, texture2D(inputBuffer, uv - fringe).b);
   if (uRush > 0.0) {
-    // At speed the edges of the frame streak towards the vanishing point, as on a real shutter.
+    // At speed (and boost/overdrive) the edges of the frame streak towards the vanishing point.
     vec2 streak = c * uRush * smoothstep(0.03, 0.42, r2);
     vec3 sum = col;
     for (int i = 1; i <= 4; i++) sum += texture2D(inputBuffer, uv - streak * float(i) * 0.25).rgb;
     col = sum / 5.0;
   }
-  col *= 1.0 - uVignette * smoothstep(0.18, 0.78, r2 * 1.6);
+  if (rainBead > 0.01) {
+    // Wet beads catch a crisp specular glint from lamps & sky.
+    col += vec3(0.055, 0.068, 0.085) * rainBead * (0.45 + 0.55 * (1.0 - uNight * 0.4));
+  }
+  if (uGolden > 0.01) {
+    float luma = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+    vec3 split = mix(vec3(0.985, 0.99, 1.018), vec3(1.055, 1.01, 0.945), smoothstep(0.08, 0.85, luma));
+    col *= mix(vec3(1.0), split, uGolden * 0.65);
+  }
+  if (uSunGlow.z > 0.01) {
+    vec2 sd = (uv - uSunGlow.xy) * vec2(1.55, 1.0);
+    float d2 = dot(sd, sd);
+    float halo = exp(-d2 * 3.4) * 0.22 + exp(-abs(sd.y) * 9.5 - abs(sd.x) * 1.7) * 0.075;
+    col += vec3(1.0, 0.66, 0.34) * (halo * uSunGlow.z);
+  }
+  if (uSlowmo > 0.01) {
+    float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(col, vec3(lum * 0.88, lum * 0.98, lum * 1.08), uSlowmo * 0.36);
+  }
+  float vig = uVignette + uSlowmo * 0.14;
+  col *= 1.0 - vig * smoothstep(0.18, 0.78, r2 * 1.6);
+  if (uPursuit > 0.01) {
+    // Subtle rear-pursuit blue/red strobe wash at the far left & right frame borders.
+    float rim = smoothstep(0.30, 0.52, abs(c.x)) * (0.4 + 0.6 * smoothstep(0.0, 0.45, abs(c.y) + 0.15));
+    float pulse = step(0.5, fract(uTime * 3.4));
+    float side = step(0.0, c.x);
+    float blue = (1.0 - side) * pulse + side * (1.0 - pulse) * 0.2;
+    float red = side * (1.0 - pulse) + (1.0 - side) * pulse * 0.2;
+    col += (vec3(0.08, 0.28, 0.95) * blue + vec3(0.95, 0.10, 0.08) * red) * (rim * uPursuit * 0.22);
+  }
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
   ${GRADE}
@@ -109,7 +166,12 @@ export function createPost(renderer) {
   const edges = new EffectPass(shot.camera, smaa)
   const dashcam = new ShaderPass(new THREE.ShaderMaterial({
     vertexShader: DASHCAM_VERT, fragmentShader: DASHCAM, depthTest: false, depthWrite: false, toneMapped: false,
-    uniforms: { inputBuffer: { value: null }, uLens: { value: 0 }, uRush: { value: 0 }, uNight: { value: 0 }, uGrain: { value: 0.02 }, uTime: { value: 0 }, uVignette: { value: 0.3 } },
+    uniforms: {
+      inputBuffer: { value: null }, uLens: { value: 0 }, uRush: { value: 0 }, uNight: { value: 0 },
+      uGrain: { value: 0.02 }, uTime: { value: 0 }, uVignette: { value: 0.3 },
+      uChroma: { value: 0 }, uRain: { value: 0 }, uGolden: { value: 0 }, uSlowmo: { value: 0 }, uPursuit: { value: 0 },
+      uSunGlow: { value: new THREE.Vector3(0.5, 0.5, 0) },
+    },
   }))
   for (const p of [shot, ao, grade, plainGrade, edges, dashcam]) composer.addPass(p)
   const u = dashcam.fullscreenMaterial.uniforms
@@ -120,9 +182,10 @@ export function createPost(renderer) {
   const out = {
     msaa: null,
     // options: { shade 0..1 (ambient occlusion), bloom, lens (0 none, about 0.5 dashcam), rush (speed
-    // streaks, 0..0.1), grain, vignette, night, time, plain (camera effects off: all of those off) }
+    // streaks, 0..0.1), grain, vignette, night, time, chroma, rain, golden, sunGlow, slowmo, pursuit,
+    // plain (camera effects off: all of those off) }
     render(world, camera, o = {}) {
-      if (o.plain) o = { plain: true, shade: 0, lens: 0, rush: 0, grain: 0, vignette: 0, night: 0, time: o.time }
+      if (o.plain) o = { plain: true, shade: 0, lens: 0, rush: 0, grain: 0, vignette: 0, night: 0, chroma: 0, rain: 0, golden: 0, slowmo: 0, pursuit: 0, sunGlow: null, time: o.time }
       renderer.getSize(css)
       if (!css.equals(seen)) { seen.copy(css); composer.setSize(css.x, css.y, false) }
       shot.mainScene = world
@@ -150,6 +213,13 @@ export function createPost(renderer) {
       u.uGrain.value = o.grain ?? 0.02
       u.uVignette.value = o.vignette ?? 0.3
       u.uTime.value = o.time ?? 0
+      u.uChroma.value = o.chroma ?? 0
+      u.uRain.value = o.rain ?? 0
+      u.uGolden.value = o.golden ?? 0
+      u.uSlowmo.value = o.slowmo ?? 0
+      u.uPursuit.value = o.pursuit ?? 0
+      if (o.sunGlow && o.sunGlow.length >= 3) u.uSunGlow.value.set(o.sunGlow[0], o.sunGlow[1], o.sunGlow[2])
+      else u.uSunGlow.value.set(0.5, 0.5, 0)
       const now = performance.now()
       composer.render(min(0.1, (now - last) / 1000))
       last = now

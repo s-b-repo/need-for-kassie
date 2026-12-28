@@ -4,6 +4,7 @@ import { wallet, money } from './career.js'
 import { createReputation } from './reputation.js'
 import { acts, cast, chapters, choices, missions, resolve, needs, shown, spoken, ending, court, courtCase, dealOutcome, sceneOf } from './saga.js'
 import { blueside } from './blueside.js'
+import { earned, leftBy } from './legacy.js'
 import { replies, nature, NATURE, sprints, foes, answerTime, QUICK, COMBO, createDirector, createView, allowed, setState, checkpoint, resume, collect } from './missionbeats.js'
 
 // The whole campaign lives in saga.js: three acts, their chapters, the scenes between them and the two choices.
@@ -252,6 +253,7 @@ export function campaign({race,exit,roam,voice=null,world=null}){
         <div class="sk-quote">${escape(complete?end.quote:s.quote)}<small>— ${escape(complete?end.speaker:s.speaker==='gogo'?'A gogo in Dube':s.speaker)}</small></div>
         <div class="sk-goal"><label>${complete?'Story complete':'Objective'}</label>
         <b>${complete?'Maseko Motor Works':escape(goal(s))}</b><small>${escape(prize)}</small></div>
+        <p class="sk-earned">${escape(complete?'What it left you works in free roam: Papers (F10), under Story.':s.reward+' in free roam: '+earned(s.id))}</p>
         <button class="sk-primary" id="sk-play">${next} &nbsp; ›</button>
       </div>
       <div class="sk-sequence">
@@ -486,16 +488,21 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     const play1=async id=>{const sc=sceneOf(id,{rating:rating(),captain:captain()});if(sc)await cutscene(sc,s)}
     for(const id of kase.scenes)await play1(id)
     let result=court.result[kase.verdict]??''
+    let verdict=kase.verdict
     if(kase.deal){
       const o=dealOutcome(await deal(s))
       if(o){
         await play1(o.scene)
         if(o.join)blueside.join('court')
-        else if(o.fine)wallet.fine(o.fine,'Court fine')
+        else{
+          blueside.refuse()
+          verdict='refused'
+          if(o.fine)wallet.fine(o.fine,'Court fine')
+        }
         result=o.result
       }
     }else if(kase.fine)wallet.fine(kase.fine,'Court fine')
-    blueside.hearing(kase.verdict)
+    blueside.hearing(verdict)
     display(`<div class="sk-shadow"></div>${portrait(progress)}
       <div class="sk-card">
       <label><em></em>Magistrate's court &nbsp; • &nbsp; ${escape(s.title)}</label>
@@ -553,6 +560,7 @@ export function campaign({race,exit,roam,voice=null,world=null}){
         ${fail?`<div class="sk-quote">“${escape(spoken(fail,rating()))}”<small>— ${escape(fail[0]==='gogo'?'Gogo':fail[0]??'')}</small></div>`:''}
         ${side?`<div class="sk-quote">${side.kept?'★ ':'✕ '}${escape(side.label)}<small>${side.kept?(first?'Side goal kept  +'+money(side.pay):'Side goal kept • Already collected'):'Side goal missed. Replay the chapter to try for it again.'}</small></div>`:''}
         <div class="sk-goal"><label>${won?'Unlocked':'Checkpoint'}</label><b>${escape(from?from.name:gain)}</b></div>
+        ${won?'<p class="sk-earned">'+escape(['In free roam: '+earned(s.id),base.choice&&flags[base.choice]?leftBy(base.choice,flags[base.choice]):''].filter(Boolean).join(' '))+'</p>':''}
         <button class="sk-primary" id="sk-next">${won?progress===stages.length?'Epilogue':'Next chapter':from?'Carry on':'Retry'} &nbsp; ›</button>
         ${from?'<button id="sk-restart">From the start</button>':''}
         <button id="sk-chapters">Chapters</button></div>`)

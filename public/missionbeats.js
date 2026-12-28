@@ -438,12 +438,23 @@ export const COMBO = 3 // this many in a row, and the next strike counts double
 
 // ---- free-roam work ------------------------------------------------------------------------------------------
 // The people behind the jobs on the board, each with a voice of their own. One line of each kind is picked.
+// heart, fire: how they talk to somebody whose answers in the story were mostly the one or the other.
 export const contacts = {
-  marshal: { name: 'Rank marshal', colour: '#7fd36b', open: ['Full load. They’ve paid, so they complain. Drive nicely.', 'Sixteen in, one bag of live chickens. Don’t ask.'], half: ['The back row says you missed a short cut. The back row is always right.', 'Somebody’s asleep on somebody. Gentle on the corners.'], late: ['They’re looking at their phones, driver. That’s bad.'], hurt: ['Those are people back there, not potatoes!'], won: ['All home. That’s a clean trip.'], lost: ['They got out and walked. Walked!'] },
-  ghost: { name: 'Ghost Plates', colour: '#8fd8ff', open: ['Nice and boring, please. Boring cars don’t get looked at.', 'You’ve got clean plates and a dirty boot. Drive like it’s the other way round.'], half: ['Half way. The yard’s light is on.', 'Someone’s asking on the radio about a car like yours. There are many cars like yours.'], late: ['The yard closes when I say, and I’m about to say.'], hurt: ['You’re denting the merchandise.'], seen: ['They’ve read the plate. Now you drive.'], clear: ['Off their screens. Lovely.'], won: ['Never saw you. Good work, nobody.'], lost: ['That car had a buyer. You didn’t.'] },
-  ledger: { name: 'The Ledger', colour: '#d3b36b', open: ['You were told what to do. You were not told why. Keep it like that.', 'The two in the back don’t make conversation. Neither do you.'], half: ['On schedule. We notice that.'], late: ['We do not write “late” in the book. We write a name.'], hurt: ['Quietly.'], seen: ['You have company. We do not.'], clear: ['Better.'], won: ['It is written down. You will be paid.'], lost: ['It is written down.'] },
-  fixer: { name: 'The Fixer', colour: '#ffb45c', open: ['Phone on the seat, eyes on the road. I’ll talk, you drive.', 'If anyone asks, you’re delivering pizza.'], half: ['Half way, and nobody’s crying. I’m proud of us.', 'I’ve got someone at the other end pretending to smoke.'], late: ['My guy has finished pretending to smoke. Hurry.'], hurt: ['Is the stuff okay? Are you okay? In that order.'], seen: ['Blue lights! Take a side street. Any side street!'], clear: ['They’ve lost you. I’d also like to be lost.'], won: ['Beautiful. Forget my number until I phone you.'], lost: ['We never spoke. Again.'] },
-  chaser: { name: 'The Fixer', colour: '#ffb45c', open: ['That’s them in front. Don’t follow, hit.', 'They think they’re only late for supper. Correct them.'], half: ['They’re limping! Again!'], late: ['If they reach the highway, I’m paying you in advice.'], hurt: ['Use THEIR car to stop their car.'], seen: ['KSS has noticed the noise.'], won: ['Stopped. Now walk away like you’re looking for a shop.'], lost: ['Gone. I could see them smiling.'] },
+  marshal: { name: 'Rank marshal', colour: '#7fd36b', open: ['Full load. They’ve paid, so they complain. Drive nicely.', 'Sixteen in, one bag of live chickens. Don’t ask.'], half: ['The back row says you missed a short cut. The back row is always right.', 'Somebody’s asleep on somebody. Gentle on the corners.'], late: ['They’re looking at their phones, driver. That’s bad.'], hurt: ['Those are people back there, not potatoes!'], won: ['All home. That’s a clean trip.'], lost: ['They got out and walked. Walked!'],
+    heart: { open: ['They asked for you by name, driver. Not for the taxi. For you.', 'There’s a gogo in front who says you once carried her bag. Drive like you still have it.'], won: ['They all said thank you at the door. Do you know how rare that is?'] },
+    fire: { open: ['They want the loud one. That’s you. Not too loud, there’s a baby.', 'Somebody painted your words on the back window. I’m not washing it off.'], won: ['All home, and you only insulted two people. I’m impressed.'] } },
+  ghost: { name: 'Ghost Plates', colour: '#8fd8ff', open: ['Nice and boring, please. Boring cars don’t get looked at.', 'You’ve got clean plates and a dirty boot. Drive like it’s the other way round.'], half: ['Half way. The yard’s light is on.', 'Someone’s asking on the radio about a car like yours. There are many cars like yours.'], late: ['The yard closes when I say, and I’m about to say.'], hurt: ['You’re denting the merchandise.'], seen: ['They’ve read the plate. Now you drive.'], clear: ['Off their screens. Lovely.'], won: ['Never saw you. Good work, nobody.'], lost: ['That car had a buyer. You didn’t.'],
+    heart: { open: ['I don’t usually say this. Drive safe.'], won: ['Quiet and polite. If you ever want honest work, don’t call me.'] },
+    fire: { open: ['Keep that mouth shut at the robots and nobody will remember you.'], won: ['Fast and rude. The buyer liked you.'] } },
+  ledger: { name: 'The Ledger', colour: '#d3b36b', open: ['You were told what to do. You were not told why. Keep it like that.', 'The two in the back don’t make conversation. Neither do you.'], half: ['On schedule. We notice that.'], late: ['We do not write “late” in the book. We write a name.'], hurt: ['Quietly.'], seen: ['You have company. We do not.'], clear: ['Better.'], won: ['It is written down. You will be paid.'], lost: ['It is written down.'],
+    heart: { open: ['You speak softly. We appreciate that in a driver.'], won: ['The family sends its thanks. It does not do that.'] },
+    fire: { open: ['You talk too much. You also drive very well. We have weighed it up.'], won: ['You said something clever to our man at the gate. He has written it down.'] } },
+  fixer: { name: 'The Fixer', colour: '#ffb45c', open: ['Phone on the seat, eyes on the road. I’ll talk, you drive.', 'If anyone asks, you’re delivering pizza.'], half: ['Half way, and nobody’s crying. I’m proud of us.', 'I’ve got someone at the other end pretending to smoke.'], late: ['My guy has finished pretending to smoke. Hurry.'], hurt: ['Is the stuff okay? Are you okay? In that order.'], seen: ['Blue lights! Take a side street. Any side street!'], clear: ['They’ve lost you. I’d also like to be lost.'], won: ['Beautiful. Forget my number until I phone you.'], lost: ['We never spoke. Again.'],
+    heart: { open: ['My mother says hello. You were kind to her on the phone. You weren’t supposed to phone her.'], won: ['You’re too nice for this work. Same time next week?'] },
+    fire: { open: ['No speeches this time. Okay, one speech. Short.'], won: ['They heard you before they saw you. It worked. Don’t ask me why.'] } },
+  chaser: { name: 'The Fixer', colour: '#ffb45c', open: ['That’s them in front. Don’t follow, hit.', 'They think they’re only late for supper. Correct them.'], half: ['They’re limping! Again!'], late: ['If they reach the highway, I’m paying you in advice.'], hurt: ['Use THEIR car to stop their car.'], seen: ['KSS has noticed the noise.'], won: ['Stopped. Now walk away like you’re looking for a shop.'], lost: ['Gone. I could see them smiling.'],
+    heart: { open: ['Ask them nicely to stop. Then hit them.'], won: ['Did you just ask that driver if he was okay? Go home. You’re too good for me.'] },
+    fire: { open: ['Say that thing you say. Then hit them.'], won: ['They’ll tell their children about you. With hand movements.'] } },
 }
 const BY = {
   taxi: 'marshal', parts: 'ghost', boost: 'ghost', plates: 'ghost', border: 'ghost', rival: 'chaser', tracker: 'chaser', cable: 'chaser', van: 'chaser', inkabi: 'chaser',
@@ -451,14 +462,17 @@ const BY = {
   'convoy-hit': 'chaser', 'cabinet-raid': 'chaser', 'deputy-hit': 'chaser', 'senate-hit': 'chaser', 'president-hit': 'chaser',
   'blue-decoy': 'fixer', 'hush-money': 'fixer', 'toll-dash': 'fixer', 'blackout-run': 'fixer', 'copper-convoy': 'fixer', 'spaza-drop': 'fixer',
 }
-// The beats of a free-roam job, in the shape of a drive, or null for a race.
+// The beats of a free-roam job, in the shape of a drive, or null for a race. job.contact: somebody of its own who
+// talks to him, in the shape of the contacts above.
 export function jobBeats(job, random = Math.random) {
   if (!job || job.race || job.racers || job.kind === 'dash') return null
-  const c = contacts[BY[job.id] ?? (job.load ? 'fixer' : job.kind === 'stop' ? 'chaser' : job.kind === 'run' ? 'fixer' : '')]
+  const c = job.contact ?? contacts[BY[job.id] ?? (job.load ? 'fixer' : job.kind === 'stop' ? 'chaser' : job.kind === 'run' ? 'fixer' : '')]
   if (!c) return null
   const one = (list) => (list?.length ? [[c.name, list[Math.floor(random() * list.length) % list.length]]] : undefined)
   const all = (list) => list?.map((text) => [c.name, text])
-  return { colour: c.colour, open: one(c.open), half: one(c.half), late: one(c.late), hurt: all(c.hurt), seen: all(c.seen), clear: all(c.clear), won: one(c.won)?.[0], lost: one(c.lost)?.[0] }
+  // Half the time the first and the last word are meant for the way he talks.
+  const own = (kind) => { const mine = c[state.tone]?.[kind]; return one(mine && random() < 0.5 ? mine : c[kind]) }
+  return { colour: c.colour, open: own('open'), half: one(c.half), late: one(c.late), hurt: all(c.hurt), seen: all(c.seen), clear: all(c.clear), won: own('won')?.[0], lost: one(c.lost)?.[0] }
 }
 
 // ---- the director -------------------------------------------------------------------------------------------

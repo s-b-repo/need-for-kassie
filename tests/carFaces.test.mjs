@@ -33,10 +33,11 @@ test('every option of a part has a name and a price on every car', () => {
   assert.equal(partName(10, 'wing', 3), 'Ducktail')
 })
 
-test('the new spoilers drive like the old ones of their size', () => {
+test('every spoiler is a trade of its own: more grip always costs top speed', () => {
   const at = (wing) => { const b = { ...stock, wing }; assert.ok(valid(b)); const { top, grip } = spec(b); return { top, grip } }
-  assert.deepEqual(at(3), at(1))
-  assert.deepEqual(at(4), at(2))
+  // From the one that costs least to the one that holds best: stock, ducktail, lip, GT wing, swan neck.
+  const row = [0, 3, 1, 2, 4].map(at)
+  for (let i = 1; i < row.length; i++) assert.ok(row[i].top < row[i - 1].top && row[i].grip > row[i - 1].grip, String(i))
   assert.ok(at(2).top < at(0).top && at(2).grip > at(0).grip)
 })
 

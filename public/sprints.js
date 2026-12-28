@@ -87,7 +87,8 @@ export const sprints = [
     ],
   },
   // Free-roam courses beyond the arcade three (J, then S, in free roam). track: null; they pay their own
-  // purse to the winner and fee to everyone else, half as much again with police heat.
+  // purse to the winner, a share of it to second and third and the fee to everyone else who finishes (racepay.js).
+  // The arcade three pay three times their arcade purse out here.
   {
     id: 'sandton',
     track: null,
@@ -96,8 +97,8 @@ export const sprints = [
     from: 'Rivonia Road',
     to: 'West Street',
     text: 'Glass towers and fast money: north up Rivonia Road, west along Grayston Drive, and back down West Street to the line by Sandton City.',
-    purse: 3200,
-    fee: 320,
+    purse: 9600,
+    fee: 960,
     metres: 3146,
     par: 120,
     gates: [
@@ -116,8 +117,8 @@ export const sprints = [
     from: 'Smit Street',
     to: 'Kotze Street',
     text: 'From Braamfontein into Hillbrow: east the length of Smit Street, up Twist Street and back west along Kotze Street to Constitution Hill.',
-    purse: 2600,
-    fee: 260,
+    purse: 7800,
+    fee: 780,
     metres: 2511,
     par: 100,
     gates: [
@@ -137,8 +138,8 @@ export const sprints = [
     from: 'Madiba Street',
     to: 'Madiba Street',
     text: 'A lap of the Pretoria city centre round Church Square: east on Madiba Street, down Sisulu Street, back along Pretorius Street and up Bosman Street.',
-    purse: 2800,
-    fee: 280,
+    purse: 8400,
+    fee: 840,
     metres: 2900,
     par: 125,
     gates: [
@@ -159,8 +160,8 @@ export const sprints = [
     from: 'Chris Hani Road',
     to: 'Chris Hani Road',
     text: 'Flat out across Soweto: four and a half kilometres east along the dual carriageway of Chris Hani Road, from Klipspruit to the far side of Pimville.',
-    purse: 3600,
-    fee: 360,
+    purse: 10800,
+    fee: 1080,
     metres: 4626,
     par: 160,
     gates: [
@@ -179,8 +180,8 @@ export const sprints = [
     from: 'Jean Avenue',
     to: 'Gerhard Street',
     text: 'Round the lake: down Jean Avenue, across on South Street, up West Avenue past Centurion Lake and back along Gerhard Street.',
-    purse: 3400,
-    fee: 340,
+    purse: 10200,
+    fee: 1020,
     metres: 3653,
     par: 145,
     gates: [

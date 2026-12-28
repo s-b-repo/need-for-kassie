@@ -188,6 +188,17 @@ export function decode(rows, tile, names = []) {
   return { lines, points }
 }
 
+// The filling stations of the whole file, one where two are mapped on the same forecourt.
+export function stationsOf(file) {
+  const out = [], kind = KINDS.indexOf('fuel')
+  for (const [id, rows] of Object.entries(file?.tiles ?? {})) {
+    if (!rows.some((r) => r[0] === kind)) continue
+    const [tx, ty] = id.split('_').map(Number)
+    for (const p of decode(rows.filter((r) => r[0] === kind), { tx, ty }).points) if (!out.some((o) => abs(o.x - p.x) < 45 && hypot(o.x - p.x, o.z - p.z) < 45)) out.push({ x: p.x, z: p.z })
+  }
+  return out
+}
+
 // Whether the map has a roof over a point: the canopy of a toll plaza, mapped as a building carried over the road.
 function roofed(city, x, z) {
   for (const t of city.tiles?.values() ?? []) {
@@ -1315,8 +1326,13 @@ export function createBarriers({ scene = null, low = false, stamp = '', base, da
   // The speed cameras laid out now: [{ x, z, h, signs: [{ x, z, h }] }].
   const speedCameras = () => [...sites.values()].map(({ plan: p }) => ({ ...pick(p.items.speedcam[0]), signs: p.items.camsign.map(pick) }))
   const pick = ({ x, z, h }) => ({ x, z, h })
+  let stationList = null
   const api = { group, add, remove, update, pieces, covers, collide, walls, blocks, lend, shelters, crossings, rise, humps, counts, speedCameras, ready, dispose, trainNear: null,
     // The toll gantries and plazas standing now, for tollgates.js; set tollModels once it draws them.
-    tolls: () => [...tiles.values()].flatMap((e) => e.plan.tolls ?? []), tollVersion: () => tollVersion, tollModels: false, get loaded() { return !!file } }
+    tolls: () => [...tiles.values()].flatMap((e) => e.plan.tolls ?? []), tollVersion: () => tollVersion, tollModels: false, get loaded() { return !!file },
+    // Every filling station in the province, { x, z }: the mapped points, whether their streets are loaded or not.
+    get stations() { return (stationList ??= file ? stationsOf(file) : null) ?? [] },
+    // The power lines file as it is on disk, once it is here: the substations are in it (gridwork.js).
+    get powerLines() { return lines } }
   return api
 }

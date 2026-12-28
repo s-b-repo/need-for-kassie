@@ -46,6 +46,7 @@ const BARE_GARAGE_KEY = 'needForKassie'
 
 // The logical keys the game writes, for when a storage cannot be enumerated.
 const KNOWN_KEYS = [
+  GARAGE_KEY,
   'need-for-kassie:wallet:1',
   'need-for-kassie:career:1',
   'need-for-kassie:career:2',
@@ -68,9 +69,16 @@ const KNOWN_KEYS = [
   'need-for-kassie:gun:1',
   'need-for-kassie:venues:1',
   'need-for-kassie:played:1',
+  'need-for-kassie:court:1',
+  'need-for-kassie:tolls:1',
+  'need-for-kassie:precincts:1',
   'need-for-kassie:online-consent:1',
   'need-for-kassie:adviews:1',
   'need-for-kassie:empire:1',
+  'need-for-kassie:fronts-seen:1',
+  'need-for-kassie:trade:1',
+  'need-for-kassie:property:1',
+  'need-for-kassie:taxifleet:1',
   'need-for-kassie:guild:1',
   'need-for-kassie:moderation:1',
   'need-for-kassie:freewill:1',
@@ -83,6 +91,31 @@ const KNOWN_KEYS = [
   'need-for-kassie:saga-tone:1',
   'need-for-kassie:tactical:1',
   'need-for-kassie:visions:1',
+  'need-for-kassie:worldclock:1',
+  'need-for-kassie:deeds:1',
+  'need-for-kassie:money:1',
+  'need-for-kassie:taxi:1',
+  'need-for-kassie:races:1',
+  'need-for-kassie:ghosts:1',
+  'need-for-kassie:cups:1',
+  'need-for-kassie:rivals:1',
+  'need-for-kassie:goals:1',
+  'need-for-kassie:tutor:1',
+  'need-for-kassie:drag:1',
+  'need-for-kassie:legacy:1',
+  'need-for-kassie:dossiers:1',
+  'need-for-kassie:tunes:1',
+  'need-for-kassie:wear:1',
+  'need-for-kassie:fuel:1',
+  'need-for-kassie:keepers:1',
+  'need-for-kassie:sugar:1',
+  'need-for-kassie:stokvel:1',
+  'need-for-kassie:mastery:1',
+  'need-for-kassie:description:1',
+  'need-for-kassie:kssfaces:1',
+  'need-for-kassie:grid:1',
+  'need-for-kassie:climate:1',
+  'need-for-kassie:view:1',
 ]
 // Simmonds Dash records are per vehicle: need-for-kassie:simmonds:1:<vehicle>.
 for (let v = 0; v < 24; v++) KNOWN_KEYS.push(`need-for-kassie:simmonds:1:${v}`)
@@ -110,6 +143,23 @@ function rawStorage() {
     return null
   }
 }
+
+// Which saves the browser refused (storage full or blocked). Most savers go on without a word, as a game
+// should; the page listens here so the player hears of it once (savewarn.js).
+const refused = new Set()
+let onRefused = null
+export function watchSaves(fn) {
+  onRefused = fn
+  fn?.(refused.size)
+}
+function outcome(key, ok) {
+  if (ok === !refused.has(key)) return
+  if (ok) refused.delete(key)
+  else refused.add(key)
+  onRefused?.(refused.size)
+}
+// False when there is no storage at all, and everything lives only as long as the page.
+export const canKeep = () => rawStorage() !== null
 
 const rawGet = (raw, k) => {
   try {
@@ -159,10 +209,11 @@ export function accountKey(id, key) {
   return key
 }
 export const accountPrefix = (id) => `${LEGACY_PREFIX}${id}:`
-// A legacy single-profile key: a need-for-kassie:* key that is not the registry. (Checked
-// only before any profile key exists, i.e. during the one-off migration.)
+const PROFILE_KEY = /^need-for-kassie:p\d+:/
+// A legacy single-profile key: a need-for-kassie:* key that is not the registry or already
+// namespaced under a profile id. (Checked during migration.)
 export const isLegacyKey = (key) =>
-  typeof key === 'string' && key.startsWith(LEGACY_PREFIX) && key !== REGISTRY_KEY
+  typeof key === 'string' && key.startsWith(LEGACY_PREFIX) && key !== REGISTRY_KEY && !PROFILE_KEY.test(key)
 
 const cleanName = (name, fallback = 'Player') => {
   const n = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 24)
@@ -279,7 +330,9 @@ export function createAccounts(rawIn) {
         getItem: (k) => rawGet(raw, accountKey(target, k)),
         setItem: (k, v) => {
           // Fails as localStorage does, so the savers can say that nothing was kept.
-          if (!rawSet(raw, accountKey(target, k), v)) throw new Error('Storage unavailable')
+          const key = accountKey(target, k), ok = rawSet(raw, key, v)
+          outcome(key, ok)
+          if (!ok) throw new Error('Storage unavailable')
         },
         removeItem: (k) => rawRemove(raw, accountKey(target, k)),
         // This profile's logical keys (handy for checks and tools; unused by the modules).

@@ -21,7 +21,7 @@ import { vehicles, lights, drivable, factory, spec } from '../public/model.js'
 import { BOOT } from '../public/inventory.js'
 import { VEHICLE_BUILT } from '../public/impacts.js'
 import { prices } from '../public/career.js'
-import { makeCar, drive } from '../public/handling.js'
+import { makeCar, drive, street } from '../public/handling.js'
 
 const memory = () => {
   const m = new Map()
@@ -186,7 +186,7 @@ test('expanded fleet, glow colours, animated glow modes, and drift tuning', () =
   const runCar = (drift) => {
     const c = makeCar(0, -100, 0)
     c.vx = 0; c.vz = -26; c.speed = 26
-    const s = spec(factory[17])
+    const s = street(spec(factory[17])) // the car as the open world drives it
     for (let i = 0; i < 60; i++) drive(c, { gas: 1, brake: 0, dir: 1, hand: i < 12 }, s, { dt: 1 / 60, assist: 1, drift }, city)
     return Math.abs(c.slide)
   }

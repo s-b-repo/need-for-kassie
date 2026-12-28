@@ -212,8 +212,8 @@ export function createGuild(storage = null, opts = {}) {
   const now = typeof opts.now === 'function' ? opts.now : Date.now
   const idFn = typeof opts.idFn === 'function' ? opts.idFn : () => safeId(now)
   const maxMembers = Number.isInteger(opts.maxMembers) && opts.maxMembers >= 2 && opts.maxMembers <= MAX_MEMBERS ? opts.maxMembers : MAX_MEMBERS
-  const defaultId = cleanPeerId(opts.memberId) ?? 'local-player'
-  const defaultName = cleanText(opts.memberName, 24) || 'Driver'
+  let defaultId = cleanPeerId(opts.memberId) ?? 'local-player'
+  let defaultName = cleanText(opts.memberName, 24) || 'Driver'
 
   let state = loadGuild(storage, maxMembers)
 
@@ -344,6 +344,61 @@ export function createGuild(storage = null, opts = {}) {
     }
     save()
     return { ok: true, guild: snapshot() }
+  }
+
+  function setMe(peerId, memberName) {
+    const pid = cleanPeerId(peerId)
+    if (!pid) return { ok: false, error: 'invalid-peer' }
+    const cleanName = memberName !== undefined ? cleanText(memberName, 24) : ''
+    const prevDefault = defaultId
+    defaultId = pid
+    if (cleanName) defaultName = cleanName
+    if (!state) return { ok: true, me: pid, previous: prevDefault, guild: null }
+
+    const prev = state.me
+    if (prev === pid) {
+      if (cleanName && state.members.has(pid)) {
+        state.members.get(pid).name = cleanName
+        state.updatedAt = now()
+        save()
+      }
+      return { ok: true, me: pid, previous: prev, guild: snapshot() }
+    }
+
+    const oldMember = state.members.get(prev)
+    const existing = state.members.get(pid)
+    state.members.delete(prev)
+    state.invites.delete(pid)
+
+    let migrated
+    if (oldMember && existing) {
+      const rank = rankIndex(oldMember.rank) >= rankIndex(existing.rank) ? oldMember.rank : existing.rank
+      migrated = {
+        id: pid,
+        name: cleanName || oldMember.name || existing.name || defaultName,
+        rank,
+        joinedAt: Math.min(oldMember.joinedAt, existing.joinedAt),
+      }
+    } else if (oldMember) {
+      migrated = {
+        ...oldMember,
+        id: pid,
+        name: cleanName || oldMember.name,
+      }
+    } else {
+      migrated = { id: pid, name: cleanName || defaultName, rank: 'runner', joinedAt: now() }
+    }
+
+    state.members.set(pid, migrated)
+    state.me = pid
+    for (const inv of state.invites.values()) {
+      if (inv.by === prev) inv.by = pid
+    }
+    if (state.lastRally?.by === prev) state.lastRally.by = pid
+    if (state.lastCallout?.by === prev) state.lastCallout.by = pid
+    state.updatedAt = now()
+    save()
+    return { ok: true, me: pid, previous: prev, guild: snapshot() }
   }
 
   function leave() {
@@ -498,9 +553,10 @@ export function createGuild(storage = null, opts = {}) {
     if (typeof goalId !== 'string') return { ok: false, error: 'invalid-goal' }
     const goal = state.goals.find((g) => g.id === goalId)
     if (!goal) return { ok: false, error: 'invalid-goal' }
-    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > MAX_TX) return { ok: false, error: 'invalid-amount' }
+    if (!Number.isSafeInteger(amount) || amount <= 0) return { ok: false, error: 'invalid-amount' }
     const wasDone = goal.done
-    goal.progress = Math.min(goal.target, goal.progress + amount)
+    const add = Math.min(amount, Math.max(0, goal.target - goal.progress))
+    goal.progress = Math.min(goal.target, goal.progress + add)
     let completedNow = false
     if (!wasDone && goal.progress >= goal.target) {
       goal.done = true
@@ -619,9 +675,13 @@ export function createGuild(storage = null, opts = {}) {
   }
 
   return {
+    get me() {
+      return state ? state.me : defaultId
+    },
     get goals() {
       return state ? state.goals.map((g) => ({ ...g })) : []
     },
+    setMe,
     create,
     join,
     leave,

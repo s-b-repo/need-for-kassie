@@ -288,6 +288,17 @@ aside {
     0 1.6rem 4rem #0008;
   overflow: hidden;
 }
+/* Subtle bottom scroll fade right above the save bar so clipped parts read as scrollable. */
+aside::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0.45rem;
+  bottom: 3.65rem;
+  height: 2.3rem;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(12, 15, 19, 0) 0%, rgba(12, 15, 19, 0.92) 100%);
+}
 .tabs {
   height: 4.25rem;
   border-bottom: 1px solid var(--line);
@@ -314,11 +325,26 @@ aside {
   background: #ffce3808;
 }
 #parts {
-  padding: 1.36rem 1.8rem 0;
+  padding: 1.1rem 1.45rem 2.4rem 1.8rem;
   /* Appearance carries every part, so the list scrolls rather than runs under the edge. */
   height: calc(38rem - 4.25rem - 3.65rem); /* the tabs above, the save bar below */
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: rgba(255, 206, 56, 0.38) transparent;
+}
+#parts::-webkit-scrollbar {
+  width: 5px;
+}
+#parts::-webkit-scrollbar-track {
+  background: transparent;
+}
+#parts::-webkit-scrollbar-thumb {
+  background: rgba(255, 206, 56, 0.34);
+  border-radius: 99px;
+}
+#parts::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 206, 56, 0.65);
 }
 .row,
 .save,
@@ -327,7 +353,7 @@ aside {
   justify-content: space-between;
 }
 .row {
-  height: 3.3rem;
+  height: 3.05rem;
   border-top: 1px solid var(--line);
   color: #c4cdd8;
   font-size: 1rem;
@@ -377,15 +403,20 @@ aside {
   text-transform: uppercase;
 }
 .swatch {
-  margin: 0.78rem 0 1.26rem;
+  margin: 0.62rem 0 1.05rem;
 }
 .swatch button {
-  height: 2.4rem;
-  width: 2.4rem;
+  height: 2.35rem;
+  width: 2.35rem;
   border-radius: 0.43rem;
   border: 1px solid #ffffff29;
   box-shadow: inset 0 -0.3rem 0.3rem #0002;
   font-size: 1.45rem;
+  transition: transform 0.12s ease, border-color 0.14s ease;
+}
+.swatch button:hover {
+  transform: translateY(-1px);
+  border-color: #ffffff88;
 }
 .swatch .chosen {
   outline: 0.17rem solid #fff;
@@ -729,6 +760,7 @@ p {
   color: var(--accent);
   border-color: var(--accent);
   background: linear-gradient(#2a2415f0, #15130df0);
+  box-shadow: 0 0 0.9rem #ffce382e, inset 0 1px 0 #ffce3844;
 }
 #feedback {
   position: absolute;
@@ -760,6 +792,11 @@ p {
 }
 .choice .trackName strong {
   font-size: 1.8rem;
+}
+.choice .trackName em {
+  all: unset;
+  font: 500 0.88rem/1.2 Space, sans-serif;
+  color: #98a9bb;
 }
 #cash {
   width: auto;
@@ -883,13 +920,28 @@ kbd {
 }
 /* The courses: each with its skyline, its name and its length in columns. */
 article:has(#track0) {
-  width: 48rem;
+  width: 74rem;
+}
+/* Eight courses, two abreast, and the police under them. */
+#dialogContent:has(#track0) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+#dialogContent:has(#track0) .choice {
+  margin: 0;
+}
+#dialogContent:has(#track0) .trackName small {
+  letter-spacing: 0.04em;
+}
+#dialogContent #heat {
+  grid-column: 1 / -1;
 }
 .choice:has(canvas) {
   display: grid;
-  grid-template-columns: 10rem 1fr auto 1.4rem;
-  gap: 1.3rem;
-  padding: 0 1.2rem 0 0;
+  grid-template-columns: 8.5rem 1fr auto 1rem;
+  gap: 1rem;
+  padding: 0 1rem 0 0;
   overflow: hidden;
 }
 .choice canvas {
@@ -917,3 +969,122 @@ article .pair .action + .action {
 article .pair .action + .action:hover {
   background: #ffffff24;
 }
+/* The measured figures under the car's name (tuneview.js), and the class on each card of the strip. */
+#spec { flex-wrap: wrap; row-gap: 0.5rem; }
+#spec .klassy { display: flex; align-items: center; gap: 0.5rem; }
+#spec .klass { font-size: 1.35rem; }
+#spec .klassy.class-up .klass {
+  box-shadow: 0 0 1.2rem #ffce38bb;
+  animation: class-up-pop 0.55s cubic-bezier(0.2, 1.5, 0.35, 1) both;
+}
+@keyframes class-up-pop {
+  0% { transform: scale(0.85); filter: brightness(1.55); }
+  55% { transform: scale(1.22); filter: brightness(1.3); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+/* Interactive 3D showroom controls (showroom.js): sits cleanly between the turntable car and #fleet at 1280x720. */
+#showroom-bar {
+  position: absolute;
+  left: 3.4rem;
+  top: 36.8rem;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+#showroom-bar button {
+  position: relative;
+  height: 2.3rem;
+  padding: 0 0.9rem;
+  border: 1px solid #ffffff26;
+  border-radius: 99px;
+  background: linear-gradient(160deg, #161b23dd, #0c1016e6);
+  backdrop-filter: blur(8px);
+  color: #dce4ee;
+  font-size: 0.82rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#showroom-bar button:hover {
+  color: #fff;
+  border-color: #ffffff80;
+}
+#showroom-bar button.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  box-shadow: 0 0 0.85rem #ffce382e;
+}
+#showroom-bar #sr-rev {
+  min-width: 6.2rem;
+  border-color: #ffce3866;
+  color: #fff3c4;
+}
+#showroom-bar #sr-rev i {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  transform: scaleX(0);
+  transform-origin: left;
+  background: linear-gradient(90deg, #45ffd044 0%, #ffce3877 65%, #ff5a3c99 100%);
+  pointer-events: none;
+}
+#showroom-bar #sr-rev span {
+  position: relative;
+  z-index: 1;
+}
+#showroom-bar #sr-rev.active {
+  border-color: #ff8a3d;
+  color: #fff;
+  box-shadow: 0 0 1.15rem #ff7b2b55;
+}
+/* 2D fallback tactile feedback when WebGL turntable is off. */
+#coupe.revving svg {
+  animation: coupe-rev 0.09s ease-in-out infinite alternate;
+}
+@keyframes coupe-rev {
+  from { transform: translateY(0) rotate(-0.35deg); }
+  to { transform: translateY(-0.12rem) rotate(0.35deg); }
+}
+#coupe.honk-flash svg {
+  animation: coupe-honk 0.3s ease-out;
+}
+@keyframes coupe-honk {
+  0% { filter: drop-shadow(0 0.45rem 0.23rem #0006) brightness(1.3); }
+  100% { filter: drop-shadow(0 0.45rem 0.23rem #0006) brightness(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #spec .klassy.class-up .klass,
+  #coupe.revving svg,
+  #coupe.honk-flash svg { animation: none; }
+}
+#spec .up { color: #7be0a6; font-weight: 700; margin-left: 0.3rem; }
+#spec .down { color: #ff9d86; font-weight: 700; margin-left: 0.3rem; }
+.fleet-rail button { position: relative; }
+#parts .row:has(+ .tactical-desc) { border-bottom: 0; }
+.fleet-rail u { position: absolute; right: 0.6rem; top: 0.5rem; text-decoration: none; font-size: 0.86rem; }
+/* The page My car, and the ring on a card (mastery.js). */
+.fleet-rail s { position: absolute; right: 2.2rem; top: 0.42rem; text-decoration: none; }
+.fleet-rail s svg { width: 1.5rem; height: 1.5rem; fill: none; }
+.fleet-rail s text { fill: #fff; }
+#parts .mend { width: 8.2rem; font-size: 0.95rem; }
+#parts .mend[aria-pressed='true'] b { background: var(--accent); color: #101607; }
+#parts .row:has(.mend) small { display: block; margin: 0.1rem 0 0; }
+#parts .domend { width: 100%; margin: 0.7rem 0 0.3rem; padding: 0.8rem; border-radius: 0.45rem; background: var(--accent); color: #101607; font-size: 1rem; }
+#parts .domend:disabled { background: #ffffff14; color: #aab7c8; cursor: default; }
+#parts .know { height: auto; min-height: 2.5rem; font-size: 0.86rem; gap: 0.8rem; }
+#parts .know small { white-space: nowrap; }
+#parts .know.got small { color: #7be0a6; }
+
+/* The browser refused to keep the player's progress (savewarn.js). */
+#save-warning {
+  position: fixed; left: 50%; top: 14px; transform: translateX(-50%); z-index: 200;
+  display: flex; gap: 14px; align-items: center; max-width: min(620px, calc(100vw - 28px));
+  padding: 12px 14px; border-radius: 6px; border-left: 4px solid #ff5d5d;
+  background: #1b1014; color: #fff; font: 600 14px/1.45 system-ui, sans-serif;
+}
+#save-warning[hidden] { display: none; }
+#save-warning button { flex: none; padding: 6px 12px; border: 1px solid #ffffff55; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }

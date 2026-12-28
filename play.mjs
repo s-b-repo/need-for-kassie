@@ -252,6 +252,10 @@ local.on('upgrade', (req, socket, head) => {
 let port = 42770
 local.on('error', (e) => {
   if (e.code === 'EADDRINUSE' && port < 42780) listen(++port)
+  else if (e.code === 'EADDRINUSE') {
+    console.error('The game is already running too many times: ports 42770 to 42780 on this machine are all in use. Close the other windows of the game and start it again.')
+    process.exit(1)
+  }
   else throw e
 })
 function listen(n) {

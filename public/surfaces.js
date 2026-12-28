@@ -2,6 +2,7 @@
 // gravel, weathering, tar fractures, fine pigment variation. Mipmaps remove distant sparkle.
 import * as THREE from './three.module.min.js'
 import { rng } from './roam.js'
+import { power, POWER_VERTEX } from './powermap.js'
 
 export function detailTexture(size=512) {
   const random = rng(190947)
@@ -216,8 +217,10 @@ const paving = /* glsl */ `
     diffuseColor.rgb*=1.-.26*gPaveWet;
     gPaveBump=((-seam*.028+(grain.a-.5)*.012+(kerb?.016*smoothstep(.03,.075,p.x):0.))*nearDetail)*(1.-uSnow*.85);
   }
-  // Settled snow on the paving and margins, patchy with the ground's own variation.
-  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.82,.87),uSnow*.8*(.65+.35*speck(floor(vSurface.xz*.45))));
+  // Settled snow on the paving and margins, patchy with the ground's own variation + subtle crystal sparkle.
+  float paveSnow=uSnow*.8*(.65+.35*speck(floor(vSurface.xz*.45)));
+  float paveGlint=paveSnow*smoothstep(.94,.995,speck(floor(vSurface.xz*7.2)))*(1.-smoothstep(8.,34.,length(vViewPosition)))*(1.-uNight*.55);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.83,.89)+vec3(.14,.17,.22)*paveGlint,paveSnow);
 `
 const road = /* glsl */ `
   // What this street is made of (roadwear.js): 0 worn tar, 1 fresh, 2 brick, 3 raw, 4 gravel; and its width.
@@ -316,18 +319,31 @@ const road = /* glsl */ `
   float pool=clamp(smoothstep(.41,.75,tar.g+.19*(stone.g-.5)),0.,1.)*uWet*(isBrick?.55:1.);
   float roadFar=length(vViewPosition);
   float roadNear=1.-smoothstep(9.,52.,roadFar);
+  // Ploughed/packed darker tyre-track ruts along each lane's wheel paths when snow settles,
+  // keeping road lanes clearly readable from kerbs and snowy verges.
+  float snowRut=0.;
+  if(uSnow>.04&&wide>2.5){
+    float laneW=clamp(wide/max(1.,floor(wide/3.3+.45)),2.8,4.2);
+    float inL=fract(lay.x/laneW);
+    float rutL=1.-smoothstep(.045,.155,abs(inL-.27));
+    float rutR=1.-smoothstep(.045,.155,abs(inL-.73));
+    snowRut=max(rutL,rutR)*smoothstep(.15,.75,brim)*(.68+.32*tar.g)*uSnow;
+  }
   // The slope comes from 2x2 pixel derivatives: more grain than this shows as a woven pattern, not as stone.
-  float roadBump=((stone.a-.5)*.007*bare+(stone.r-.5)*.004*bare+(tar.g-.5)*.011-tar.b*.013*bare+paint*.008+streetBump)*roadNear*(1.-pool*.94)*(1.-uSnow*.85);
+  float roadBump=((stone.a-.5)*.007*bare+(stone.r-.5)*.004*bare+(tar.g-.5)*.011-tar.b*.013*bare+paint*.008+streetBump)*roadNear*(1.-pool*.94)*(1.-uSnow*.85)-snowRut*.014*roadNear;
   // Dry asphalt stays authentically matte; damp non-puddle tarmac drops satin; puddles mirror crisply.
   float trackSheen=bare*smoothstep(.48,.76,stone.g)*0.11*(1.-uSnow);
   float dryRoadRough=mix(mix(streetRough,streetRough-.13,trackSheen*3.5),isGravel||isRaw?.6:.36,uWet*(1.-uSnow));
   float gRoadRough=mix(dryRoadRough,mix(.42,.048,pool),max(pool,crackSeal*.55));
   gRoadRough=mix(gRoadRough,.28,oilSpot*(.35+.65*uWet));
   gRoadRough=mix(gRoadRough,.88,uSnow*.85);
-  diffuseColor.rgb*=1.-.42*pool-.14*uWet*(1.-pool)-.12*oilSpot;
-  // Settled snow lies patchy on the tar, thinner over the paint (the markings slush through first).
+  gRoadRough=mix(gRoadRough,.34,snowRut*.75);
+  diffuseColor.rgb*=1.-.42*pool-.14*uWet*(1.-pool)-.12*oilSpot-.22*snowRut;
+  // Settled snow lies patchy on the tar, thinner over markings and carved clear along wheel ruts, with cold micro-sparkle.
   float drift=smoothstep(.3,.78,tar.g*.55+stone.g*.45);
-  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.84,.9),uSnow*(.62+.33*drift)*(1.-.3*paint));
+  float snowCover=uSnow*(.62+.33*drift)*(1.-.3*paint)*(1.-.68*snowRut);
+  float snowSpark=snowCover*(1.-snowRut)*smoothstep(.935,.995,speck(floor(vSurface.xz*7.5+stone.rg*2.)))*roadNear*(1.-uNight*.55);
+  diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.8,.85,.92)+vec3(.16,.18,.22)*snowSpark,snowCover);
 `
 const roof = /* glsl */ `
   vec4 dust=texture2D(uPatina,vSurface.xz*.074);
@@ -545,8 +561,10 @@ const facade=/* glsl */ `
   diffuseColor.rgb=mix(mix(base,glass,has*.42),wall,opacity);
   gWindow=clear*opacity;
   gPaneJitter=(speck(cell*1.7+seed*512.)-.5)*(tower?.055:.025);
-  gLit=clear*opacity*step(mix(.97,.66,uNight),r)*uNight*uLights;
-  gShopGlow=(shop&&!entry?clear*opacity*step(.24,r)*uNight*uLights*.55:0.);
+  // Without power (powermap.js) a few buildings run a generator; in the others there is a candle here and there.
+  float mains=max(vPower,max(step(.96,fract(seed*37.7)),.3*step(.92,fract(r*13.7))));
+  gLit=clear*opacity*step(mix(.97,.66,uNight),r)*uNight*uLights*mains;
+  gShopGlow=(shop&&!entry?clear*opacity*step(.24,r)*uNight*uLights*mains*.55:0.);
 `
 const reflection=/* glsl */ `
   // Analytic sky and distant skyline blocks, with per-pane glass warp for architectural curtain walls.
@@ -570,7 +588,7 @@ const reflection=/* glsl */ `
 // neon: the night-sign module (neon.js), or null. It adds sign light and reflections to the ground.
 export function applySurfaces(scene,materials,uniforms,neon=null){
   const patina=detailTexture(), turf=turfTexture()
-  const shared={uPatina:{value:patina},uTurf:{value:turf},uSkyTint:{value:scene.fog?.color??new THREE.Color(.6,.72,.9)},uLights:{value:1},...uniforms}
+  const shared={uPatina:{value:patina},uTurf:{value:turf},uSkyTint:{value:scene.fog?.color??new THREE.Color(.6,.72,.9)},uLights:{value:1},...power.uniforms,...uniforms}
   const effects={walls:facade,paving,roads:road,land:earth('.55'),roofs:roof,ground:earth('1.')}
   for(const [name,material] of Object.entries(materials)){
     const walls=name==='walls',paved=name==='paving'
@@ -580,12 +598,12 @@ export function applySurfaces(scene,materials,uniforms,neon=null){
     material.onBeforeCompile=s=>{
       Object.assign(s.uniforms,shared)
       s.vertexShader=s.vertexShader.replace('#include <common>',
-        '#include <common>\nvarying vec3 vSurface;'+varyings+(walls?'attribute vec4 bay;':worn?'attribute vec4 wear;':''))
+        '#include <common>\nvarying vec3 vSurface;'+varyings+(walls?POWER_VERTEX+'\nvarying float vPower;attribute vec4 bay;':worn?'attribute vec4 wear;':''))
         // Where roots lift the surface (city.js bend) the light must follow its slope.
         .replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>'+(worn?'\nobjectNormal=normalize(objectNormal-vec3(wear.z,0.,wear.w)*.01);':''))
-        .replace('#include <begin_vertex>','#include <begin_vertex>\nvSurface=(modelMatrix*vec4(position,1.)).xyz;'+(walls?'vBay=bay;':paved?'vPave=uv;':worn?'vWear=wear;':''))
+        .replace('#include <begin_vertex>','#include <begin_vertex>\nvSurface=(modelMatrix*vec4(position,1.)).xyz;'+(walls?'vBay=bay;vPower=powerAt(vSurface.xz);':paved?'vPave=uv;':worn?'vWear=wear;':''))
       s.fragmentShader=s.fragmentShader.replace('#include <common>',
-        '#include <common>\n'+helpers+varyings+(walls?'float gWindow; float gLit; float gShopGlow; float gPaneJitter; float gFacadeBump; float gFacadeRough;':''))
+        '#include <common>\n'+helpers+varyings+(walls?'varying float vPower; float gWindow; float gLit; float gShopGlow; float gPaneJitter; float gFacadeBump; float gFacadeRough;':''))
         .replace('#include <color_fragment>','#include <color_fragment>\n'+effects[name])
       if(walls)s.fragmentShader=s.fragmentShader
         .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(gFacadeRough,.078,gWindow);')

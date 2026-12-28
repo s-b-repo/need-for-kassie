@@ -26,7 +26,7 @@ import { createSkyLight } from './skylight.js'
 import { createStreetMirror } from './reflect.js'
 import { useRenderer as compressTextures, dispose as endTextures } from './textures.js'
 
-const { min, max, round, sqrt } = Math
+const { min, max, round, sqrt, abs } = Math
 
 // The canvas has no multisampling of its own. On the normal setting every frame reaches it as post's
 // full-screen pass, already smoothed by SMAA, where canvas MSAA does nothing but hold a multisampled
@@ -55,7 +55,7 @@ export function detectSoftwareRenderer(renderer) {
 // - Tunes AO shade, film grain, vignette, and ultra-mode polish while capping software WebGL cost.
 export function calibrateLookOptions(options = {}, weather = null, { effects = 2, software = false } = {}) {
   const plain = !!options.plain || !effects
-  if (plain) return { ...options, plain: true, ultra: false, shade: 0, lens: 0, rush: 0, grain: 0, vignette: 0, night: 0 }
+  if (plain) return { ...options, plain: true, ultra: false, shade: 0, lens: 0, rush: 0, grain: 0, vignette: 0, night: 0, chroma: 0, rain: 0, golden: 0, slowmo: 0, pursuit: 0, sunGlow: null }
   const night = min(1, max(0, options.night ?? weather?.night ?? 0))
   const wetness = min(1, max(0, weather?.wetness ?? 0)) * (1 - min(1, max(0, weather?.snow ?? 0)))
   const cover = min(1, max(0, weather?.cover ?? 0))
@@ -76,14 +76,26 @@ export function calibrateLookOptions(options = {}, weather = null, { effects = 2
     ? min(ultra ? 0.98 : 0.92, rawShade * (1.06 - 0.16 * cover - 0.08 * night))
     : 0
 
+  // Reactive speed rush, boost/overdrive chromatic kick, dashcam rain droplets, slow-mo & pursuit wash.
+  const boost = min(1, max(0, options.boost ?? 0))
+  const surge = min(1, max(0, options.surge ?? 0))
+  const impact = min(1, max(0, options.impact ?? 0))
+  const baseRush = max(0, options.rush ?? 0)
+  const rush = min(ultra ? 0.105 : 0.092, baseRush + (effects > 1 ? boost * 0.022 + surge * 0.036 : 0))
+  const chroma = min(0.02, max(0, (options.chroma ?? 0) + boost * 0.007 + surge * 0.013 + impact * 0.012))
+  const dashCam = (options.lens ?? 0) > 0.15
+  const liveRain = weather?.rain ?? (weather?.kind === 'rain' ? 0.65 : weather?.kind === 'storm' ? 1 : 0)
+  const rain = !software && dashCam ? min(1, max(0, options.rain ?? liveRain)) : 0
+  const slowmo = min(1, max(0, options.slowmo ?? 0))
+  const pursuit = min(1, max(0, options.pursuit ?? 0))
+
   // Subtle dynamic vignette & cleaner daylight film grain (sensor grain lifts naturally at night).
-  const rush = min(ultra ? 0.085 : 0.075, max(0, options.rush ?? 0))
   const rawVignette = options.vignette ?? 0.26
   const vignette = rawVignette > 0 ? min(0.56, max(0.08, rawVignette + 0.04 * golden + 0.05 * night + rush * 0.7)) : 0
   const rawGrain = options.grain ?? 0.014
   const grain = rawGrain > 0 ? min(0.055, max(0.004, rawGrain * (0.72 + 0.34 * night + 0.1 * flash))) : 0
 
-  return { ...options, plain: false, ultra, shade, bloom, rush, vignette, grain, night }
+  return { ...options, plain: false, ultra, shade, bloom, rush, vignette, grain, night, chroma, rain, golden, slowmo, pursuit }
 }
 
 export function createRenderer({ canvas, low = false }) {
@@ -140,7 +152,7 @@ export function createKeeper(level) {
   return k
 }
 
-export function createLook({ renderer, scene, camera, weather = null, low = false, settings, unseen = null, needless = null }) {
+export function createLook({ renderer, scene, camera, weather = null, low = false, settings, unseen = null, needless = null, shadows = true }) {
   // Sun shadows. Switching them changes every lit material's shader, so only the pause menu does it.
   let sunShadows = null
   const castShadows = (on) => {
@@ -150,7 +162,7 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
       try { sunShadows = createSunShadows({ renderer, scene, camera, sun: weather.sun, unseen, needless }) } catch (e) { console.error('shadows', e) }
     }
   }
-  castShadows(true)
+  castShadows(shadows)
 
   // The physical sky. Its tables take a moment to build; the weather's own palette fills in until then.
   let air = null
@@ -174,6 +186,21 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
     } catch (e) { console.error('post', e) }
   }
   const keeper = createKeeper(settings.effects)
+  const sunVec = new THREE.Vector3(), camFwd = new THREE.Vector3(), sunGlow = [0.5, 0.5, 0]
+  function updateSunGlow(eye, golden) {
+    sunGlow[2] = 0
+    if (!(golden > 0.04) || !weather?.sunDirection || !eye?.getWorldDirection) return sunGlow
+    eye.getWorldDirection(camFwd)
+    const align = camFwd.dot(weather.sunDirection)
+    if (align <= 0.15) return sunGlow
+    sunVec.copy(eye.position).addScaledVector(weather.sunDirection, 1000).project(eye)
+    const margin = max(0, max(abs(sunVec.x) - 0.85, abs(sunVec.y) - 0.85))
+    const onScreen = max(0, 1 - margin * 1.45)
+    sunGlow[0] = sunVec.x * 0.5 + 0.5
+    sunGlow[1] = sunVec.y * 0.5 + 0.5
+    sunGlow[2] = min(1, golden * max(0, (align - 0.15) / 0.85) * onScreen)
+    return sunGlow
+  }
 
   return {
     get post() { return post },
@@ -201,6 +228,15 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
       if (weather) sunShadows?.update(weather.lightDirection)
       environment?.update()
     },
+    // One picture from another camera (a cut scene round the car), through the same passes: straight to the canvas,
+    // every material in the street would need a second shader.
+    from(eye, options) {
+      if (post) {
+        const tuned = calibrateLookOptions(options, weather, { effects: settings.effects, software })
+        if (!tuned.plain) tuned.sunGlow = updateSunGlow(eye, tuned.golden)
+        post.render(scene, eye, tuned)
+      } else renderer.render(scene, eye)
+    },
     draw(options, { dt = 0, busy = false, began = 0 } = {}) {
       if (!post) {
         renderer.render(scene, camera)
@@ -208,6 +244,7 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
       }
       try {
         const tuned = calibrateLookOptions(options, weather, { effects: settings.effects, software })
+        if (!tuned.plain) tuned.sunGlow = updateSunGlow(camera, tuned.golden)
         post.render(scene, camera, tuned)
       } catch (e) {
         console.error('post', e)

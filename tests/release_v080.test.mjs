@@ -10,7 +10,7 @@ import { createEmpire } from '../public/empire.js'
 
 test('expanded customization catalogs keep backwards compatibility and new ranges', () => {
   assert.equal(parts.tint.length, 10)
-  assert.equal(parts.coat.length, 8)
+  assert.equal(parts.coat.length, 10) // eight sold, two that the crews' last jobs give (contracts.js)
   assert.equal(parts.finish.length, 8)
   assert.equal(parts.calipers.length, 8)
   assert.equal(parts.glowZone.length, 6)
@@ -81,7 +81,7 @@ test('v0.8.0 logic bug regressions: world.js bindings, empire return value, i2p 
   assert.ok(!worldSrc.includes('entry.id.slice'), 'mod.list uses entry.peerId, never entry.id')
   assert.ok(!worldSrc.includes('EMPIRE_BIZ'), 'unused EMPIRE_BIZ import removed')
   assert.ok(worldSrc.includes('const cool = (1 + empire.perks().heatDecayBonus) *') && worldSrc.includes('coolChase(chase, dt, cool)'), 'heatDecayBonus uses factor >= 1')
-  assert.ok(worldSrc.includes("ev.outcome === 'held'"), 'raid-expired checks ev.outcome')
+  assert.ok(readFileSync('public/empireLife.js', 'utf8').includes("n.outcome === 'held'"), 'raid-expired checks the outcome')
   assert.ok(worldSrc.includes('Guild deposit refund'), 'guild deposit refunds wallet on failure or partial cap')
 
   const floraSrc = readFileSync('public/flora.js', 'utf8')

@@ -20,8 +20,15 @@
 // Prices: a base price per option (PRICES), times the car's class: 1 + sqrt(car price / 40 000), so a
 // part for the Highveld RS costs about five times the same part for the Vaya 16. Looks are cheap,
 // performance and protection dear. An option priced 0 (the standard part, no graphics, no armour) is free.
+// Two captains of the Street Ladder change them for whoever has beaten them (ladder.js perks): crew price on
+// every part, and pearl and chrome paint for nothing. So does a car he knows well (mastery.js): both together never
+// take more than a fifth off.
 import { parts, factory, vehicles } from './model.js'
 import { prices as carPrices } from './career.js'
+import { perks, PERK_PARTS } from './ladder.js'
+import { partsCut, PARTS_MOST } from './mastery.js'
+
+const { max } = Math
 
 export const STORAGE_KEY = 'need-for-kassie:upgrades:1'
 // A number: every option of the part costs that. A list: the price of each option, in the part's order.
@@ -35,7 +42,7 @@ export const PRICES = {
   engine: [0, 2800, 4200],
   tyres: [0, 1600, 1400],
   boost: [0, 2200, 1900],
-  coat: [0, 700, 900, 1600, 4500, 1100, 2200, 1800],
+  coat: [0, 700, 900, 1600, 4500, 1100, 2200, 1800, 0, 0],
   tint: [0, 350, 600, 900, 750, 750, 800, 800, 950, 1400],
   stance: [0, 1200, 1500],
   front: [0, 900, 1300, 2200],
@@ -48,7 +55,17 @@ export const PRICES = {
   armour: [0, 7000, 18000],
   glass: [0, 2500, 12000],
   casing: [0, 2200, 5500],
+  stage: [0, 6000, 14000, 30000],
+  turbo: [0, 5000, 12000],
+  gears: [0, 3200, 3200],
+  brakes: [0, 2400, 5200],
+  springs: [0, 1800, 2200],
+  weight: [0, 3500],
+  diff: [0, 3800, 6500],
 }
+// Parts where the next one is built on the one before: what was paid for the best one below comes off the price.
+const BUILT_ON = ['stage']
+const FREE_COATS = [3, 4] // pearl and chrome
 export const PARTS = Object.keys(parts).filter((k) => k !== 'vehicle')
 
 // The price class of a car: 1 for the cheapest, about 5 for the Highveld RS. A car with no price (a new one
@@ -97,24 +114,31 @@ export function createUpgrades(storage = memory()) {
     const base = list(part, level)
     return Number.isFinite(base) && (base === 0 || (factory[car]?.[part] ?? 0) === level)
   }
+  const crewPrice = (car, part, level) => {
+    const p = perks(storage)
+    return p.has('paint') && part === 'coat' && FREE_COATS.includes(level) ? 0 : max(1 - PARTS_MOST, (p.has('parts') ? PERK_PARTS : 1) * (1 - partsCut(storage, car)))
+  }
   const shop = {
     cost(car, part, level) {
       if (!validCar(car) || !validPart(part, level)) return Infinity
       const base = list(part, level)
       if (!Number.isFinite(base)) return Infinity
-      return free(car, part, level) ? 0 : round50(base * classOf(car))
+      return free(car, part, level) ? 0 : round50(base * classOf(car) * crewPrice(car, part, level))
     },
     owns(car, part, level) {
       if (!validCar(car) || !validPart(part, level)) return false
       return free(car, part, level) || !!owned[car]?.[part]?.includes(level)
     },
     price(car, part, level) {
-      return shop.owns(car, part, level) ? 0 : shop.cost(car, part, level)
+      if (shop.owns(car, part, level)) return 0
+      let below = 0
+      if (BUILT_ON.includes(part)) for (let l = level - 1; l > 0; l--) if (shop.owns(car, part, l)) { below = shop.cost(car, part, l); break }
+      return Math.max(0, shop.cost(car, part, level) - below)
     },
     buy(car, part, level, wallet) {
       if (!validCar(car) || !validPart(part, level)) return { ok: false, reason: 'part' }
       if (shop.owns(car, part, level)) return { ok: false, reason: 'owned' }
-      const paid = shop.cost(car, part, level)
+      const paid = shop.price(car, part, level)
       if (!Number.isFinite(paid)) return { ok: false, reason: 'part' }
       if (!wallet?.spend?.(paid, shop.label(car, part, level))) return { ok: false, reason: 'cash' }
       ;((owned[car] ??= {})[part] ??= []).push(level)

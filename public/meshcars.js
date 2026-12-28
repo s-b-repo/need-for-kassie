@@ -111,7 +111,7 @@ function plate(text, colour) {
   s.renderOrder = 20
   return s
 }
-const unplate = (s) => { s?.material.map.dispose(); s?.material.dispose() }
+const unplate = (s) => { s?.material?.map?.dispose?.(); s?.material?.dispose?.() }
 
 // The front wheels, -1..1, from how fast the car is turning: the state sent has no steering in it.
 export const steerOf = (p) => max(-1, min(1, Math.atan((2.6 * (p.turn ?? 0)) / max(4, p.speed)) / 0.6))
@@ -138,8 +138,9 @@ export function createMeshCars({ scene, build = buildCar, now = () => performanc
       if (m.type !== 'mesh-car' || typeof m.id !== 'string' || !m.u) return
       const u = m.u, t = now()
       let c = cars.get(m.id)
-      if (!c) cars.set(m.id, (c = { states: [], mesh: null, models: [null, null], look: '', seen: t }))
+      if (!c) cars.set(m.id, (c = { states: [], mesh: null, models: [null, null], look: '', seen: t, packets: 0 }))
       c.seen = t
+      c.packets = (c.packets ?? 0) + 1
       c.dance = readDance(u)
       c.pvp = u.pvp === true
       const at = max(timed(c, u, t), (c.states.at(-1)?.at ?? -Infinity) + 1)
@@ -147,7 +148,7 @@ export function createMeshCars({ scene, build = buildCar, now = () => performanc
       if (c.states.length > KEEP) c.states.shift()
       // The build it wants; frame() builds it when the car is near enough and it is its turn.
       if (u.build) { c.want = JSON.stringify(u.build); c.build = u.build }
-      else if (!c.want && c.states.length > 40) c.want = '{}' // it never came: a plain car is better than none
+      else if (!c.want && c.packets > 40) c.want = '{}' // it never came: a plain car is better than none
     },
     frame({ dt = 0.016, night = 0, clock = 0, ground = null, from = null } = {}) {
       const t = now()
@@ -178,7 +179,16 @@ export function createMeshCars({ scene, build = buildCar, now = () => performanc
         if (!c.mesh) continue
         c.mesh.visible = near && t - c.seen < STALE
         const named = tag && c.mesh.visible && away < TAG
-        if (named && !c.plate) { c.plate = plate(tag(id), c.pvp ? '#ff5d5d' : '#31eac4'); if (c.plate) scene?.add(c.plate) }
+        if (c.plate && c.platePvp !== c.pvp) {
+          scene?.remove(c.plate)
+          unplate(c.plate)
+          c.plate = null
+        }
+        if (named && !c.plate) {
+          c.plate = plate(tag(id), c.pvp ? '#ff5d5d' : '#31eac4')
+          c.platePvp = c.pvp
+          if (c.plate) scene?.add(c.plate)
+        }
         if (c.plate) c.plate.visible = !!named
         if (!c.mesh.visible) continue
         const y = Number.isFinite(p.y) ? p.y : ground?.(p.x, p.z) ?? 0

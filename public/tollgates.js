@@ -7,7 +7,7 @@
 //
 //   const gates = createTollgates({ scene, low })
 //   gates.sync(barriers.tolls())            whenever barriers.tollVersion has changed
-//   gates.update(dt, { car, traffic })      moves the booms; returns [{ name, speed }] for those the player broke
+//   gates.update(dt, { car, traffic, out })   out(toll): it has no power, and its booms stand up. Moves the booms; returns [{ name, speed }] for those the player broke
 //   gates.moving                            the instanced meshes, for instanceCull.js
 //
 // A gantry's own frame: x to the right of the traffic, y up, z back towards the cars coming.
@@ -117,17 +117,20 @@ export function plazaKit(t) {
   }
   return k
 }
-// One boom for each lane, turning on the island at the driver's right hand.
+// One boom for each lane, turning on the island at the driver's right hand (or on the outer islands when narrow lanes have none between them).
 export function lanesOf(t) {
   const n = t.lanes, lane = t.width / n, inner = t.offs.length === n + 1, out = []
   for (let i = 0; i < n; i++) {
     const back = !t.oneway && i >= n / 2 // a two-way road: the right half comes towards us
-    if (!inner && i !== (back ? n - 1 : 0) && n > 2) continue
-    const left = i === 0 ? -t.width / 2 : -t.width / 2 + i * lane, right = left + lane
-    const edge = back ? (i === 0 ? t.offs[0] : left) : i === n - 1 ? right + 0.8 : right
+    if (!inner && i !== 0 && i !== n - 1) continue
+    const left = -t.width / 2 + i * lane, right = left + lane
     const s = back ? -1 : 1 // which way the traffic goes, along the road's heading
-    const px = edge - s * 0.36
-    out.push({ px, pz: -s * 2.9, s, mid: (left + right) / 2, half: lane / 2, len: max(1.6, abs((back ? right : left) - px) - 0.75), up: 0, broken: 0, seen: false })
+    // Which side of the lane holds the post: +1 on the lane's right (+x), −1 on its left (−x).
+    const post = inner ? s : i === 0 ? -1 : 1
+    const edge = post < 0 ? (i === 0 ? t.offs[0] : left) : i === n - 1 ? t.offs[t.offs.length - 1] : right
+    const px = edge - post * 0.36
+    const far = post < 0 ? right : left
+    out.push({ px, pz: -s * 2.9, s, post, mid: (left + right) / 2, half: lane / 2, len: max(1.6, abs(far - px) - 0.75), up: 0, broken: 0, seen: false })
   }
   return out
 }
@@ -191,14 +194,15 @@ export function createTollgates({ scene, low = false, nameAt = () => '' }) {
     for (const t of list) if (!live.has(t)) build(t)
     still = false
   }
-  function update(dt, { car, traffic = null }) {
+  function update(dt, { car, traffic = null, out = null }) {
     const news = []
     let n = 0, moved = !still
     for (const { t, gates, frame, f } of live.values()) {
       if (!gates.length || abs(t.x - car.x) > REACH || abs(t.z - car.z) > REACH) continue
       const near = hypot(t.x - car.x, t.z - car.z) < 260, r = [cos(t.h), sin(t.h)]
       const here = (x, z) => [(x - t.x) * f[0] + (z - t.z) * f[1], (x - t.x) * r[0] + (z - t.z) * r[1]]
-      if (near) for (const g of gates) g.seen = false
+      const free = !!out?.(t)
+      if (near || free) for (const g of gates) g.seen = free
       // A car in a gate's lane: how far it still has to go to the boom (negative: past it).
       const visit = (x, z, y, fn) => {
         if (abs(y - t.y) > 3) return
@@ -226,8 +230,8 @@ export function createTollgates({ scene, low = false, nameAt = () => '' }) {
         if (g.broken > 0) M.copy(frame).multiply(T.makeRotationY(g.lie[2]).setPosition(g.lie[0], 0.12, g.lie[1]))
         else {
           const e = g.up * g.up * (3 - 2 * g.up)
-          // Out over the lane, to the driver's left of the post, and up.
-          M.copy(frame).multiply(T.makeRotationY(g.s > 0 ? PI : 0).setPosition(g.px, 1.08, g.pz)).multiply(S.makeRotationZ(e * 1.48))
+          // Out over the lane, from the post across it, and up.
+          M.copy(frame).multiply(T.makeRotationY((g.post ?? g.s) > 0 ? PI : 0).setPosition(g.px, 1.08, g.pz)).multiply(S.makeRotationZ(e * 1.48))
         }
         M.multiply(S.makeScale(g.len, 1, 1)).toArray(booms.instanceMatrix.array, 16 * n++)
       }

@@ -75,7 +75,17 @@ export function stopArms(node) {
 }
 // Metres from the middle of the junction to the stop line of an approach.
 export const stopLine = (arm) => max(3.4, arm.line - 2.6)
+// Robots somebody holds for him, as the KSS does for an ambulance: green along heading h and red across it until `until`
+// (the traffic's clock, the same as signal()'s time). A dead robot works while it is held.
+const held = new Map()
+export const hold = (node, h, until) => { held.set(node, { h, until }) }
+export function release(time = Infinity) { for (const [node, w] of held) if (w.until <= time) held.delete(node) }
+// Load-shedding: which robots have no power now, (node) => true. Whatever the menu makes of the others, these are out.
+let out = null
+export const outage = (fn) => { out = fn }
 export function modeOf(node,mode=0){
+  if (held.size && held.has(node)) return 'live'
+  if (out?.(node)) return 'dark'
   return mode===1 ? 'live' : mode===2 ? 'dark' : mode===3 ? 'metro' : layout(node).fault
 }
 export function armFor(node,h) {
@@ -88,16 +98,30 @@ export function armFor(node,h) {
   return best
 }
 export function signal(node,h,time,mode=0) {
-  const kind=modeOf(node,mode)
+  const kind=modeOf(node,mode), way=held.size ? held.get(node) : null
+  if(way) return abs(cos(h-way.h))>.707 ? 'green':'red'
   if(kind==='dark' || kind==='flash') return kind
+  // A race comes through town: its lookouts hold the robot for the way it goes (racefield.js).
+  if(node.wave!==undefined){
+    const ours=abs(cos(h-node.wave))>=.707
+    return kind==='metro' ? (ours?'go':'hold') : ours?'green':'red'
+  }
   const {axis,key,demo}=layout(node)
   const cross=abs(cos(h-axis))<.707
   if(kind==='metro'){
     const t=(time+(demo?11:key%18)+(cross?9:0))%18
     return t<7.7 ? 'go':'hold'
   }
-  const t=(time+key%32+(cross?16:0))%32
+  const t=phase(node,h,time)
   return t<12?'green':t<14.5?'amber':'red'
+}
+// Where a robot is in its round of 32 seconds for somebody coming from h.
+const phase=(node,h,time)=>{const {axis,key}=layout(node);return (time+key%32+(abs(cos(h-axis))<.707?16:0))%32}
+// Seconds until it turns green for him, 0 while it is. null when nobody can say: it is out, flashing, or held.
+export function untilGreen(node,h,time,mode=0){
+  if(modeOf(node,mode)!=='live' || node.wave!==undefined || held.has(node)) return null
+  const t=phase(node,h,time)
+  return t<12?0:32-t
 }
 // In-game first-arrival queue. Grant a single crossing, then clear the box before
 // the next vehicle enters. Discard a waiting car if it has left or been recycled.
@@ -162,7 +186,7 @@ export class DriverSignals {
     if(!a.passed && gap<=7 && gap>=-1 && car.speed<.65 && ['red','dark','flash','hold','stop'].includes(code)) a.stopped=true
     if(sign) action=a.stopped?'proceed':'stop'
     else if(kind==='dark'||kind==='flash'){
-      if(!a.passed) a.granted = gap>=-1 && traffic.order.mayEnter(node,-1,traffic.time,gap,car.speed)
+      if(!a.passed && !a.granted) a.granted = gap>=-1 && traffic.order.mayEnter(node,-1,traffic.time,gap,car.speed)
       action=a.granted?'proceed':a.stopped?'wait':'stop'
     }
     let event=null

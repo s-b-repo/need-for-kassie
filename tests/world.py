@@ -164,8 +164,10 @@ try:
         until("__roam.car.speed < 1")
         key("c")
         until("!document.querySelector('#rw-cam').hidden")
+        # The day has a weather of its own (climate.js): K goes on from whatever it is.
+        before = js("__roam.weather.kind")
         key("k")
-        until("__roam.weather.kind === 'cloudy'")
+        until("__roam.weather.kind !== '" + before + "'")
         key("c")
         key("c")
         key("c")

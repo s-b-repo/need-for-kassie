@@ -91,8 +91,16 @@ These are not chapters: they never move the chapter count, and they play as 3D c
   - **Caught again:** R6,000, or on the blue side the lieutenant makes it go away, once.
   - The chapter is then retried as before.
 - **The blue side.** KSS jobs in free roam (raid rides, runner stops, witness escorts, cable bakkies, dawn raids, the boss car). Six ranks from Informant to Task force liaison, with a cut scene at each promotion (`blue-rank-1..5`). Mokoena is a captain from Kestrel on, as in Act II. Failing three of the first five jobs ends the deal (`blue-ended`, R6,000).
+  - **The same deal without the story.** In free roam a bust with a peak of five stars or more, or with the docket at Wanted or worse, ends before the magistrate, at most once in five busts and never before the first chapter is won. The four scenes are the story's, with lines for this bust (`bluework.js` `courtScenes`); where no scene can play, Mokoena sends a text. Saying no costs R5,000 and she asks again another time. Where the story has made her a captain she is one here too.
+  - **Two lives.** Nobody stops Sbu from working for the crews as well. What Mokoena hears of it is `blueside.suspicion`, 0 to 100: at 60 the warning (`blue-warning`), at 100 a sting, and the deal is over. It can be bought back after a while on the job board, dearer every time.
+  - **The work goes round.** One open job is always the one she needs now: the one he has done least, first on the board and paid 25 % more. A boss who was caught is with his lawyer for forty minutes of driving (each network has its own), and The Ledger takes twenty before it moves another bag.
+  - **The jobs.** The ten jobs are driven in `kssjobs.js` (props in `kssprops.js`), with their numbers in `bluework.js`; the board, the court, the dash light and the captain are in `kss.js`.
 - **The sweet shop.** Mama Sugar's front for the candy-shop network: the first run, getting paid, a box seized at a search, and the KSS raid on the shop (`sweets-*`).
-- **Wiring:** story.js plays the court scenes after a bust; game.js raids the first race and reports the bust; world.js plays the rank and sweet-shop scenes.
+- **Wiring:** story.js plays the court scenes after a bust; game.js raids the first race and reports the bust; world.js plays the sweet-shop scenes, and any scene a feature asks for (`host.playScene`); kss.js asks for the ranks, the warning and the court in free roam.
+
+## What the story leaves behind
+
+Every reward of a chapter, both answers of both choices and the way Sbu talked do something in free roam afterwards. What each one is, its number and its sentence are in `public/legacy.js` (pure, `tests/legacy.test.mjs`), and `legacylife.js` gives it to the city. The sentence stands under the reward on the mission card and the result card, and all of them together on the Story page of Papers ("What the story left you"). The first time one of them saves or pays something, it says so. All discounts together stop at 60 %.
 
 ## Inside the missions
 

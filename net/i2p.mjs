@@ -16,6 +16,7 @@ export const DEFAULT_I2P_PORT = 7656
 export const MAX_DISCOVERY_BYTES = 1536
 export const MAX_SAM_LINE_BYTES = 8192
 export const MAX_SAM_BUFFER_BYTES = 16384
+export const MAX_SKIP_DATAGRAM_BYTES = 65536
 
 const HEX64 = /^[0-9a-f]{64}$/
 const HEX16 = /^[0-9a-f]{16}$/
@@ -342,7 +343,22 @@ function validateDiscoveryRecord(raw, { compat, verifyRecord, now = Date.now, di
       return { ok: false, reason: 'invalid-verified-record' }
     }
     if (compat && clean.compat && clean.compat !== compat) return { ok: false, reason: 'compat-mismatch' }
-    return { ok: true, kind: 'record', record: clean, wire: encoded, bytes }
+    const signed = {
+      r: {
+        id: obj.r.id,
+        pow: obj.r.pow,
+        seq: obj.r.seq,
+        at: obj.r.at,
+        ttl: obj.r.ttl,
+        addrs: [...obj.r.addrs],
+        world: obj.r.world,
+        relay: obj.r.relay,
+        compat: obj.r.compat,
+        players: obj.r.players,
+      },
+      s: obj.s,
+    }
+    return { ok: true, kind: 'record', record: clean, signed, wire: encoded, bytes }
   }
 
   // Flat discovery records MUST be explicitly approved by verifyRecord; by default checkRecord rejects them.
@@ -403,7 +419,7 @@ export function samDatagramParse(lineOrFrame, payloadOrOpts, maybeOpts) {
 
   const checked = validateDiscoveryRecord(buf, opts)
   if (!checked.ok) return null
-  return { destination, record: checked.record, bytes: buf.length }
+  return { destination, record: checked.record, ...(checked.signed ? { signed: checked.signed } : {}), bytes: buf.length }
 }
 
 export function createI2pDiscovery({
@@ -491,6 +507,16 @@ export function createI2pDiscovery({
     }
   }
 
+  function abortSam() {
+    closeSocket()
+    status = 'unreachable'
+    if (startWait) {
+      const done = startWait
+      startWait = null
+      done({ ok: false, status: 'unreachable' })
+    }
+  }
+
   function recordSeenKey(rec) {
     const stamp = rec.seq ?? rec.at ?? rec.ts ?? 0
     return `${rec.id}:${stamp}:${rec.sig ?? ''}`
@@ -516,7 +542,7 @@ export function createI2pDiscovery({
     if (!old && records.size >= maxDisc) records.delete(records.keys().next().value)
     const ttlMs = (Number.isInteger(rec.ttl) ? rec.ttl : MAX_FLAT_AGE_MS / 1000) * 1000
     const atMs = rec.at ?? rec.ts ?? now()
-    records.set(rec.id, { record: rec, expiresAt: atMs + ttlMs })
+    records.set(rec.id, { record: rec, signed: parsed.signed ?? null, expiresAt: atMs + ttlMs })
     discovered++
   }
 
@@ -524,6 +550,7 @@ export function createI2pDiscovery({
     const parsed = parseSamLine(line)
     if (!parsed) {
       rejected++
+      if (line.startsWith('DATAGRAM RECEIVED')) abortSam()
       return
     }
     if (parsed.verb === 'HELLO REPLY') {
@@ -549,52 +576,85 @@ export function createI2pDiscovery({
         sessionReady = true
       } else {
         sessionReady = false
-        closeSocket()
-        status = 'unreachable'
+        abortSam()
       }
       return
     }
     if (parsed.verb === 'DATAGRAM RECEIVED') {
       const sizeStr = parsed.params.SIZE
-      if (sizeStr !== undefined) {
-        if (!/^\d{1,4}$/.test(sizeStr)) {
-          rejected++
-          return
-        }
-        const size = Number(sizeStr)
-        if (size <= 0 || size > MAX_DISCOVERY_BYTES) {
-          rejected++
-          return
-        }
-        pendingDg = { headerLine: line, size }
+      if (typeof sizeStr !== 'string' || !/^\d{1,5}$/.test(sizeStr)) {
+        rejected++
+        abortSam()
+        return
       }
+      const size = Number(sizeStr)
+      if (!Number.isInteger(size) || size < 0 || size > MAX_SKIP_DATAGRAM_BYTES) {
+        rejected++
+        abortSam()
+        return
+      }
+      if (size === 0) {
+        rejected++
+        return
+      }
+      if (size > MAX_DISCOVERY_BYTES) {
+        rejected++
+        pendingDg = { headerLine: null, size }
+        return
+      }
+      pendingDg = { headerLine: line, size }
     }
   }
 
   function onData(chunk) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8')
-    if (rawBuf.length + buf.length > MAX_SAM_BUFFER_BYTES) {
-      rawBuf = Buffer.alloc(0)
-      pendingDg = null
-      rejected++
-      return
-    }
-    rawBuf = Buffer.concat([rawBuf, buf])
+    let pos = 0
 
-    while (rawBuf.length > 0) {
+    while (pos < buf.length && sock) {
       if (pendingDg) {
-        if (rawBuf.length < pendingDg.size) break
-        const payload = rawBuf.subarray(0, pendingDg.size)
-        rawBuf = rawBuf.subarray(pendingDg.size)
+        if (pendingDg.headerLine === null) {
+          const skip = Math.min(pendingDg.size, buf.length - pos)
+          pendingDg.size -= skip
+          pos += skip
+          if (pendingDg.size === 0) pendingDg = null
+          continue
+        }
+        const need = pendingDg.size - rawBuf.length
+        if (buf.length - pos < need) {
+          if (rawBuf.length + (buf.length - pos) > MAX_SAM_BUFFER_BYTES) {
+            rejected++
+            abortSam()
+            return
+          }
+          rawBuf = rawBuf.length ? Buffer.concat([rawBuf, buf.subarray(pos)]) : Buffer.from(buf.subarray(pos))
+          break
+        }
+        const payload = rawBuf.length ? Buffer.concat([rawBuf, buf.subarray(pos, pos + need)]) : buf.subarray(pos, pos + need)
+        rawBuf = Buffer.alloc(0)
+        pos += need
         const { headerLine } = pendingDg
         pendingDg = null
         handleDatagram(headerLine, payload)
         continue
       }
-      const nl = rawBuf.indexOf(0x0a)
-      if (nl === -1) break
-      let lineBuf = rawBuf.subarray(0, nl)
-      rawBuf = rawBuf.subarray(nl + 1)
+      const nl = buf.indexOf(0x0a, pos)
+      if (nl === -1) {
+        if (rawBuf.length + (buf.length - pos) > MAX_SAM_BUFFER_BYTES) {
+          rejected++
+          abortSam()
+          return
+        }
+        rawBuf = rawBuf.length ? Buffer.concat([rawBuf, buf.subarray(pos)]) : Buffer.from(buf.subarray(pos))
+        break
+      }
+      if (rawBuf.length + (nl - pos) > MAX_SAM_BUFFER_BYTES) {
+        rejected++
+        abortSam()
+        return
+      }
+      let lineBuf = rawBuf.length ? Buffer.concat([rawBuf, buf.subarray(pos, nl)]) : buf.subarray(pos, nl)
+      rawBuf = Buffer.alloc(0)
+      pos = nl + 1
       if (lineBuf.length > 0 && lineBuf[lineBuf.length - 1] === 0x0d) lineBuf = lineBuf.subarray(0, lineBuf.length - 1)
       handleLine(lineBuf.toString('utf8'))
     }
@@ -707,7 +767,11 @@ export function createI2pDiscovery({
 
   function discover() {
     pruneExpired()
-    return [...records.values()].map((e) => ({ ...e.record, addrs: [...e.record.addrs] }))
+    return [...records.values()].map((e) => ({
+      ...e.record,
+      addrs: [...e.record.addrs],
+      ...(e.signed ? { signed: { r: { ...e.signed.r, addrs: [...e.signed.r.addrs] }, s: e.signed.s } } : {}),
+    }))
   }
 
   function stats() {

@@ -11,7 +11,17 @@
 //   crime.lock(key, i)        null, or { path, rank, crew, title } for the label on a locked part
 //   crime.settle(wallet)      pay every bonus and hand over every car earned so far, once each
 //
+// At the top of a crew it is contracts (contracts.js: three parts, one pay). played: seconds ever played.
+//   crime.sign(path, played)  takes one; crime.contract   { path, step, until, notes: { seen, bent, missed } } or null
+//   crime.part(played, { seen, bent })   a part is done -> { step, until } or { pay, stars, up } at the end
+//   crime.missed(played)      it went wrong: true while they let him try again
+//   crime.closed(path, played)   seconds until this crew will talk to him again
+//   crime.stars(path), crime.contracts(path)   crime.share(played)   what he is owed of the crews' business by now
+//   crime.lastJob(path)       is the last job there to be done    crime.finish(path)   it is done: its paint is his
+//
 import { activeStorage } from './accounts.js'
+import { perks as captains } from './ladder.js'
+import { PLANS, FINALES, REST, AGAIN, TRIES, STAR, MOST, SHARE, STARS, CLOSED, starsFor, shareOf, payFor } from './contracts.js'
 
 // Ranks are indexed from 0 (no standing). 'jobs' is the number of jobs that reaches the rank.
 // 'cars' index model.js vehicles; 'parts' are [key, index] pairs into model.js parts.
@@ -44,6 +54,9 @@ export const paths = {
   },
 }
 export const pathNames = Object.keys(paths)
+// The last stage of an engine is not sold over the counter: somebody has to vouch for him. Either crew does from its
+// third rank on, and so does any captain of the Street Ladder he has beaten.
+export const VOUCH = 2
 
 const key = 'need-for-kassie:crime:1'
 const most = 9999
@@ -70,18 +83,28 @@ export function createCrime(storage = memory()) {
   // The highest rank ever reached. Standing can slip; what a rank gave is never taken back.
   const best = Object.fromEntries(pathNames.map((p) => [p, 0]))
   let stored = true
+  const top = { done: {}, closed: {}, last: {}, at: null, now: null } // contracts done, crews that are cross, last jobs, the share's clock, the contract
   try {
     const s = JSON.parse(storage.getItem(key) ?? 'null')
     for (const p of pathNames) {
       jobs[p] = count(s?.jobs?.[p])
       best[p] = Math.max(rankOf(p, jobs[p]), Math.min(count(s?.best?.[p]), paths[p].ranks.length - 1))
     }
+    const c = s?.top ?? {}, time = (n) => (Number.isFinite(n) && n >= 0 ? n : 0)
+    for (const p of pathNames) {
+      top.done[p] = count(c.done?.[p])
+      top.closed[p] = time(c.closed?.[p])
+      top.last[p] = c.last?.[p] === true
+    }
+    if (Number.isFinite(c.at) && c.at >= 0) top.at = c.at
+    if (c.now && pathNames.includes(c.now.path) && [0, 1, 2].includes(c.now.step)) top.now = { path: c.now.path, step: c.now.step, until: time(c.now.until), notes: { seen: !!c.now.notes?.seen, bent: !!c.now.notes?.bent, missed: Math.min(TRIES, count(c.now.notes?.missed)) } }
   } catch {
     stored = false
   }
+  const signed = () => top.now || top.at !== null || pathNames.some((p) => top.done[p] || top.closed[p] || top.last[p])
   function save() {
     try {
-      storage.setItem(key, JSON.stringify({ jobs, best }))
+      storage.setItem(key, JSON.stringify({ jobs, best, ...(signed() && { top }) }))
       stored = true
     } catch {
       stored = false
@@ -91,6 +114,7 @@ export function createCrime(storage = memory()) {
   const known = (path) => Object.hasOwn(paths, path)
   const rank = (path) => (known(path) ? rankOf(path, jobs[path]) : 0)
   const reached = ({ path, rank: r }) => best[path] >= r
+  const lastCoat = (k, i) => (k === 'coat' ? pathNames.find((p) => FINALES[p].coat === i) : null)
   const crime = {
     onchange: null,
     get stored() {
@@ -99,7 +123,7 @@ export function createCrime(storage = memory()) {
     jobs: (path) => (known(path) ? jobs[path] : 0),
     rank,
     title: (path) => (known(path) ? paths[path].ranks[rank(path)].title : ''),
-    rate: (path) => (known(path) ? paths[path].ranks[rank(path)].rate : 1),
+    rate: (path) => (known(path) ? Math.max(paths[path].ranks[rank(path)].rate, Math.min(MOST, Math.round((paths[path].ranks[rank(path)].rate + STAR * crime.stars(path)) * 100) / 100)) : 1),
     // A crew's pay for a job whose listed pay is amount.
     pay: (path, amount) => Math.round((Number(amount) || 0) * crime.rate(path)),
     // The next rank and how many more jobs reach it, or null at the top.
@@ -122,11 +146,19 @@ export function createCrime(storage = memory()) {
       const g = gate.get(jobId)
       return !g || rank(g.path) >= g.rank ? null : label(g)
     },
+    // Does anybody vouch for him?
+    get vouched() { return pathNames.some((p) => best[p] >= VOUCH) || captains(storage).size > 0 },
     unlocked(k, i) {
+      const last = lastCoat(k, i)
+      if (last) return !!top.last[last]
+      if (k === 'stage' && i === 3) return crime.vouched
       const g = partGate.get(k + ':' + i)
       return !g || reached(g)
     },
     lock(k, i) {
+      const last = lastCoat(k, i)
+      if (last) return top.last[last] ? null : { path: last, rank: paths[last].ranks.length - 1, crew: paths[last].crew, title: 'the last job' }
+      if (k === 'stage' && i === 3) return crime.vouched ? null : { path: null, rank: VOUCH, crew: 'Five jobs for a crew', title: 'or a captain beaten' }
       const g = partGate.get(k + ':' + i)
       return !g || reached(g) ? null : label(g)
     },
@@ -171,6 +203,60 @@ export function createCrime(storage = memory()) {
       jobs[path] = Math.max(0, jobs[path] - Math.floor(n))
       save()
       return rank(path)
+    },
+    contracts: (path) => (known(path) ? top.done[path] ?? 0 : 0),
+    stars: (path) => starsFor(crime.contracts(path)),
+    closed: (path, played) => Math.max(0, (top.closed[path] ?? 0) - played),
+    get contract() { return top.now && { ...top.now, notes: { ...top.now.notes } } },
+    sign(path, played) {
+      if (!known(path) || top.now || rank(path) < paths[path].ranks.length - 1 || crime.closed(path, played) > 0) return false
+      top.now = { path, step: 0, until: played, notes: { seen: false, bent: false, missed: 0 } }
+      for (const p of pathNames) if (p !== path) top.closed[p] = played + CLOSED
+      save()
+      return true
+    },
+    part(played, { seen = false, bent = false } = {}) {
+      const c = top.now
+      if (!c || played < c.until) return null
+      if (seen) c.notes.seen = true
+      if (bent) c.notes.bent = true
+      if (c.step < PLANS[c.path].steps.length - 1) {
+        c.step++
+        c.until = played + REST
+        save()
+        return { step: c.step, until: c.until }
+      }
+      const before = crime.stars(c.path), pay = payFor(before, c.notes)
+      top.done[c.path] = Math.min(most, crime.contracts(c.path) + 1)
+      top.now = null
+      if (top.at === null) top.at = played
+      save()
+      return { path: c.path, pay, notes: c.notes, stars: crime.stars(c.path), up: crime.stars(c.path) > before }
+    },
+    missed(played) {
+      const c = top.now
+      if (!c) return false
+      c.notes.missed++
+      c.until = played + AGAIN
+      if (c.notes.missed >= TRIES) top.now = null
+      save()
+      return !!top.now
+    },
+    // Paid out every SHARE.every seconds of play, never more than one lot at a time.
+    share(played) {
+      if (top.at === null || (played >= top.at && played - top.at < SHARE.every)) return []
+      const due = played >= top.at
+      top.at = played
+      save()
+      return due ? pathNames.map((path) => ({ path, n: shareOf(crime.contracts(path)) })).filter((x) => x.n) : []
+    },
+    lastJob: (path) => crime.stars(path) >= STARS && !top.last[path] && !top.now,
+    finished: (path) => !!top.last[path],
+    finish(path) {
+      if (!known(path) || top.last[path]) return false
+      top.last[path] = true
+      save()
+      return true
     },
     // Pay out through the wallet. Safe to call at any time and as often as wanted: a bonus is an
     // award the wallet remembers by id, and a car is granted only to someone who lacks it.

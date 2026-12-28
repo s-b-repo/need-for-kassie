@@ -14,14 +14,21 @@
 //   street.listen(on)           switch an owned scanner on or off; remembered
 //
 // Events note() understands (anything else is ignored):
-//   'escaped' { peak }    got away from KSS; peak is the highest heat of the chase (1..5)
+//   'escaped' { peak }    got away from KSS; peak is the highest heat of the chase (1 to 8)
 //   'busted'  { peak }    pulled over
 //   'hot-job' { heat }    finished a job that brought KSS heat
 //   'rammed-block'        forced a roadblock open
 //   'takedown' { kind }   wrecked a unit (takedowns.js), more for heavier ones
 //   'promoted'            a crew raised Sbu's rank
+//   'neighbour'           let a neighbour charge a phone while the street was dark
 //   'chapter' { id }      won a story chapter
+//   'cup-won', 'cup-podium'   a trophy that was not on the shelf yet (cups.js)
+//   'race-won' { difficulty, again }   won a race, more on a harder difficulty (racepay.js) and less when the same
+//                         course was won here again and again today; 'race-podium' for second or third
+//   'goal' { week }       a task of the day done, or the week's (goals.js)
 // Pedestrians knocked down, red lights and the like are not rewarded.
+
+import { difficulty, againShare, PODIUM_REP } from './racepay.js'
 
 export const levels = [
   { title: 'Nobody', score: 0 },
@@ -72,7 +79,7 @@ export const goods = [
 const key = 'need-for-kassie:street:1'
 const most = 99999
 const whole = (n) => (Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), most) : 0)
-const heat = (n) => Math.max(0, Math.min(5, Number.isFinite(+n) ? +n : 0))
+const heat = (n) => Math.max(0, Math.min(8, Number.isFinite(+n) ? +n : 0))
 function memory() {
   const data = new Map()
   return { getItem: (k) => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)) }
@@ -87,8 +94,18 @@ const points = {
   'rammed-block': () => 12,
   // A unit wrecked by Sbu's driving (takedowns.js); heavier units are talked about more.
   takedown: ({ kind }) => (kind === 'military' ? 30 : kind === 'rhino' ? 20 : kind === 'tactical' ? 12 : 8),
+  // Refused what an association of taxi drivers asked for, at their own table (taxifeud.js).
+  'stood-up': () => 1,
+  // Somebody charged a phone at his wall while the street was dark (propertylife.js).
+  neighbour: () => 2,
   promoted: () => 15,
   chapter: () => 20,
+  'race-won': (d) => Math.round(difficulty(d.difficulty).rep * againShare(d.again)),
+  'race-podium': () => PODIUM_REP,
+  'cup-won': () => 25,
+  'cup-podium': () => 10,
+  // A task of the day, or the one of the week, that somebody saw through (goals.js).
+  goal: ({ week }) => (week ? 12 : 2),
 }
 
 export function createReputation(storage = memory()) {

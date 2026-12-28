@@ -29,12 +29,14 @@ import { activeStorage } from './accounts.js'
 //                                 stacks it. Only effects this inventory times: not 'drunk'.
 //       ctx: { hidden, boost, broken, chase, wheel, parked, tracked, blue }
 //       event (the host does it): 'repair' fix the worst broken part, 'boost' fill the tank, 'plates'
-//       the car is new to KSS (a star off, recognition reset), 'spikes' a stinger laid behind the car,
+//       the car is new to KSS for half an hour (cleanplates.js), 'spikes' a stinger laid behind the car,
 //       'slowmo-fill' a quarter of the slow-motion meter, 'wheel' a bent or flat wheel replaced,
-//       'unlock' the parked car alongside is opened (crime.js syndicate jobs), 'jam' a recovery
-//       firm's tracker loses the car for 60 s, 'bluelight' traffic pulls over for 45 s.
-//       ctx.wheel: a wheel is bent or flat; parked: a parked car is alongside; tracked: a recovery
-//       firm is following a signal; blue: Sbu drives for the KSS (blueside.js joined).
+//       'unlock' the parked car alongside is opened, 'jam' ten seconds without a KSS radio, and a recovery
+//       firm loses the car for 60 s, 'dossier' what to do with a minister's papers (handylife.js),
+//       'bluelight' traffic pulls over for 45 s (kss.js), 'jerry' ten litres into the tank (forecourt.js).
+//       keep: using it does not use it up. closes: the panel shuts, because something else has his attention.
+//       ctx.wheel: a wheel is bent or flat; parked: a parked car is alongside; tracked: somebody is after
+//       him by radio or by a tracker; blue: Sbu drives for the KSS (blueside.js joined).
 //   inv.frame(dt)                 -> news [{ type: 'effect-end', effect }]; effects run down
 //   inv.effects()                 [{ id, level, left, age, seconds, effect }] what is in effect now
 //                                 (trip.js feel() turns them into what the host does each frame)
@@ -86,7 +88,7 @@ export const ITEMS = {
   nitro: { name: 'Nitrous bottle', short: 'Nitrous', kind: 'tool', size: 2, buy: 900, stack: 2, use: { event: 'boost', needs: 'boost' },
     about: 'Fills the boost tank.' },
   plates: { name: 'Cloned plates', short: 'Plates', kind: 'tool', size: 1, buy: 1500, sell: 600, stack: 2, law: 'false-plates', hide: 0.2, use: { event: 'plates', needs: 'hidden' },
-    about: 'Swap them out of sight and KSS is looking for a different car: a star off.' },
+    about: 'Swap them out of sight and KSS is looking for a different car. For half an hour no patrol, camera or gantry knows it; two offences, or a unit on your bumper, and it is over.' },
   burner: { name: 'Burner phone', short: 'Burner', kind: 'tool', size: 1, pocket: true, buy: 400, stack: 3, use: { effect: 'lookout' },
     about: 'A lookout on the line for thirty seconds: every unit near you on the map.' },
   spikes: { name: 'Stinger strip', short: 'Stinger', kind: 'tool', size: 3, buy: 2500, sell: 900, stack: 2, law: 'police-gear', hide: 0, use: { event: 'spikes', needs: 'chase' },
@@ -97,12 +99,22 @@ export const ITEMS = {
     about: 'Changed out of sight, the driver the units are looking for is somebody else for two minutes.' },
   spare: { name: 'Spare wheel', short: 'Spare', kind: 'tool', size: 3, buy: 600, sell: 200, stack: 1, use: { event: 'wheel', needs: 'wheel' },
     about: 'Swaps a bent or flat wheel. Slow, so do it where nobody is chasing you.' },
-  slimjim: { name: 'Slim jim and a screwdriver', short: 'Slim jim', kind: 'tool', size: 1, pocket: true, buy: 450, sell: 150, stack: 2, law: 'break-in-tools', hide: 0.35, use: { event: 'unlock', needs: 'parked' },
-    about: 'Opens the parked car alongside for a Ghost Plates job. A KSS search calls it break-in tools.' },
-  jammer: { name: 'Signal jammer', short: 'Jammer', kind: 'tool', size: 1, buy: 1800, sell: 700, stack: 2, law: 'jammer', hide: 0.25, use: { event: 'jam', needs: 'tracked' },
-    about: 'The recovery firm following a taken car loses its signal for a minute.' },
-  bluelight: { name: 'KSS dash light', short: 'Blue light', kind: 'tool', size: 1, stack: 1, issued: 'blue', law: 'police-gear', hide: 0.2, use: { event: 'bluelight', needs: 'blue' },
+  jerry: { name: 'Jerry can of petrol', short: 'Jerry can', kind: 'tool', size: 2, buy: 250, stack: 2, use: { event: 'jerry', keep: true, closes: true, says: '' },
+    about: 'Ten litres in the boot, for the day the gauge was right. Bought at a pump, not here.' },
+  slimjim: { name: 'Slim jim and a screwdriver', short: 'Slim jim', kind: 'tool', size: 1, pocket: true, buy: 450, sell: 150, stack: 2, law: 'break-in-tools', hide: 0.35, use: { event: 'unlock', needs: 'parked', keep: true, closes: true, says: '' },
+    about: 'Stop beside a parked car with nobody in it: six seconds, and what is on the seat is yours. One in four has an alarm, and that costs you the tool. Mind who is looking.' },
+  jammer: { name: 'Signal jammer', short: 'Jammer', kind: 'tool', size: 1, buy: 1800, sell: 700, stack: 2, law: 'jammer', hide: 0.25, use: { event: 'jam', needs: 'tracked', says: '' },
+    about: 'Ten seconds in which the KSS radio is dead: nobody new comes, nobody closes a road. A recovery firm loses a taken car for a minute.' },
+  bluelight: { name: 'KSS dash light', short: 'Blue light', kind: 'tool', size: 1, stack: 1, issued: 'blue', law: 'police-gear', hide: 0.2, use: { event: 'bluelight', needs: 'blue', keep: true },
     about: 'Issued to KSS drivers. Traffic pulls over for 45 seconds. Anyone else caught with one is in trouble.' },
+  // From the people at the robots (robots.js), for the price of a window wash and a bit.
+  oranges: { name: 'Bag of oranges', short: 'Oranges', kind: 'food', size: 1, pocket: true, buy: 50, stack: 3, use: { sober: 0.4 },
+    about: 'Bought at a robot. Sticky steering wheel, clear head.' },
+  peanuts: { name: 'Hot peanuts in a twist of paper', short: 'Peanuts', kind: 'food', size: 1, pocket: true, buy: 50, stack: 3, use: { event: 'gemmer' },
+    about: 'Bought at a robot. Salt, heat and a fifth of the boost tank. Nobody knows why.' },
+  // Off a motorcade that broke down (bluelights.js). What each one is worth is with handy.js createDossiers.
+  dossier: { name: 'A minister’s dossier', short: 'Dossier', kind: 'tool', size: 1, pocket: true, buy: 12500, stack: 3, law: 'state-papers', hide: 0.55, use: { event: 'dossier', keep: true, closes: true, says: '' },
+    about: 'Sealed, stamped and not yours. The papers buy it, a network pays more, and one phone call about it makes a docket thinner.' },
   // The gun (gunplay.js keeps its rounds and magazine; these are what a search finds). Sold on the black
   // market (reputation.js 'pistol', a box of rounds at gunplay BOX_PRICE). Firing it goes on the docket
   // (wanted.js); carrying it unlicensed is a charge of its own.
@@ -162,6 +174,7 @@ export const LAWS = {
   jammer: { label: 'A signal jammer', fine: 5000, points: 25, seize: true },
   'stolen-goods': { label: 'Possession of stolen goods', fine: 6000, points: 40, seize: true, court: true },
   'unexplained-cash': { label: 'Cash nobody can explain', fine: 0, points: 20, seize: true },
+  'state-papers': { label: 'Papers that belong to a minister', fine: 5000, points: 30, seize: true },
   // Firearms Control Act 60 of 2000: s3 (a firearm without a licence), s90 (ammunition without one).
   firearm: { label: 'Unlicensed firearm', fine: 15000, points: 90, seize: true, court: true },
   ammunition: { label: 'Unlicensed ammunition', fine: 3000, points: 20, seize: true },
@@ -279,7 +292,7 @@ export function createInventory(storage = memory()) {
       if (u.needs === 'parked' && !ctx.parked) return { ok: false, text: 'No parked car alongside' }
       if (u.needs === 'tracked' && !ctx.tracked) return { ok: false, text: 'Nobody is following a signal' }
       if (u.needs === 'blue' && !ctx.blue) return { ok: false, text: 'Only KSS drivers may use it' }
-      remove(id, 1)
+      if (!u.keep) remove(id, 1)
       if (u.sober) {
         let any = false
         for (const [e, a] of active) if (EFFECTS[e].drug) { a.left *= u.sober; any = true }
@@ -288,8 +301,10 @@ export function createInventory(storage = memory()) {
       if (u.drink) return { ok: true, drink: u.drink, text: it.short + ', down the hatch' }
       if (u.later) return { ok: true, later: u.later, hours: u.hours, text: it.short + ' eaten. You feel nothing yet' }
       if (u.effect) return begin(u.effect)
-      return { ok: true, event: u.event, text: it.short }
+      return { ok: true, event: u.event, text: u.says ?? it.short }
     },
+    // Something eaten at a stall: what he took wears off that much sooner (use.sober without an item).
+    settle(share) { for (const [e, a] of active) if (EFFECTS[e].drug) a.left *= share },
     start(effectId) {
       if (!Object.hasOwn(EFFECTS, effectId) || !(EFFECTS[effectId].seconds > 0)) return { ok: false, text: 'No such effect' }
       return begin(effectId)

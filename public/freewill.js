@@ -194,9 +194,9 @@ export function createFreeWill(storage = memory(), { random = Math.random } = {}
         paths: Object.keys(PATHS).map((s) => ({ id: s, name: PATHS[s].name, count: sides[s], rank: rank(s), title: rank(s) ? PATHS[s].titles[rank(s) - 1] : '', perk: rank(s) ? PATHS[s].perk[rank(s) - 1] : '', next: STEPS[rank(s)] ?? null })),
       }
     },
-    start(id, level, stake = 0, { cash = 0, place = null, from = null } = {}) {
+    start(id, level, stake = 0, { cash = 0, place = null, from = null, stakes = STAKES } = {}) {
       if (run) return { ok: false, why: 'One dare at a time' }
-      if (!ids.includes(id) || !LEVELS[level] || !STAKES.includes(stake)) return { ok: false, why: 'No such dare' }
+      if (!ids.includes(id) || !LEVELS[level] || !stakes.includes(stake)) return { ok: false, why: 'No such dare' }
       if (stake > cash) return { ok: false, why: 'You do not have that to put down' }
       const more = 1 + perk('chaos')
       if (id === 'clock') {

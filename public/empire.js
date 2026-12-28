@@ -7,6 +7,12 @@
 // storage `{ getItem, setItem }`). Hardened against corrupted JSON, NaN/Infinity,
 // negative values, oversized numbers, and prototype-pollution keys.
 
+//
+// With opts.street the same business stands on the street (empireStreet.js has its rules, empireLife.js the road):
+// people with names and wages, raids there is time to drive to, a wash that takes its time, texts that want an answer.
+// Without it everything is as it always was.
+import { COLLECT, RUNNER, SUPPLY, RAID, WASH, AWAY, CHOICES, EVENT_GAP, EVENT_FIRST, EVENT_LONG, PAYDAY, deadline as raidTime, guardOdds as holdOdds, somebody, cleanPeople, bearing, choiceSum, sellFor, awayHours } from './empireStreet.js'
+
 export const EMPIRE_KEY = 'need-for-kassie:empire:1'
 export const SAVE_VERSION = 1
 
@@ -27,13 +33,26 @@ export const EVENT_FIRST_DELAY_SEC = 45
 export const EVENT_INTERVAL_SEC = 95
 export const MAX_DIRTY_MINUTES = 180 // per-front uncollected storage cap in minutes of yield
 
+// The street has only so much money. What all fronts bring together above TAPER.from rand a minute grows by its power, so
+// the first fronts pay in full and a whole empire stays in reach of rent, taxis and jobs.
+export const TAPER = Object.freeze({ from: 4000, power: 0.7 })
+export const tapered = (rate) => (rate > TAPER.from ? TAPER.from * Math.pow(rate / TAPER.from, TAPER.power) : rate)
+
 const MAX_CASH = 1e12
 const MAX_XP = 1e9
 const MAX_COUNT = 1e7
 const MAX_TICK_DT = 3600 // hard clamp single tick call to 1 hour
 const SIM_STEP_SEC = 15 // internal stepping chunk for smooth event/raid/boost transitions
+const SAVE_EVERY = 10 // seconds of play between two saves of money that only trickled in
 const DEFAULT_DAY_MS = 86_400_000
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const RIVAL_NAMES = Object.freeze({
+  ghost: 'Ghost Plates',
+  ledger: 'The Ledger',
+  copper: 'Copper Kings',
+  line: 'The Long Line',
+  silk: 'Silk Purse',
+})
 
 const isSafeKey = (k) => typeof k === 'string' && k.length > 0 && k.length <= 64 && !FORBIDDEN_KEYS.has(k) && !k.includes('\0')
 const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -354,6 +373,9 @@ function freshFront(id) {
     dirty: 0,
     staff: { guard: 0, driver: 0, accountant: 0 },
     boostLeft: 0,
+    people: [], // with opts.street: { n, role, trait, bond, more }, see empireStreet.js
+    owed: 0, // wages since the last payday
+    crewWait: SUPPLY.every, // until the drivers fetch supplies by themselves
     supply: null, // null | { startedAt }
     raid: null, // null | { attacker, attackerName, demand, left, deadline }
   }
@@ -422,6 +444,10 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
   const onEvent = typeof opts?.onEvent === 'function' ? opts.onEvent : null
   const dayMs = finNum(opts?.dayMs, DEFAULT_DAY_MS) > 0 ? finNum(opts.dayMs, DEFAULT_DAY_MS) : DEFAULT_DAY_MS
 
+  // metres(id): how far the player is from a front. rival(id): { id, name } of the network that holds its suburb, or null
+  // when it leaves him in peace. calm(): nothing is going on that a raid would come on top of.
+  const street = opts?.street ? { metres: () => 3000, rival: () => ({ id: 'copper', name: 'Copper Kings' }), calm: () => true, ...opts.street } : null // .rules: the glue fills it in
+
   const currentDay = () => {
     const t = nowFn()
     return Number.isFinite(t) && t >= 0 ? Math.floor(t / dayMs) : 0
@@ -432,6 +458,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
   let stashDirty = 0
   let risk = 0
   let raidCooldown = 0
+  let unsavedFor = 0
   let eventCooldown = EVENT_FIRST_DELAY_SEC
   let xp = 0
   let raidWinStreak = 0
@@ -441,6 +468,19 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
   let unlockedAchievements = new Map() // id -> timestamp
   let daily = freshDaily(currentDay())
   let lifetime = freshLifetime()
+  // The street's own: what turns in the wash, when the quick way is open again, the bag in the car, the next payday, a
+  // number for new faces at the door, and what came in while nobody was there.
+  let washing = { n: 0, of: 0, fee: 0 }, expressRest = 0, bag = null, payday = PAYDAY, faces = 1, away = null
+  let heldRaid = null
+
+  function clearStreet() {
+    washing = { n: 0, of: 0, fee: 0 }
+    expressRest = 0
+    bag = away = heldRaid = null
+    payday = PAYDAY
+    faces = 1
+    if (street) { raidCooldown = RAID.rest / 2; eventCooldown = EVENT_FIRST }
+  }
 
   function clearState() {
     vault = 0
@@ -456,6 +496,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     unlockedAchievements = new Map()
     daily = freshDaily(currentDay())
     lifetime = freshLifetime()
+    clearStreet()
   }
 
   function load() {
@@ -466,6 +507,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       stored = false
       return
     }
+    clearStreet()
     if (raw == null || raw === '') return
     let parsed
     try {
@@ -513,11 +555,18 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
           }
           if (isPlainObj(src.raid)) {
             const attacker = src.raid.attacker === 'KSS' || src.raid.attacker === 'rival' ? src.raid.attacker : 'KSS'
-            const left = clamp(nonNeg(src.raid.left, RAID_DEADLINE_SEC * 2), 0, RAID_DEADLINE_SEC * 2)
+            const most = street ? 420 : RAID_DEADLINE_SEC * 2
+            const left = clamp(nonNeg(src.raid.left, most), 0, most)
             if (left > 0) {
+              const savedRival = attacker !== 'KSS' && isSafeKey(src.raid.rival) ? src.raid.rival : null
+              const savedName = attacker !== 'KSS' && typeof src.raid.attackerName === 'string' && src.raid.attackerName.trim().length > 0 && src.raid.attackerName.length <= 64
+                ? src.raid.attackerName.trim()
+                : savedRival && Object.hasOwn(RIVAL_NAMES, savedRival) ? RIVAL_NAMES[savedRival] : null
+              const fallback = street && attacker !== 'KSS' && !savedRival ? rivalOf(id) : null
               f.raid = {
                 attacker,
-                attackerName: attacker === 'KSS' ? 'KSS' : 'Copper Kings',
+                attackerName: attacker === 'KSS' ? 'KSS' : savedName ?? fallback?.attackerName ?? 'Copper Kings',
+                ...(savedRival ? { rival: savedRival } : fallback ? { rival: fallback.rival } : null),
                 demand: Math.max(500, roundMoney(src.raid.demand)),
                 left,
                 deadline: nonNeg(src.raid.deadline, 1e15),
@@ -535,7 +584,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       for (const ev of parsed.activeEvents) {
         if (!isPlainObj(ev) || !isSafeKey(ev.id) || !EVENT_MAP.has(ev.id) || seen.has(ev.id)) continue
         const spec = EVENT_MAP.get(ev.id)
-        const left = clamp(nonNeg(ev.left, spec.duration * 2), 0, spec.duration * 2)
+        const left = clamp(nonNeg(ev.left, spec.duration * EVENT_LONG), 0, spec.duration * (street ? EVENT_LONG : 2))
         if (left <= 0) continue
         seen.add(ev.id)
         activeEvents.push({ id: ev.id, left })
@@ -587,7 +636,43 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
         bribesPaid: nonNegInt(l.bribesPaid),
       }
     }
+    if (street) loadStreet(parsed)
   }
+
+  function loadStreet(parsed) {
+    faces = Math.max(1, nonNegInt(parsed.faces, 1e9))
+    payday = clamp(finNum(parsed.payday, PAYDAY), 1, PAYDAY)
+    expressRest = clamp(nonNeg(parsed.expressRest), 0, WASH.rest)
+    if (isPlainObj(parsed.washing)) {
+      const n = nonNeg(parsed.washing.n)
+      washing = { n, of: Math.max(n, nonNeg(parsed.washing.of)), fee: nonNeg(parsed.washing.fee) }
+    }
+    // A bag that was still in the car when the game was closed got home.
+    if (isPlainObj(parsed.bag)) vault = Math.min(MAX_CASH, vault + nonNeg(parsed.bag.n))
+    const names = []
+    for (const [k, id] of BUSINESS_IDS.entries()) {
+      const f = fronts.get(id), src = isPlainObj(parsed.fronts) && Object.hasOwn(parsed.fronts, id) && isPlainObj(parsed.fronts[id]) ? parsed.fronts[id] : {}
+      f.supply = null // the load of a run that was cut short went back
+      if (!f.owned) continue
+      f.people = cleanPeople(src.people, f.staff, 100 + k, names)
+      for (const p of f.people) names.push(p.n)
+      f.owed = nonNeg(src.owed)
+      f.crewWait = clamp(finNum(src.crewWait, SUPPLY.every), 0, SUPPLY.every)
+    }
+    const h = parsed.seen > 0 ? awayHours(nowFn() - parsed.seen) : 0
+    if (!h) return
+    let sum = 0
+    for (const f of ownedFronts()) {
+      const more = clamp(frontIncomePerMin(f.id, true) * (1 - bearing(f.people).wage) * 60 * h * AWAY.share, 0, Math.max(0, storageOf(f) - f.dirty))
+      f.dirty += more
+      sum += more
+    }
+    if (sum >= 1) away = { hours: h, n: Math.floor(sum) }
+  }
+
+  // What a till holds before it has to be emptied.
+  const storageOf = (f) => Math.max(BUSINESS_MAP.get(f.id).baseIncome * MAX_DIRTY_MINUTES * Math.pow(TIER_INCOME_MULT, f.tier - 1), BUSINESS_MAP.get(f.id).cost * 0.5)
+  const rivalOf = (id) => { const r = street.rival(id); return r ? { rival: r.id, attackerName: r.name } : null }
 
   function rollDay() {
     const today = currentDay()
@@ -614,11 +699,14 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
         raid: f.raid
           ? {
               attacker: f.raid.attacker,
+              ...(f.raid.attackerName && { attackerName: f.raid.attackerName }),
               demand: f.raid.demand,
               left: Math.round(f.raid.left * 100) / 100,
               deadline: f.raid.deadline,
+              ...(f.raid.rival && { rival: f.raid.rival }),
             }
           : null,
+        ...(street && f.owned && { people: f.people.map((p) => ({ ...p })), owed: Math.round(f.owed), crewWait: Math.round(f.crewWait) }),
       }
     }
     const achObj = {}
@@ -640,11 +728,13 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       achievements: achObj,
       daily: { ...daily },
       lifetime: { ...lifetime },
+      ...(street && { faces, payday: Math.round(payday), expressRest: Math.round(expressRest), washing: { n: Math.round(washing.n), of: Math.round(washing.of), fee: washing.fee }, bag: bag && { ...bag }, seen: nowFn() }),
     }
   }
 
   function save() {
     rollDay()
+    unsavedFor = 0
     try {
       store.setItem(EMPIRE_KEY, JSON.stringify(serialize()))
       stored = true
@@ -832,6 +922,14 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     launderSpeedBoost += totalAccountants * acctSpec.launderSpeed
     launderRateFlat += totalAccountants * acctSpec.launderRate
     launderFeeDiscount += totalAccountants * acctSpec.feeReduction
+    if (street) for (const f of ownedFronts()) {
+      const b = bearing(f.people)
+      launderSpeedBoost += b.wash
+      launderFeeDiscount += b.fee
+      // A front can wash what it could have sold.
+      launderRateFlat += frontIncomePerMin(f.id, true)
+    }
+    if (street) launderFeeDiscount += clamp(finNum(street.fee?.(), 0), 0, 0.05)
     auditHeatReduction = clamp(totalAccountants * acctSpec.auditHeatReduction, 0, 0.75)
 
     const evMods = activeEventModifiers()
@@ -863,16 +961,28 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     }
   }
 
-  function frontIncomePerMin(id) {
+  // What a front would bring if it were the only one.
+  function ownRate(f) {
+    return BUSINESS_MAP.get(f.id).baseIncome * Math.pow(TIER_INCOME_MULT, Math.max(0, f.tier - 1)) * (1 + f.staff.driver * STAFF_MAP.get('driver').incomeBonus) * (street ? 1 + bearing(f.people).yield : 1)
+  }
+  // The share of that which is left with everything he owns taken together: 1 for a small business.
+  function margin() {
+    if (!street) return 1
+    let sum = 0
+    for (const f of ownedFronts()) sum += ownRate(f)
+    return sum > 0 ? tapered(sum) / sum : 1
+  }
+
+  function frontIncomePerMin(id, plain = false) {
     const biz = BUSINESS_MAP.get(id)
     const f = fronts.get(id)
     if (!biz || !f || !f.owned) return 0
-    const tierMult = Math.pow(TIER_INCOME_MULT, Math.max(0, f.tier - 1))
-    const driverMult = 1 + f.staff.driver * STAFF_MAP.get('driver').incomeBonus
-    const boostMult = f.boostLeft > 0 ? SUPPLY_BOOST_MULT : 1
+    const rate = ownRate(f) * margin()
+    const boostMult = f.boostLeft > 0 && !plain ? SUPPLY_BOOST_MULT : 1
+    if (plain) return rate
     const evMods = activeEventModifiers()
     const targetMult = evMods.targetMults.get(id) ?? 1
-    return biz.baseIncome * tierMult * driverMult * boostMult * evMods.incomeMult * targetMult
+    return rate * boostMult * evMods.incomeMult * targetMult
   }
 
   function incomePerMin(id) {
@@ -947,7 +1057,8 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
 
   function applyEvent(spec, out) {
     rollDay()
-    const bonusBase = spec.bonusCash || 0
+    const bonusBase = street ? 0 : spec.bonusCash || 0 // on the street a tip has to be driven to
+    const lasts = spec.duration * (street ? EVENT_LONG : 1)
     const owned = ownedFronts()
     const highestTier = owned.reduce((m, f) => Math.max(m, f.tier), 1)
     const bonusCash = bonusBase > 0 ? Math.round(bonusBase * (1 + (highestTier - 1) * 0.25)) : 0
@@ -960,10 +1071,10 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     }
     const existing = activeEvents.find((e) => e.id === spec.id)
     if (existing) {
-      existing.left = spec.duration
+      existing.left = lasts
     } else {
       if (activeEvents.length >= MAX_ACTIVE_EVENTS) activeEvents.shift()
-      activeEvents.push({ id: spec.id, left: spec.duration })
+      activeEvents.push({ id: spec.id, left: lasts })
     }
     daily.eventsTriggered++
     lifetime.eventsTriggered++
@@ -972,8 +1083,8 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       id: spec.id,
       name: spec.name,
       subtitle: spec.subtitle,
-      duration: spec.duration,
-      left: spec.duration,
+      duration: lasts,
+      left: lasts,
       modifiers: { ...spec.modifiers },
       bonusCash,
       riskDelta: spec.riskDelta || 0,
@@ -1005,19 +1116,28 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     const biz = BUSINESS_MAP.get(chosen.id)
     const kssBias = clamp(0.45 + (heat / 10) * 0.3 + biz.heat * 0.04 - chosen.staff.accountant * 0.06, 0.2, 0.9)
     const attacker = rng() < kssBias ? 'KSS' : 'rival'
-    const attackerName = attacker === 'KSS' ? 'KSS' : 'Copper Kings'
+    const rival = street && attacker === 'rival' ? rivalOf(chosen.id) : null
+    // The network of that suburb leaves him in peace, or somebody at the front knows a constable.
+    if (street && (attacker === 'rival' ? !rival : rng() < bearing(chosen.people).raids)) {
+      risk = Math.max(20, risk - 35)
+      raidCooldown = RAID.rest / 2
+      out.push(notify({ type: 'raid-off', id: chosen.id, name: biz.name, attacker }))
+      return null
+    }
+    const attackerName = attacker === 'KSS' ? 'KSS' : rival?.attackerName ?? 'Copper Kings', time = street ? raidTime(street.metres(chosen.id)) : RAID_DEADLINE_SEC
     const exposure = Math.max(totalDirty(), biz.baseIncome * 15)
     const demand = Math.max(1_500, Math.round(exposure * 0.2 + biz.cost * 0.04))
-    const deadline = nowFn() + RAID_DEADLINE_SEC * 1000
+    const deadline = nowFn() + time * 1000
     chosen.raid = {
       attacker,
       attackerName,
       demand,
-      left: RAID_DEADLINE_SEC,
+      left: time,
       deadline,
+      ...(rival && { rival: rival.rival }),
     }
     risk = Math.max(20, risk - 35)
-    raidCooldown = RAID_COOLDOWN_SEC
+    raidCooldown = street ? RAID.rest : RAID_COOLDOWN_SEC
     const alert = notify({
       type: 'raid',
       id: chosen.id,
@@ -1026,8 +1146,9 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       attacker,
       attackerName,
       deadline,
-      left: RAID_DEADLINE_SEC,
+      left: time,
       demand,
+      ...(rival && { rival: rival.rival }),
     })
     out.push(alert)
     return alert
@@ -1059,6 +1180,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     f.boostLeft = 0
     f.supply = null
     f.raid = null
+    Object.assign(f, { people: [], owed: 0, crewWait: SUPPLY.every })
     const events = []
     const xpGained = grantXp(50 + biz.heat * 15, events)
     checkAchievements(events)
@@ -1113,6 +1235,8 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     const cost = staffCost(id, role, current)
     const payment = safeCallSpend(spend, cost, `Hire ${spec.name} • ${biz.name}`)
     if (!payment.ok) return { ok: false, reason: payment.reason, cost }
+    const person = street ? { ...atTheDoor(id, role), more: 0 } : null
+    if (person) { f.people.push(person); faces++ }
     f.staff[role] = current + 1
     const events = []
     const xpGained = grantXp(25, events)
@@ -1123,6 +1247,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       id,
       role,
       count: f.staff[role],
+      ...(person && { person }),
       max: spec.max,
       cost: payment.cost,
       xpGained,
@@ -1131,7 +1256,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     }
   }
 
-  function collect(id) {
+  function collectWith(id, { robbed = false } = {}) {
     const collectAll = id === undefined || id === 'all'
     if (!collectAll && (!isSafeKey(id) || !BUSINESS_MAP.has(id))) {
       return { ok: false, reason: 'invalid-business' }
@@ -1139,7 +1264,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     let gross = 0
     if (collectAll) {
       for (const f of ownedFronts()) {
-        const take = Math.floor(f.dirty)
+        const take = tillOf(f)
         if (take > 0) {
           f.dirty = Math.max(0, f.dirty - take)
           gross += take
@@ -1153,12 +1278,14 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     } else {
       const f = fronts.get(id)
       if (!f.owned) return { ok: false, reason: 'not-owned' }
-      gross = Math.floor(f.dirty)
+      gross = tillOf(f)
       if (gross > 0) f.dirty = Math.max(0, f.dirty - gross)
     }
     if (gross <= 0) return { ok: false, reason: 'nothing-to-collect', gross: 0, fee: 0, net: 0, amount: 0 }
     const fee = Math.round(gross * COLLECT_FEE)
-    const net = Math.max(0, gross - fee)
+    const afterFee = Math.max(0, gross - fee)
+    const lost = robbed ? Math.floor(afterFee * RUNNER.lost) : 0
+    const net = Math.max(0, afterFee - lost)
     recordCleanEarnings(net)
     risk = Math.max(0, risk - Math.min(8, gross / 25_000))
     const events = []
@@ -1172,11 +1299,16 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       feeRate: COLLECT_FEE,
       net,
       amount: net,
+      ...(robbed ? { robbed: lost } : null),
       vault: Math.floor(vault),
       dirty: Math.floor(totalDirty()),
       achievements: events.filter((e) => e.type === 'achievement'),
       events,
     }
+  }
+
+  function collect(id) {
+    return collectWith(id)
   }
 
   function launder(pctOrAmount = 1) {
@@ -1237,6 +1369,197 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     return { ok: true, amount: payout.amount, vault: Math.floor(vault) }
   }
 
+  // ---- on the street (opts.street) ---------------------------------------------------------------------------------
+  // What can be taken out of a till: the wages of the week stay in it.
+  const tillOf = (f) => Math.max(0, Math.floor(f.dirty - (street ? f.owed : 0)))
+  const mine = (id) => (isSafeKey(id) && BUSINESS_MAP.has(id) && fronts.get(id).owned ? fronts.get(id) : null)
+  // Who stands at the door of a front for a role: the same face until somebody is taken on.
+  const atTheDoor = (id, role) => somebody(role, faces * 7 + BUSINESS_IDS.indexOf(id) * 131 + STAFF_ROLE_IDS.indexOf(role), 0, [...fronts.values()].flatMap((f) => f.people.map((p) => p.n)))
+  // Done: what follows from it, and written.
+  function done(result, events = []) {
+    checkAchievements(events)
+    save()
+    return { ok: true, ...result, events }
+  }
+
+  // Emptied by himself: no fee. A small till is banked at once, a big one is a bag in the car (bankBag).
+  function empty(id) {
+    const f = mine(id)
+    if (!f) return { ok: false, reason: 'not-owned' }
+    const gross = tillOf(f)
+    if (gross <= 0) return { ok: false, reason: 'nothing-to-collect', gross: 0 }
+    f.dirty = Math.max(0, f.dirty - gross)
+    risk = Math.max(0, risk - Math.min(8, gross / 25_000))
+    const carried = gross >= COLLECT.bag || !!bag
+    if (carried) bag = { id, n: (bag?.n ?? 0) + gross }
+    else recordCleanEarnings(gross)
+    return done({ id, gross, carried, vault: Math.floor(vault) })
+  }
+  // The bag is home, or what is left of it.
+  function bankBag(share = 1) {
+    if (!bag) return { ok: false, reason: 'no-bag' }
+    const { n } = bag, net = Math.floor(n * clamp(finNum(share, 1), 0, 1))
+    bag = null
+    recordCleanEarnings(net)
+    return done({ net, lost: n - net })
+  }
+  // Somebody is sent round: his tenth, and now and then he comes back with half of it.
+  function runner(id = 'all', rng = defaultRng) {
+    const robbed = rng() < RUNNER.odds, r = collectWith(id, { robbed })
+    return { ...r, robbed: r.robbed ?? 0 }
+  }
+
+  function washInfo() {
+    const p = perks(), rate = p.launderRatePerMin, holds = rate * WASH.hold
+    const till = ownedFronts().reduce((n, f) => n + tillOf(f), Math.floor(stashDirty))
+    return { n: Math.floor(washing.n), of: washing.of, rate, fee: p.launderFeeRate, holds, room: Math.max(0, Math.floor(holds - washing.n)), left: rate > 0 ? (washing.n / rate) * 60 : 0,
+      till, express: Math.max(rate * WASH.express, WASH.least), expressFee: p.launderFeeRate + WASH.more, expressRest }
+  }
+  function takeTills(n) {
+    let left = n
+    const s = Math.min(stashDirty, left)
+    stashDirty -= s
+    left -= s
+    for (const f of ownedFronts().sort((a, b) => b.dirty - a.dirty)) {
+      const t = Math.min(tillOf(f), left)
+      f.dirty -= t
+      left -= t
+    }
+    return n - left
+  }
+  // Into the machine. take(n): where hot money comes from (it says how much it gave); without it the tills are emptied.
+  function wash(n = Infinity, take = null) {
+    if (!ownedFronts().length) return { ok: false, reason: 'not-owned' }
+    const w = washInfo(), want = Math.floor(Math.min(n, w.room, take ? Infinity : w.till))
+    if (!(want > 0)) return { ok: false, reason: w.room > 0 ? 'nothing-to-wash' : 'wash-full' }
+    const got = nonNeg(take ? take(want) : takeTills(want))
+    if (!(got > 0)) return { ok: false, reason: 'nothing-to-wash' }
+    if (washing.n < 1) washing = { n: 0, of: 0, fee: 0 }
+    washing.n += got
+    washing.of += got
+    return done({ gross: got, left: washInfo().left })
+  }
+  // The quick way: at once, for more.
+  function express(n = Infinity, take = null) {
+    const w = washInfo()
+    if (!ownedFronts().length) return { ok: false, reason: 'not-owned' }
+    if (expressRest > 0) return { ok: false, reason: 'resting', wait: expressRest }
+    const want = Math.floor(Math.min(n, w.express, take ? Infinity : w.till))
+    const gross = want > 0 ? Math.floor(nonNeg(take ? take(want) : takeTills(want))) : 0
+    if (!gross) return { ok: false, reason: 'nothing-to-wash' }
+    const fee = Math.ceil(gross * w.expressFee)
+    expressRest = WASH.rest
+    recordCleanEarnings(gross - fee, { isLaunder: true, grossLaundered: gross })
+    const events = []
+    grantXp(Math.min(120, Math.max(5, Math.floor(gross / 2_000))), events)
+    return done({ gross, fee, net: gross - fee }, events)
+  }
+
+  function candidates(id) {
+    const f = mine(id)
+    return f ? STAFF_ROLES.filter((r) => f.staff[r.id] < r.max).map((r) => ({ role: r.id, cost: staffCost(id, r.id, f.staff[r.id]), person: atTheDoor(id, r.id) })) : []
+  }
+  function dismiss(id, n) {
+    const f = mine(id), k = f ? f.people.findIndex((p) => p.n === n) : -1
+    if (k < 0) return { ok: false, reason: 'nobody' }
+    const [person] = f.people.splice(k, 1)
+    f.staff[person.role] = Math.max(0, f.staff[person.role] - 1)
+    faces++
+    return done({ person })
+  }
+  // They know him better, or cost more from now on.
+  function changed(id, n, { bond = 0, more = 0 } = {}) {
+    const p = mine(id)?.people.find((x) => x.n === n)
+    if (!p) return { ok: false, reason: 'nobody' }
+    p.bond = clamp((p.bond ?? 0) + bond, 0, 3)
+    p.more = clamp((p.more ?? 0) + more, 0, 2)
+    return done({ person: { ...p } })
+  }
+  // Wages the till could not pay, out of his own pocket.
+  function payWages(id, spend) {
+    const f = mine(id), cost = f ? Math.ceil(f.owed) : 0
+    if (!cost) return { ok: false, reason: 'nothing-owed' }
+    const paid = safeCallSpend(spend, cost, 'Wages • ' + BUSINESS_MAP.get(id).name)
+    if (!paid.ok) return { ok: false, reason: paid.reason, cost }
+    f.owed = 0
+    return done({ cost })
+  }
+  // Nobody was paid: the one who knows him least goes, and the rest let it be.
+  function unpaid(id) {
+    const f = mine(id), p = f && [...f.people].sort((a, b) => (a.bond ?? 0) - (b.bond ?? 0))[0]
+    if (f) f.owed = 0
+    return p ? dismiss(id, p.n) : { ok: false, reason: 'nobody' }
+  }
+
+  // What came of a text (CHOICES): yes is the first answer. A drive says how it went with won.
+  function choose(event, id, yes, { spend = null, won = null } = {}) {
+    const c = Object.hasOwn(CHOICES, event) ? CHOICES[event] : null, f = mine(id)
+    if (!c || !f) return { ok: false, reason: 'invalid-event' }
+    const spec = EVENT_MAP.get(event), sum = choiceSum(event, BUSINESS_MAP.get(id).cost, f.tier), out = []
+    const nudge = (n) => { risk = clamp(risk + n, 0, 100) }
+    const res = { event, id, sum, n: 0, cost: 0 }
+    if (c.drive && yes) {
+      if (event === 'rival-hijack') { res.n = won ? 0 : -deductDirtyFromFrontFirst(id, tillOf(f) * 0.4); nudge(won ? -8 : 8) }
+      else if (won) { res.n = addDirty(sum, id); nudge(4) }
+    } else if (event === 'heist-tip') res.n = addDirty(sellFor(sum), id)
+    else if (event === 'black-market-drop') { res.n = addDirty(Math.round(sum / 2), id); nudge(spec.riskDelta) }
+    else if (event === 'rival-hijack') { res.n = -deductDirtyFromFrontFirst(id, tillOf(f) * 0.4); nudge(8) }
+    else if (yes) {
+      const paid = safeCallSpend(spend, sum, spec.name + ' • ' + BUSINESS_MAP.get(id).name)
+      if (!paid.ok) return { ok: false, reason: paid.reason, cost: sum }
+      res.cost = paid.cost
+      if (event === 'bribe-leak') applyEvent(spec, out)
+    } else if (event !== 'bribe-leak') applyEvent(spec, out)
+    return done(res, out)
+  }
+
+  // The part of a tick that only the street has.
+  function tickStreet(step, out) {
+    const owned = ownedFronts()
+    if (expressRest > 0) expressRest = Math.max(0, expressRest - step)
+    if (washing.n > 0) {
+      const p = perks(), n = Math.min(washing.n, (p.launderRatePerMin / 60) * step), fee = n * p.launderFeeRate
+      washing.n -= n
+      washing.fee += fee
+      recordCleanEarnings(n - fee, { isLaunder: true, grossLaundered: n })
+      risk = Math.max(0, risk - Math.min(2, n / 15_000))
+      if (washing.n < 1) {
+        const { of, fee: kept } = washing
+        vault += washing.n
+        washing = { n: 0, of: 0, fee: 0 }
+        grantXp(Math.min(120, Math.max(5, Math.floor(of / 2_000))), out)
+        out.push(notify({ type: 'washed', gross: Math.round(of), fee: Math.round(kept) }))
+      }
+    }
+    for (const f of owned) {
+      if (f.staff.driver < SUPPLY.crew || f.supply || f.raid) continue
+      f.crewWait -= step * (1 + bearing(f.people).crew)
+      if (f.crewWait > 0) continue
+      f.crewWait = SUPPLY.every
+      const bonus = addDirty(supplyBonusOf(f) * SUPPLY.share, f.id)
+      out.push(notify({ type: 'crew-supply', id: f.id, name: BUSINESS_MAP.get(f.id).name, bonus: Math.round(bonus), who: f.people.find((p) => p.role === 'driver') ?? null }))
+    }
+    if (owned.length && (payday -= step) <= 0) {
+      payday = PAYDAY
+      let paid = 0
+      for (const f of owned) {
+        const due = Math.ceil(f.owed)
+        if (!due) continue
+        if (f.dirty >= due) { f.dirty -= due; f.owed = 0; paid += due }
+        else out.push(notify({ type: 'wages-short', id: f.id, name: BUSINESS_MAP.get(f.id).name, due, have: Math.floor(f.dirty) }))
+      }
+      if (paid) out.push(notify({ type: 'payday', paid }))
+    }
+  }
+
+  // A load of supplies brought in: what it is worth on top of the doubled income.
+  function supplyBonusOf(f) {
+    const p = perks(), biz = BUSINESS_MAP.get(f.id), own = f.staff.driver * STAFF_MAP.get('driver').supplyBonus
+    const base = biz.baseIncome * 3 * Math.pow(TIER_INCOME_MULT, f.tier - 1) * margin()
+    // This front's own drivers are in p.supplyBonus already.
+    return Math.round(base * (1 + own) * (1 + Math.max(0, p.supplyBonus - own)) * (1 + (street ? bearing(f.people).supply : 0)) * activeEventModifiers().supplyMult)
+  }
+
   function startSupply(id) {
     if (!isSafeKey(id) || !BUSINESS_MAP.has(id)) return { ok: false, reason: 'invalid-business' }
     const f = fronts.get(id)
@@ -1255,23 +1578,17 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     }
   }
 
-  function completeSupply(id) {
+  // share: how much of the load is still there.
+  function completeSupply(id, { share = 1 } = {}) {
     if (!isSafeKey(id) || !BUSINESS_MAP.has(id)) return { ok: false, reason: 'invalid-business' }
     const f = fronts.get(id)
     if (!f.owned) return { ok: false, reason: 'not-owned' }
     if (!f.supply) return { ok: false, reason: 'no-active-supply' }
     const biz = BUSINESS_MAP.get(id)
-    const p = perks()
-    const evMods = activeEventModifiers()
+    const whole = clamp(finNum(share, 1), 0, 1)
     f.supply = null
-    f.boostLeft = SUPPLY_BOOST_SEC
-    const baseBonus = biz.baseIncome * 3 * Math.pow(TIER_INCOME_MULT, f.tier - 1)
-    const driverSpec = STAFF_MAP.get('driver')
-    const frontDriverBonus = f.staff.driver * driverSpec.supplyBonus
-    // Avoid double-counting this front's own drivers (already included inside p.supplyBonus).
-    const otherSupplyBonus = Math.max(0, p.supplyBonus - frontDriverBonus)
-    const driverMult = 1 + frontDriverBonus
-    const bonus = Math.round(baseBonus * driverMult * (1 + otherSupplyBonus) * evMods.supplyMult)
+    f.boostLeft = SUPPLY_BOOST_SEC * whole
+    const bonus = Math.round(supplyBonusOf(f) * whole)
     addDirty(bonus, id)
     rollDay()
     daily.suppliesRun++
@@ -1284,7 +1601,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       ok: true,
       id,
       bonus,
-      boostLeft: SUPPLY_BOOST_SEC,
+      boostLeft: f.boostLeft,
       boostMult: SUPPLY_BOOST_MULT,
       xpGained,
       achievements: events.filter((e) => e.type === 'achievement'),
@@ -1320,7 +1637,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       raidWinStreak++
       bestRaidWinStreak = Math.max(bestRaidWinStreak, raidWinStreak)
       risk = Math.max(0, risk - 18)
-      const bounty = Math.round(biz.baseIncome * 2 * Math.pow(TIER_INCOME_MULT, f.tier - 1))
+      const bounty = Math.round(biz.baseIncome * 2 * Math.pow(TIER_INCOME_MULT, f.tier - 1) * margin())
       addDirty(bounty, id)
       const xpGained = grantXp(100 + biz.heat * 20, events)
       checkAchievements(events)
@@ -1395,8 +1712,10 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       for (const f of owned) {
         const biz = BUSINESS_MAP.get(f.id)
         const ratePerSec = frontIncomePerMin(f.id) / 60
-        const maxStored = Math.max(biz.baseIncome * MAX_DIRTY_MINUTES * Math.pow(TIER_INCOME_MULT, f.tier - 1), biz.cost * 0.5)
+        const maxStored = storageOf(f)
         if (ratePerSec > 0 && f.dirty < maxStored) {
+          // Wages are a share of what came in, so they never come to more than that.
+          if (street) f.owed += Math.min(ratePerSec * step, maxStored - f.dirty) * bearing(f.people).wage
           f.dirty = Math.min(maxStored, f.dirty + ratePerSec * step)
           mutated = true
         }
@@ -1431,15 +1750,16 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
           const tierRed = (f.tier - 1) * 0.08
           const guardRed = f.staff.guard * guardSpec.riskReduction
           const acctRed = f.staff.accountant * acctSpec.auditHeatReduction
-          const localMult = clamp(1 - tierRed - guardRed - acctRed, 0.2, 1)
+          const localMult = clamp(1 - tierRed - guardRed - acctRed, 0.2, 1) * (street ? 1 + bearing(f.people).risk : 1)
           heatContribution += biz.heat * localMult
           totalReduction += f.staff.guard + f.staff.accountant
         }
         const dirtyPressure = Math.min(4, dirtyNow / 20_000)
+        const pace = street ? RAID.slow : 1 // a raid is an evening's work there, not a line of text
         const baseRise = (safeHeat * 0.32 + dirtyPressure * 0.28 + heatContribution * 0.04) * evMods.riskMult
         if (safeHeat > 0 || dirtyNow > 500) {
           const decay = 0.08 + totalReduction * 0.02
-          risk = clamp(risk + (baseRise - decay) * step, 0, 100)
+          risk = clamp(risk + (baseRise - decay) * pace * step, 0, 100)
         } else {
           risk = clamp(risk - 0.25 * step, 0, 100)
         }
@@ -1447,7 +1767,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
 
         if (raidCooldown > 0) raidCooldown = Math.max(0, raidCooldown - step)
         const hasActiveRaid = owned.some((f) => f.raid !== null)
-        if (!hasActiveRaid && raidCooldown <= 0 && risk >= RAID_TRIGGER_RISK) {
+        if (!hasActiveRaid && raidCooldown <= 0 && risk >= RAID_TRIGGER_RISK && (!street || street.calm())) {
           const chance = clamp(((risk - (RAID_TRIGGER_RISK - 5)) / 35) * (step / 25), 0.02, 0.95)
           if (safeRng() < chance) {
             spawnRaid(safeHeat, safeRng, out)
@@ -1457,7 +1777,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
 
       // 4. Existing raids countdown & expiry.
       for (const f of owned) {
-        if (!f.raid) continue
+        if (!f.raid || heldRaid === f.id) continue
         f.raid.left = Math.max(0, f.raid.left - step)
         mutated = true
         if (f.raid.left <= 0) {
@@ -1465,7 +1785,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
           f.raid = null
           const guardSpec = STAFF_MAP.get('guard')
           const autoOdds = f.staff.guard > 0
-            ? Math.min(0.92, f.staff.guard * guardSpec.autoDefendOdds + (f.tier - 1) * 0.05)
+            ? Math.min(0.92, f.staff.guard * guardSpec.autoDefendOdds + (f.tier - 1) * 0.05 + (street ? bearing(f.people).odds : 0))
             : 0
           if (f.staff.guard > 0 && safeRng() < autoOdds) {
             daily.raidsWon++
@@ -1476,6 +1796,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
             out.push(notify({
               type: 'raid-expired',
               id: f.id,
+              ...(raid.rival && { rival: raid.rival }),
               outcome: 'held',
               attacker: raid.attacker,
               guards: f.staff.guard,
@@ -1500,20 +1821,30 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
         }
       }
 
+      if (street) tickStreet(step, out)
+
       // 5. Dynamic street event roll.
       if (owned.length > 0) {
         eventCooldown = Math.max(0, eventCooldown - step)
-        if (eventCooldown <= 0) {
-          eventCooldown = EVENT_INTERVAL_SEC
+        if (eventCooldown <= 0 && (!street || street.calm())) {
+          eventCooldown = street ? EVENT_GAP : EVENT_INTERVAL_SEC
           const pickIdx = Math.min(EVENTS.length - 1, Math.floor(safeRng() * EVENTS.length))
-          applyEvent(EVENTS[pickIdx], out)
+          const spec = EVENTS[pickIdx]
+          // Half of them are a text that wants an answer first (choose).
+          if (street && Object.hasOwn(CHOICES, spec.id)) {
+            const f = owned[Math.min(owned.length - 1, Math.floor(safeRng() * owned.length))]
+            out.push(notify({ type: 'choice', event: spec.id, id: f.id, name: BUSINESS_MAP.get(f.id).name, sum: choiceSum(spec.id, BUSINESS_MAP.get(f.id).cost, f.tier) }))
+          } else applyEvent(spec, out)
           mutated = true
         }
       }
     }
 
     checkAchievements(out)
-    if (mutated || out.length > 0) save()
+    // Income trickles in every frame. That is written every SAVE_EVERY seconds (and when a panel opens or the
+    // page closes, by world.js); anything that happened is written at once.
+    unsavedFor += totalDt
+    if (out.length > 0 || (mutated && unsavedFor >= (street ? 15 : SAVE_EVERY))) save()
     return out
   }
 
@@ -1552,6 +1883,10 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
         staffCosts,
         boostLeft: Math.round(f.boostLeft * 100) / 100,
         supplyActive: f.supply !== null,
+        ...(street && {
+          people: f.people.map((p) => ({ ...p })), owed: Math.floor(f.owed), till: tillOf(f), holds: storageOf(f), wagePerMin: Math.round(rate * bearing(f.people).wage),
+          odds: holdOdds(f.staff.guard, f.tier, bearing(f.people).odds), crewLeft: f.owned && f.staff.driver >= SUPPLY.crew ? f.crewWait : null, supplyBonus: f.owned ? supplyBonusOf(f) : 0,
+        }),
         raid: f.raid
           ? {
               attacker: f.raid.attacker,
@@ -1559,6 +1894,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
               demand: f.raid.demand,
               left: Math.round(f.raid.left * 100) / 100,
               deadline: f.raid.deadline,
+              ...(f.raid.rival && { rival: f.raid.rival }),
             }
           : null,
       }
@@ -1611,6 +1947,7 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
       achievements: achList,
       unlockedAchievementIds: [...unlockedAchievements.keys()],
       perks: p,
+      ...(street && { wash: washInfo(), bag: bag && { ...bag }, payday, away }),
       ledger: {
         day: daily.day,
         earnings: Math.floor(daily.earnings),
@@ -1684,6 +2021,17 @@ export function createEmpire(storage = memoryStorage(), opts = {}) {
     snapshot,
     save,
     reset,
+    ...(street && {
+      rules: street, empty, bankBag, runner, wash, express, candidates, dismiss, changed, payWages, unpaid, choose,
+      // The clock of a raid stands still while he is at it; 'now' brings its end forward: left to the guards.
+      holdRaid(id) { heldRaid = id },
+      leaveRaid(id) { const f = mine(id); if (f?.raid) f.raid.left = Math.min(f.raid.left, 1) },
+      owns: (id) => !!mine(id),
+      carrying: () => bag && { ...bag },
+      owned: () => ownedFronts().map((f) => f.id),
+      // What came in while the game was closed, told once.
+      takeAway() { const a = away; away = null; return a },
+    }),
   }
 
   load()

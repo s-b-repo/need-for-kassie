@@ -107,6 +107,12 @@ export function createFarland({ scene, terrain, low = false } = {}) {
           return smoothstep(uFog.x, uFog.y, d);
         }`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+        // Macro Highveld koppie & veld patch breakup (pow-free) so distant 300 m ridges never read flat.
+        float p1 = sin(vFarWorld.x * 0.0017 + cos(vFarWorld.z * 0.0021)) * cos(vFarWorld.z * 0.0015 - sin(vFarWorld.x * 0.0019));
+        float p2 = sin(vFarWorld.x * 0.0053 + vFarWorld.z * 0.0041) * cos(vFarWorld.y * 0.045);
+        float strata = sin(vFarWorld.y * 0.095 + p1 * 1.4);
+        vec3 veldTint = mix(vec3(0.92, 0.96, 0.89), vec3(1.10, 1.01, 0.90), clamp(0.5 + 0.35 * p1 + 0.2 * p2, 0.0, 1.0));
+        gl_FragColor.rgb *= veldTint * (0.94 + 0.08 * strata);
         // Aerial perspective by how far above the eye a point stands.
         float edge = uEdgeFog;
         float low = vFarDist < uEdge ? sceneFog(vFarDist) : edge + (max(edge, 0.95) - edge) * (1.0 - exp(-(vFarDist - uEdge) / 4000.0));
@@ -121,7 +127,9 @@ export function createFarland({ scene, terrain, low = false } = {}) {
         float haze = mix(low, min(low, seen), above);
         vec3 grey = vec3(dot(uFogColor, vec3(0.3, 0.59, 0.11))) * vec3(1.03, 0.98, 0.9);
         vec3 lowAir = mix(uFogColor, mix(uFogColor, grey, 0.6), out_);
-        vec3 air = mix(lowAir, uFogColor * mix(vec3(1.0), vec3(0.78, 0.84, 0.97), clear), above);
+        float warmAir = clamp((uFogColor.r - uFogColor.b) * 2.2, 0.0, 1.0);
+        vec3 ridgeAir = mix(vec3(0.78, 0.84, 0.97), vec3(1.06, 0.86, 0.72), warmAir * 0.75);
+        vec3 air = mix(lowAir, uFogColor * mix(vec3(1.0), ridgeAir, clear), above);
         gl_FragColor.rgb = mix(gl_FragColor.rgb, air, haze);
         if (uDebug > 0.5) gl_FragColor.rgb = vec3(1.0, 0.0, 0.0);`)
   }

@@ -1,7 +1,21 @@
 // Photo mode's camera and frames (public/photomode.js). The overlay itself is checked in a browser.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FRAMES, LIMITS, LOOKS, fileName, frameRect, orbit, orbitFrom } from '../public/photomode.js'
+import {
+  FRAMES,
+  LIMITS,
+  LOOKS,
+  PHOTO_PRESETS,
+  POSE_STEER,
+  POSE_LIGHTS,
+  POSE_FLAMES,
+  POSE_GLOW,
+  fileName,
+  frameRect,
+  orbit,
+  orbitFrom,
+  presetOrbit,
+} from '../public/photomode.js'
 
 const { hypot, abs, PI } = Math
 
@@ -44,4 +58,37 @@ test('looks are plain CSS filters with names of our own; files are named by the 
     assert.doesNotMatch(l.name, /kodak|fuji|ilford|agfa|polaroid|leica|instagram/i)
   }
   assert.equal(fileName(new Date('2026-12-18T21:04:05Z')), 'kassie-20261218-210405.png')
+})
+
+test('photo presets and car pose modes stay within limits and rotate cleanly with car heading', () => {
+  assert.equal(PHOTO_PRESETS.length, 4)
+  assert.equal(new Set(PHOTO_PRESETS.map((p) => p.id)).size, 4)
+  assert.ok(POSE_STEER.length === 3 && POSE_LIGHTS.length >= 4 && POSE_FLAMES.length === 4 && POSE_GLOW.length >= 5)
+
+  for (const p of PHOTO_PRESETS) {
+    assert.doesNotMatch(p.name, /kodak|fuji|ilford|agfa|polaroid|leica|instagram/i)
+    for (const h of [0, PI / 2, PI, -PI / 3]) {
+      const o = presetOrbit(p, h)
+      assert.ok(o.dist >= LIMITS.dist[0] && o.dist <= LIMITS.dist[1], p.id)
+      assert.ok(o.pitch >= LIMITS.pitch[0] && o.pitch <= LIMITS.pitch[1], p.id)
+      assert.ok(o.fov >= LIMITS.fov[0] && o.fov <= LIMITS.fov[1], p.id)
+      assert.ok(o.roll >= LIMITS.roll[0] && o.roll <= LIMITS.roll[1], p.id)
+      assert.ok(o.lift >= LIMITS.lift[0] && o.lift <= LIMITS.lift[1], p.id)
+    }
+  }
+
+  // Hero 3/4 at heading 0 places camera in front of the car (-z), Rear Exhaust places it behind (+z).
+  const focus = { x: 0, y: 0.9, z: 0 }
+  const heroPos = orbit(presetOrbit('hero', 0), focus)
+  const rearPos = orbit(presetOrbit('rear', 0), focus)
+  assert.ok(heroPos.z < 0, `hero should be in front of nose (-z), got z=${heroPos.z}`)
+  assert.ok(rearPos.z > 0, `rear should be behind tail (+z), got z=${rearPos.z}`)
+})
+
+test('photomode stacks .pose-bar above .bar inside .dock flex-column so multi-row .bar never overlaps', async () => {
+  const { readFileSync } = await import('node:fs')
+  const src = readFileSync(new URL('../public/photomode.js', import.meta.url), 'utf8')
+  assert.match(src, /\.dock\{[^}]*flex-direction:column/)
+  assert.match(src, /<div class="dock">\s*<div class="pose-bar"/)
+  assert.match(src, /\.hidden \.dock,/)
 })

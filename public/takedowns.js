@@ -7,9 +7,11 @@
 //   takedowns.wrecked({ kind, byPlayer, stars })  ->  news[]   kind: roam.js u.kind, or 'firm' for a recovery
 //                                                              firm's bakkie. Wrecks by traffic or scenery
 //                                                              the player did not cause earn nothing.
+//                                                              times: more for somebody he owed one (kssfaces.js)
 //   takedowns.frame(dt)              runs the streak clock
 //   takedowns.escaped()  ->  news[]  banks the bounty
 //   takedowns.busted()   ->  news[]  loses it
+//   takedowns.beat(play)             a police play beaten (plays.js); state.beaten { play: times }
 //   takedowns.state      { held, count (this chase), streak, total (all time), best (biggest bounty banked) }
 //
 // News: { type: 'takedown', kind, bounty (this one), held, count, streak, big }
@@ -28,27 +30,29 @@ export function bountyFor(kind, stars = 0, streak = 1) {
 }
 
 export function createTakedowns(storage = memory()) {
-  let life = { total: 0, best: 0 }
+  let life = { total: 0, best: 0, beaten: {} }
   try {
     const v = JSON.parse(storage.getItem(KEY) ?? '{}') ?? {}
     const n = (x) => (Number.isFinite(+x) && +x >= 0 ? Math.floor(+x) : 0)
-    life = { ...life, total: n(v.total), best: n(v.best) }
+    life = { ...life, total: n(v.total), best: n(v.best), beaten: Object.fromEntries(Object.entries(v.beaten ?? {}).slice(0, 12).map(([k, x]) => [k, n(x)])) }
   } catch {}
   const save = () => { try { storage.setItem(KEY, JSON.stringify(life)) } catch {} }
   let held = 0, count = 0, streak = 0, since = Infinity
 
   return {
-    wrecked({ kind = 'patrol', byPlayer = false, stars = 0 } = {}) {
+    wrecked({ kind = 'patrol', byPlayer = false, stars = 0, times = 1 } = {}) {
       if (!byPlayer) return []
       streak = since <= STREAK ? streak + 1 : 1
       since = 0
-      const bounty = bountyFor(kind, stars, streak)
+      const bounty = Math.round(bountyFor(kind, stars, streak) * times)
       held += bounty
       count++
       life.total++
       save()
       return [{ type: 'takedown', kind, bounty, held, count, streak, big: kind === 'rhino' || kind === 'military' }]
     },
+    // A play of the KSS that he got out of (plays.js), counted by its name.
+    beat(play) { life.beaten[play] = (life.beaten[play] ?? 0) + 1; save() },
     frame(dt) { if (dt > 0) since += dt },
     escaped() {
       if (!held) { count = 0; streak = 0; return [] }
@@ -65,6 +69,6 @@ export function createTakedowns(storage = memory()) {
       held = 0; count = 0; streak = 0; since = Infinity
       return out
     },
-    get state() { return { held, count, streak: since <= STREAK ? streak : 0, total: life.total, best: life.best } },
+    get state() { return { held, count, streak: since <= STREAK ? streak : 0, total: life.total, best: life.best, beaten: { ...life.beaten } } },
   }
 }

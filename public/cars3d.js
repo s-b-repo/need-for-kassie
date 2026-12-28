@@ -335,6 +335,9 @@ const COATS = [
   { roughness: 0.62, metalness: 0.36, strength: 0.55 },
   { roughness: 0.16, metalness: 0.48, strength: 1.65, pearl: 0.28 },
   { roughness: 0.12, metalness: 0.82, strength: 1.9 },
+  // The two nobody sells (contracts.js FINALES): their colour is model.js OWN_COLOUR.
+  { roughness: 0.24, metalness: 0.42, strength: 1.7, pearl: 1 },
+  { roughness: 0.34, metalness: 0.7, strength: 1.5, pearl: 0.12 },
 ]
 const STANCE = [0, -0.035, 0.07]
 const CALIPERS = ['#59606b', '#d21f2b', '#f2c21b', '#1f6fe0', '#ff6b1a', '#35d64a', '#ff3d9a', '#eef2f6']
@@ -922,28 +925,91 @@ function reach(P, y, dir) {
   return dir * best
 }
 
-function texture(v, build) {
+// The words on the taxi: the board on the roof, the one in the back window, a slogan painted on the tailgate and, above
+// it and on the sliding door, a plate with the colour and the name of an association. Drawn when the car is built, and again when somebody changes
+// them (userData.signs): only the picture is new then, so nothing is compiled. ink: a colour that shows on the paint.
+export function paintSigns(g, { front = 'JOZI', rear = 'SOWETO', slogan = '', name = '', colour = '#ffc939', ink = '#0d1526' } = {}) {
+  const face = (weight, size) => (g.font = weight + ' ' + size + 'px Barlow, "Arial Narrow", Arial, sans-serif')
+  // As large as the board allows. A long word is drawn smaller, and only then narrower.
+  const word = (text, weight, size, x, y, wide) => {
+    face(weight, size)
+    const w = g.measureText(text)?.width ?? 0
+    if (w > wide * 1.2) face(weight, Math.max(size * 0.55, (size * wide * 1.2) / w))
+    g.fillText(text, x, y, wide)
+  }
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.fillStyle = '#ffc939'
+  g.fillRect(256, 0, 256, 64)
+  g.fillStyle = '#070917'
+  word([...front].join(' '), '600', 48, 384, 34, 236)
+  g.fillStyle = '#06090f'
+  g.fillRect(256, 64, 256, 64)
+  g.fillStyle = '#ffcc35'
+  word(rear, '600', 50, 384, 99, 236)
+  g.clearRect(256, 128, 256, 64)
+  g.fillStyle = ink
+  if (slogan.length > 15) {
+    // In two lines, broken where they come out most alike.
+    const words = slogan.split(' ')
+    let at = 1, best = Infinity
+    for (let i = 1; i < words.length; i++) { const d = Math.abs(words.slice(0, i).join(' ').length - words.slice(i).join(' ').length); if (d < best) { best = d; at = i } }
+    word(words.slice(0, at).join(' '), 'italic 800', 33, 384, 144, 250)
+    word(words.slice(at).join(' '), 'italic 800', 33, 384, 176, 250)
+  } else if (slogan) word(slogan, 'italic 800', 42, 384, 160, 250)
+  g.clearRect(256, 192, 256, 64)
+  if (!name) return
+  g.fillStyle = colour
+  g.beginPath()
+  g.moveTo(276, 196); g.lineTo(508, 196); g.lineTo(492, 252); g.lineTo(260, 252)
+  g.fill()
+  g.fillStyle = '#0b1220'
+  word(name.toUpperCase(), 'italic 800', 42, 384, 226, 200)
+}
+
+// A number plate in the colours of its province: [the plate, the letters, a band along the foot]. Invented, after the real
+// ones. turn: 1 is square on, 0 is edge on, for the plate flipper (tactical.js).
+export const PLATES = {
+  GP: ['#eef5ff', '#13366b', null], WC: ['#f4f6f8', '#1d4fa0', '#1d4fa0'], ZN: ['#f2f7f0', '#1c5a33', '#c9a227'], MP: ['#f7efd8', '#7a1f1f', '#2f7a4a'], NW: ['#e6f1e2', '#24502c', '#d98324'],
+  EC: ['#eaf3ff', '#28405c', '#2f8f6b'], FS: ['#fbf3df', '#8a4b12', '#e0912f'], LP: ['#eef7ea', '#1f6b2e', '#1f6b2e'], NC: ['#fdf0e2', '#a3441b', '#e8b04a'],
+}
+export function paintPlate(g, text, prov = 'GP', turn = 1) {
+  const [ground, ink, band] = PLATES[prov] ?? PLATES.GP
+  g.fillStyle = '#111526'
+  g.fillRect(0, 0, 256, 64)
+  g.save()
+  g.translate(0, 32)
+  g.scale(1, Math.max(0.03, turn))
+  g.translate(0, -32)
+  g.fillStyle = ground
+  g.fillRect(5, 5, 246, 54)
+  if (band) { g.fillStyle = band; g.fillRect(5, 52, 246, 7) }
+  g.fillStyle = ink
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  g.font = '600 44px Barlow, "Arial Narrow", Arial, sans-serif'
+  // The width given keeps the longest number inside the plate whatever font the machine has.
+  g.fillText(text, 128, band ? 31 : 35, 226)
+  g.restore()
+}
+
+// fine: the player's own taxi, whose boards are read from close by, gets a picture twice as sharp.
+function texture(v, build, fine = false) {
   if (typeof document === 'undefined') return null
-  const canvas = document.createElement('canvas')
-  canvas.width = 512
-  canvas.height = 256
+  const canvas = document.createElement('canvas'), sharp = fine && v === 0 ? 2 : 1
+  canvas.width = 512 * sharp
+  canvas.height = 256 * sharp
   const g = canvas.getContext('2d')
   if (!g) return null
+  if (sharp > 1) g.scale(sharp, sharp)
   const face = (weight, size) => (g.font = weight + ' ' + size + 'px Barlow, "Arial Narrow", Arial, sans-serif')
   const marked = [5, 6, 8].includes(v)
   g.textAlign = 'center'
   g.textBaseline = 'middle'
   // Number plate.
-  g.fillStyle = '#111526'
-  g.fillRect(0, 0, 256, 64)
-  g.fillStyle = '#eef5ff'
-  g.fillRect(5, 5, 246, 54)
-  g.fillStyle = '#13366b'
-  face('600', 44)
-  // The width given keeps the longer number inside the plate whatever font the machine has.
-  g.fillText(v === 2 || v === 7 ? 'RK 07 GP' : 'KX 24 FT GP', 128, 35, 226)
+  paintPlate(g, v === 2 || v === 7 ? 'RK 07 GP' : 'KX 24 FT GP')
   // Door art.
-  const used = { door: false, sign: false, rear: false }
+  const used = { door: false, sign: false, rear: false, words: false }
   if (marked) {
     used.door = true
     g.save()
@@ -985,17 +1051,8 @@ function texture(v, build) {
     g.fillText('07', 128, 132)
   }
   if (v === 0) {
-    used.sign = used.rear = true
-    g.fillStyle = '#ffc939'
-    g.fillRect(256, 0, 256, 64)
-    g.fillStyle = '#070917'
-    face('600', 48)
-    g.fillText('J O Z I', 384, 34)
-    g.fillStyle = '#06090f'
-    g.fillRect(256, 64, 256, 64)
-    g.fillStyle = '#ffcc35'
-    face('600', 50)
-    g.fillText('SOWETO', 384, 99)
+    used.sign = used.rear = used.words = true
+    paintSigns(g)
   } else if (marked) {
     used.rear = true
     g.fillStyle = '#0f2344'
@@ -1007,9 +1064,9 @@ function texture(v, build) {
   const map = new THREE.CanvasTexture(canvas)
   map.colorSpace = THREE.SRGBColorSpace
   map.anisotropy = 4
-  return { map, used }
+  return { map, used, g }
 }
-const cells = { plate: [0, 0, 256, 64], door: [0, 64, 256, 128], sign: [256, 0, 256, 64], rear: [256, 64, 256, 64] }
+const cells = { plate: [0, 0, 256, 64], door: [0, 64, 256, 128], sign: [256, 0, 256, 64], rear: [256, 64, 256, 64], slogan: [256, 128, 256, 64], badge: [256, 192, 256, 64] }
 
 // A wheel, its outer face towards +X. kind is 'far' (a drum), 'plain' (a tyre and a pinwheel
 // disc) or 'alloy' (a tyre with a shoulder, a rim with a lip and a barrel, and spokes standing
@@ -1160,6 +1217,7 @@ export function buildCar(build = {}, opts = {}) {
   // update({ siren: true }).
   // build.official: a ministerial car (bluelights.js): the same hidden strobes and smoked glass, in black,
   // with four antennas on the roof in place of the whip.
+  // build.plates === false: somebody has taken the number off, in front and behind (kssjobs.js).
   const official = !!build.official && ![5, 6, 7, 8].includes(v)
   const covert = (official || !!opts.covert) && ![5, 6, 7, 8].includes(v)
   if (covert) build = { ...build, graphics: 0, wing: 0, glow: 0 }
@@ -1207,7 +1265,7 @@ export function buildCar(build = {}, opts = {}) {
     hw = st.hw,
     r = spec.wheel
   const paint = official ? C(OFFICIAL) : covert ? C(typeof opts.covert === 'string' && /^#[0-9a-f]{6}$/i.test(opts.covert) ? opts.covert : '#7b8087')
-    : C(vehiclePaint({ ...build, vehicle: v, paint: build.paint ?? 7 }) ?? '#e1e6ec')
+    : C(vehiclePaint({ ...build, vehicle: v, paint: build.paint ?? 7, coat: part('coat', COATS.length) }) ?? '#e1e6ec')
   const body = new Soup(),
     glass = full ? new Soup() : body,
     lamps = new Soup(true),
@@ -1394,6 +1452,7 @@ export function buildCar(build = {}, opts = {}) {
       return [glass, tint.glass]
     },
   })
+  let cabin = null // where people sit in it: the top of the cushions, the front seats, and the benches from the front to the back
   if (seeIn) {
     // What shows through the glass: a dark tub from sill to window line, seats, a dashboard and
     // a steering wheel on the right. Nothing here is seen except through a window.
@@ -1423,8 +1482,11 @@ export function buildCar(build = {}, opts = {}) {
     const frontU = screenU - 1.02
     for (const s of [-1, 1]) seat(s * seatX, frontU, seatW, true)
     // Benches behind, as many rows as the cabin holds: none in a bakkie, three in a taxi.
-    for (let u = frontU - 0.88; u - 0.12 > rearU + 0.25 && backTop < st.roof - 0.2; u -= 0.88)
+    cabin = { y: floor + 0.3, front: frontU, benches: [] }
+    for (let u = frontU - 0.88; u - 0.12 > rearU + 0.25 && backTop < st.roof - 0.2; u -= 0.88) {
       seat(0, u, wide * 1.84, false)
+      cabin.benches.push(u)
+    }
     inside(TRIM, -wide, wide, floor + 0.22, dashTop, screenU - 0.42, screenU - 0.03, 'cd', fitted)
     inside(DARK, -wide, wide, dashTop - 0.004, dashTop, screenU - 0.46, screenU - 0.03, 'c', fitted)
     // South Africa drives on the left: the wheel is on the right.
@@ -1822,7 +1884,7 @@ export function buildCar(build = {}, opts = {}) {
     } else {
       box(body, TRIM, -hw * 0.78, hw * 0.78, st.sill + 0.02, st.sill + 0.13, -h - 0.012, -h + 0.2)
     }
-    plateU = [plate(st.plateF, 1), plate(st.plateR, -1)]
+    if (build.plates !== false) plateU = [plate(st.plateF, 1), plate(st.plateR, -1)]
     if (hero) {
       // A lip under the nose and sills between the wheels.
       if (!st.bumper) box(body, TRIM, -hw * 0.84, hw * 0.84, st.sill - 0.01, st.sill + 0.04, h - 0.22, h + 0.035)
@@ -2599,7 +2661,7 @@ export function buildCar(build = {}, opts = {}) {
     add(chassis, 'glass', glass, lacquer(pane, { glass: true, dirt, dent: dentU }), 20)
   }
   const lampMesh = add(chassis, 'lamps', lamps, mirrors(dentable(lampMaterial(), dentU)), 20)
-  let wheels = null, brakes = null
+  let wheels = null, brakes = null, signs = null, plate = null
   if (full) {
     const wf = WHEEL_FINISHES[build.finish ?? 0] ?? WHEEL_FINISHES[0]
     const W = wheelGeometry(r, st.tyre, build.rims ?? 0, build.finish ?? 0, hero ? 'alloy' : 'plain', casing)
@@ -2625,9 +2687,15 @@ export function buildCar(build = {}, opts = {}) {
       brakes.name = 'brakes'
       group.add(brakes)
     }
-    const decal = texture(v, build)
+    const decal = texture(v, build, hero)
     if (decal) {
       keep(decal.map)
+      // His own number, on the picture the car has already: nothing new is made for it.
+      plate = (text, prov, turn) => { paintPlate(decal.g, text, prov, turn); decal.map.needsUpdate = true }
+      if (v === 0) {
+        const ink = 0.3 * paint[0] + 0.59 * paint[1] + 0.11 * paint[2] > 0.16 ? '#0d1526' : '#fdf3d8'
+        signs = (look) => { paintSigns(decal.g, { ink, ...look }); decal.map.needsUpdate = true }
+      }
       const pos = [], uv = []
       const quad = (cell, c, right, w, hgt, lean = null) => {
         const [px, py, pw, ph] = cells[cell]
@@ -2639,8 +2707,10 @@ export function buildCar(build = {}, opts = {}) {
           uv.push(corners[i][1], corners[i][2])
         }
       }
-      quad('plate', [0, st.plateF, plateU[0]], [-1, 0, 0], 0.48, 0.1)
-      quad('plate', [0, st.plateR, plateU[1]], [1, 0, 0], 0.48, 0.1)
+      if (plateU.length) {
+        quad('plate', [0, st.plateF, plateU[0]], [-1, 0, 0], 0.48, 0.1)
+        quad('plate', [0, st.plateR, plateU[1]], [1, 0, 0], 0.48, 0.1)
+      }
       if (decal.used.door) {
         const [du, dy, dw] = st.door
         const scale = v === 4 ? 0.62 : 1
@@ -2655,13 +2725,21 @@ export function buildCar(build = {}, opts = {}) {
         const u = style === 'van' ? -2.6 : tail(y) - 0.016
         quad('rear', [0, y, u], [1, 0, 0], style === 'van' ? 0.9 : 0.62, style === 'van' ? 0.22 : 0.1)
       }
-      const g = keep(new THREE.BufferGeometry())
-      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
-      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2))
-      g.computeVertexNormals()
-      const mesh = new THREE.Mesh(g, keep(dentable(new THREE.MeshStandardMaterial({ map: decal.map, transparent: true, alphaTest: 0.05, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), dentU)))
-      mesh.name = 'decals'
-      chassis.add(mesh)
+      if (decal.used.words) {
+        quad('slogan', [0, 0.9, tail(0.9) - 0.016], [1, 0, 0], 1.24, 0.31)
+        quad('badge', [0, 1.19, tail(0.9) - 0.016], [1, 0, 0], 0.76, 0.19)
+        // On the door it stands over the yellow line of the livery.
+        for (const s of [-1, 1]) quad('badge', [0, 0.93, 0.3], [0, 0, s], 1.04, 0.26, (y) => s * (hw * flank(y) + 0.03))
+      }
+      if (pos.length) {
+        const g = keep(new THREE.BufferGeometry())
+        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3))
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2))
+        g.computeVertexNormals()
+        const mesh = new THREE.Mesh(g, keep(dentable(new THREE.MeshStandardMaterial({ map: decal.map, transparent: true, alphaTest: 0.05, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }), dentU)))
+        mesh.name = 'decals'
+        chassis.add(mesh)
+      }
     }
   }
   const fxMesh = add(group, 'fx', fx, new THREE.MeshBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false }), 180)
@@ -2923,11 +3001,12 @@ void main() {
       const flare = (s.boost ? 0.55 : 0) + (s.surge ? 0.42 : 0) + (s.drift ? 0.35 : 0) + (s.lights ? 0.18 : 0)
       const animated = mode !== 'solid' || !!s.surge
       const qTime = animated ? Math.floor(time * 48) : 0
-      const key = `${mode}|${qTime}|${flare.toFixed(2)}|${s.surge ? 1 : 0}|${finish.glow.toFixed(2)}`
+      const shown = s.dark ? 0 : finish.glow // his own lights out: the underglow too
+      const key = `${mode}|${qTime}|${flare.toFixed(2)}|${s.surge ? 1 : 0}|${shown.toFixed(2)}`
       if (key !== glowDirtyKey) {
         glowDirtyKey = key
         const a = fxMesh.geometry.attributes.color
-        let mul = (1 + flare) * finish.glow, r = glowColor[0], g = glowColor[1], bl = glowColor[2]
+        let mul = (1 + flare) * shown, r = glowColor[0], g = glowColor[1], bl = glowColor[2]
         if (mode === 'pulse') mul *= 0.42 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(time * 8), 2)
         else if (mode === 'breathe') mul *= 0.35 + 0.8 * (0.5 + 0.5 * Math.sin(time * 2.4))
         else if (mode === 'rainbow') {
@@ -2968,6 +3047,11 @@ void main() {
     },
     vehicle: v,
     detail,
+    // The taxi's words, painted again: { front, rear, slogan, name, colour } (paintSigns). null for any other car.
+    signs,
+    plate,
+    // Where people sit, for whoever puts them there (taxiseats.js); null for a car that cannot be looked into.
+    cabin,
     headlightBeam: headlightStyle.beam,
     body: spec,
     front: new THREE.Vector3(0, 0, -1),

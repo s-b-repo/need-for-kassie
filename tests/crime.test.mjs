@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createCrime, paths, pathNames } from '../public/crime.js'
+import { REST, CLOSED, SHARE, MOST, STARS, PAY, FINALES, shareOf } from '../public/contracts.js'
 import { createWallet, prices } from '../public/career.js'
 import { parts, later, protection, vehicles, playable, known, whole, stock, valid } from '../public/model.js'
 
@@ -179,8 +180,97 @@ test('a build from before the new parts is still a known build', () => {
   assert.ok(Object.keys(old).length === Object.keys(stock).length - later.length)
   assert.ok(known(old) && valid(old))
   assert.deepEqual(whole(old), stock)
-  assert.ok(!known({ ...old, coat: 9 }) && !known({ ...old, tint: -1 }) && !known({ ...old, roof: 1.5 }))
+  assert.ok(!known({ ...old, coat: parts.coat.length }) && !known({ ...old, tint: -1 }) && !known({ ...old, roof: 1.5 }))
   const { paint, ...unpainted } = old
   assert.ok(!known(unpainted), 'an original part is still required')
   for (const k of later) assert.equal(stock[k], 0)
+})
+
+// ---- contracts (contracts.js) ----
+const topOf = (path) => { const s = store(), c = createCrime(s); work(c, path, paths[path].ranks[5].jobs); return { s, c } }
+const through = (c, path, at, first = {}) => {
+  assert.ok(c.sign(path, at), path + ' signs')
+  c.part(at, first); c.part(at + REST)
+  return c.part(at + REST * 2)
+}
+
+test('a contract is for the top rank: three parts with a wait between, one pay, and a note of what went wrong', () => {
+  const { s, c } = topOf('syndicate')
+  assert.ok(!createCrime(store()).sign('syndicate', 0), 'nobody signs with a stranger')
+  assert.ok(!c.sign('inkabi', 0), 'and not with the crew he has no name with')
+  assert.ok(c.sign('syndicate', 100) && !c.sign('syndicate', 100), 'one at a time')
+  assert.deepEqual(c.part(100, { seen: true }), { step: 1, until: 100 + REST })
+  assert.equal(c.part(101), null, 'not before the wait is over')
+  const again = createCrime(s)
+  assert.deepEqual(again.contract, { path: 'syndicate', step: 1, until: 100 + REST, notes: { seen: true, bent: false, missed: 0 } }, 'it outlives the page')
+  assert.ok(again.missed(2000), 'they let him try once more')
+  again.part(2000 + 600)
+  const end = again.part(2600 + REST, { bent: true })
+  assert.equal(end.pay, Math.round((60000 * 0.8 * 0.9) / 100) * 100)
+  assert.equal(again.contract, null)
+  assert.equal(again.contracts('syndicate'), 1)
+})
+
+test('two parts gone wrong and they find somebody else, for no pay and no star', () => {
+  const { c } = topOf('inkabi')
+  c.sign('inkabi', 0)
+  assert.ok(c.missed(0) && !c.missed(700))
+  assert.equal(c.contract, null)
+  assert.equal(c.contracts('inkabi'), 0)
+  assert.ok(c.sign('inkabi', 800), 'he may sign again')
+})
+
+test('a star for every second contract, five at most, and the rate never passes the cap', () => {
+  const { c } = topOf('inkabi'), rates = [c.rate('inkabi')]
+  let at = 0
+  for (let i = 0; i < 12; i++) {
+    const r = through(c, 'inkabi', at)
+    assert.ok(r.pay >= PAY[0] && r.pay <= PAY[1])
+    assert.equal(r.up, i % 2 === 1 && i < 10)
+    rates.push(c.rate('inkabi'))
+    at += REST * 3
+  }
+  assert.equal(c.stars('inkabi'), STARS)
+  assert.ok(rates.every((r, i) => r <= MOST && (!i || r >= rates[i - 1])))
+  assert.equal(c.rate('inkabi'), MOST)
+})
+
+test('the share starts with the first contract, doubles with each star, and never pays for time away in one heap', () => {
+  const { c } = topOf('syndicate')
+  assert.deepEqual(c.share(5000), [])
+  const end = REST * 2
+  through(c, 'syndicate', 0)
+  assert.deepEqual(c.share(end + 10), [])
+  assert.deepEqual(c.share(end + SHARE.every), [{ path: 'syndicate', n: 2000 }])
+  assert.deepEqual(c.share(end + SHARE.every * 9), [{ path: 'syndicate', n: 2000 }], 'one lot at a time')
+  assert.deepEqual([0, 1, 2, 4, 10, 40].map(shareOf), [0, 2000, 4000, 8000, 64000, 64000])
+})
+
+test('signing with one crew shuts the other one\'s door for an hour', () => {
+  const { s, c } = topOf('syndicate')
+  work(c, 'inkabi', paths.inkabi.ranks[5].jobs)
+  through(c, 'syndicate', 0)
+  assert.ok(!c.sign('inkabi', CLOSED - 1) && c.closed('inkabi', CLOSED - 1) === 1)
+  assert.ok(createCrime(s).sign('inkabi', CLOSED))
+})
+
+test('the last job is there once, at five stars, and only it opens the paint', () => {
+  const { s, c } = topOf('syndicate')
+  assert.ok(!c.unlocked('coat', 8) && !c.unlocked('coat', 9) && c.lock('coat', 8).path === 'syndicate')
+  for (let i = 0; i < 10; i++) { assert.ok(!c.lastJob('syndicate')); through(c, 'syndicate', i * REST * 3) }
+  assert.ok(c.lastJob('syndicate'))
+  assert.ok(c.finish('syndicate') && !c.finish('syndicate') && !c.lastJob('syndicate'))
+  const again = createCrime(s)
+  assert.ok(again.unlocked('coat', 8) && !again.unlocked('coat', 9))
+  for (const f of Object.values(FINALES)) assert.ok(f.coat < parts.coat.length && f.scene.lines.length > 4)
+})
+
+test('a save from before the contracts, or a broken one, loads', () => {
+  const c = createCrime(store({ [key]: JSON.stringify({ jobs: { syndicate: 40, inkabi: 1 }, best: { syndicate: 5 } }) }))
+  assert.equal(c.contract, null)
+  assert.equal(c.stars('syndicate'), 0)
+  const odd = createCrime(store({ [key]: JSON.stringify({ jobs: { syndicate: 40 }, best: {}, top: { done: { syndicate: 'x' }, closed: 5, last: null, at: 'soon', now: { path: 'nobody', step: 9 } } }) }))
+  assert.equal(odd.contract, null)
+  assert.deepEqual(odd.share(9e9), [])
+  assert.ok(odd.sign('syndicate', 0))
 })

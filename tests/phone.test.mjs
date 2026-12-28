@@ -87,3 +87,18 @@ test('Y opens the latest texts, marks them read and shows what Sbu answered; dis
   assert.equal(phone.isOpen, false)
   phone.dispose()
 })
+
+test('online, Y is the callout until something new is on the phone', () => {
+  const root = new Node('hud'), box = [{ id: 1, from: 'Gogo', text: 'Eat.', read: true }]
+  let online = true
+  const phone = createPhone({ root, inbox: () => box, onRead: (id) => { box.find((m) => m.id === id).read = true }, spare: () => online })
+  assert.equal(press('KeyY'), false, 'nothing new: the world has the key')
+  box.push({ id: 2, from: 'Gogo', text: 'Did you eat?', read: false })
+  assert.equal(press('KeyY'), true)
+  assert.equal(phone.isOpen, true)
+  assert.equal(press('KeyY'), true, 'and it closes again')
+  assert.equal(phone.isOpen, false)
+  online = false
+  assert.equal(press('KeyY'), true, 'offline it is always the phone')
+  phone.dispose()
+})

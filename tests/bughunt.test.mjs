@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { coats, COAT } from '../public/carPaint.js'
 import { createAccounts } from '../public/accounts.js'
 import { STOCK } from '../public/nightlife.js'
+import { ITEMS } from '../public/inventory.js'
 import { feel } from '../public/trip.js'
 import { court } from '../public/saga.js'
 import { Mesh } from '../net/mesh.mjs'
@@ -42,8 +43,8 @@ test('a full disk loses nothing in the move to profiles, and a failed save says 
 })
 
 test('shops sell nothing whose effect the game does not have', () => {
-  const sold = Object.values(STOCK).flat()
-  for (const id of ['slimjim', 'jammer']) assert.ok(!sold.includes(id), id)
+  const sold = Object.values(STOCK).flat(), answers = ['world.js', 'handylife.js', 'kss.js'].map(source).join('\n')
+  for (const id of sold) if (ITEMS[id].use?.event) assert.match(answers, new RegExp("ev(ent)? [!=]== '" + ITEMS[id].use.event + "'"), id)
   // The numbers a hoodie, a burner phone, dagga and mushrooms change are read by world.js.
   const f = feel([])
   const world = source('world.js')
@@ -80,8 +81,9 @@ test('word of a reset reaches far members at once, and survives a state skipped 
 
 test('world.js: purse by course, one supply run at a time, headings in degrees, the paper stays open', () => {
   const world = source('world.js')
-  assert.match(world, /sprintPurse\(job\.course, place === 1/)
-  assert.match(world, /!b\.supplyActive && !\(b\.boostLeft > 0\)/)
+  assert.match(world, /basePurse\(route\)/)
+  assert.match(world, /racePay\(job\.terms, place,/, 'on the terms it was started on, not on the leg being driven')
+  assert.match(source('empireLife.js'), /if \(f\.supplyActive\) return [^\n]+\n\s+if \(f\.boostLeft > 0\) return /, 'the pages of the business moved there')
   assert.match(world, /arrive\(z\.x - fx \* 45, z\.z - fz \* 45, \(z\.heading \* 180\) \/ PI\)/)
   assert.match(world, /if \(shown\) return\n/)
   assert.ok(!world.includes('car.x = start.x; car.z = start.z'), 'the shared start is travelled to, not teleported to')

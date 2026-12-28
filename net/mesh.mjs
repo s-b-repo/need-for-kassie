@@ -74,7 +74,13 @@ export const NEAR = 600, MID = 2500, FAR_MS = 200, DISTANT_MS = 1000, GOOD_RTT =
 const HEX64 = /^[0-9a-f]{64}$/, HEX16 = /^[0-9a-f]{16}$/, ROOM_RE = /^[A-Z0-9]{4,12}$/
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 function safeEventObject(v, depth = 0) {
-  if (!v || typeof v !== 'object' || depth > 5) return true
+  if (!v || typeof v !== 'object') return true
+  if (depth > 5) return false
+  if (Array.isArray(v)) {
+    for (const item of v) if (!safeEventObject(item, depth + 1)) return false
+    for (const k of Object.keys(v)) if (BAD_KEYS.has(k)) return false
+    return true
+  }
   for (const k of Object.keys(v)) {
     if (BAD_KEYS.has(k) || !safeEventObject(v[k], depth + 1)) return false
   }
@@ -133,6 +139,7 @@ export class Mesh extends EventEmitter {
     this.punchAll = bucket(2, 4) // expected newcomers, or members; and punch dials are paced overall
     this.observed = new Map() // 'ip:port' -> Set of peers who saw us there (their 'you')
     this.seq = 0
+    this.closed = false
     this.timers = []
     this.dht = new DHT({ send: (b, h, p) => this.sendRaw(b, h, p), bootstrap, known, lan, now,
       resolve: async (h) => (isIPv4(h) ? [h] : this.doh ? (await this.doh.resolve(h)).addresses : []) })
@@ -205,6 +212,7 @@ export class Mesh extends EventEmitter {
           old.pendingInit = null
           old.yielded = true // connect() stops sending HELLOs; its waiters resolve when our answer is confirmed
         }
+        if (old?.session && !old.session.expired && old.peer !== from) return
         if (old?.session && this.now() - (old.upAt ?? 0) < 2000 && this.me.id < from) return
         // Strangers' half-open answers have their own cap: the oldest goes.
         const half = [...this.links.values()].filter((l) => l.pendingResp && !l.session && !l.waiters.length && l !== old)
@@ -296,18 +304,26 @@ export class Mesh extends EventEmitter {
     return l
   }
   up(link, session) {
+    const oldPeer = link.peer
     if (link.index !== undefined) this.byIndex.set(link.index, link)
     if (link.respIndex !== undefined && link.respIndex !== link.index && this.byIndex.get(link.respIndex) === link) this.byIndex.delete(link.respIndex)
+    link.frags?.clear?.()
+    link.pings?.clear?.()
     link.session = session
     link.peer = session.peer
     link.seen = link.upAt = this.now()
     link.yielded = false
+    if (oldPeer && oldPeer !== session.peer && this.byPeer.get(oldPeer) === link) {
+      this.byPeer.delete(oldPeer)
+      const other = [...this.links.values()].find((l) => l !== link && l.peer === oldPeer && l.session && !l.session.expired)
+      if (other) this.byPeer.set(oldPeer, other)
+    }
     // One peer, at most PER_PEER links (paths): the least recently heard go.
     const theirs = [...this.links.values()].filter((l) => l !== link && l.peer === session.peer && l.session).sort((a, b) => a.seen - b.seen)
     while (theirs.length >= PER_PEER) this.drop(theirs.shift())
     if (this.world && this.expected.delete(session.peer)) { this.world.members.add(session.peer); this.emit('join', session.peer) }
     const best = this.byPeer.get(session.peer)
-    if (!best || !best.session || (best.path.startsWith('relay:') && link.path.startsWith('udp:'))) this.byPeer.set(session.peer, link)
+    if (!best || !best.session || best.session.expired || (best.path.startsWith('relay:') && link.path.startsWith('udp:'))) this.byPeer.set(session.peer, link)
     const you = link.path.startsWith('udp:') ? link.path.slice(4) : undefined
     this.message(link, { k: 'rec', rec: this.record(), you })
     for (const w of link.waiters.splice(0)) w.resolve(link)
@@ -315,8 +331,12 @@ export class Mesh extends EventEmitter {
   }
   // Open a session along a path; `expect` pins the peer's id (hex) when we know whom we are calling.
   connect(path, expect = null, { tries = 3, gap = 700 } = {}) {
+    if (this.closed) return Promise.reject(new Error('mesh closed'))
     const old = this.links.get(path)
-    if (old?.session && !old.session.expired) return Promise.resolve(old)
+    if (old?.session && !old.session.expired) {
+      if (!expect || old.peer === expect) return Promise.resolve(old)
+      return Promise.reject(new Error('peer mismatch'))
+    }
     // A dial already on its way along this path, to the same peer: wait for it rather than restart it.
     if (old && !old.session && old.waiters.length && (old.pendingInit || old.yielded) && (!expect || old.expect?.toString('hex') === expect))
       return new Promise((resolve, reject) => old.waiters.push({ resolve, reject }))
@@ -326,7 +346,7 @@ export class Mesh extends EventEmitter {
     link.dialled = true
     const done = new Promise((resolve, reject) => link.waiters.push({ resolve, reject }))
     ;(async () => {
-      for (let i = 0; i < tries && !link.session && this.links.get(path) === link; i++) {
+      for (let i = 0; i < tries && !this.closed && !link.session && this.links.get(path) === link; i++) {
         // A fresh HELLO each try: a repeated one is refused as a replay. Not once we answered theirs.
         if (!link.yielded) {
           if (link.index !== undefined && this.byIndex.get(link.index) === link) this.byIndex.delete(link.index)
@@ -338,7 +358,7 @@ export class Mesh extends EventEmitter {
         }
         await wait(gap)
       }
-      if (!link.session) { for (const w of link.waiters.splice(0)) w.reject(new Error('no answer')); this.drop(link) }
+      if (!link.session) { for (const w of link.waiters.splice(0)) w.reject(new Error(this.closed ? 'mesh closed' : 'no answer')); this.drop(link) }
     })()
     return done
   }
@@ -353,7 +373,7 @@ export class Mesh extends EventEmitter {
     for (const [i, l] of this.byIndex) if (l === link) this.byIndex.delete(i)
     if (link.peer && this.byPeer.get(link.peer) === link) {
       this.byPeer.delete(link.peer)
-      const other = [...this.links.values()].find((l) => l.peer === link.peer && l.session)
+      const other = [...this.links.values()].find((l) => l !== link && l.peer === link.peer && l.session && !l.session.expired)
       if (other) this.byPeer.set(link.peer, other)
     }
   }
@@ -464,46 +484,62 @@ export class Mesh extends EventEmitter {
 
   // ---- worlds -----------------------------------------------------------------------------------
   async start() {
+    if (this.closed) throw new Error('mesh closed')
     if (this.started) return this.started
     this.started = (async () => {
       await this.dht.bootstrap()
+      if (this.closed) return
       for (const name of this.seeds) { // optional: signed records published as DNS TXT, read over DoH
+        if (this.closed) return
         try { for (const t of await this.doh.txt(name)) this.book.add(JSON.parse(Buffer.from(t, 'base64').toString())) } catch {}
       }
     })()
     return this.started
   }
   async announce() {
+    if (this.closed) return
     const lobbyKey = this.room ? infohash(this.compat, 'room', this.room) : infohash(this.compat, 'lobby')
     const jobs = [this.dht.announce(lobbyKey, this.port)]
     if (this.world) jobs.push(this.dht.announce(infohash(this.compat, 'world', this.world.id), this.port))
     await Promise.allSettled(jobs)
-    this.announced = this.now()
+    if (!this.closed) this.announced = this.now()
   }
   async ping(link, n = 3) {
     for (let i = 0; i < n; i++) {
+      if (this.closed || !link.session) break
       const id = Math.floor(Math.random() * 2 ** 31)
       link.pings.set(id, this.now())
       this.message(link, { k: 'ping', n: id })
       await wait(120)
     }
-    await wait(250)
+    if (!this.closed) await wait(250)
     for (const id of link.pings.keys()) link.pings.delete(id)
     return link.rtt
   }
-  async joinRandom({ candidates = 12, room = null } = {}) {
+  async joinRandom({ candidates = 12, room = null, extraTargets = [] } = {}) {
+    if (this.closed) throw new Error('mesh closed')
     this.room = typeof room === 'string' && ROOM_RE.test(room.toUpperCase()) ? room.toUpperCase() : null
     await this.start()
+    if (this.closed) throw new Error('mesh closed')
     const keyHash = this.room ? infohash(this.compat, 'room', this.room) : infohash(this.compat, 'lobby')
     const { peers } = await this.dht.lookup(keyHash)
+    if (this.closed) throw new Error('mesh closed')
     const me = new Set(this.myAddrs().concat(`127.0.0.1:${this.port}`))
-    const targets = peers.map((p) => key(p.host, p.port)).filter((a) => !me.has(a)).slice(0, candidates)
+    const dhtTargets = peers.map((p) => key(p.host, p.port))
+    const extra = Array.isArray(extraTargets)
+      ? extraTargets.filter((a) => typeof a === 'string' && /^\d{1,3}(\.\d{1,3}){3}:\d{1,5}$/.test(a))
+      : []
+    const targets = [...new Set([...dhtTargets, ...extra])].filter((a) => !me.has(a)).slice(0, candidates)
     const links = (await Promise.allSettled(targets.map((a) => this.connect('udp:' + a)))).filter((r) => r.status === 'fulfilled').map((r) => r.value)
+    if (this.closed) throw new Error('mesh closed')
     await wait(150) // their records arrive just after the handshake
+    if (this.closed) throw new Error('mesh closed')
     await Promise.allSettled(links.map(async (l) => { this.message(l, { k: 'pexq' }); await this.ping(l) }))
+    if (this.closed) throw new Error('mesh closed')
+    const found = new Set(links.map((l) => l.peer).filter(Boolean))
     // The open world whose nearest member we reach fastest; a fuller world wins a tie.
     const worlds = new Map()
-    for (const { rec } of this.book.pick(500, (r) => r.world && r.players < this.maxPlayers && !this.book.isBanned(r.id))) {
+    for (const { rec } of this.book.pick(500, (r) => found.has(r.id) && r.world && r.players < this.maxPlayers && !this.book.isBanned(r.id))) {
       const rtt = this.byPeer.get(rec.id)?.rtt ?? this.book.recs.get(rec.id)?.rtt
       const w = worlds.get(rec.world) ?? { id: rec.world, rtt: Infinity, via: null, players: 0 }
       if (rtt != null && rtt < w.rtt && this.byPeer.get(rec.id)?.session) Object.assign(w, { rtt, via: rec.id })
@@ -515,28 +551,44 @@ export class Mesh extends EventEmitter {
     const good = open.filter((w) => w.rtt <= Math.max(GOOD_RTT, (open[0]?.rtt ?? 0) * 1.5))
     const choice = good[Math.floor(Math.random() * good.length)]
     if (choice) {
-      try { return await this.join(choice.id, choice.via) } catch (e) { this.emit('warning', e) }
+      try { return await this.join(choice.id, choice.via) } catch (e) { if (this.closed) throw e; this.emit('warning', e) }
     }
+    if (this.closed) throw new Error('mesh closed')
     return this.create()
   }
   async create() {
+    if (this.closed) throw new Error('mesh closed')
     await this.start()
+    if (this.closed) throw new Error('mesh closed')
     await this.leave()
+    if (this.closed) throw new Error('mesh closed')
     this.world = { id: randomBytes(8).toString('hex'), members: new Set(), since: this.now(), start: { ...WORLD_START } }
     this.announce().catch(() => {})
     this.emit('world', this.world.id, [])
     return { world: this.world.id, members: [], created: true }
   }
   async join(worldId, via) {
+    if (this.closed) throw new Error('mesh closed')
     if (!HEX16.test(worldId)) throw new Error('bad world')
     if (!this.byPeer.get(via)?.session) throw new Error('no session with ' + String(via).slice(0, 8))
     await this.leave()
-    const answer = within(new Promise((resolve, reject) => this.joins.set(worldId, { resolve, reject, via })), 4000, 'join timed out')
-    this.to(via, { k: 'join', world: worldId })
-    const w = await answer
+    if (this.closed) throw new Error('mesh closed')
+    const entry = { via }
+    const pending = new Promise((resolve, reject) => Object.assign(entry, { resolve, reject }))
+    this.joins.set(worldId, entry)
+    let w
+    try {
+      const answer = within(pending, 4000, 'join timed out')
+      this.to(via, { k: 'join', world: worldId })
+      w = await answer
+    } finally {
+      if (this.joins.get(worldId) === entry) this.joins.delete(worldId)
+    }
+    if (this.closed) throw new Error('mesh closed')
     this.world = { id: worldId, members: new Set([via]), since: this.now(), start: { ...WORLD_START } }
     const others = (Array.isArray(w.members) ? w.members.slice(0, this.maxPlayers) : []).map((s) => this.book.add(s) ?? this.book.get(s?.r?.id)).filter((r) => r && r.id !== this.me.id && r.id !== via)
     await Promise.allSettled(others.map((r) => this.reach(r, via)))
+    if (this.closed || !this.world) { this.world = null; throw new Error('mesh closed') }
     for (const r of others) if (this.byPeer.get(r.id)?.session) this.world.members.add(r.id)
     this.announce().catch(() => {})
     this.emit('world', worldId, [...this.world.members])
@@ -548,12 +600,15 @@ export class Mesh extends EventEmitter {
     try { return await this.reachOnce(rec, via) } finally { this.reaching.delete(rec.id) }
   }
   async reachOnce(rec, via) {
-    for (const a of rec.addrs) { try { return await this.connect('udp:' + a, rec.id, { tries: 2, gap: 500 }) } catch {} }
+    if (this.closed) throw new Error('mesh closed')
+    for (const a of rec.addrs) { if (this.closed) throw new Error('mesh closed'); try { return await this.connect('udp:' + a, rec.id, { tries: 2, gap: 500 }) } catch {} }
+    if (this.closed) throw new Error('mesh closed')
     this.to(via, { k: 'intro', to: rec.id })
-    for (let i = 0; i < 12 && !this.byPeer.get(rec.id)?.session; i++) await wait(150)
+    for (let i = 0; i < 12 && !this.closed && !this.byPeer.get(rec.id)?.session; i++) await wait(150)
+    if (this.closed) throw new Error('mesh closed')
     if (this.byPeer.get(rec.id)?.session) return this.byPeer.get(rec.id)
     const relays = [via, ...this.book.pick(8, (r) => r.relay).map((e) => e.rec.id)].filter((id) => this.byPeer.get(id)?.session && this.book.get(id)?.relay)
-    for (const r of relays) { try { return await this.connect(`relay:${r}:${rec.id}`, rec.id, { tries: 3, gap: 600 }) } catch {} }
+    for (const r of relays) { if (this.closed) throw new Error('mesh closed'); try { return await this.connect(`relay:${r}:${rec.id}`, rec.id, { tries: 3, gap: 600 }) } catch {} }
     throw new Error('unreachable ' + rec.id.slice(0, 8))
   }
   onJoin(link, worldId) {
@@ -661,6 +716,7 @@ export class Mesh extends EventEmitter {
 
   // ---- housekeeping -----------------------------------------------------------------------------
   tick() {
+    if (this.closed) return
     const t = this.now()
     // A fresh signed record to every session now and then: records expire after 600 s.
     const refresh = t - (this.refreshed ?? t) >= REFRESH
@@ -687,13 +743,23 @@ export class Mesh extends EventEmitter {
     if (this.world && t - (this.announced ?? 0) > REANNOUNCE) this.announce().catch(() => {})
     this.book.prune()
     this.prunePending()
+    this.emit('tick')
   }
   peers() { return [...this.byPeer.values()].filter((l) => l.session).map((l) => ({ id: l.peer, path: l.path, rtt: l.rtt, member: !!this.world?.members.has(l.peer) })) }
   async close() {
-    await this.leave()
-    for (const t of this.timers) clearInterval(t)
-    this.dht.destroy()
-    await new Promise((r) => (this.sock ? this.sock.close(r) : r()))
-    this.sock = null
+    if (this.closing) return this.closing
+    this.closed = true
+    this.closing = (async () => {
+      await this.leave()
+      for (const t of this.timers) clearInterval(t)
+      this.timers.length = 0
+      for (const [, j] of this.joins) j.reject(new Error('mesh closed'))
+      this.joins.clear()
+      for (const l of [...this.links.values()]) this.drop(l)
+      this.dht.destroy()
+      await new Promise((r) => (this.sock ? this.sock.close(r) : r()))
+      this.sock = null
+    })()
+    return this.closing
   }
 }

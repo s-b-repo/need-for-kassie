@@ -16,6 +16,7 @@
 //             host can play its voice clip (id: opts.id) and hold the line for the clip; null at the end.
 //     renderer  the game's WebGLRenderer to draw with (the host stops drawing while the scene runs),
 //             or none: the scene makes its own full-screen canvas.
+//     draw           (camera) for set 'world': how the game draws its street; straight to the canvas without it
 //     scene, anchor  only for set 'world': the game's scene and { x, y, z, h } of the car. Shots and
 //             marks there are in the car's frame: x right, y up, z ahead.
 //   run.done  a promise: { skipped } when the scene has ended;  run.next(), run.skip(), run.line
@@ -46,6 +47,7 @@ import { readUnits } from './units3d.js'
 import { streetPack } from './streetPack.js'
 import { walkerDepthVertex, walkerVertex } from './walkers.js'
 import { dressPeople } from './peoplelook.js'
+import { MEMBERS, HEIR } from './stokvel.js'
 
 const { PI, sin, cos, atan2, min, max, hypot, floor } = Math
 
@@ -254,6 +256,8 @@ export const LOOKS = {
   'Colonel Dlamini': { figure: 'guard', top: '#4f5a35', legs: '#3c4429', skin: '#4a3022' },
   Chrome: { figure: 'man', top: '#c9d3dc', legs: '#1d1f26', skin: '#5a3a28' },
   runner: { figure: 'youth', top: '#3a6b4a', legs: '#2c3e5e', skin: '#5a3a28' },
+  // The people of the stokvel, as they look on the Kasi page.
+  ...Object.fromEntries([...MEMBERS.slice(1), { ...MEMBERS[9], ...HEIR }].map((m) => [m.name, { figure: m.figure, top: m.top, legs: '#23262e', skin: m.skin }])),
 }
 const FIGURES = ['man', 'worker', 'woman', 'lady', 'youth', 'elder', 'gogo', 'braids', 'locs', 'jogger']
 const TOPS = ['#c9c4b8', '#2f4a7a', '#8a2f2a', '#3a6b4a', '#d9b23a', '#1d1f26', '#e8e6e0', '#6b4a8a', '#c96a2a', '#4f8fb8']
@@ -857,7 +861,7 @@ canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block
 const NAMEPLATE = { Sbu: '#ffba26', 'Captain Thandi Mokoena': '#5fb4ff', 'Lieutenant Thandi Mokoena': '#5fb4ff', 'Magistrate Mthembu': '#e9d08a', 'Prosecutor Mahlangu': '#c9c4b8', 'Mr Seabi': '#d9a066', 'Court clerk': '#f0a56b', 'Court orderly': '#9db7d0', 'Mama Sugar': '#ff7fb0', Lucky: '#7fd36b', Doc: '#9ab7d9', Tiny: '#b8bcc0', 'The Bookkeeper': '#d9c49a', 'Colonel Dlamini': '#9bb069' }
 const NAMES = { 'Mr Seabi': 'Mr Seabi (Legal Aid)' }
 
-export function playCutscene({ set = 'court', lines = [], cast = {}, title = null, renderer = null, scene: host = null, anchor = null, low = false, root = typeof document !== 'undefined' ? document.body : null, names = {}, colours = {}, onLine = null } = {}) {
+export function playCutscene({ set = 'court', lines = [], cast = {}, title = null, renderer = null, scene: host = null, anchor = null, low = false, root = typeof document !== 'undefined' ? document.body : null, names = {}, colours = {}, onLine = null, draw = null } = {}) {
   const S = SETS[set]
   if (!S) throw Error('cutscene: no set ' + set)
   const steps = plan(set, lines, cast)
@@ -998,8 +1002,9 @@ export function playCutscene({ set = 'court', lines = [], cast = {}, title = nul
     camera.updateProjectionMatrix()
     if (own) gl.setSize(w, h, false)
     cast3d.pose(now, s.speaker, s.pose)
-    gl.setRenderTarget(null)
-    gl.render(world, camera)
+    // The host draws its own street, through the passes it always uses.
+    if (draw) draw(camera)
+    else { gl.setRenderTarget(null); gl.render(world, camera) }
     if (!gone && now - t0 > s.seconds + 0.4) next()
     if (title && !cardShown && k === 0) { cardShown = true; card.style.opacity = '1'; setTimeout(() => (card.style.opacity = '0'), 2800) }
   }

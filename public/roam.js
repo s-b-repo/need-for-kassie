@@ -2,6 +2,7 @@ import {armFor,signal,StopOrder,stopArms,stopLine} from './signals.js'
 import { Terrain } from './terrain.js'
 import { FIXES } from './roadfixes.js'
 import { WIDTHS, NUDGES, CUTS } from './roadwidths.js'
+import { SIGHT, COMB } from './search.js'
 // Free-roam simulation on imported street tiles. No rendering here, so it runs under Node tests.
 // Space: x = east, z = −north, y = up, metres. Heading 0 = north, clockwise positive.
 // Roads may carry a lift: metres above the ground at each vertex, for bridges and their ramps.
@@ -39,6 +40,8 @@ export class City {
     // Mapped walls (barriers.js): pieces(tile, city) gives masonry to file like garden walls, and
     // covers(x0, z0, x1, z1) says where one already runs, so no garden wall is invented there.
     this.mapped = null
+    // Places of his own (property.js PLOTS): walls of their own, and no garden wall, bush or tree on the ground they stand on.
+    this.plots = []
     this.tiles = new Map()
     this.grid = new Map()
     this.nodes = new Map()
@@ -312,7 +315,7 @@ export class City {
     const list = (tile.bushes = [])
     const put = (x, z, r, h, garden = false) => {
       // Clear of the carriageway and of the footpath city.js lays beside it (to 1.2 m past offRoad's margin).
-      if (list.length >= 900 || this.offRoad(x, z) < r + 1.25 || this.inBuilding(x, z) || this.inWater(x, z)) return false
+      if (list.length >= 900 || this.offRoad(x, z) < r + 1.25 || this.inBuilding(x, z) || this.inWater(x, z) || this.onPlot(x, z, r)) return false
       const b = { x, z, r, h, tile, seed: random(), garden }
       list.push(b)
       touch(x - r, z - r, x + r, z + r, 'cover', b)
@@ -557,6 +560,31 @@ export class City {
     }
     return null
   }
+  onPlot(x, z, pad = 0) {
+    for (const p of this.plots) {
+      const dx = x - p.x, dz = z - p.z
+      if (abs(dx) > 40 || abs(dz) > 40) continue
+      const c = cos(p.h), s = sin(p.h), deep = dx * c + dz * s
+      if (abs(dz * c - dx * s) < p.wide / 2 + pad && deep > -2.4 - pad && deep < p.deep + pad) return p
+    }
+    return null
+  }
+  // The walls of the plots of this tile. They are drawn elsewhere (propertyprops.js), so the tile's own list of buildings,
+  // which is what city.js draws, does not get them. p.way is the gate: down lets a car through.
+  settle(tile, touch) {
+    for (const p of this.plots) {
+      if (floor(p.x / TILE) !== tile.tx || floor(-p.z / TILE) !== tile.ty) continue
+      const c = cos(p.h), s = sin(p.h), g = this.terrain.height(p.x, p.z)
+      const file = ([x0, x1, z0, z1, h], down) => {
+        const pts = new Float32Array([x0, z0, x1, z0, x1, z1, x0, z1].flatMap((_, i, q) => (i % 2 ? [] : [p.x - s * q[i] - c * q[i + 1], p.z + c * q[i] - s * q[i + 1]])))
+        const b = { tile, key: 'plot:' + p.id, h: h + 1, base: 0, src: -1, kind: 0, name: '', pts, holes: [], g: g - 1, low: g - 1, down, harm: 0, made: 'home' }
+        for (let i = 0; i < 4; i++) { const j = (i + 1) % 4, w = { x0: pts[2 * i], z0: pts[2 * i + 1], x1: pts[2 * j], z1: pts[2 * j + 1], tile, building: b }; touch(w.x0, w.z0, w.x1, w.z1, 'walls', w) }
+        return b
+      }
+      for (const r of p.solid) file(r, false)
+      p.way = p.gate ? file(p.gate, !!p.open) : null
+    }
+  }
   // ---- generated scenery that a car can hit ---------------------------------------------------
   // None of this is map data. Garden walls line residential streets where houses stand back from
   // them, and a mapped road tunnel gets side walls and a roof. Each piece is a thin building, so
@@ -564,6 +592,7 @@ export class City {
   enclose(tile, touch = this.toucher(tile)) {
     if (tile.enclosed) return
     tile.enclosed = true
+    this.settle(tile, touch)
     const terrain = this.terrain
     const add = (pts, h, base, made, look) => {
       const n = pts.length / 2
@@ -704,6 +733,9 @@ export class City {
             const x = line[0], z = line[1], dx = line[2 * n - 2] - x, dz = line[2 * n - 1] - z, t = clamp(((f.x - x) * dx + (f.z - z) * dz) / (dx * dx + dz * dz || 1), 0, 1)
             return hypot(f.x - x - dx * t, f.z - z - dz * t) < f.r
           })) continue
+          let mine = false
+          for (let t = 0; t <= 1 && !mine && this.plots.length; t += 0.1) mine = !!this.onPlot(line[0] + (line[2 * n - 2] - line[0]) * t, line[1] + (line[2 * n - 1] - line[1]) * t, 1)
+          if (mine) continue
           if (this.blocked(line[0], line[1], line[2 * n - 2], line[2 * n - 1], 2.2, false)) continue
           if (this.mapped?.covers(line[0], line[1], line[2 * n - 2], line[2 * n - 1])) continue
           if (crosses(line, n, 1.4)) continue
@@ -1337,7 +1369,7 @@ export class Traffic {
         let k = 4
         if (w) { for (let n = 0, acc = 0; n < 5; n++) if (r < (acc += w[n])) { k = n; break } }
         else k = e.kind <= 1 ? (r < 0.42 ? 0 : r < 0.6 ? 1 : r < 0.78 ? 2 : r < 0.86 ? 3 : 4) : r < 0.36 ? 0 : r < 0.58 ? 1 : r < 0.74 ? 2 : r < 0.94 ? 3 : 4
-        this.kind[i] = this.random() < 0.012 ? 5 : k
+        this.kind[i] = this.random() < 0.012 * (this.patrols ?? 1) ? 5 : k // patrols: more of them on ground where he is known (precinctlife.js)
         this.tint[i] = floor(this.random() * 12)
         // A driver for every car but a taxi; their pace is a share of the limit (a dawdler 40 in a 120).
         const dv = (this.drv[i] = this.kind[i] === 3 ? null : newDriver(this.random, { impaired: this.drink, slow: this.dawdle, senseless: this.senseless }))
@@ -1654,7 +1686,17 @@ export class Traffic {
       const node = nodes.get(d > 0 ? e.b : e.a)
       if (node) {
         const ways = node.edges.length
-        if (node.signal && ways > 2 && left < 110) {
+        // A race comes through (racefield.js): its lookouts wave on whoever goes its way and hold the rest at the line.
+        // Not on the short pieces between two carriageways: whoever is in the junction clears it.
+        const wave = node.wave === undefined ? 0 : e.len < 32 || abs(cos(hi - node.wave)) >= 0.707 ? 1 : -1
+        if (wave < 0 && ways > 2) {
+          const space = left - min((armFor(node, hi)?.line ?? 8) + lenK * 0.5, e.len * 0.82)
+          if (space >= -0.75 && left < 80) {
+            if (space + 2.2 < gap) gap = space + 2.2
+            if (space < v * dt + 0.04) vArr[i] = 0
+          }
+        } else if (wave > 0) { if (left < 30) want = min(want, 15) }
+        else if (node.signal && ways > 2 && left < 110) {
           const arm = armFor(node, hi)
           const code = signal(node, hi, this.time, this.signalMode)
           const line = min((arm?.line ?? 8) + lenK * 0.5, e.len * 0.82)
@@ -1992,6 +2034,7 @@ export class Traffic {
 // Nobody shoots. Units block, box in and ram.
 // civil: the same chase logic for mission cars that are not police (a hit car hunting the player).
 const OVER = {}, SUP = {}, AIM = {}
+const COVER = SIGHT.cover // how close a unit is that knows he is there without seeing him, once it goes by what it sees
 export const TOP = 8
 // Seconds in sight, fleeing, to climb from each star to the next.
 export const CLIMB = [0, 25, 35, 45, 60, 75, 90, 120]
@@ -2050,6 +2093,11 @@ export class Pursuit {
     // Seconds the units are sent the wrong way by a bent dispatcher (corruption.js): they see the car only
     // from 20 m, and the air unit not at all.
     this.blind = 0
+    // search.js: what the units know is what they have seen. Without it they always know where the car is.
+    this.search = null
+    this.plays = null // plays.js: units that work together. Without it each drives for itself
+    this.sight = 1 // how far they see, as a share: less in a street without lights, and in mist
+    this.grounded = false // a thunderstorm: no air unit takes off, and one that is up goes home
     this.slips = null // mistakes.js: the units err (wide, locked up, spun, stalled, the wrong street)
     this.night = 0
     // Seconds KSS dispatch radio is jammed (tactical.js Radio jammer): blocks reinforcements, roadblocks,
@@ -2067,6 +2115,9 @@ export class Pursuit {
     // to the police units.
     this.taken = false
     this.firmIn = 6
+    this.grudge = 0 // from this many stars the recovery firm joins in, taken car or not (0: it has no quarrel with him)
+    this.holds = 0 // spike strips the tyres will still shrug off
+    this.away = 0 // seconds that nobody takes the place of a unit gone after somebody else (lure)
   }
   // An offence seen by a unit. Offences take a chase to `cap` stars at most; past that, an offence pushes the
   // meter towards the next star instead.
@@ -2090,10 +2141,12 @@ export class Pursuit {
     this.heat = this.meter = 0
     this.units.length = 0
     this.wrecks.length = 0
-    this.unseen = this.held = this.blind = this.jammed = 0
+    this.unseen = this.held = this.blind = this.jammed = this.away = 0
     this.crashGrace = 0
     this.seen = false
     this.busted = false
+    this.search?.reset()
+    this.plays?.reset()
     this.block = this.stinger = null
     this.blockIn = 12
     this.stingIn = 15
@@ -2101,6 +2154,21 @@ export class Pursuit {
     this.air.rest = 0
     this.news.length = 0
     this.firmIn = 6
+  }
+  // A unit goes after somebody else. It is out of this chase, and for so many seconds nobody takes its place.
+  lure(u, seconds = 45) {
+    const i = this.units.indexOf(u)
+    if (i < 0) return false
+    this.units.splice(i, 1)
+    this.away = seconds
+    return true
+  }
+  // Their tracker has lost him: the recovery firm's bakkies turn away, and no other comes for so many seconds.
+  unhook(seconds) {
+    let n = 0
+    for (let i = this.units.length - 1; i >= 0; i--) if (this.units[i].firm === 'recovery') { this.units.splice(i, 1); n++ }
+    if (n || this.taken) this.firmIn = max(this.firmIn, seconds)
+    return n
   }
   // Which firm would send a bakkie now, or null.
   firm(player) {
@@ -2111,7 +2179,7 @@ export class Pursuit {
       if (f === 'recovery') hasRec = true
       else if (f === 'response') hasResp = true
     }
-    if (this.taken && !hasRec) return 'recovery'
+    if ((this.taken || (this.grudge > 0 && this.heat >= this.grudge)) && !hasRec) return 'recovery'
     if (this.heat >= 2 && !hasResp) {
       if (this.heat >= 7) return 'response'
       const r = this.city.nearestRoad(player.x, player.z, 25, undefined, player.y)
@@ -2226,14 +2294,25 @@ export class Pursuit {
   }
   // A Kestrel throws a stinger across most of the street ahead, leaving one side clear.
   lay(player) {
-    const at = this.ahead(player, 110 + this.random() * 40)
-    if (!at || at.lift > 0.3 || at.e.flags & (F.bridge | F.link | F.roundabout) || at.e.width < 5) return false
-    const r = this.city.nearestRoad(at.x, at.z, 6, (e) => e === at.e)
-    if (!r) return false
-    const w = at.e.width, off = (this.random() < 0.5 ? -1 : 1) * w * 0.2
-    this.stinger = { x: at.x + cos(at.h) * off, z: at.z + sin(at.h) * off, y: r.y, h: at.h, half: w * 0.3, age: 0, hit: false }
+    if (!this.strip(player, 110 + this.random() * 40)) return false
     this.news.push('stinger')
     return true
+  }
+  strip(player, distance) {
+    const at = this.ahead(player, distance)
+    if (!at || at.lift > 0.3 || at.e.flags & (F.bridge | F.link | F.roundabout) || at.e.width < 5) return null
+    const r = this.city.nearestRoad(at.x, at.z, 6, (e) => e === at.e)
+    if (!r) return null
+    const w = at.e.width, off = (this.random() < 0.5 ? -1 : 1) * w * 0.2
+    this.stinger = { x: at.x + cos(at.h) * off, z: at.z + sin(at.h) * off, y: r.y, h: at.h, half: w * 0.3, age: 0, hit: false }
+    return this.stinger
+  }
+  // Over a strip: how long the tyres are flat, and the news of it.
+  spiked(player, spec) {
+    const holds = this.holds > 0
+    if (holds) this.holds--
+    player.flat = holds ? 0 : FLAT[spec?.casing ?? 0] ?? 26
+    this.news.push(player.flat ? 'spiked' : 'spikes-held')
   }
   // Whether the player is crossing a spike strip now. Keeps how far past it the player is in b.f.
   spikes(b, player) {
@@ -2250,6 +2329,8 @@ export class Pursuit {
         this.heat = 0
         this.escaped++
       }
+      this.search?.idle(this.heat)
+      if (this.plays?.live) this.plays.reset()
       this.meter = 0
       this.seen = false
       this.jammed = this.heat > 0 ? max(0, this.jammed - dt) : 0
@@ -2285,7 +2366,8 @@ export class Pursuit {
     else {
       const plan = PLAN[level]
       let ch = countChasing()
-      for (let k; !jammed && this.unseen < 4 && ch < plan.length + 2 && (k = this.next()) && this.spawn(player, null, k); ch++);
+      if (this.away > 0) this.away -= dt
+      for (let k; !jammed && this.unseen < 4 && ch < plan.length + (this.away > 0 ? -1 : 2) && (k = this.next()) && this.spawn(player, null, k); ch++);
       // A car the plan no longer needs peels away once it is well out of the way.
       if (ch > plan.length) {
         const spare = (this._spare ??= {})
@@ -2312,19 +2394,22 @@ export class Pursuit {
     this.armour = spec?.armour ?? 0
     if (this.blind > 0) this.blind = max(0, this.blind - dt)
     const isHidden = !!player.hidden, isBlind = this.blind > 0
-    const near = isHidden ? 45 : isBlind ? 20 : 45
+    const search = this.search, hunting = !!search && search.hunting
+    const near = search ? COVER : isHidden ? 45 : isBlind ? 20 : 45
     const grip = env.grip ?? 1, sqrtGrip = sqrt(grip), specTop = spec?.top ?? Infinity
     let unitSpec = this._unitSpec
     if (!unitSpec) unitSpec = this._unitSpec = { ...unit }
     else Object.assign(unitSpec, unit)
     const baseTop = unit.top, baseAcc = unit.acc
-    let seen = false, close = false, routed = 0
+    let seen = false, close = false, routed = 0, described = false
+    const plays = this.plays
+    plays?.step(dt, player, this)
     const px = player.x, pz = player.z, py = player.y, pSpeed = player.speed, pDamage = player.damage ?? 0
     for (let ui = 0, un = units.length; ui < un; ui++) {
       const u = units[ui], c = u.car, dx = px - c.x, dz = pz - c.z, d2 = dx * dx + dz * dz, d = sqrt(d2)
       // Skip raycast when unit is outside maximum sight/reach radius (220 m).
       let hid = true, sight = false
-      if (d2 < 48400) {
+      if (search ? search.within(c, dx, dz, d2) : d2 < 48400 * this.sight * this.sight) {
         if (!isHidden && !isBlind) {
           hid = city.blocked(c.x, c.z, px, pz)
           sight = !hid
@@ -2334,6 +2419,7 @@ export class Pursuit {
       }
       const reach = hid && pSpeed < 2.5 ? min(near, 12) : near
       if (sight || d < reach) seen = true
+      if (sight && d < 60) described = true
       const heavy = u.heavy ?? HEAVY[u.kind] ?? 1
       if (u.role === 3) {
         drive(c, u.input, unit, env, city)
@@ -2345,17 +2431,25 @@ export class Pursuit {
       const lead = u.role === 1 ? min(1.4, d / 40) : 0.5
       let tx = px + player.vx * lead, tz = pz + player.vz * lead
       if (u.flank && sight && d < 30) { tx += cos(player.h) * u.side * 2.4; tz += sin(player.h) * u.side * 2.4 }
-      let slow = pSpeed + 6, room = d - 12
+      let slow = pSpeed + (u.close ? 9 : 6), room = d - 12, halt = false, comb = Infinity
+      // Nobody knows where he is: each looks in its own part of the ring (search.js), or waits at a way out of it.
+      const hunt = hunting && !sight ? search.goal(u, this) : null
+      if (hunt) {
+        tx = hunt.x; tz = hunt.z; slow = 9; room = hypot(tx - c.x, tz - c.z) - 10
+        if (!hunt.rush) comb = COMB
+        halt = hunt.hold && room < 14
+      }
       if (!(sight && d < 60)) {
         if ((u.think -= dt) <= 0 && routed < 2) {
           routed++
           u.think = 0.8
           const t = u.role === 1 ? 4 : 1.5
-          const goal = city.nearestNode(px + player.vx * t, pz + player.vz * t) ?? city.nearestNode(px, pz)
+          const goal = hunt ? city.nearestNode(hunt.x, hunt.z, 140) ?? city.nearestNode(search.last.x, search.last.z, 140) : city.nearestNode(px + player.vx * t, pz + player.vz * t) ?? city.nearestNode(px, pz)
+          if (hunt && goal) { hunt.x = goal.x; hunt.z = goal.z }
           u.path = city.route(city.nearestNode(c.x, c.z), goal, 2500)
           u.step = 0
         }
-        if (u.path?.length) {
+        if (u.path?.length && !halt) {
           const path = u.path, pLast = path.length - 1
           while (u.step < pLast) {
             const s = path[u.step], n = city.nodes.get(s.dir > 0 ? s.e.b : s.e.a)
@@ -2381,14 +2475,16 @@ export class Pursuit {
       }
       const stray = this.slips?.astray(u, dt, player, city, sight && d < 60)
       if (stray) { tx = stray.x; tz = stray.z; slow = 17; room = hypot(tx - c.x, tz - c.z) - 10 }
+      const play = plays && u.play ? plays.target(u) : null
+      if (play) { tx = play.x; tz = play.z; slow = max(0, play.slow); room = play.room; comb = Infinity }
       const dodge = u.dodge > 0 ? ((u.dodge -= dt), u.side * 0.9) : 0
       const want = atan2(tx - c.x, -(tz - c.z)) + dodge, err = wrap(want - c.h)
       const k = u.input
       k.dir = clamp(err * 2.4, -1, 1)
       const turn = abs(err)
-      const holding = sight && d < 5.0 && pSpeed < 2.5
+      const holding = (halt && !play) || (sight && d < 5.0 && pSpeed < 2.5)
       const late = c.speed * c.speed > slow * slow + 13 * grip * max(0, room)
-      k.brake = holding || late || (turn > 0.7 && c.speed > 14) || (d < 14 && c.speed > pSpeed + 6) ? 0.8 : 0
+      k.brake = holding || late || (turn > 0.7 && c.speed > 14) || (d < 14 && c.speed > pSpeed + 6 && !play) ? 0.8 : 0
       k.gas = k.brake ? 0 : turn > 1.2 ? 0.45 : 1
       k.hand = !holding && turn > 1.3 && c.speed > 9
       if (!holding && c.speed < 0.8 && k.gas) u.stuck += dt
@@ -2407,8 +2503,8 @@ export class Pursuit {
         k.gas = 0; k.brake = 0.7; k.hand = false
       }
       if (!(u.backing > 0) && !(u.emp > 0)) this.slips?.steer(u, dt, { turn: err, grip, night: this.night })
-      const pace = 0.94 + 0.035 * min(level, 5) + 0.02 * max(0, level - 5) + (KEEN[u.kind] ?? 0) + (u.firm && level >= 7 ? 0.05 : 0) + (!sight && d > 140 ? 0.05 : 0)
-      unitSpec.top = min(baseTop * pace, specTop)
+      const pace = 0.94 + 0.035 * min(level, 5) + 0.02 * max(0, level - 5) + (KEEN[u.kind] ?? 0) + (u.keen ?? 0) + (u.firm && level >= 7 ? 0.05 : 0) + (!sight && d > 140 ? 0.05 : 0)
+      unitSpec.top = min(baseTop * pace * (play ? 1.1 : 1), specTop * (play ? 1.1 : 1), comb)
       unitSpec.acc = baseAcc * (pace + 0.08)
       drive(c, k, unitSpec, env, city)
       this.separate(u)
@@ -2420,8 +2516,7 @@ export class Pursuit {
       b.age += dt
       if (this.spikes(b, player)) {
         b.hit = true
-        player.flat = FLAT[spec?.casing ?? 0] ?? 26
-        this.news.push(player.flat ? 'spiked' : 'spikes-held')
+        this.spiked(player, spec)
       }
       const fdx = px - b.cx, fdz = pz - b.cz
       if (b.age > 75 || fdx * fdx + fdz * fdz > 270400 || (b.age > 6 && b.f > 45) || level < 3) {
@@ -2429,7 +2524,7 @@ export class Pursuit {
         for (let i = 0, n = units.length; i < n; i++) if (units[i].role === 3) units[i].gone = true
         this.blockIn = (level >= 7 ? 12 + this.random() * 8 : level >= 6 ? 16 + this.random() * 10 : 22 + this.random() * 14) * this.blockScale
       }
-    } else if (!jammed && !this.civil && level >= 4 && seen && pSpeed > 9 && (this.blockIn -= dt) <= 0) {
+    } else if (!jammed && !this.civil && level >= 4 && seen && pSpeed > 9 && !plays?.live && (this.blockIn -= dt) <= 0) {
       if (!this.roadblock(player)) this.blockIn = 5
     }
     const g = this.stinger
@@ -2437,15 +2532,14 @@ export class Pursuit {
       g.age += dt
       if (this.spikes(g, player)) {
         g.hit = true
-        player.flat = FLAT[spec?.casing ?? 0] ?? 26
-        this.news.push(player.flat ? 'spiked' : 'spikes-held')
+        this.spiked(player, spec)
       }
       const gdx = px - g.x, gdz = pz - g.z
-      if (g.age > 30 || (g.age > 3 && g.f > 40) || gdx * gdx + gdz * gdz > 202500 || level < 6) {
+      if (g.age > 30 || (g.age > 3 && g.f > 40) || gdx * gdx + gdz * gdz > 202500 || (level < 6 && !g.play)) {
         this.stinger = null
         this.stingIn = 26 + this.random() * 16
       }
-    } else if (!jammed && !this.civil && level >= 6 && seen && pSpeed > 12 && (this.stingIn -= dt) <= 0) {
+    } else if (!jammed && !this.civil && level >= 6 && seen && pSpeed > 12 && !plays?.live && (this.stingIn -= dt) <= 0) {
       let hasKestrel = false
       for (let i = 0, n = units.length; i < n; i++) {
         const u = units[i]
@@ -2471,7 +2565,8 @@ export class Pursuit {
     if (!this.civil) {
       air.rest = max(0, air.rest - dt)
       const army = level >= TOP
-      if (!jammed && !air.on && level >= 5 && air.rest <= 0) {
+      if (this.grounded && air.on) air.fuel = min(air.fuel, 0)
+      if (!jammed && !this.grounded && !air.on && level >= 5 && air.rest <= 0) {
         air.on = true; air.military = army; air.fuel = army ? 140 : 80
         air.x = px - 240; air.z = pz + 180; air.y = (py || 0) + 95; air.h = 0
         this.news.push(army ? 'military-air' : 'air')
@@ -2483,7 +2578,9 @@ export class Pursuit {
       air.sees = false
       if (air.on) {
         air.fuel -= dt
-        const ox = px - sin(player.h) * 35 + cos(air.fuel * 0.35) * 30, oz = pz + cos(player.h) * 35 + sin(air.fuel * 0.35) * 30
+        // It circles outwards over the ring while nobody knows where he is.
+        const sweep = hunting ? search.sweep(dt) : null
+        const ox = sweep ? sweep.x : px - sin(player.h) * 35 + cos(air.fuel * 0.35) * 30, oz = sweep ? sweep.z : pz + cos(player.h) * 35 + sin(air.fuel * 0.35) * 30
         const dx = ox - air.x, dz = oz - air.z, d = sqrt(dx * dx + dz * dz) || 1, v = min(62, d * 1.2)
         air.x += (dx / d) * v * dt; air.z += (dz / d) * v * dt
         air.y += ((py || 0) + 75 - air.y) * min(1, dt * 0.8)
@@ -2491,8 +2588,9 @@ export class Pursuit {
         const over = city.surface(px, pz, Infinity, OVER)
         const top = max(over.y, over.cover ?? 0)
         const shade = pSpeed < 3 && !!city.coverAt?.(px, pz, true)
-        const adx = px - air.x, adz = pz - air.z, aReach = air.military ? 230 : 170
+        const adx = px - air.x, adz = pz - air.z, aReach = (air.military ? 230 : 170) * (search ? search.scale * (sweep ? 0.65 : 1) : 1)
         air.sees = !isHidden && !isBlind && !shade && adx * adx + adz * adz < aReach * aReach && !(top > (py ?? top) + 2.5)
+        this.covered = top > (py ?? top) + 2.5
         if (air.sees) seen = true
         if (air.fuel <= 0 || level < 4) {
           air.rest = air.military ? 35 : 55
@@ -2502,6 +2600,9 @@ export class Pursuit {
       }
     }
     this.seen = seen
+    // raise() puts unseen back to nothing: somebody told them where he is.
+    search?.step(dt, seen || this.unseen === 0, described, player, this)
+    if (search && !hunting && search.hunting) for (let i = 0, n = units.length; i < n; i++) units[i].think = 0
     this.unseen = seen ? 0 : this.unseen + dt
     if (!this.civil && level < TOP) {
       if (!jammed && seen && pSpeed > 5) this.meter += dt / CLIMB[level]
@@ -2512,7 +2613,7 @@ export class Pursuit {
         this.climbed(level, 'escalate')
       }
     } else this.meter = 0
-    if (this.unseen > 8 + min(level, 5)) this.heat = max(0.5, this.heat - (dt * (jammed ? 2 : 1)) / (4 + 1.5 * level))
+    if (this.unseen > 8 + min(level, 5)) this.heat = max(0.5, this.heat - (dt * (jammed ? 2 : 1) * (search ? search.rate : 1)) / (4 + 1.5 * level))
     this.crashGrace = max(0, this.crashGrace - dt)
     this.held = close && pSpeed < 2.5 ? this.held + dt : max(0, this.held - dt * 2)
     if (this.held > 2.6) this.busted = true
@@ -2626,7 +2727,7 @@ export class Pursuit {
     a.x = player.x; a.z = player.z; a.h = player.h; a.vx = player.vx; a.vz = player.vz; a.w = player.w ?? 0
     a.hw = player.hw ?? 0.95; a.hl = player.hl ?? 2.25; a.mass = player.mass ?? 1; a.tough = player.tough ?? 1
     b.x = c.x; b.z = c.z; b.h = c.h; b.vx = c.vx; b.vz = c.vz; b.w = c.w ?? 0
-    b.hw = built.hw; b.hl = built.hl; b.mass = built.mass; b.tough = built.tough
+    b.hw = built.hw; b.hl = built.hl; b.mass = built.mass * (u.brace ?? 1); b.tough = built.tough
   }
   // The two as boxes for impacts.js: [the player, the unit].
   boxes(u, player) {

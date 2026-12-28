@@ -504,6 +504,21 @@ export function createOddballs({ scene = null, city, ground = () => 0, walkers, 
       }
       return n
     },
+    // Nearest active car-guard oddball within reach metres (streetvoicelife.js).
+    nearGuard(from = car, reach = 24) {
+      if (!from) return null
+      let best = null, bd = reach
+      for (const o of live) {
+        if (o.id !== 'car-guard' || o.p.state !== 'up' || o.p.gone) continue
+        const d = hypot(o.p.x - from.x, o.p.z - from.z)
+        if (d < bd) { bd = d; best = o }
+      }
+      if (!best) return null
+      return {
+        o: best, p: best.p, x: best.p.x, z: best.p.z, d: bd,
+        say(text, mood = '') { say(best.p, text, '', mood) },
+      }
+    },
     clear() { while (live.length) retire(live[0]); while (bubbles.length) bubbles.pop().el?.remove(); wait = 5 },
     dispose() { this.clear() },
   }

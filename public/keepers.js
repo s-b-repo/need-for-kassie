@@ -11,8 +11,35 @@
 //     counter.hello(keeper)                    the greeting
 //     counter.sold(keeper, food)               food earns the sauce -> { text, sauce: null | { name, event } }
 //     counter.refuse(keeper)                   what they say when he cannot pay or carry it
+//
+// What they remember of him is kept (keepertalk.js has the lines, keeperlife.js puts it on the road):
+//
+//   const regulars = createKeepers(storage, { played, random })   played(): seconds played ever
+//     regulars.level(id), .visits(id), .next(id)   0 to 3 (LEVELS); buys at this counter; { need, name } to the next level
+//     regulars.off(id)                share taken off the price: 0 to MOST, never more
+//     regulars.bought(id)             a purchase. Counts as one visit every GAP seconds → { up: level or 0 }
+//     regulars.room(id), .owed(id), .due(id)   what he may still take on the book, what stands there, seconds to pay it
+//     regulars.lend(id, rand)         true when it goes on the book     regulars.settle(id)  it is paid → rand
+//     regulars.frame()                → [{ type: 'due' | 'late', id, rand }]: a reminder, and a level lost
+//     regulars.taste(id)              his sauce → { first, count, boss }      regulars.sauces, .boss
+//     regulars.canRun(id), .ran(id)   one sauce run a keeper every RUN_EVERY     regulars.runs, .best (per cent)
+//     regulars.canHide(id), .hid(id)  a place behind the shop, for family
+//     regulars.sulk(ids, seconds)     they have heard something: SULK less for a while
+//     regulars.hello(keeper, moment)  the greeting that fits, or null for the ordinary one of the counter
+//   momentOf({ heat, fresh, damage, dark, hour, wet, taxi })   how he arrives: the one thing worth a remark
+//   createPot(keeper)                 what is left of the sauce: frame(dt, side), knock(strength), .left, pay()
+import { TALK } from './keepertalk.js'
+
 export const SAUCE_EVERY = 480 // s before the same keeper gives another
-const { abs, floor, min } = Math
+export const KEEPERS_KEY = 'need-for-kassie:keepers:1'
+export const LEVELS = [{ at: 0, name: 'A stranger', off: 0 }, { at: 5, name: 'A regular', off: 0.1 }, { at: 15, name: 'Family', off: 0.15 }, { at: 40, name: 'Behind the counter', off: 0.2 }]
+export const MOST = 0.2, SULK = 0.05
+export const GAP = 180 // s of play before buying at the same counter is another visit
+export const BOOK = { from: 2, most: 500, time: 3600, warn: 600 } // the level it opens at, rand, seconds to pay, seconds of warning
+export const RUN = { every: 1200, near: 2000, far: 9000, base: 300, per: 10, refuse: 30 }
+export const HIDE = { from: 2, every: 600 }
+export const BOSS = 1.5 // what a free sauce does for the Sauce Boss
+const { abs, floor, min, max, round } = Math
 
 export const KEEPERS = [
   { id: 'blessing', name: 'Mama Blessing', from: 'Lagos', shop: 'Blessing’s Provisions', kinds: ['spaza', 'market'],
@@ -80,4 +107,117 @@ export function createCounter({ random = Math.random, now = () => Date.now() / 1
       return { text: line(keeper, 'sold'), sauce: null }
     },
   }
+}
+
+export const keeperOf = (id) => KEEPERS.find((k) => k.id === id) ?? null
+
+export function momentOf({ heat = 0, fresh = false, damage = 0, dark = false, hour = 12, wet = 0, taxi = false } = {}) {
+  return heat > 0 ? 'stars' : fresh ? 'fresh' : damage > 0.45 ? 'wreck' : dark ? 'dark' : hour < 4 ? 'night' : wet > 0.35 ? 'rain' : taxi ? 'taxi' : ''
+}
+
+// How a sauce behaves in a corner: thin ones run, thick ones forgive.
+const RUNNY = { blessing: 1.15, emeka: 0.8, marlene: 0.9, kobus: 1, craig: 1.25, thandi: 0.85, yusuf: 1.1 }
+export function createPot(id) {
+  const runny = RUNNY[id] ?? 1
+  let left = 100
+  return {
+    get left() { return left },
+    get percent() { return round(left) },
+    // side: metres per second squared, sideways or in a hard stop. An ordinary corner spills nothing.
+    frame(dt, side) { const over = abs(side) - 3.5; if (over > 0 && dt > 0) left = max(0, left - over * 2.4 * runny * min(dt, 0.1)) },
+    knock(strength) { if (strength > 0.8) left = max(0, left - min(30, 4 + strength * 3) * runny) },
+    get refused() { return round(left) < RUN.refuse },
+    pay: () => (round(left) < RUN.refuse ? 0 : RUN.base + RUN.per * round(left)),
+  }
+}
+
+export function createKeepers(storage, { played = () => 0, random = Math.random } = {}) {
+  let s = null
+  try { s = JSON.parse(storage?.getItem(KEEPERS_KEY) ?? 'null') } catch {}
+  const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {}), num = (v, hi) => (typeof v === 'number' && Number.isFinite(v) ? min(hi, max(0, v)) : null)
+  const some = (o, hi) => { const r = {}; for (const k of KEEPERS) { const v = num(plain(o)[k.id], hi); if (v !== null) r[k.id] = v } return r }
+  s = plain(s)
+  const visits = some(s.visits, 1e6), run = some(s.run, 1e9), hide = some(s.hide, 1e9), last = some(s.last, 1e9), sauces = KEEPERS.map((k) => k.id).filter((id) => Array.isArray(s.sauces) && s.sauces.includes(id)), book = {}
+  for (const k in visits) visits[k] = floor(visits[k])
+  for (const k of KEEPERS) { const [rand, due, state] = Array.isArray(plain(s.book)[k.id]) ? s.book[k.id] : []; if (num(rand, BOOK.most) > 0) book[k.id] = [round(num(rand, BOOK.most)), num(due, 1e9) ?? played() + BOOK.time, state === 1 || state === 2 ? state : 0] }
+  let runs = floor(num(s.runs, 1e6) ?? 0), best = floor(num(s.best, 100) ?? 0), sulk = plain(s.sulk), said = {}
+  sulk = { until: num(sulk.until, 1e9) ?? 0, ids: Array.isArray(sulk.ids) ? sulk.ids.filter(keeperOf) : [] }
+  const save = () => { try { storage?.setItem(KEEPERS_KEY, JSON.stringify({ v: 1, visits, sauces, book, run, hide, last, runs, best, sulk })) } catch {} }
+  const level = (id) => LEVELS.findLastIndex((l) => (visits[id] ?? 0) >= l.at)
+  const pick = (id, part) => {
+    const list = [TALK[id]?.[part] ?? []].flat()
+    if (!list.length) return null
+    let i = min(list.length - 1, floor(random() * list.length))
+    if (said[id + part] === i) i = (i + 1) % list.length
+    said[id + part] = i
+    return list[i]
+  }
+  const sulking = (id) => sulk.until > played() && sulk.ids.includes(id)
+  const keepers = {
+    visits: (id) => visits[id] ?? 0,
+    level,
+    next(id) { const l = LEVELS[level(id) + 1]; return l ? { need: l.at - (visits[id] ?? 0), name: l.name, off: l.off } : null },
+    off: (id) => min(MOST, max(0, LEVELS[level(id)].off - (sulking(id) ? SULK : 0))),
+    bought(id) {
+      if (!keeperOf(id) || played() - (last[id] ?? -Infinity) < GAP) return { up: 0 }
+      const was = level(id)
+      visits[id] = (visits[id] ?? 0) + 1
+      last[id] = played()
+      save()
+      return { up: level(id) > was ? level(id) : 0 }
+    },
+    owed: (id) => book[id]?.[0] ?? 0,
+    due: (id) => (book[id] ? book[id][1] - played() : Infinity),
+    // Somebody who is late takes nothing more until the page is clean.
+    room: (id) => (level(id) < BOOK.from || book[id]?.[2] === 2 ? 0 : BOOK.most - (book[id]?.[0] ?? 0)),
+    lend(id, rand) {
+      if (!(rand > 0) || rand > keepers.room(id)) return false
+      book[id] = [(book[id]?.[0] ?? 0) + round(rand), book[id]?.[1] ?? played() + BOOK.time, book[id]?.[2] ?? 0]
+      save()
+      return true
+    },
+    settle(id) { const rand = book[id]?.[0] ?? 0; delete book[id]; if (rand) save(); return rand },
+    frame() {
+      const out = []
+      for (const id in book) {
+        const b = book[id], left = b[1] - played()
+        if (left <= 0 && b[2] < 2) {
+          b[2] = 2
+          // One level down: back to the first day of the one before.
+          const l = level(id)
+          if (l > 0) visits[id] = LEVELS[l - 1].at
+          out.push({ type: 'late', id, rand: b[0] })
+        } else if (left > 0 && left <= BOOK.warn && !b[2]) { b[2] = 1; out.push({ type: 'due', id, rand: b[0] }) }
+      }
+      if (out.length) save()
+      return out
+    },
+    get sauces() { return sauces.slice() },
+    get boss() { return sauces.length === KEEPERS.length },
+    taste(id) {
+      const first = !!keeperOf(id) && !sauces.includes(id)
+      if (first) { sauces.push(id); save() }
+      return { first, count: sauces.length, boss: first && sauces.length === KEEPERS.length }
+    },
+    canRun: (id) => played() - (run[id] ?? -Infinity) >= RUN.every,
+    ran(id) { run[id] = played(); save() },
+    delivered(percent) { runs++; best = max(best, min(100, round(percent))); save() },
+    get runs() { return runs }, get best() { return best },
+    canHide: (id) => level(id) >= HIDE.from && played() - (hide[id] ?? -Infinity) >= HIDE.every,
+    hid(id) { hide[id] = played(); save() },
+    sulk(ids, seconds) { sulk = { until: played() + seconds, ids: ids.filter(keeperOf) }; save() },
+    sulking,
+    line: pick,
+    hello(keeper, moment = '') {
+      const id = keeper.id
+      if (book[id]?.[2] === 2) return pick(id, 'late')
+      if (moment === 'taxi' ? random() < 0.4 : moment) return pick(id, moment)
+      if (book[id]?.[2] === 1) return pick(id, 'due')
+      const r = random()
+      if (level(id) >= 1 && r < 0.3) return pick(id, 'gossip')
+      return level(id) >= 2 && r < 0.7 ? pick(id, 'known') : null
+    },
+    save,
+  }
+  return keepers
 }

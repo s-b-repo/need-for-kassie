@@ -99,8 +99,8 @@ export function antics(t, i, dt, c) {
     if (f > 0 && f - 4.6 < g && abs(dx * -fz + dz * fx) < 2 && abs((player.y ?? t.y[i]) - t.y[i]) < 3) { g = f - 4.6; slow = max(0, (player.vx ?? 0) * fx + (player.vz ?? 0) * fz) }
     if (g > 28) return null
     // A bay to take from the driver ahead.
-    const j = c.lead
-    if (t.time > t.nextTheft && e.kind >= 4 && lanes === 1 && e.width >= 5 && j >= 0 && c.lg === g && c.lg > 5 && t.drv[j] && t.kind[j] < 3 && !t.bad[j] && !t.plan[j] && t.v[j] > 3 && left > 85) {
+    const j = c.lead, jLeft = j >= 0 ? (d > 0 ? e.len - t.s[j] : t.s[j]) : 0
+    if (t.time > t.nextTheft && e.kind >= 4 && lanes === 1 && e.width >= 5 && j >= 0 && c.lg === g && c.lg > 5 && t.drv[j] && t.kind[j] < 3 && !t.bad[j] && !t.plan[j] && t.v[j] > 3 && left > 85 && c.left > 40 && jLeft > 35) {
       const spot = t.s[j] + d * 16, [x, z] = point(e, spot, d, half + OUT)
       if (free(t, x, z, e) && open(t.city, e, spot - 6 * d, spot + 4 * d, d, half + OUT) && !t.city.blocked(...point(e, spot, d, half - 1), x, z, 0.3)) {
         t.nextTheft = t.time + EVERY

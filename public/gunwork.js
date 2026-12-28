@@ -98,7 +98,7 @@ export function createGunwork({
   // Targets hit, by id, with what they were then: traffic slots and walkers' places are reused by others,
   // whose wear must start clean (gun.forget).
   const marked = new Map()
-  const sigOf = (i) => traffic.kind[i] + ':' + (traffic.tint?.[i] ?? '') + ':' + (traffic.ids?.[i] ?? '')
+  const sigOf = (i) => traffic.kind[i] + ':' + (traffic.tint?.[i] ?? '') + ':' + (traffic.born?.[i] ?? traffic.ids?.[i] ?? '')
   const unitIds = new WeakMap()
   let unitSeq = 0
   const idOfUnit = (u) => { if (!unitIds.has(u)) unitIds.set(u, 'u' + ++unitSeq); return unitIds.get(u) }
@@ -290,8 +290,9 @@ export function createGunwork({
     mine.id = cases?.text?.('Two-Hats', 'A Kluis van does its round near you in a few minutes. The escort car is the problem. You in?',
       [{ id: 'in', text: 'I’m in.' }, { id: 'out', text: 'Not tonight.' }], reply)
   }
-  // Returns what happened: 'started', or why not.
-  async function startCash() {
+  // Returns what happened: 'started', or why not. crew: { network, name, vehicle, take(items) }, a rival's runner
+  // instead of the van (tradeLife.js): no escort, and what is in his boot goes to take().
+  async function startCash(crew = null) {
     if (!car || convoy) return convoy ? 'under way' : 'no car'
     // Join a main road a few hundred metres ahead, and drive on a couple of kilometres from there.
     const fx0 = sin(car.h), fz0 = -cos(car.h)
@@ -300,26 +301,27 @@ export function createGunwork({
     const b = a && { x: a.x + fx0 * 1500, z: a.z + fz0 * 1500 }
     const leg = a ? await route({ x: a.x, z: a.z }, b).catch(() => null) : null
     if (!leg?.points || leg.points.length < 4) {
-      say('Two-Hats: “The van changed its round tonight. Another time.”', 4)
+      if (!crew) say('Two-Hats: “The van changed its round tonight. Another time.”', 4)
       return a ? 'no route' : 'no road'
     }
     // A lot can change while the route is planned: the run ended, a race or story drive began.
     if (!alive) return 'gone'
     if (convoy || !car) return 'under way'
     if (ctxNow.racing || ctxNow.story || ctxNow.bust) return 'not now'
-    job = createHoldup('cash', { random })
+    job = crew ? createHoldup('crew', { random, network: crew.network }) : createHoldup('cash', { random })
     // Every cash run's vehicles are 'van' and 'escort': the last run's wear is not this one's.
     for (const v of job.vehicles) gun.forget?.(v.id)
     const path = pathOf(leg.points)
     const vehicles = job.vehicles.map((v) => {
-      const mesh = v.role === 'van'
+      const mesh = v.role === 'runner' ? buildCar({ ...(factory[crew.vehicle] ?? factory[1] ?? {}), vehicle: crew.vehicle ?? 1, glow: 0 }, { detail: low ? 0 : 1 }) : v.role === 'van'
         ? buildUnit('cashvan') ?? buildCar({ ...(factory[2] ?? {}), vehicle: 2 }, { detail: low ? 0 : 1, covert: '#1c4034' })
         : buildCar({ ...(factory[9] ?? {}), vehicle: 9, wing: 0, glow: 0 }, { detail: low ? 0 : 1, covert: '#1c4034' })
       scene?.add(mesh)
-      return { ...v, mesh, s: v.role === 'van' ? ESCORT_GAP + 4 : 0, v: 0, x: 0, z: 0, h: 0, flats: 0, disabled: false }
+      return { ...v, mesh, s: v.role === 'escort' ? 0 : ESCORT_GAP + 4, v: 0, x: 0, z: 0, h: 0, flats: 0, disabled: false }
     })
-    convoy = { path, vehicles, alarm: false, over: false, engaged: false, away: 0 }
+    convoy = { crew, name: crew ? 'The runner' : 'The van', path, vehicles, alarm: false, over: false, engaged: false, away: 0 }
     for (const v of vehicles) placeVehicle(v, 0)
+    if (crew) { say(crew.name + '\'s runner is ahead of you, green on the map. Shoot his tyres, or get across his nose for three seconds', 7); return 'started' }
     say('The Kluis van is on its round ahead of you, with its escort. Green on the map. Disable the escort first', 6)
     if (file) file('hot-job')
     else cases?.note?.('hot-job')
@@ -338,7 +340,7 @@ export function createGunwork({
     v.mesh.userData.update?.({ speed: v.v, steer: 0, lights: (ctxNow.night ?? 0) > 0.3, siren: v.role === 'van' && convoy.alarm && !convoy.over, hazard: v.disabled, time, dt })
   }
   function driveConvoy(dt) {
-    const van = convoy.vehicles.find((v) => v.role === 'van'), escort = convoy.vehicles.find((v) => v.role === 'escort')
+    const van = convoy.vehicles.find((v) => v.role !== 'escort'), escort = convoy.vehicles.find((v) => v.role === 'escort')
     const fast = convoy.alarm ? ALARM_SPEED : VAN_SPEED
     for (const v of convoy.vehicles) {
       // Handed over (or robbed): the crew has walked away and nothing moves. Got away: it drives on.
@@ -362,7 +364,7 @@ export function createGunwork({
       }
     }
     // The van made it to the end of its round.
-    if (van && van.s >= convoy.path.length - 1 && job && job.stage === 'tail') { finish('lost'); say('The van made it to the depot', 4) }
+    if (van && van.s >= convoy.path.length - 1 && job && job.stage === 'tail') { const { name, crew } = convoy; finish('lost'); say(name + (crew ? ' is home' : ' made it to the depot'), 4) }
   }
   function finish(how) {
     if (!convoy) return
@@ -379,7 +381,8 @@ export function createGunwork({
   function holdupFrame(dt) {
     if (!convoy) return
     driveConvoy(dt)
-    const van = convoy.vehicles.find((v) => v.role === 'van')
+    const van = convoy.vehicles.find((v) => v.role !== 'escort')
+    const { crew } = convoy
     const dVan = van ? hypot(van.x - car.x, van.z - car.z) : Infinity
     // The crew notices him when he closes in (or shoots): only then the alarm, and the rule that the van
     // is lost if he falls LOSE_RANGE behind. Until then it is just a van on its round.
@@ -387,7 +390,7 @@ export function createGunwork({
     // A stopped or robbed van left far behind is called off, so the job ends and new offers come.
     if (job && job.stage !== 'tail' && !convoy.over) {
       convoy.away = dVan > LEFT ? convoy.away + dt : 0
-      if (convoy.away > STRANDED) { say('The Kluis van was left behind. The job is off', 4); finish('lost') }
+      if (convoy.away > STRANDED) { say((crew ? 'The runner' : 'The Kluis van') + ' was left behind. The job is off', 4); finish('lost') }
     }
     if (job && convoy.engaged) {
       const targetsNow = {}
@@ -399,10 +402,10 @@ export function createGunwork({
           cue('holdup-alarm')
           raise(n.heat ?? 2, 5)
           file?.('offence', { level: 3 })
-          say('The van’s alarm is on. KSS knows', 4)
+          say(crew ? 'Somebody saw it and called KSS' : 'The van’s alarm is on. KSS knows', 4)
         } else if (n.type === 'holdup-stopped') {
-          cue('holdup-guard-giveup')
-          say('The guards hand over and walk away. Pull up beside the van and stop', 5)
+          cue(crew ? 'holdup-crew-giveup' : 'holdup-guard-giveup')
+          say(crew ? 'He hands over and walks away. Pull up beside his car and stop' : 'The guards hand over and walk away. Pull up beside the van and stop', 5)
         } else if (n.type === 'holdup-grab') {
           cue('holdup-grab')
           say('Loading the cases  ·  ' + Math.ceil(n.left) + ' s', 1.2)
@@ -410,11 +413,12 @@ export function createGunwork({
           const cash = n.take?.cash ?? 0
           if (cash) pay(cash, 'Kluis van')
           cue('holdup-done')
-          say('The cases are in the boot  ·  ' + money(cash) + '. Now get away', 6)
+          if (crew) crew.take?.(n.take?.items ?? [])
+          else say('The cases are in the boot  ·  ' + money(cash) + '. Now get away', 6)
           finish('done')
         } else if (n.type === 'holdup-lost') {
           cue('holdup-lost')
-          say('The Kluis van got away', 4)
+          say((crew ? 'The runner' : 'The Kluis van') + ' got away', 4)
           finish('lost')
         }
       }
@@ -442,12 +446,15 @@ export function createGunwork({
     gun,
     fx,
     get job() { return job },
-    get marks() { return convoy && !convoy.over ? convoy.vehicles.map((v) => ({ x: v.x, z: v.z, h: v.h, role: v.role, colour: v.role === 'van' ? '#2fbf71' : '#9fe8c0' })) : [] },
+    get marks() { return convoy && !convoy.over ? convoy.vehicles.map((v) => ({ x: v.x, z: v.z, h: v.h, role: v.role, colour: v.role !== 'escort' ? '#2fbf71' : '#9fe8c0' })) : [] },
     pointer(u) { if (Number.isFinite(u)) aimU = clamp(u, 0, 1) },
     // Offer a hold-up now (a text from Two-Hats), if the gun is owned and none is under way.
     offer() { if (gun.owned && !convoy && !offer) offerJob() },
     // Start the cash hold-up now, without the text: a Promise of 'started' or why not.
     start: () => startCash().catch((e) => 'failed: ' + e.message),
+    // A rival's runner, the same way.
+    runner: (crew) => startCash(crew).catch((e) => 'failed: ' + e.message),
+    get busy() { return !!convoy || !!offer },
     trigger,
     buyAmmo(wallet) { return gun.buyAmmo(wallet) },
     frame(dt, ctx = {}) {

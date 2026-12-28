@@ -5,7 +5,7 @@
 //   toneMapping = ACESFilmicToneMapping, outputColorSpace = SRGBColorSpace,
 //   toneMappingExposure = 1.06 by day (lifting gently at golden hour) to 1.24 at night (8 % lower under storm cloud),
 //   shadowMap.enabled = true, shadowMap.type = PCFSoftShadowMap.
-// Draw calls: sky dome 1, rain 1 while raining, snow 1 while snowing. The sun adds one shadow pass.
+// Draw calls: sky dome 1, rain 1 while raining, snow 1 while snowing, hail 2 while it hails. The sun adds one shadow pass.
 import * as THREE from './three.module.min.js'
 
 export const kinds = ['clear', 'cloudy', 'rain', 'storm', 'snow']
@@ -19,12 +19,14 @@ const presets = {
   storm: { cover: 1, dark: 0.94, rain: 1, snow: 0, fog: 0.00195, wind: 13, sun: 0.06, bolt: 1 },
   snow: { cover: 1, dark: 0.3, rain: 0, snow: 1, fog: 0.0024, wind: 2.5, sun: 0.2, bolt: 0 },
 }
-const fields = Object.keys(presets.clear)
+const fields = Object.keys(presets.clear), BREWS = ['cover', 'dark', 'wind', 'sun']
 const LATITUDE = (-26.2 * Math.PI) / 180
 const RAIN_MAX = 14000
 const SNOW_MAX = 7000
 const RAIN_BOX = [38, 26, 38]
 const SNOW_BOX = [30, 20, 30]
+const HAIL_BOX = [32, 22, 32], STONE_BOX = [40, 1, 40]
+const SIGHT = 0.0125 // fog density at which 120 m is as far as anybody sees
 // Sun shadows: a square of ground around the focus. wide: 280 m across at 6.8 cm a texel.
 const SHADOWS = { near: { half: 90, map: 2048, distance: 220 }, wide: { half: 140, map: 4096, distance: 340 } }
 
@@ -81,7 +83,7 @@ void main() {
 
 const skyFragment = /* glsl */ `
 uniform vec3 uZenith, uHorizon, uFog, uSunDir, uSunCol, uGlow, uMoonDir, uCloudLit, uCloudShade, uFlashDir;
-uniform float uNight, uCover, uTime, uFlash, uBolt, uSunVis, uMoonVis, uAtmoMix, uAtmoScale;
+uniform float uNight, uCover, uTime, uFlash, uBolt, uSunVis, uMoonVis, uAtmoMix, uAtmoScale, uMist;
 uniform vec2 uScroll;
 uniform samplerCube uAtmo;
 varying vec3 vDir;
@@ -149,7 +151,8 @@ void main() {
     col += vec3(0.84, 0.91, 1.0) * stroke * uBolt * 20.0;
   }
   // Fade into the fog colour so distant geometry meets the sky without a seam.
-  col = mix(col, uFog, smoothstep(0.115, -0.01, d.y) * (0.84 + 0.16 * uCover));
+  // Mist stands higher than that, and hides the lower sky with it.
+  col = mix(col, uFog, max(smoothstep(0.115, -0.01, d.y) * (0.84 + 0.16 * uCover), uMist * smoothstep(0.75, 0.05, d.y)));
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -224,6 +227,34 @@ varying float vFade;
 void main() {
   float d = length(vUv - 0.5) * 2.0;
   gl_FragColor = vec4(uColor, uOpacity * vFade * smoothstep(1.0, 0.25, d));
+}`
+
+// Hail: white stones, faster than rain and hardly smeared; and the same stones jumping on the road, round the car.
+const bounceVertex = /* glsl */ `
+attribute vec3 aSeed;
+attribute float aRand;
+uniform vec3 uBox, uOffsetA, uOffsetB;
+uniform float uTime, uSize, uGround;
+varying vec2 vUv;
+varying float vFade;
+void main() {
+  vec3 forward = -vec3(viewMatrix[0][2], 0.0, viewMatrix[2][2]);
+  vec3 c = cameraPosition + forward * uBox.x * 0.34;
+  // Every stone lands somewhere else each time: three little jumps, each half as high, and it lies still.
+  float turn = uTime * (0.9 + 0.5 * aRand) + aSeed.y * 7.0, n = floor(turn), t = fract(turn) * 1.6;
+  vec2 at = fract(aSeed.xz + vec2(n * 0.371, n * 0.713)) * uBox.xz;
+  vec2 drift = (vec2(aSeed.y, aRand) - 0.5) * 1.1 * min(t, 1.0);
+  at = mod(at - c.xz, uBox.xz) - 0.5 * uBox.xz + c.xz + drift;
+  float jump = t < 0.4 ? t / 0.4 : t < 0.75 ? (t - 0.4) / 0.35 : t < 1.0 ? (t - 0.75) / 0.25 : 0.0;
+  float high = t < 0.4 ? 0.42 : t < 0.75 ? 0.17 : 0.06;
+  vec3 p = vec3(at.x, uGround + 0.03 + high * (0.5 + aRand) * 4.0 * jump * (1.0 - jump), at.y);
+  float dist = length(p - cameraPosition);
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  float size = uSize * (0.7 + 0.7 * aSeed.x) * (1.0 + dist * 0.03);
+  vUv = uv;
+  vFade = smoothstep(1.0, 2.5, dist) * (1.0 - smoothstep(uBox.x * 0.55, uBox.x * 0.8, dist));
+  gl_Position = projectionMatrix * viewMatrix * vec4(p + right * position.x * size + up * (position.y - 0.5) * size, 1.0);
 }`
 
 function particles(count, box, vertexShader, fragmentShader, uniforms, seed) {
@@ -334,6 +365,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     uBolt: { value: 0 },
     uSunVis: { value: 1 },
     uMoonVis: { value: 0 },
+    uMist: { value: 0 },
     uScroll: { value: new THREE.Vector2() },
   }
   const sky = new THREE.Mesh(
@@ -355,7 +387,12 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
   rain.name = 'weather-rain'
   const snowfall = particles(SNOW_MAX, SNOW_BOX, snowVertex, snowFragment, { uSize: { value: 0.045 }, uTime: { value: 0 } }, 4421)
   snowfall.name = 'weather-snow'
-  const added = [ambient, sun, sun.target, sky, rain, snowfall]
+  const HAIL = shadows === 'near' ? 900 : 3200
+  const hailfall = particles(HAIL, HAIL_BOX, snowVertex, snowFragment, { uSize: { value: 0.05 }, uTime: { value: 0 } }, 7331)
+  hailfall.name = 'weather-hail'
+  const stones = particles(HAIL, STONE_BOX, bounceVertex, snowFragment, { uSize: { value: 0.055 }, uTime: { value: 0 }, uGround: { value: 0 } }, 6113)
+  stones.name = 'weather-hailstones'
+  const added = [ambient, sun, sun.target, sky, rain, snowfall, hailfall, stones]
   scene.add(...added)
 
   // State. cur eases towards the preset of the chosen kind.
@@ -365,6 +402,10 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     clock = 0,
     wetness = 0,
     snow = 0,
+    mist = 0,
+    haze = 0,
+    hail = 0,
+    white = 0,
     night = 0,
     flash = 0,
     daylight = 1,
@@ -415,6 +456,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     groundDay: new THREE.Color(0.44, 0.34, 0.24), // warm Gauteng red-earth & veld bounce
     groundNight: new THREE.Color(0.24, 0.17, 0.105),
     flash: new THREE.Color(0.76, 0.85, 1),
+    smoke: new THREE.Color(0.5, 0.37, 0.27),
     white: new THREE.Color(1, 1, 1),
   }
 
@@ -463,9 +505,14 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     const target = presets[kind],
       ease = 1 - Math.exp(-dt / 2.4)
     for (const k of fields) cur[k] += (target[k] - cur[k]) * ease
+    // A storm that is still building: its cloud and its wind come before its rain (climate.js brew).
+    if (api.brew > 0 && kind !== 'storm') for (const k of BREWS) cur[k] += (presets.storm[k] * 0.92 - cur[k]) * ease * clamp(api.brew, 0, 1)
+    mist += (clamp(api.mist, 0, 1) - mist) * ease
+    haze += (clamp(api.haze, 0, 1) - haze) * ease
+    hail += (clamp(api.hail, 0, 1) - hail) * (1 - Math.exp(-dt / 0.8))
 
     // Sun, moon and the three blend factors everything else hangs on.
-    sunVector(hours, sunDir, declination)
+    sunVector(hours, sunDir, api.declination)
     sunVector(hours + 12, moonDir, 14)
     const alt = sunDir.y
     night = 1 - smooth(-0.12, 0.06, alt)
@@ -485,6 +532,9 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
       snow -= melt
       wetness += melt * 0.8
     }
+    // Hail lies white for a minute or two, and is not the slush that snow is.
+    if (hail > 0.05) white = Math.min(0.55, white + (dt * hail) / 90)
+    else white = Math.max(0, white - dt / 110)
     wetness = clamp(wetness, 0, 1)
     snow = clamp(snow, 0, 1)
 
@@ -556,11 +606,15 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     skyUniforms.uScroll.value.y += wind.z * dt * 0.0016
 
     // Fog and lights.
-    fog.density = cur.fog * (1 + 0.25 * night)
+    fog.density = cur.fog * (1 + 0.25 * night) + mist * mist * SIGHT + haze * 0.0011
     fog.color.copy(c.horizon)
     if (physical > 0 && air.horizon) fog.color.lerp(air.horizon, 0.85 * physical)
     fog.color.lerp(c.cloud, cur.cover * 0.55)
+    // Mist is white by day and grey before it; the smoke of a winter evening is brown.
+    if (mist > 0.01) fog.color.lerp(c.b.copy(palette.overcast).multiplyScalar(mix(0.05, 0.95, daylight)), 0.75 * mist)
+    if (haze > 0.01) fog.color.lerp(c.b.copy(palette.smoke).multiplyScalar(mix(0.1, 1, daylight)), 0.5 * haze)
     if (flash) fog.color.lerp(palette.flash, flash * 0.35)
+    skyUniforms.uMist.value = Math.min(1, mist + 0.35 * haze)
     skyUniforms.uFog.value.copy(fog.color)
     ambient.color.copy(palette.skyLightNight).lerp(palette.skyLightDay, daylight).lerp(palette.overcast, grey * daylight * 0.78)
     ambient.groundColor.copy(palette.groundNight).lerp(palette.groundDay, daylight)
@@ -570,7 +624,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     if (alt > -0.04) {
       lightDir.copy(sunDir)
       sun.color.copy(sunColour)
-      sun.intensity = 3.7 * direct
+      sun.intensity = 3.7 * direct * (1 - 0.7 * mist)
     } else {
       lightDir.copy(moonDir)
       sun.color.copy(palette.moon)
@@ -621,6 +675,20 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
       u.uColor.value.setRGB(0.95, 0.97, 1).multiplyScalar(Math.min(1, particleLight + 0.08))
       u.uOpacity.value = 0.85
     }
+    const hailCount = hail > 0.02 ? Math.floor(HAIL * hail) : 0
+    hailfall.visible = stones.visible = hailCount > 0
+    hailfall.geometry.instanceCount = stones.geometry.instanceCount = hailCount
+    if (hailCount) {
+      const u = hailfall.material.uniforms, v = stones.material.uniforms
+      rainTravel.set(wind.x * 0.6, -21, wind.z * 0.6)
+      advance(u.uOffsetA.value, rainTravel, dt, HAIL_BOX)
+      advance(u.uOffsetB.value, rainTravel, dt * 0.85, HAIL_BOX)
+      u.uTime.value = v.uTime.value = clock % 3600
+      u.uColor.value.setRGB(0.95, 0.98, 1).multiplyScalar(Math.min(1.1, particleLight + 0.2))
+      v.uColor.value.copy(u.uColor.value)
+      u.uOpacity.value = v.uOpacity.value = 0.95
+      v.uGround.value = focus.y
+    }
   }
   function advance(offset, velocity, dt, box) {
     offset.x = (offset.x + velocity.x * dt) % box[0]
@@ -648,6 +716,21 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     },
     update,
     onThunder: null,
+    /** What the plan of the day adds to the kind (climate.js), 0 to 1 each: the host sets them, they ease in. */
+    brew: 0,
+    mist: 0,
+    haze: 0,
+    hail: 0,
+    /** Where the sun stands on this day of the year, in degrees (rhythm.js declination). */
+    declination,
+    /** Hail that lies on the ground, 0 to 0.55. */
+    get white() {
+      return white
+    },
+    /** Metres anybody can see before the mist has it all: 120 in the thick of it. */
+    get sight() {
+      return Math.min(2000, 1.5 / Math.max(0.0001, fog.density))
+    },
     /** Game hours that pass per real second. 0 keeps the clock where setTime put it. */
     rate: 0,
     sun,
@@ -702,7 +785,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
       disposed = true
       scene.remove(...added)
       scene.fog = previous.fog ?? null
-      for (const mesh of [sky, rain, snowfall]) {
+      for (const mesh of [sky, rain, snowfall, hailfall, stones]) {
         mesh.geometry.dispose()
         mesh.material.dispose()
       }

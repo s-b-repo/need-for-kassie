@@ -52,6 +52,8 @@ test('speed gates: fast enough clears it, too slow ends the row, and the target 
   const two = through(260, 99)
   assert.equal(two.mult, MULT_MAX, 'the multiplier has a top')
   for (let i = 0; i < 20; i++) assert.ok(through(260, 1).cash <= BLITZ_MAX_CASH)
+  // The street is pocket money beside a race: the largest gate there can be is about one good win on the freeway.
+  assert.equal(Math.max(...Array.from({ length: 9 }, () => through(400, 99).total)), 36000)
   assert.equal(through(40, 1).type, 'blitz-slow')
   assert.equal(b.streak, 0)
   b.clear(); b.spawnNow(car(), road)
@@ -61,8 +63,8 @@ test('speed gates: fast enough clears it, too slow ends the row, and the target 
 test('the multiplier climbs to its top, pays by it, and is lost once', () => {
   const m = createStreetMultiplier()
   const got = Array.from({ length: 8 }, () => m.hit('drop', 1000))
-  assert.deepEqual(got.map((g) => g.mult), [1, 2, 3, 4, 5, 5, 5, 5])
-  assert.equal(got[2].scaledCash, 3000)
+  assert.deepEqual(got.map((g) => g.mult), [1, 1.5, 2, 2.5, 3, 3, 3, 3])
+  assert.equal(got[2].scaledCash, 2000)
   assert.equal(got[7].escalated, false)
   assert.equal(m.hit('odd', NaN).scaledCash, 0)
   assert.equal(m.tick(MULT_DECAY_SECONDS / 2), null)
