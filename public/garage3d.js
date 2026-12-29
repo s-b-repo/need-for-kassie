@@ -98,8 +98,9 @@ export async function createTurntable(host, { force = choice() } = {}) {
   key.castShadow = true
   key.shadow.mapSize.set(1024, 1024)
   Object.assign(key.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 1, far: 25 })
-  key.shadow.radius = 4
-  key.shadow.bias = -0.0005
+  key.shadow.radius = 3
+  key.shadow.bias = -0.00022
+  key.shadow.normalBias = 0.02
   // Warm Jozi-sunset rim light from behind-left (matching the skyline window behind the showroom)
   // plus a crisp cool studio fill on the right to sculpt bodywork creases and wheel spokes.
   const rim = new THREE.DirectionalLight(0xff9644, 1.35)
@@ -130,7 +131,10 @@ export async function createTurntable(host, { force = choice() } = {}) {
     blotImg.data[o + 3] = Math.round(255 * a)
   }
   g.putImageData(blotImg, 0, 0)
-  const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(blot), transparent: true, depthWrite: false }))
+  const texAniso = Math.min(8, renderer.capabilities?.getMaxAnisotropy?.() || 4)
+  const blotTex = new THREE.CanvasTexture(blot)
+  blotTex.anisotropy = texAniso
+  const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: blotTex, transparent: true, depthWrite: false }))
   pool.position.y = 0.004
   pool.renderOrder = -2
   // Soft under-chassis coloured floor glow bounce that illuminates the garage floor art cleanly.
@@ -149,10 +153,12 @@ export async function createTurntable(host, { force = choice() } = {}) {
     glowImg.data[o + 3] = Math.round(255 * a)
   }
   gg.putImageData(glowImg, 0, 0)
+  const glowTex = new THREE.CanvasTexture(glowCanvas)
+  glowTex.anisotropy = texAniso
   const glowPool = new THREE.Mesh(
     new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
     new THREE.MeshBasicMaterial({
-      map: new THREE.CanvasTexture(glowCanvas), color: 0x000000, transparent: true, opacity: 0, depthWrite: false,
+      map: glowTex, color: 0x000000, transparent: true, opacity: 0, depthWrite: false,
       blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
       blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor,
       blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,

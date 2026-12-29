@@ -1,6 +1,17 @@
 # Need for Kassie · Player guide
 
-New here? Start with the [README](README.md) for 1-command instant install & play (Windows PowerShell or Linux/macOS Terminal — no manual Node.js setup required).
+New here? Install or update in one command (no manual Node.js setup required; saves & map pack preserved):
+
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.ps1 | iex
+  ```
+- **Linux / macOS (Terminal):**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.sh | sh
+  ```
+
+See the [README](README.md) for manual downloads & launch flags, and [NETWORK.md](NETWORK.md#instant-1-command-install--download-security) for SHA-256 verification and security details.
 
 - [Controls](#controls)
 - [Ways to play](#ways-to-play)

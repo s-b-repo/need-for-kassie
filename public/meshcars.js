@@ -25,12 +25,13 @@
 // DRAW is hidden. A car's build changes its mesh at most once every REBUILD ms.
 import { readDance, emotePose, EMOTES } from './dance.js'
 import { buildCar } from './cars3d.js'
+import { FX, packFx, glowModeIndex, glowModeName } from './mpFx.js'
 import * as THREE from './three.module.min.js'
 
 export const DELAY = 120, EXTRAPOLATE = 300, STALE = 3000, GONE = 15000, KEEP = 24
 export const DELAYS = [70, 1300] // ms: the least and most a stamped car is drawn behind
 export const FINE = 110, TAG = 130 // metres
-const { sin, cos, atan2, hypot, min, max, abs } = Math
+const { sin, cos, atan2, hypot, min, max, abs, round } = Math
 const wrap = (a) => atan2(sin(a), cos(a))
 
 // What world.js sends for the player's car: position, heading and velocity, plus the build so the others
@@ -39,11 +40,30 @@ const wrap = (a) => atan2(sin(a), cos(a))
 // dscore: the score so far in a dance-off with another player).
 // `fight` is optional: { pvp: true } when this player lets other players shoot, and `shots`, the angles
 // gunplay.js fire() returned as `aimed` since the last state (the others' games trace them: struck()).
-export function stateOf(car, build, dance = null, fight = null) {
+// `fxState` is optional vivid car FX (boost, surge, brake, drift, lights, brights, hazard, signal, siren,
+// dark, shunt, steer, damage, backfire, glowMode); omitted when zero/absent for wire compactness.
+export function stateOf(car, build, dance = null, fight = null, fxState = null) {
   const e = EMOTES.indexOf(dance?.emote)
-  return { x: car.x, y: car.y, z: car.z, h: car.h, vx: car.vx ?? 0, vz: car.vz ?? 0, build, ...(car.air ? { air: true } : {}),
-    ...(e > 0 ? { emote: e } : {}), ...(dance?.invite ? { invite: dance.invite } : {}), ...(Number.isInteger(dance?.dscore) ? { dscore: dance.dscore } : {}),
-    ...(fight?.pvp ? { pvp: true } : {}), ...(fight?.shots?.length ? { shots: fight.shots.slice(0, 4) } : {}) }
+  const fxSrc = fxState ?? null
+  const fx = fxSrc ? packFx(fxSrc) : 0
+  const steer = fxSrc?.steer
+  const dmg = fxSrc?.damage
+  const bf = fxSrc?.backfire
+  const gm = fxSrc?.glowMode ? glowModeIndex(fxSrc.glowMode) : 0
+  return {
+    x: car.x, y: car.y, z: car.z, h: car.h, vx: car.vx ?? 0, vz: car.vz ?? 0, build,
+    ...(car.air ? { air: true } : {}),
+    ...(fx > 0 ? { fx } : {}),
+    ...(Number.isFinite(steer) && abs(steer) > 0.02 ? { st: round(clamp(steer, -1, 1) * 100) / 100 } : {}),
+    ...(Number.isFinite(dmg) && dmg >= 0.05 ? { dmg: round(clamp(dmg, 0, 1) * 100) / 100 } : {}),
+    ...(Number.isFinite(bf) && bf >= 0.05 ? { bf: round(clamp(bf, 0, 1) * 100) / 100 } : {}),
+    ...(gm > 0 ? { gm } : {}),
+    ...(e > 0 ? { emote: e } : {}),
+    ...(dance?.invite ? { invite: dance.invite } : {}),
+    ...(Number.isInteger(dance?.dscore) ? { dscore: dance.dscore } : {}),
+    ...(fight?.pvp ? { pvp: true } : {}),
+    ...(fight?.shots?.length ? { shots: fight.shots.slice(0, 4) } : {}),
+  }
 }
 
 // Where a car is at local time t, from its buffered states [{ at, x, y, z, h, vx, vz }] (oldest first).
@@ -52,22 +72,46 @@ export function sample(states, t) {
   const last = states.at(-1)
   if (t >= last.at) {
     const ahead = min(t - last.at, EXTRAPOLATE) / 1000
-    return { x: last.x + last.vx * ahead, y: last.y, z: last.z + last.vz * ahead, h: last.h, speed: hypot(last.vx, last.vz) }
+    let h = last.h
+    if (ahead > 0 && states.length >= 2) {
+      const prev = states[states.length - 2]
+      const spanS = max(0.02, (last.at - prev.at) / 1000)
+      const yawRate = clamp(wrap(last.h - prev.h) / spanS, -2.5, 2.5)
+      h = last.h + yawRate * ahead * 0.7
+    }
+    return {
+      x: last.x + last.vx * ahead, y: last.y, z: last.z + last.vz * ahead, h,
+      vx: last.vx, vz: last.vz, speed: hypot(last.vx, last.vz),
+      fx: last.fx ?? 0, st: last.st, dmg: last.dmg ?? 0, bf: last.bf ?? 0, gm: last.gm ?? 0, air: !!last.air,
+    }
   }
   let i = states.length - 1
   while (i > 0 && states[i - 1].at > t) i--
-  if (i === 0) { const f = states[0]; return { x: f.x, y: f.y, z: f.z, h: f.h, speed: hypot(f.vx, f.vz) } }
+  if (i === 0) {
+    const f = states[0]
+    return {
+      x: f.x, y: f.y, z: f.z, h: f.h, vx: f.vx, vz: f.vz, speed: hypot(f.vx, f.vz),
+      fx: f.fx ?? 0, st: f.st, dmg: f.dmg ?? 0, bf: f.bf ?? 0, gm: f.gm ?? 0, air: !!f.air,
+    }
+  }
   const a = states[i - 1], b = states[i], span = max(1, b.at - a.at), k = (t - a.at) / span
   // Put somewhere else (a reset, a tow): it is there at once, not dragged through the buildings between.
   if (hypot(b.x - a.x, b.z - a.z) > 25 + (max(hypot(a.vx, a.vz), hypot(b.vx, b.vz)) * span) / 500)
-    return { x: a.x, y: a.y, z: a.z, h: a.h, speed: 0 }
+    return {
+      x: a.x, y: a.y, z: a.z, h: a.h, vx: 0, vz: 0, speed: 0,
+      fx: a.fx ?? 0, st: a.st, dmg: a.dmg ?? 0, bf: a.bf ?? 0, gm: a.gm ?? 0, air: !!a.air,
+    }
   // Along a curve that leaves a and meets b at the speeds they were sent with (cubic Hermite).
   const s = span / 1000, k2 = k * k, k3 = k2 * k, h1 = 2 * k3 - 3 * k2 + 1, h2 = k3 - 2 * k2 + k, h3 = 3 * k2 - 2 * k3, h4 = k3 - k2
   const curve = (p, q, u, v) => h1 * p + h2 * s * u + h3 * q + h4 * s * v
-  const speed = hypot(a.vx + (b.vx - a.vx) * k, a.vz + (b.vz - a.vz) * k)
+  const vx = a.vx + (b.vx - a.vx) * k, vz = a.vz + (b.vz - a.vz) * k
+  const speed = hypot(vx, vz)
+  const st = Number.isFinite(a.st) || Number.isFinite(b.st) ? (a.st ?? 0) + ((b.st ?? 0) - (a.st ?? 0)) * k : undefined
+  const src = k < 0.5 ? a : b
   return {
     x: curve(a.x, b.x, a.vx, b.vx), y: a.y + (b.y - a.y) * k, z: curve(a.z, b.z, a.vz, b.vz),
-    h: a.h + wrap(b.h - a.h) * k, speed, turn: wrap(b.h - a.h) / s, slowing: (hypot(a.vx, a.vz) - hypot(b.vx, b.vz)) / s,
+    h: a.h + wrap(b.h - a.h) * k, vx, vz, speed, turn: wrap(b.h - a.h) / s, slowing: (hypot(a.vx, a.vz) - hypot(b.vx, b.vz)) / s,
+    fx: src.fx ?? 0, st, dmg: src.dmg ?? 0, bf: max(a.bf ?? 0, b.bf ?? 0) * (1 - k * 0.4), gm: src.gm ?? 0, air: !!src.air,
   }
 }
 
@@ -113,22 +157,37 @@ function plate(text, colour) {
 }
 const unplate = (s) => { s?.material?.map?.dispose?.(); s?.material?.dispose?.() }
 
+// Lightweight blue KSS roof strobe for remote players using the `[` dashlight on civilian cars.
+let strobeGeo = null
+function makeStrobe() {
+  if (!THREE.CylinderGeometry || !THREE.MeshBasicMaterial || !THREE.Mesh) return null
+  strobeGeo ??= new THREE.CylinderGeometry(0.08, 0.11, 0.14, 10)
+  const mat = new THREE.MeshBasicMaterial({ color: 0x3ba0ff, transparent: true, opacity: 0.9, toneMapped: false })
+  const m = new THREE.Mesh(strobeGeo, mat)
+  m.visible = false
+  return m
+}
+const unstrobe = (m) => { m?.material?.dispose?.() }
+const kssFlashing = (clock) => { const t = clock % 0.86; return t < 0.13 || (t > 0.22 && t < 0.35) }
+
 // The front wheels, -1..1, from how fast the car is turning: the state sent has no steering in it.
 export const steerOf = (p) => max(-1, min(1, Math.atan((2.6 * (p.turn ?? 0)) / max(4, p.speed)) / 0.6))
 export const REBUILD = 3000 // ms between two rebuilds of one car
 export const DRAW = 900 // metres: further cars are not drawn (nor built)
-export function createMeshCars({ scene, build = buildCar, now = () => performance.now(), detail = 2, tag = null } = {}) {
+export function createMeshCars({ scene, build = buildCar, now = () => performance.now(), detail = 2, tag = null, badge = null } = {}) {
   const cars = new Map() // id -> { states, mesh (the one drawn), models: [near, far], look, seen }
   function scrap(c) {
     for (const m of c.models ?? []) if (m) { scene?.remove(m); m.userData.dispose?.() }
     c.models = [null, null]
     c.mesh = null
+    c.smokeQ = -1
   }
   function drop(id) {
     const c = cars.get(id)
     if (!c) return
     scrap(c)
     if (c.plate) { scene?.remove(c.plate); unplate(c.plate) }
+    if (c.strobe) { scene?.remove(c.strobe); unstrobe(c.strobe) }
     cars.delete(id)
   }
   return {
@@ -138,13 +197,21 @@ export function createMeshCars({ scene, build = buildCar, now = () => performanc
       if (m.type !== 'mesh-car' || typeof m.id !== 'string' || !m.u) return
       const u = m.u, t = now()
       let c = cars.get(m.id)
-      if (!c) cars.set(m.id, (c = { states: [], mesh: null, models: [null, null], look: '', seen: t, packets: 0 }))
+      if (!c) cars.set(m.id, (c = { states: [], mesh: null, models: [null, null], look: '', seen: t, packets: 0, smokeQ: -1 }))
       c.seen = t
       c.packets = (c.packets ?? 0) + 1
       c.dance = readDance(u)
       c.pvp = u.pvp === true
       const at = max(timed(c, u, t), (c.states.at(-1)?.at ?? -Infinity) + 1)
-      c.states.push({ at, x: u.x, y: u.y, z: u.z, h: u.h, vx: u.vx, vz: u.vz })
+      c.states.push({
+        at, x: u.x, y: u.y, z: u.z, h: u.h, vx: u.vx, vz: u.vz,
+        ...(u.air ? { air: true } : {}),
+        ...(Number.isInteger(u.fx) && u.fx > 0 ? { fx: u.fx } : {}),
+        ...(Number.isFinite(u.st) ? { st: u.st } : {}),
+        ...(Number.isFinite(u.dmg) ? { dmg: u.dmg } : {}),
+        ...(Number.isFinite(u.bf) ? { bf: u.bf } : {}),
+        ...(Number.isInteger(u.gm) && u.gm > 0 ? { gm: u.gm } : {}),
+      })
       if (c.states.length > KEEP) c.states.shift()
       // The build it wants; frame() builds it when the car is near enough and it is its turn.
       if (u.build) { c.want = JSON.stringify(u.build); c.build = u.build }
@@ -159,6 +226,7 @@ export function createMeshCars({ scene, build = buildCar, now = () => performanc
         if (c.delay !== undefined) c.delay += clamp((clamp(c.every * 1.15 + c.late + 15, ...DELAYS) - c.delay) * min(1, dt * 1.5), -60 * dt, 500 * dt)
         const p = sample(c.states, t - (c.delay ?? DELAY))
         if (!p) continue
+        c.pose = p
         const away = from ? hypot(p.x - from.x, p.z - from.z) : 0, near = away < DRAW
         // The full model close by, the light one further off; both are kept, so passing back and forth costs nothing.
         c.fine = detail < 2 ? false : away < (c.fine ? FINE * 1.3 : FINE)
@@ -179,32 +247,113 @@ export function createMeshCars({ scene, build = buildCar, now = () => performanc
         if (!c.mesh) continue
         c.mesh.visible = near && t - c.seen < STALE
         const named = tag && c.mesh.visible && away < TAG
-        if (c.plate && c.platePvp !== c.pvp) {
+        const curBadge = badge ? String(badge(id) ?? '') : ''
+        if (c.plate && (c.platePvp !== c.pvp || c.plateBadge !== curBadge)) {
           scene?.remove(c.plate)
           unplate(c.plate)
           c.plate = null
         }
         if (named && !c.plate) {
-          c.plate = plate(tag(id), c.pvp ? '#ff5d5d' : '#31eac4')
+          const label = curBadge ? `${tag(id)} · ${curBadge}` : tag(id)
+          c.plate = plate(label, c.pvp ? '#ff5d5d' : '#31eac4')
           c.platePvp = c.pvp
+          c.plateBadge = curBadge
           if (c.plate) scene?.add(c.plate)
         }
         if (c.plate) c.plate.visible = !!named
-        if (!c.mesh.visible) continue
+        if (!c.mesh.visible) {
+          if (c.strobe) c.strobe.visible = false
+          continue
+        }
         const y = Number.isFinite(p.y) ? p.y : ground?.(p.x, p.z) ?? 0
         // A car dancing (dance.js emotePose): a hop, a sway, a light show or revs on the beat.
         const pose = c.dance?.emote ? emotePose(c.dance.emote, clock) : null
         c.mesh.position.set(p.x, y + 0.07 + (pose?.lift ?? 0), p.z)
         c.mesh.rotation.set(pose?.pitch ?? 0, -p.h, pose?.roll ?? 0, 'YXZ')
         if (c.plate) c.plate.position.set(p.x, y + 2.9, p.z)
-        // The brake lamps follow the speed. A car doing 'rev' spins its wheels where it stands.
-        c.mesh.userData.update?.({ speed: c.dance?.emote === 'rev' ? 9 : p.speed, steer: steerOf(p), brake: (p.slowing ?? 0) > 3, lights: night > 0.3 || pose?.lights === 1, time: clock, dt })
+        const fx = p.fx ?? 0
+        const hasFx = fx > 0
+        const boost = !!(fx & FX.BOOST)
+        const surge = !!(fx & FX.SURGE)
+        const brake = hasFx ? !!(fx & FX.BRAKE) : (p.slowing ?? 0) > 3
+        const drift = !!(fx & FX.DRIFT)
+        const brights = !!(fx & FX.BRIGHTS)
+        const dark = !!(fx & FX.DARK) && !brights
+        const lights = hasFx ? (!!(fx & FX.LIGHTS) || brights || pose?.lights === 1) && !dark : night > 0.3 || pose?.lights === 1
+        const hazard = !!(fx & FX.HAZARD)
+        const signal = (fx & FX.SIG_L) ? -1 : (fx & FX.SIG_R) ? 1 : 0
+        const siren = !!(fx & FX.SIREN)
+        const steer = Number.isFinite(p.st) ? p.st : steerOf(p)
+        // Drive full vivid visuals on cars3d.js (boost/surge/backfire flames, blinkers, hazards, brights, siren, glow).
+        c.mesh.userData.update?.({
+          speed: c.dance?.emote === 'rev' ? 9 : p.speed,
+          steer,
+          brake,
+          boost,
+          surge,
+          backfire: p.bf ?? 0,
+          drift,
+          glowMode: glowModeName(p.gm ?? 0),
+          lights,
+          dark,
+          brights,
+          hazard,
+          signal,
+          siren,
+          time: clock,
+          dt,
+        })
+        // Bonnet damage smoke when remote car is heavily damaged (> 45%).
+        const dmg = p.dmg ?? 0
+        const smokeQ = dmg > 0.45 ? round(((dmg - 0.45) / 0.55) * 10) : 0
+        if (smokeQ !== c.smokeQ) {
+          c.smokeQ = smokeQ
+          c.mesh.userData.wear?.({ smoke: smokeQ / 10 }, {})
+        }
+        // Lightweight roof strobe for remote players running the KSS dashlight `[`.
+        if (siren) {
+          if (!c.strobe) {
+            c.strobe = makeStrobe()
+            if (c.strobe) scene?.add(c.strobe)
+          }
+          if (c.strobe) {
+            c.strobe.visible = true
+            c.strobe.position.set(p.x, y + 1.65 + (pose?.lift ?? 0), p.z)
+            const lit = kssFlashing(clock)
+            c.strobe.material.color.setHex(lit ? 0x60c0ff : 0x0b2a78)
+            c.strobe.material.opacity = lit ? 0.96 : 0.35
+          }
+        } else if (c.strobe) {
+          c.strobe.visible = false
+        }
       }
     },
     get count() { return cars.size },
     list() {
       const t = now()
-      return [...cars].map(([id, c]) => { const s = c.states.at(-1); return { id, x: s?.x, z: s?.z, speed: s ? hypot(s.vx, s.vz) : 0, age: t - c.seen, dance: c.dance ?? {}, pvp: !!c.pvp } })
+      return [...cars].map(([id, c]) => {
+        const s = c.pose ?? c.states.at(-1)
+        const raw = c.states.at(-1)
+        return {
+          id,
+          x: s?.x,
+          y: s?.y ?? 0,
+          z: s?.z,
+          h: s?.h ?? 0,
+          vx: s?.vx ?? raw?.vx ?? 0,
+          vz: s?.vz ?? raw?.vz ?? 0,
+          speed: s ? hypot(s.vx ?? raw?.vx ?? 0, s.vz ?? raw?.vz ?? 0) : 0,
+          age: t - c.seen,
+          dance: c.dance ?? {},
+          pvp: !!c.pvp,
+          fx: raw?.fx ?? 0,
+          dmg: raw?.dmg ?? 0,
+          bf: raw?.bf ?? 0,
+          gm: raw?.gm ?? 0,
+          build: c.build ?? null,
+          visible: !!c.mesh?.visible,
+        }
+      })
     },
     dispose() { for (const id of [...cars.keys()]) drop(id) },
   }

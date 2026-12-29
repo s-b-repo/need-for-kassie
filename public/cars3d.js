@@ -1063,7 +1063,10 @@ function texture(v, build, fine = false) {
   }
   const map = new THREE.CanvasTexture(canvas)
   map.colorSpace = THREE.SRGBColorSpace
-  map.anisotropy = 4
+  map.generateMipmaps = true
+  map.minFilter = THREE.LinearMipmapLinearFilter
+  map.magFilter = THREE.LinearFilter
+  map.anisotropy = fine ? 8 : 4
   return { map, used, g }
 }
 const cells = { plate: [0, 0, 256, 64], door: [0, 64, 256, 128], sign: [256, 0, 256, 64], rear: [256, 64, 256, 64], slogan: [256, 128, 256, 64], badge: [256, 192, 256, 64] }
@@ -2861,18 +2864,27 @@ void main() {
     }
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), one = new THREE.Vector3(1, 1, 1), at = new THREE.Vector3()
-  function place(steer) {
+  let wheelsDirty = true, prevSpin = NaN, prevSteer = NaN
+  function place(steer, force = false) {
     if (!wheels) return
-    let i = 0
     state.steer = steer
-    for (const [u, turn] of [[st.fa, -steer * 0.48], [st.ra, 0]])
-      for (const s of [1, -1]) {
+    if (!force && !wheelsDirty && state.spin === prevSpin && steer === prevSteer) return
+    wheelsDirty = false
+    prevSpin = state.spin
+    prevSteer = steer
+    const halfTrack = st.track * 0.5, frontTurn = -steer * 0.48
+    let i = 0
+    for (let axle = 0; axle < 2; axle++) {
+      const u = axle === 0 ? st.fa : st.ra
+      const turn = axle === 0 ? frontTurn : 0
+      for (let side = 0; side < 2; side++) {
+        const s = side === 0 ? 1 : -1
         // A wheel knocked out of line by a crash: toed out and leaning in at the top. A badly bent one
         // shimmies as it turns. The lean comes before the spin, or it would go round with the wheel.
         const toe = state.splay[i] + state.shimmy[i] * state.wear.wobble * 0.06 * Math.sin(state.spin), lean = state.tilt[i]
         e.set(s * -state.spin, turn + s * toe + (s < 0 ? Math.PI : 0), lean, 'YZX')
         q.setFromEuler(e)
-        at.set((s * st.track) / 2 - s * Math.abs(lean) * 0.25, r, -u)
+        at.set(s * halfTrack - s * Math.abs(lean) * 0.25, r, -u)
         wheels.setMatrixAt(i, m.compose(at, q, one))
         if (brakes) {
           // Calipers turn with the steering and stay over the top of the disc.
@@ -2881,6 +2893,7 @@ void main() {
         }
         i++
       }
+    }
     wheels.instanceMatrix.needsUpdate = true
     wheels.boundingBox = wheels.boundingSphere = null
     if (brakes) {
@@ -2889,7 +2902,8 @@ void main() {
     }
   }
   const hslTmp = new THREE.Color(), compCol = glowColor ? [1 - glowColor[0] * 0.7, 1 - glowColor[1] * 0.7, 1 - glowColor[2] * 0.7] : [1, 1, 1]
-  let glowDirtyKey = ''
+  let flamePrevMode = -1, flamePrevTick = -1, flamePrevBfQ = -1
+  let glowPrevMode = '', glowPrevTime = -1, glowPrevFlareQ = -1, glowPrevSurge = -1, glowPrevShownQ = -1
   const SIREN_GLOW = C('#2f8dff').map((x) => x * 0.68), SIREN_CORE = C('#bce6ff').map((x) => x * 0.55)
   const FLAME = C('#2aa6ff'), CORE = C('#dff8ff')
   const SURGE_FLAME = C('#7e5cff'), SURGE_CORE = C('#c7fbff')
@@ -2965,9 +2979,8 @@ void main() {
     const flameMode = boosting ? (surging ? 3 : 1) : backfire > 0 ? 2 : 0
     const pulseTick = flameMode === 0 ? 0 : Math.floor(time * 42)
     const bfQ = backfire > 0 ? Math.round(backfire * 10) : 0
-    const flameKey = `${flameMode}|${pulseTick}|${bfQ}`
-    if (flameKey !== state.flameKey && flameOrigins.length) {
-      state.flameKey = flameKey
+    if ((flameMode !== flamePrevMode || pulseTick !== flamePrevTick || bfQ !== flamePrevBfQ) && flameOrigins.length) {
+      flamePrevMode = flameMode; flamePrevTick = pulseTick; flamePrevBfQ = bfQ
       state.flame = flameMode ? 1 + (pulseTick % 3) : 0
       const posAttr = fxMesh.geometry.attributes.position
       const colAttr = fxMesh.geometry.attributes.color
@@ -2975,8 +2988,9 @@ void main() {
       const lenScale = flameMode === 3 ? 1.25 + 0.35 * flicker : flameMode === 1 ? 0.92 + 0.38 * flicker : flameMode === 2 ? 0.55 + 0.55 * (bfQ / 10) : 1
       const flareScale = flameMode === 3 ? 1.2 : flameMode === 2 ? 0.9 + 0.45 * (bfQ / 10) : 1
       const bright = flameMode === 3 ? 0.95 + 0.28 * flicker : flameMode === 1 ? 0.78 + 0.24 * flicker : flameMode === 2 ? (0.85 + 0.35 * flicker) * (bfQ / 10) : 0
-      for (const fo of flameOrigins) {
-        const [start, tag, x0, y0, z0, x1, y1, z1, x2, y2, z2, ox, oy, oz] = fo
+      for (let fi = 0, fl = flameOrigins.length; fi < fl; fi++) {
+        const fo = flameOrigins[fi]
+        const start = fo[0], tag = fo[1], x0 = fo[2], y0 = fo[3], z0 = fo[4], x1 = fo[5], y1 = fo[6], z1 = fo[7], x2 = fo[8], y2 = fo[9], z2 = fo[10], ox = fo[11], oy = fo[12], oz = fo[13]
         if (flameMode === 0) {
           posAttr.setXYZ(start, x0, y0, z0)
           posAttr.setXYZ(start + 1, x1, y1, z1)
@@ -3002,9 +3016,9 @@ void main() {
       const animated = mode !== 'solid' || !!s.surge
       const qTime = animated ? Math.floor(time * 48) : 0
       const shown = s.dark ? 0 : finish.glow // his own lights out: the underglow too
-      const key = `${mode}|${qTime}|${flare.toFixed(2)}|${s.surge ? 1 : 0}|${shown.toFixed(2)}`
-      if (key !== glowDirtyKey) {
-        glowDirtyKey = key
+      const flareQ = Math.round(flare * 100), surgeFlag = s.surge ? 1 : 0, shownQ = Math.round(shown * 100)
+      if (mode !== glowPrevMode || qTime !== glowPrevTime || flareQ !== glowPrevFlareQ || surgeFlag !== glowPrevSurge || shownQ !== glowPrevShownQ) {
+        glowPrevMode = mode; glowPrevTime = qTime; glowPrevFlareQ = flareQ; glowPrevSurge = surgeFlag; glowPrevShownQ = shownQ
         const a = fxMesh.geometry.attributes.color
         let mul = (1 + flare) * shown, r = glowColor[0], g = glowColor[1], bl = glowColor[2]
         if (mode === 'pulse') mul *= 0.42 + 0.78 * Math.pow(0.5 + 0.5 * Math.sin(time * 8), 2)
@@ -3014,7 +3028,8 @@ void main() {
           r = hslTmp.r; g = hslTmp.g; bl = hslTmp.b
           mul *= 1.1
         }
-        for (const [idx, pwr, uFrac, xFrac] of glowMeta) {
+        for (let gi = 0, gl = glowMeta.length; gi < gl; gi++) {
+          const gm = glowMeta[gi], idx = gm[0], pwr = gm[1], uFrac = gm[2], xFrac = gm[3]
           const surgeWave = s.surge ? 0.85 + 0.35 * Math.sin(time * 16 - uFrac * 5.2) : 1
           const k = pwr * mul * surgeWave
           if (glowZone === 5 && xFrac > 0.02) {
@@ -3082,7 +3097,8 @@ void main() {
       ].map((x) => (x > 0.03 ? x : 0))
       aim()
       group.userData.broken = state.broken
-      place(state.steer)
+      wheelsDirty = true
+      place(state.steer, true)
       lampsNow(state.head ?? 0, state.tail ?? 0)
       return state.dents
     },
@@ -3101,7 +3117,8 @@ void main() {
       if (w.smoke > 0.05 && !steam) makeSteam()
       if (steam) { steam.visible = w.smoke > 0.05; steam.material.uniforms.uAmount.value = w.smoke }
       aim()
-      place(state.steer)
+      wheelsDirty = true
+      place(state.steer, true)
       return w
     },
     // How dusty the car is, 0 washed to 1 filthy. Returns the level now.

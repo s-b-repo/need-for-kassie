@@ -69,6 +69,7 @@ export function createSpinShowLife(h) {
   let serial = 0
   let prevH = car.h ?? 0
   let revHeld = 0
+  let lastCoopCount = 0
 
   function buildRing(anchor, count) {
     if (!anchor || count <= 0) { ring = []; ringKey = ''; ringSize = 0; return }
@@ -122,12 +123,23 @@ export function createSpinShowLife(h) {
         say('KSS called for street spinning! Dip out with your tips', 4, { level: 'alarm', key: 'spin-noise' })
       } else if (n.type === 'bank') {
         ring = []; ringKey = ''; ringSize = 0
-        h.pay?.(n.cash, `Spin showoff · ${n.title}`, 'stunts')
+        const coop = h.online?.active ? h.features?.get?.('mpsocial')?.spinBonus?.(car.x, car.z) : null
+        const mult = coop?.count > 0 ? coop.mult : 1
+        const finalCash = Math.round(n.cash * mult)
+        const meetLabel = coop?.count > 0 ? ` · Co-op Spin Meet ×${coop.count + 1}` : ''
+        h.pay?.(finalCash, `Spin showoff · ${n.title}${meetLabel}`, 'stunts')
         h.deeds?.add('spin-showoff')
         h.deeds?.top('spin-best', n.hype)
-        h.showCallout?.('CROWD TIPS BANKED', `${n.title} · +${money(n.cash)}`, 'mint', 2.6)
+        h.showCallout?.(
+          coop?.count > 0 ? `SPIN MEET ×${coop.count + 1} BANKED!` : 'CROWD TIPS BANKED',
+          `${n.title} · +${money(finalCash)}`,
+          coop?.count > 0 ? 'gold' : 'mint',
+          2.6,
+        )
+        lastCoopCount = 0
       } else if (n.type === 'void') {
         ring = []; ringKey = ''; ringSize = 0
+        lastCoopCount = 0
         h.walkers?.scare?.(car.x, car.z, 26)
         if (n.lost > 0) say('Crowd scattered · tips void (watch the spectators!)', 3.5, { key: 'spinshow' })
       }
@@ -169,6 +181,22 @@ export function createSpinShowLife(h) {
     frame(dt) {
       const news = show.frame(dt, ctxNow(dt))
       if (news.length) handle(news)
+      if (h.online?.active && show.state.active) {
+        const social = h.features?.get?.('mpsocial')
+        social?.onSpinTick?.({ active: true, x: car.x, z: car.z, hype: show.state.hype, tier: show.state.tier })
+        const coop = social?.spinBonus?.(car.x, car.z)
+        const cnt = coop?.count ?? 0
+        if (cnt > lastCoopCount) {
+          lastCoopCount = cnt
+          const bonusPct = Math.round((coop.mult - 1) * 100)
+          playCrowdFx(h.audio, h.sound?.(), 'vuvuzela')
+          h.showCallout?.(`KASI SPIN MEET ×${cnt + 1}!`, `+${bonusPct}% crowd tips together!`, 'gold', 2.4)
+        } else if (cnt === 0) {
+          lastCoopCount = 0
+        }
+      } else if (!show.state.active) {
+        lastCoopCount = 0
+      }
       if (!show.state.active && ring.length) { ring = []; ringKey = ''; ringSize = 0 }
     },
     heard(name) {

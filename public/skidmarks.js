@@ -133,6 +133,7 @@ export function createSkidmarks(scene, { low = false, maxSegments = low ? 180 : 
   marksMesh.name = 'tyre-skidmarks'
   marksMesh.frustumCulled = false
   marksMesh.renderOrder = -1
+  marksMesh.visible = false
 
   // ---- Wet/gravel/snow tyre spray Points (1 draw) ----
   const pPos = new Float32Array(maxSpray * 3)
@@ -160,50 +161,58 @@ export function createSkidmarks(scene, { low = false, maxSegments = low ? 180 : 
   sprayMesh.name = 'tyre-spray-plume'
   sprayMesh.frustumCulled = false
   sprayMesh.renderOrder = 2
+  sprayMesh.visible = false
 
   const group = new THREE.Group()
   group.name = 'skidmarks-fx'
   group.add(marksMesh, sprayMesh)
   scene?.add(group)
 
-  const prev = [null, null] // previous contact point for rear-left (0) and rear-right (1)
+  // Pre-allocated contact points for rear-left (0) and rear-right (1) — zero per-frame allocations.
+  const prev = [
+    { active: false, x: 0, y: 0, z: 0 },
+    { active: false, x: 0, y: 0, z: 0 },
+  ]
   const sprayPool = Array.from({ length: maxSpray }, () => ({
     age: 0, life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, size: 0.4, maxA: 0.3, r: 0.8, g: 0.86, b: 0.92,
   }))
-  let segHead = 0, segCount = 0, sprayHead = 0, sprayTimer = 0, disposed = false
+  let segHead = 0, segCount = 0, sprayHead = 0, sprayTimer = 0
+  let prevSprayActive = 0, prevMarksCount = 0, disposed = false
 
-  function writeQuad(ax, ay, az, bx, by, bz, nx, nz, halfW, time, color, opacity) {
+  function writeQuad(ax, ay, az, bx, by, bz, nx, nz, halfW, time, cr, cg, cb, opacity) {
     const slot = segHead++ % maxSegments
     if (segCount < maxSegments) segCount++
     const v = slot * 4
-    const pts = [
-      [ax - nx * halfW, ay, az - nz * halfW],
-      [ax + nx * halfW, ay, az + nz * halfW],
-      [bx + nx * halfW, by, bz + nz * halfW],
-      [bx - nx * halfW, by, bz - nz * halfW],
-    ]
-    for (let k = 0; k < 4; k++) {
-      const o3 = (v + k) * 3, o2 = (v + k) * 2
-      mPos[o3] = pts[k][0]; mPos[o3 + 1] = pts[k][1]; mPos[o3 + 2] = pts[k][2]
-      mCol[o3] = color[0]; mCol[o3 + 1] = color[1]; mCol[o3 + 2] = color[2]
-      mStamp[o2] = time; mStamp[o2 + 1] = opacity
-    }
-    marksGeo.setDrawRange(0, segCount * 6)
-    posAttr.needsUpdate = colAttr.needsUpdate = stampAttr.needsUpdate = true
+    const ox = nx * halfW, oz = nz * halfW
+    let o3 = v * 3, o2 = v * 2
+    mPos[o3] = ax - ox; mPos[o3 + 1] = ay; mPos[o3 + 2] = az - oz
+    mCol[o3] = cr; mCol[o3 + 1] = cg; mCol[o3 + 2] = cb
+    mStamp[o2] = time; mStamp[o2 + 1] = opacity
+    o3 += 3; o2 += 2
+    mPos[o3] = ax + ox; mPos[o3 + 1] = ay; mPos[o3 + 2] = az + oz
+    mCol[o3] = cr; mCol[o3 + 1] = cg; mCol[o3 + 2] = cb
+    mStamp[o2] = time; mStamp[o2 + 1] = opacity
+    o3 += 3; o2 += 2
+    mPos[o3] = bx + ox; mPos[o3 + 1] = by; mPos[o3 + 2] = bz + oz
+    mCol[o3] = cr; mCol[o3 + 1] = cg; mCol[o3 + 2] = cb
+    mStamp[o2] = time; mStamp[o2 + 1] = opacity
+    o3 += 3; o2 += 2
+    mPos[o3] = bx - ox; mPos[o3 + 1] = by; mPos[o3 + 2] = bz - oz
+    mCol[o3] = cr; mCol[o3 + 1] = cg; mCol[o3 + 2] = cb
+    mStamp[o2] = time; mStamp[o2 + 1] = opacity
   }
 
-  function emitSpray(x, y, z, vx, vy, vz, size, life, alpha, tint) {
+  function emitSpray(x, y, z, vx, vy, vz, size, life, alpha, tr, tg, tb) {
     const p = sprayPool[sprayHead++ % maxSpray]
     p.x = x; p.y = y; p.z = z; p.vx = vx; p.vy = vy; p.vz = vz
     p.age = 0; p.life = life; p.size = size; p.maxA = alpha
-    p.r = tint[0]; p.g = tint[1]; p.b = tint[2]
+    p.r = tr; p.g = tg; p.b = tb
   }
 
   function update(dt = 0.016, state = {}) {
     if (disposed) return { segments: 0, spray: 0 }
     const step = min(0.1, max(0, dt))
     const time = Number(state.time) || 0
-    marksMat.uniforms.uTime.value = time
 
     const speed = abs(Number(state.speed) || 0)
     const slip = abs(Number(state.slip) || 0)
@@ -228,30 +237,47 @@ export function createSkidmarks(scene, { low = false, maxSegments = low ? 180 : 
           (snow > 0.25 || offRoad) && speed > 4 ? 0.42 : 0,
         )
 
+    let marksDirty = false
     if (intensity > 0.06) {
-      const style = surfaceMarkStyle({ offRoad, wet, snow })
-      const halfW = style.width * 0.5
+      let cr, cg, cb, opacity, width
+      if (snow > 0.25) { cr = 0.16; cg = 0.18; cb = 0.22; opacity = 0.42 + 0.18 * snow; width = 0.3 }
+      else if (offRoad) { cr = 0.22; cg = 0.13; cb = 0.07; opacity = 0.58; width = 0.28 }
+      else if (wet > 0.35) { cr = 0.03; cg = 0.04; cb = 0.06; opacity = 0.34 + 0.18 * (1 - wet); width = 0.26 }
+      else { cr = 0.025; cg = 0.026; cb = 0.03; opacity = 0.68; width = 0.24 }
+      const halfW = width * 0.5
+      const op = opacity * intensity
       for (let wi = 0; wi < 2; wi++) {
         const side = wi === 0 ? -1 : 1
         const wx = carX - sh * rear + ch * (track * 0.48) * side
         const wz = carZ + ch * rear + sh * (track * 0.48) * side
         const last = prev[wi]
-        if (last) {
+        if (last.active) {
           const dx = wx - last.x, dz = wz - last.z, dist = hypot(dx, dz)
           if (dist > 0.24 && dist < 4.5) {
             // Side normal perpendicular to the travel segment for crisp continuous ribbons.
             const nx = -dz / dist, nz = dx / dist
-            writeQuad(last.x, last.y, last.z, wx, carY, wz, nx, nz, halfW, time, style.color, style.opacity * intensity)
+            writeQuad(last.x, last.y, last.z, wx, carY, wz, nx, nz, halfW, time, cr, cg, cb, op)
+            marksDirty = true
             last.x = wx; last.y = carY; last.z = wz
           } else if (dist >= 4.5) {
             last.x = wx; last.y = carY; last.z = wz
           }
         } else {
-          prev[wi] = { x: wx, y: carY, z: wz }
+          last.active = true; last.x = wx; last.y = carY; last.z = wz
         }
       }
     } else {
-      prev[0] = prev[1] = null
+      prev[0].active = prev[1].active = false
+    }
+
+    if (marksDirty) {
+      marksGeo.setDrawRange(0, segCount * 6)
+      posAttr.needsUpdate = colAttr.needsUpdate = stampAttr.needsUpdate = true
+    }
+    if (segCount > 0 || prevMarksCount > 0) {
+      prevMarksCount = segCount
+      marksMesh.visible = segCount > 0
+      if (segCount > 0) marksMat.uniforms.uTime.value = time
     }
 
     // Emit rear-tyre water rooster-tails in rain, icy mist in snow, or redveld dust off-road.
@@ -267,11 +293,11 @@ export function createSkidmarks(scene, { low = false, maxSegments = low ? 180 : 
         const strength = min(1, (speed - 7) / 28)
         const baseLit = 1 - 0.62 * night
         const tailBoost = (state.taillight ? 1 : 0) * night * 0.45
-        const tint = dustMode
-          ? [0.64 * baseLit, 0.41 * baseLit, 0.24 * baseLit]
-          : snowMode
-            ? [0.88 * baseLit + tailBoost * 0.4, 0.92 * baseLit, 0.98 * baseLit]
-            : [0.76 * baseLit + tailBoost * 0.75, 0.82 * baseLit + tailBoost * 0.14, 0.88 * baseLit + tailBoost * 0.1]
+        let tr, tg, tb
+        if (dustMode) { tr = 0.64 * baseLit; tg = 0.41 * baseLit; tb = 0.24 * baseLit }
+        else if (snowMode) { tr = 0.88 * baseLit + tailBoost * 0.4; tg = 0.92 * baseLit; tb = 0.98 * baseLit }
+        else { tr = 0.76 * baseLit + tailBoost * 0.75; tg = 0.82 * baseLit + tailBoost * 0.14; tb = 0.88 * baseLit + tailBoost * 0.1 }
+        const alphaBase = (0.2 + 0.24 * strength) * (dustMode ? 1 : max(wet, snow))
         for (let wi = 0; wi < 2; wi++) {
           const side = wi === 0 ? -1 : 1
           const wx = carX - sh * (rear + 0.35) + ch * (track * 0.49) * side + (random() - 0.5) * 0.2
@@ -279,7 +305,7 @@ export function createSkidmarks(scene, { low = false, maxSegments = low ? 180 : 
           const pvX = vx * 0.28 + ch * side * (0.5 + random() * 0.9) - sh * (1.2 + strength * 2.5)
           const pvY = 0.7 + strength * 1.45 + random() * 0.65
           const pvZ = vz * 0.28 + sh * side * (0.5 + random() * 0.9) + ch * (1.2 + strength * 2.5)
-          emitSpray(wx, carY + 0.16, wz, pvX, pvY, pvZ, 0.38 + strength * 0.42, 0.36 + random() * 0.22, (0.2 + 0.24 * strength) * (dustMode ? 1 : max(wet, snow)), tint)
+          emitSpray(wx, carY + 0.16, wz, pvX, pvY, pvZ, 0.38 + strength * 0.42, 0.36 + random() * 0.22, alphaBase, tr, tg, tb)
         }
       }
     }
@@ -302,22 +328,30 @@ export function createSkidmarks(scene, { low = false, maxSegments = low ? 180 : 
       pTint[o3] = p.r; pTint[o3 + 1] = p.g; pTint[o3 + 2] = p.b
       active++
     }
-    sprayGeo.setDrawRange(0, active)
-    sprayMesh.visible = active > 0
-    if (active > 0) {
-      pPosAttr.needsUpdate = pSizeAttr.needsUpdate = pAlphaAttr.needsUpdate = pTintAttr.needsUpdate = true
+    if (active > 0 || prevSprayActive > 0) {
+      prevSprayActive = active
+      sprayGeo.setDrawRange(0, active)
+      sprayMesh.visible = active > 0
+      if (active > 0) {
+        if (pPosAttr.clearUpdateRanges) {
+          pPosAttr.clearUpdateRanges(); pPosAttr.addUpdateRange(0, active * 3)
+          pSizeAttr.clearUpdateRanges(); pSizeAttr.addUpdateRange(0, active)
+          pAlphaAttr.clearUpdateRanges(); pAlphaAttr.addUpdateRange(0, active)
+          pTintAttr.clearUpdateRanges(); pTintAttr.addUpdateRange(0, active * 3)
+        }
+        pPosAttr.needsUpdate = pSizeAttr.needsUpdate = pAlphaAttr.needsUpdate = pTintAttr.needsUpdate = true
+      }
     }
-    marksMesh.visible = segCount > 0
     return { segments: segCount, spray: active }
   }
 
   function clear() {
-    segHead = segCount = 0
-    prev[0] = prev[1] = null
+    segHead = segCount = prevMarksCount = prevSprayActive = 0
+    prev[0].active = prev[1].active = false
     mStamp.fill(0)
     marksGeo.setDrawRange(0, 0)
     stampAttr.needsUpdate = true
-    for (const p of sprayPool) p.life = 0
+    for (let i = 0; i < maxSpray; i++) sprayPool[i].life = 0
     sprayGeo.setDrawRange(0, 0)
     marksMesh.visible = sprayMesh.visible = false
   }

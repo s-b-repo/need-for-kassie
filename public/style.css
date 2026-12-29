@@ -31,6 +31,7 @@
   color: #f4f6fa;
   background: #04060a;
   font-family: Space, sans-serif;
+  -webkit-font-smoothing: antialiased;
 }
 body {
   margin: 0;
@@ -216,6 +217,7 @@ button svg {
   stroke-linecap: round;
 }
 #title {
+  contain: layout style;
   position: absolute;
   top: 7rem;
   left: 3.5rem;
@@ -249,9 +251,11 @@ h1 {
 #spec {
   display: flex;
   gap: 1.6rem;
+  font-variant-numeric: tabular-nums;
 }
 #spec div {
   font: 600 1.45rem Barlow;
+  font-variant-numeric: tabular-nums;
 }
 small {
   font: normal 0.91rem Space;
@@ -273,6 +277,7 @@ small {
   filter: drop-shadow(0 0.45rem 0.23rem #0006);
 }
 aside {
+  contain: layout style;
   width: 29.4rem;
   height: 38rem;
   position: absolute;
@@ -443,6 +448,7 @@ aside::after {
 .stat {
   margin-top: 1.15rem;
   font-size: 0.96rem;
+  font-variant-numeric: tabular-nums;
 }
 .meter {
   height: 0.4rem;
@@ -584,6 +590,7 @@ article .row {
 }
 article .row b {
   font: 700 1.03rem Space;
+  font-variant-numeric: tabular-nums;
   color: white;
 }
 .action,
@@ -655,6 +662,7 @@ p {
 }
 /* The cars: kinds across the top, then one strip that scrolls sideways, clear of the footer. */
 #fleet {
+  contain: layout style;
   position: absolute;
   left: 3.4rem;
   top: 40.1rem;
@@ -802,6 +810,7 @@ p {
   width: auto;
   padding: 0 1rem;
   font: italic 800 1.5rem Barlow;
+  font-variant-numeric: tabular-nums;
   color: var(--accent);
   letter-spacing: 0.02em;
 }
@@ -984,6 +993,7 @@ article .pair .action + .action:hover {
 }
 /* Interactive 3D showroom controls (showroom.js): sits cleanly between the turntable car and #fleet at 1280x720. */
 #showroom-bar {
+  contain: layout style;
   position: absolute;
   left: 3.4rem;
   top: 36.8rem;
@@ -1058,8 +1068,10 @@ article .pair .action + .action:hover {
 }
 @media (prefers-reduced-motion: reduce) {
   #spec .klassy.class-up .klass,
+  #coupe.switch,
   #coupe.revving svg,
   #coupe.honk-flash svg { animation: none; }
+  button, #race, .swatch button, .fleet-rail button { transition: none; }
 }
 #spec .up { color: #7be0a6; font-weight: 700; margin-left: 0.3rem; }
 #spec .down { color: #ff9d86; font-weight: 700; margin-left: 0.3rem; }
@@ -1070,10 +1082,10 @@ article .pair .action + .action:hover {
 .fleet-rail s { position: absolute; right: 2.2rem; top: 0.42rem; text-decoration: none; }
 .fleet-rail s svg { width: 1.5rem; height: 1.5rem; fill: none; }
 .fleet-rail s text { fill: #fff; }
-#parts .mend { width: 8.2rem; font-size: 0.95rem; }
+#parts .mend { width: 8.2rem; font-size: 0.95rem; font-variant-numeric: tabular-nums; }
 #parts .mend[aria-pressed='true'] b { background: var(--accent); color: #101607; }
 #parts .row:has(.mend) small { display: block; margin: 0.1rem 0 0; }
-#parts .domend { width: 100%; margin: 0.7rem 0 0.3rem; padding: 0.8rem; border-radius: 0.45rem; background: var(--accent); color: #101607; font-size: 1rem; }
+#parts .domend { width: 100%; margin: 0.7rem 0 0.3rem; padding: 0.8rem; border-radius: 0.45rem; background: var(--accent); color: #101607; font-size: 1rem; font-variant-numeric: tabular-nums; }
 #parts .domend:disabled { background: #ffffff14; color: #aab7c8; cursor: default; }
 #parts .know { height: auto; min-height: 2.5rem; font-size: 0.86rem; gap: 0.8rem; }
 #parts .know small { white-space: nowrap; }
@@ -1088,3 +1100,69 @@ article .pair .action + .action:hover {
 }
 #save-warning[hidden] { display: none; }
 #save-warning button { flex: none; padding: 6px 12px; border: 1px solid #ffffff55; border-radius: 4px; background: none; color: inherit; font: inherit; cursor: pointer; }
+
+/* Online Lobby, Room Code, Invite Ticket, Onion Relay, I2P & LAN modal (mpLobby.js). */
+article:has(.mp-lobby) { width: 50rem; padding: 1.55rem 2rem; }
+article:has(.mp-lobby) h2 { font-size: 2.35rem; margin: 0.3rem 0 0.8rem; }
+.mp-lobby { display: grid; gap: 0.6rem; margin-top: 0.25rem; }
+.mp-lobby-status { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; font-variant-numeric: tabular-nums; }
+.mp-badge-chip {
+  display: inline-flex; align-items: center; padding: 0.18rem 0.55rem; border-radius: 99px;
+  font: 800 0.72rem/1.2 Space, sans-serif; letter-spacing: 0.08em; text-transform: uppercase;
+  border: 1px solid #31eac466; background: #0e2423; color: #45ffd0;
+}
+.mp-badge-chip.tone-onion { border-color: #ab72ff88; background: #1e132c; color: #d3b2ff; }
+.mp-badge-chip.tone-i2p { border-color: #478aff88; background: #101e36; color: #9fd2ff; }
+.mp-badge-chip.tone-lan { border-color: #c3f54b88; background: #1c2410; color: #d7ff78; }
+.mp-badge-chip.tone-netdb { border-color: #ffce3888; background: #26200f; color: #ffdf73; }
+.mp-netdb-chip { font: 600 0.78rem Space, sans-serif; color: #9db0c6; }
+.mp-lobby-tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.4rem; }
+.mp-lobby-tab {
+  height: 2.2rem; padding: 0 0.45rem; border: 1px solid #ffffff26; border-radius: 0.42rem;
+  background: #141922; color: #b8c5d6; font: 700 0.76rem Space, sans-serif; letter-spacing: 0.03em; text-transform: uppercase; white-space: nowrap;
+}
+.mp-lobby-tab:hover:not(:disabled) { border-color: #ffffff77; color: #fff; }
+.mp-lobby-tab.active { border-color: var(--accent); color: var(--accent); background: #262111; }
+.mp-lobby-tab:disabled { opacity: 0.45; cursor: not-allowed; }
+.mp-lobby-info { margin: 0; font-size: 0.88rem; line-height: 1.38; color: #dce4ee; }
+.mp-lobby-warn { margin: 0; font-size: 0.79rem; line-height: 1.35; color: #9fd2ff; }
+.mp-lobby-room, .mp-lobby-lan, .mp-lobby-i2p {
+  display: grid; gap: 0.35rem; padding: 0.55rem 0.7rem; border-radius: 0.48rem;
+  background: #0d121a; border: 1px solid #ffffff1a; align-content: start;
+}
+.mp-lobby-room[hidden], .mp-lobby-i2p[hidden], .mp-lobby-share[hidden], .mp-lobby-check[hidden] { display: none; }
+.mp-lobby-lbl { font: 700 0.72rem Space, sans-serif; letter-spacing: 0.07em; text-transform: uppercase; color: #9eb0c4; }
+.mp-kind-tag { font: 700 0.72rem Space, sans-serif; color: #45ffd0; letter-spacing: 0.05em; text-transform: uppercase; }
+.mp-lobby-row, .mp-lobby-lan-head { display: flex; gap: 0.4rem; align-items: center; justify-content: space-between; }
+.mp-lobby-in {
+  flex: 1; min-width: 0; height: 2.1rem; padding: 0 0.6rem; border-radius: 0.36rem;
+  background: #10151d; color: #eef3f9; border: 1px solid #33404f;
+  font: 600 0.9rem Space, sans-serif; letter-spacing: 0.06em; text-transform: uppercase;
+}
+.mp-lobby-in.is-raw, .mp-lobby-i2p .mp-lobby-in { text-transform: none; letter-spacing: 0.01em; font-family: monospace; font-size: 0.82rem; }
+.mp-lobby-mini {
+  flex: none; height: 2.1rem; padding: 0 0.65rem; border-radius: 0.36rem;
+  border: 1px solid #ffffff2e; background: #19212c; color: #e2eaf4;
+  font: 600 0.74rem Space, sans-serif; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap;
+}
+.mp-lobby-mini:hover { border-color: var(--accent); color: var(--accent); }
+.mp-lobby-share { display: flex; gap: 0.45rem; flex-wrap: wrap; }
+.mp-lobby-share-btn { border-color: #45ffd055; color: #45ffd0; }
+.mp-lobby-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 0.55rem; }
+.mp-lobby-check {
+  display: flex; align-items: center; gap: 0.45rem; margin-top: 0.2rem; cursor: pointer;
+  font: 500 0.78rem/1.3 system-ui, sans-serif; letter-spacing: 0; text-transform: none; color: #b9c8d8;
+}
+.mp-lobby-check input { width: 0.95rem; height: 0.95rem; accent-color: var(--accent); margin: 0; }
+.mp-lobby-lan-list { display: grid; gap: 0.35rem; max-height: 6.2rem; overflow-y: auto; }
+.mp-lobby-empty { color: #8c9bae; font-size: 0.78rem; line-height: 1.3; }
+.mp-lobby-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  padding: 0.38rem 0.55rem; border-radius: 0.38rem; background: #151c27; border: 1px solid #31eac433;
+}
+.mp-lobby-meta { display: grid; gap: 0.08rem; font-variant-numeric: tabular-nums; }
+.mp-lobby-meta strong { font-size: 0.84rem; color: #fff; }
+.mp-lobby-meta small { font-size: 0.72rem; color: #45ffd0; }
+.mp-lobby-join { border-color: #31eac488; color: #31eac4; }
+.mp-lobby-actions { display: flex; gap: 0.55rem; margin-top: 0.1rem; }
+.mp-lobby-actions .action { margin: 0; flex: 1; padding: 0.85rem; }

@@ -13,13 +13,15 @@ export const DEFAULT_REPORT_COOLDOWN_MS = 30_000
 
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const PEER_ID_RE = /^[A-Za-z0-9_:-]{3,64}$/
-const CTRL_RE = /[\x00-\x1f\x7f]/g
+const CTRL_RE = /[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+const UNSAFE_SCHEME_RE = /\b(?:javascript|vbscript|data)\s*:/gi
 
 function hasBadKeys(v, depth = 0) {
   if (!v || typeof v !== 'object') return false
   if (depth > 5) return true
   if (Array.isArray(v)) {
     for (const item of v) if (hasBadKeys(item, depth + 1)) return true
+    for (const k of Object.keys(v)) if (BAD_KEYS.has(k)) return true
     return false
   }
   for (const k of Object.keys(v)) {
@@ -30,7 +32,7 @@ function hasBadKeys(v, depth = 0) {
 
 function cleanText(raw, maxLen) {
   if (typeof raw !== 'string') return ''
-  const cleaned = raw.replace(CTRL_RE, '').replace(/\s+/g, ' ').trim()
+  const cleaned = raw.replace(CTRL_RE, '').replace(UNSAFE_SCHEME_RE, '').replace(/\s+/g, ' ').trim()
   const escaped = cleaned.replace(/</g, '&lt;').replace(/>/g, '&gt;')
   return escaped.length <= maxLen ? escaped : escaped.slice(0, maxLen).trimEnd()
 }

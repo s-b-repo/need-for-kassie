@@ -28,6 +28,29 @@ import { useRenderer as compressTextures, dispose as endTextures } from './textu
 
 const { min, max, round, sqrt, abs } = Math
 
+// Per-cascade CSM shadow bias calibration: tight near cascade keeps tyre/kerb shadows grounded
+// without peter-panning, while mid/far cascades scale normalBias up to suppress facade shadow acne.
+const CASCADE_BIAS = [
+  { bias: -0.00018, normalBias: 0.025 },
+  { bias: -0.00025, normalBias: 0.045 },
+  { bias: -0.00035, normalBias: 0.075 },
+]
+
+export function tuneCascadeShadows(sunShadows) {
+  const lights = sunShadows?.csm?.lights
+  if (!Array.isArray(lights)) return 0
+  let tuned = 0
+  for (let i = 0; i < lights.length; i++) {
+    const sh = lights[i]?.shadow
+    if (!sh) continue
+    const cfg = CASCADE_BIAS[min(i, CASCADE_BIAS.length - 1)]
+    sh.bias = cfg.bias
+    sh.normalBias = cfg.normalBias
+    tuned++
+  }
+  return tuned
+}
+
 // The canvas has no multisampling of its own. On the normal setting every frame reaches it as post's
 // full-screen pass, already smoothed by SMAA, where canvas MSAA does nothing but hold a multisampled
 // framebuffer (about 46 MB at 1600×900, twice that at a 1.5 pixel ratio) and resolve it each frame.
@@ -154,13 +177,44 @@ export function createKeeper(level) {
 
 export function createLook({ renderer, scene, camera, weather = null, low = false, settings, unseen = null, needless = null, shadows = true }) {
   // Sun shadows. Switching them changes every lit material's shader, so only the pause menu does it.
-  let sunShadows = null
+  // When cascades are off (low/software or shadows toggled off), keep occlusion culling (sight.js)
+  // and empty-instance draw skipping active directly on renderBufferDirect.
+  let sunShadows = null, directFilter = null
+  const detachFilter = () => {
+    if (!directFilter) return
+    if (renderer.renderBufferDirect === directFilter.wrapped) renderer.renderBufferDirect = directFilter.orig
+    directFilter = null
+  }
+  const attachFilter = () => {
+    if (directFilter || sunShadows || !renderer?.renderBufferDirect) return
+    const orig = renderer.renderBufferDirect
+    const primed = new WeakMap(), built = new WeakSet()
+    const wrapped = function (cam, drawn, geometry, material, object, group) {
+      if (drawn === scene && material && object?.isInstancedMesh && object.count <= 0) {
+        const stamp = material.id * 4096 + material.version
+        if (primed.get(object) === stamp) return
+        primed.set(object, stamp)
+      }
+      if (drawn === scene && cam === camera && unseen && material) {
+        if (!built.has(material)) built.add(material)
+        else if (unseen(object, material)) return
+      }
+      return orig.call(this, cam, drawn, geometry, material, object, group)
+    }
+    renderer.renderBufferDirect = wrapped
+    directFilter = { orig, wrapped }
+  }
   const castShadows = (on) => {
+    detachFilter()
     sunShadows?.dispose()
     sunShadows = null
     if (on && !low && weather?.sun) {
-      try { sunShadows = createSunShadows({ renderer, scene, camera, sun: weather.sun, unseen, needless }) } catch (e) { console.error('shadows', e) }
+      try {
+        sunShadows = createSunShadows({ renderer, scene, camera, sun: weather.sun, unseen, needless })
+        tuneCascadeShadows(sunShadows)
+      } catch (e) { console.error('shadows', e) }
     }
+    if (!sunShadows) attachFilter()
   }
   castShadows(shadows)
 
@@ -260,6 +314,7 @@ export function createLook({ renderer, scene, camera, weather = null, low = fals
       }
     },
     dispose() {
+      detachFilter()
       sunShadows?.dispose()
       sunShadows = null
       air?.dispose()

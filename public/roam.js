@@ -1967,7 +1967,9 @@ export class Traffic {
         }
         me.x += sc.push[0]; me.z += sc.push[1]; me.vx *= keep; me.vz *= keep
         if (h > 0) { me.damage = min(1, me.damage + h); dent(me, sc.side, h, 0) }
-        this.scraped = { side: sc.side, harm: (this.scraped?.harm ?? 0) + h }
+        const scr = (this._scraped ??= { side: '', harm: 0 })
+        scr.side = sc.side; scr.harm = (this.scraped ? this.scraped.harm : 0) + h
+        this.scraped = scr
         continue
       }
       const r = collide(me, them)
@@ -2345,7 +2347,9 @@ export class Pursuit {
           const u = units[i], dx = u.car.x - player.x, dz = u.car.z - player.z
           if (u.role !== 3 && dx * dx + dz * dz < 67600) {
             units[w++] = u
-            drive(u.car, { gas: 0, brake: u.car.speed > 1 ? 0.6 : 0, dir: 0, hand: u.car.speed <= 1 }, unit, env, city)
+            const k = u.input
+            k.gas = 0; k.brake = u.car.speed > 1 ? 0.6 : 0; k.dir = 0; k.hand = u.car.speed <= 1
+            drive(u.car, k, unit, env, city)
           }
         }
         units.length = w
@@ -2502,7 +2506,11 @@ export class Pursuit {
         u.emp = max(0, u.emp - dt)
         k.gas = 0; k.brake = 0.7; k.hand = false
       }
-      if (!(u.backing > 0) && !(u.emp > 0)) this.slips?.steer(u, dt, { turn: err, grip, night: this.night })
+      if (!(u.backing > 0) && !(u.emp > 0) && this.slips) {
+        const se = (this._steerEnv ??= { turn: 0, grip: 1, night: 0 })
+        se.turn = err; se.grip = grip; se.night = this.night
+        this.slips.steer(u, dt, se)
+      }
       const pace = 0.94 + 0.035 * min(level, 5) + 0.02 * max(0, level - 5) + (KEEN[u.kind] ?? 0) + (u.keen ?? 0) + (u.firm && level >= 7 ? 0.05 : 0) + (!sight && d > 140 ? 0.05 : 0)
       unitSpec.top = min(baseTop * pace * (play ? 1.1 : 1), specTop * (play ? 1.1 : 1), comb)
       unitSpec.acc = baseAcc * (pace + 0.08)
@@ -2661,7 +2669,9 @@ export class Pursuit {
       const k = min(1, RUB * dt), keep = sc.keep ** k, h = sc.harm * k * (1 - armour)
       player.x += sc.push[0]; player.z += sc.push[1]; player.vx *= keep; player.vz *= keep
       if (h > 0) { player.damage = min(1, (player.damage ?? 0) + h); dent(player, sc.side, h, 0) }
-      this.scraped = { side: sc.side, harm: (this.scraped?.harm ?? 0) + h }
+      const scr = (this._scraped ??= { side: '', harm: 0 })
+      scr.side = sc.side; scr.harm = (this.scraped ? this.scraped.harm : 0) + h
+      this.scraped = scr
       return null
     }
     const r = collide(a, b)
@@ -2687,39 +2697,43 @@ export class Pursuit {
     return r
   }
   // Keep moving units from ghosting through parked roadblock vehicles or wrecks on the same level.
+  _fillSepBox(dst, car, built) {
+    dst.x = car.x; dst.z = car.z; dst.h = car.h
+    dst.vx = car.vx; dst.vz = car.vz; dst.w = car.w ?? 0
+    dst.hw = built.hw; dst.hl = built.hl; dst.mass = built.mass; dst.tough = built.tough
+  }
+  _pushApart(c, ub, other, built, fixed, a, b) {
+    const oc = other.car
+    if (!oc || abs((oc.y ?? c.y) - c.y) > 2.5 || abs(oc.x - c.x) > 8 || abs(oc.z - c.z) > 8) return
+    this._fillSepBox(a, c, ub)
+    this._fillSepBox(b, oc, built)
+    if (fixed) b.mass = 1e6
+    const r = collide(a, b)
+    if (!r) return
+    if (fixed) {
+      c.x += r.a.px - r.b.px
+      c.z += r.a.pz - r.b.pz
+      c.vx += r.a.dvx
+      c.vz += r.a.dvz
+      c.w = (c.w ?? 0) + r.a.dw
+      c.speed = hypot(c.vx, c.vz)
+    } else {
+      c.x += r.a.px; c.z += r.a.pz
+      c.vx += r.a.dvx; c.vz += r.a.dvz; c.w = (c.w ?? 0) + r.a.dw
+      c.speed = hypot(c.vx, c.vz)
+      oc.x += r.b.px; oc.z += r.b.pz
+      oc.vx += r.b.dvx; oc.vz += r.b.dvz; oc.w = (oc.w ?? 0) + r.b.dw
+      oc.speed = hypot(oc.vx, oc.vz)
+    }
+  }
   separate(u) {
     const c = u.car, ub = builtFor(u), a = (this.sa ??= {}), b = (this.sb ??= {})
-    const fill = (dst, car, built) => {
-      dst.x = car.x; dst.z = car.z; dst.h = car.h
-      dst.vx = car.vx; dst.vz = car.vz; dst.w = car.w ?? 0
-      dst.hw = built.hw; dst.hl = built.hl; dst.mass = built.mass; dst.tough = built.tough
+    const units = this.units, wrecks = this.wrecks
+    for (let i = 0, n = units.length; i < n; i++) {
+      const v = units[i]
+      if (v !== u && v.role === 3 && !v.gone) this._pushApart(c, ub, v, builtFor(v), true, a, b)
     }
-    const pushAway = (other, built, fixed) => {
-      const oc = other.car
-      if (!oc || abs((oc.y ?? c.y) - c.y) > 2.5 || abs(oc.x - c.x) > 8 || abs(oc.z - c.z) > 8) return
-      fill(a, c, ub)
-      fill(b, oc, built)
-      if (fixed) b.mass = 1e6
-      const r = collide(a, b)
-      if (!r) return
-      if (fixed) {
-        c.x += r.a.px - r.b.px
-        c.z += r.a.pz - r.b.pz
-        c.vx += r.a.dvx
-        c.vz += r.a.dvz
-        c.w = (c.w ?? 0) + r.a.dw
-        c.speed = hypot(c.vx, c.vz)
-      } else {
-        c.x += r.a.px; c.z += r.a.pz
-        c.vx += r.a.dvx; c.vz += r.a.dvz; c.w = (c.w ?? 0) + r.a.dw
-        c.speed = hypot(c.vx, c.vz)
-        oc.x += r.b.px; oc.z += r.b.pz
-        oc.vx += r.b.dvx; oc.vz += r.b.dvz; oc.w = (oc.w ?? 0) + r.b.dw
-        oc.speed = hypot(oc.vx, oc.vz)
-      }
-    }
-    for (const v of this.units) if (v !== u && v.role === 3 && !v.gone) pushAway(v, builtFor(v), true)
-    for (const w of this.wrecks) pushAway(w, builtFor(w), false)
+    for (let i = 0, n = wrecks.length; i < n; i++) this._pushApart(c, ub, wrecks[i], builtFor(wrecks[i]), false, a, b)
   }
   // Populate reusable box scratch objects without allocating a tuple.
   fillBoxes(u, player) {

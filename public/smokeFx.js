@@ -169,6 +169,7 @@ export function createSmokeFx(scene, { low = false, maxSmoke = low ? 32 : 64, ma
   smokeMesh.name = 'volumetric-smoke-fx'
   smokeMesh.frustumCulled = false
   smokeMesh.renderOrder = 2
+  smokeMesh.visible = false
 
   const flashGeo = new THREE.InstancedBufferGeometry()
   flashGeo.index = quad.index
@@ -198,6 +199,7 @@ export function createSmokeFx(scene, { low = false, maxSmoke = low ? 32 : 64, ma
   flashMesh.name = 'exhaust-backfire-fx'
   flashMesh.frustumCulled = false
   flashMesh.renderOrder = 3
+  flashMesh.visible = false
 
   const group = new THREE.Group()
   group.name = 'smoke-fx'
@@ -213,14 +215,66 @@ export function createSmokeFx(scene, { low = false, maxSmoke = low ? 32 : 64, ma
     age: 0, life: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, scale: 0.5, spin: (i * 2.17) % 6.283,
     stretch: 1.5, r: 1, g: 0.56, b: 0.14,
   }))
-  let smokeCursor = 0, flashCursor = 0, disposed = false
+  let smokeCursor = 0, flashCursor = 0, prevSmokeCount = 0, prevFlashCount = 0, lastNight = -1, disposed = false
 
   function applyAmbient(night, time) {
-    const t = ambientSmokeTint(night)
-    smokeMat.uniforms.uTopCol.value.setRGB(t.day[0], t.day[1], t.day[2])
-    smokeMat.uniforms.uBotCol.value.setRGB(t.shadow[0], t.shadow[1], t.shadow[2])
-    smokeMat.uniforms.uNightRim.value.setRGB(t.rim[0], t.rim[1], t.rim[2])
+    const n = min(1, max(0, Number(night) || 0))
+    if (n !== lastNight) {
+      lastNight = n
+      smokeMat.uniforms.uTopCol.value.setRGB(0.94 - 0.56 * n, 0.94 - 0.59 * n, 0.95 - 0.6 * n)
+      smokeMat.uniforms.uBotCol.value.setRGB(0.56 - 0.4 * n, 0.58 - 0.43 * n, 0.62 - 0.45 * n)
+      smokeMat.uniforms.uNightRim.value.setRGB(0.22 * n, 0.12 * n, 0.06 * n)
+    }
     smokeMat.uniforms.uTime.value = time
+  }
+
+  function uploadSmoke(sc) {
+    if (sc === 0 && prevSmokeCount === 0) return
+    prevSmokeCount = sc
+    smokeGeo.instanceCount = sc
+    smokeMesh.visible = sc > 0
+    if (sc > 0) {
+      if (sPosAttr.clearUpdateRanges) {
+        sPosAttr.clearUpdateRanges(); sPosAttr.addUpdateRange(0, sc * 3)
+        sPropsAttr.clearUpdateRanges(); sPropsAttr.addUpdateRange(0, sc * 4)
+        sTintAttr.clearUpdateRanges(); sTintAttr.addUpdateRange(0, sc * 3)
+      }
+      sPosAttr.needsUpdate = sPropsAttr.needsUpdate = sTintAttr.needsUpdate = true
+    }
+  }
+
+  function uploadFlash(fc) {
+    if (fc === 0 && prevFlashCount === 0) return
+    prevFlashCount = fc
+    flashGeo.instanceCount = fc
+    flashMesh.visible = fc > 0
+    if (fc > 0) {
+      if (fPosAttr.clearUpdateRanges) {
+        fPosAttr.clearUpdateRanges(); fPosAttr.addUpdateRange(0, fc * 3)
+        fPropsAttr.clearUpdateRanges(); fPropsAttr.addUpdateRange(0, fc * 4)
+        fTintAttr.clearUpdateRanges(); fTintAttr.addUpdateRange(0, fc * 3)
+      }
+      fPosAttr.needsUpdate = fPropsAttr.needsUpdate = fTintAttr.needsUpdate = true
+    }
+  }
+
+  function pushSmokePool(list, sc, mulSize, tintR, tintG, tintB, seedBase) {
+    for (let i = 0, len = list.length; i < len && sc < maxSmoke; i++) {
+      const p = list[i]
+      if (p.m) p.m.visible = false
+      if (!(p.life > 0) || p.age >= p.life) continue
+      const u = p.age / p.life
+      const alpha = (p.m?.material?.opacity ?? (1 - u) * 0.45) * 1.35
+      if (alpha <= 0.004) continue
+      const pos = p.m.position
+      const sz = max(0.25, abs(p.m.scale?.x ?? 0.5)) * mulSize
+      const o3 = sc * 3, o4 = sc * 4
+      sPos[o3] = pos.x; sPos[o3 + 1] = pos.y; sPos[o3 + 2] = pos.z
+      sProps[o4] = sz; sProps[o4 + 1] = min(0.88, alpha); sProps[o4 + 2] = (i * 1.7 + p.age * (i % 2 ? 0.65 : -0.65)); sProps[o4 + 3] = seedBase + i * 0.037
+      sTint[o3] = tintR; sTint[o3 + 1] = tintG; sTint[o3 + 2] = tintB
+      sc++
+    }
+    return sc
   }
 
   function emitDrift(x, y, z, vx = 0, vy = 0.8, vz = 0, { size = 0.42, life = 0.9, tint = null } = {}) {
@@ -255,7 +309,6 @@ export function createSmokeFx(scene, { low = false, maxSmoke = low ? 32 : 64, ma
   function update(dt = 0.016, { night = 0, time = 0 } = {}) {
     if (disposed) return { smoke: 0, flash: 0 }
     const step = min(0.1, max(0, dt))
-    applyAmbient(night, time)
     let sc = 0
     for (let i = 0; i < maxSmoke; i++) {
       const p = smokePool[i]
@@ -275,9 +328,8 @@ export function createSmokeFx(scene, { low = false, maxSmoke = low ? 32 : 64, ma
       sTint[o3] = p.r; sTint[o3 + 1] = p.g; sTint[o3 + 2] = p.b
       sc++
     }
-    smokeGeo.instanceCount = sc
-    smokeMesh.visible = sc > 0
-    if (sc > 0) { sPosAttr.needsUpdate = sPropsAttr.needsUpdate = sTintAttr.needsUpdate = true }
+    if (sc > 0) applyAmbient(night, time)
+    uploadSmoke(sc)
 
     let fc = 0
     for (let i = 0; i < maxFlash; i++) {
@@ -293,9 +345,7 @@ export function createSmokeFx(scene, { low = false, maxSmoke = low ? 32 : 64, ma
       fTint[o3] = p.r; fTint[o3 + 1] = p.g; fTint[o3 + 2] = p.b
       fc++
     }
-    flashGeo.instanceCount = fc
-    flashMesh.visible = fc > 0
-    if (fc > 0) { fPosAttr.needsUpdate = fPropsAttr.needsUpdate = fTintAttr.needsUpdate = true }
+    uploadFlash(fc)
     return { smoke: sc, flash: fc }
   }
 
@@ -303,33 +353,13 @@ export function createSmokeFx(scene, { low = false, maxSmoke = low ? 32 : 64, ma
   // (hiding their legacy sphere meshes so zero sphere draw calls run while keeping pool names intact).
   function syncFromPools(driftSmoke = [], tacSmoke = [], backfirePool = [], { night = 0, time = 0 } = {}) {
     if (disposed) return { smoke: 0, flash: 0 }
-    applyAmbient(night, time)
-    let sc = 0
-    const pushSmoke = (list, mulSize, tintR, tintG, tintB, seedBase) => {
-      for (let i = 0; i < list.length && sc < maxSmoke; i++) {
-        const p = list[i]
-        if (p.m) p.m.visible = false
-        if (!(p.life > 0) || p.age >= p.life) continue
-        const u = p.age / p.life
-        const alpha = (p.m?.material?.opacity ?? (1 - u) * 0.45) * 1.35
-        if (alpha <= 0.004) continue
-        const pos = p.m.position
-        const sz = max(0.25, abs(p.m.scale?.x ?? 0.5)) * mulSize
-        const o3 = sc * 3, o4 = sc * 4
-        sPos[o3] = pos.x; sPos[o3 + 1] = pos.y; sPos[o3 + 2] = pos.z
-        sProps[o4] = sz; sProps[o4 + 1] = min(0.88, alpha); sProps[o4 + 2] = (i * 1.7 + p.age * (i % 2 ? 0.65 : -0.65)); sProps[o4 + 3] = seedBase + i * 0.037
-        sTint[o3] = tintR; sTint[o3 + 1] = tintG; sTint[o3 + 2] = tintB
-        sc++
-      }
-    }
-    pushSmoke(driftSmoke, 2.35, 0.94, 0.95, 0.98, 0.11)
-    pushSmoke(tacSmoke, 2.5, 0.84, 0.88, 0.93, 0.57)
-    smokeGeo.instanceCount = sc
-    smokeMesh.visible = sc > 0
-    if (sc > 0) { sPosAttr.needsUpdate = sPropsAttr.needsUpdate = sTintAttr.needsUpdate = true }
+    let sc = pushSmokePool(driftSmoke, 0, 2.35, 0.94, 0.95, 0.98, 0.11)
+    sc = pushSmokePool(tacSmoke, sc, 2.5, 0.84, 0.88, 0.93, 0.57)
+    if (sc > 0) applyAmbient(night, time)
+    uploadSmoke(sc)
 
     let fc = 0
-    for (let i = 0; i < backfirePool.length && fc < maxFlash; i++) {
+    for (let i = 0, len = backfirePool.length; i < len && fc < maxFlash; i++) {
       const p = backfirePool[i]
       if (p.m) p.m.visible = false
       if (!(p.life > 0) || p.age >= p.life) continue
@@ -342,15 +372,14 @@ export function createSmokeFx(scene, { low = false, maxSmoke = low ? 32 : 64, ma
       fTint[o3] = col ? col.r : 1; fTint[o3 + 1] = col ? col.g : 0.6; fTint[o3 + 2] = col ? col.b : 0.18
       fc++
     }
-    flashGeo.instanceCount = fc
-    flashMesh.visible = fc > 0
-    if (fc > 0) { fPosAttr.needsUpdate = fPropsAttr.needsUpdate = fTintAttr.needsUpdate = true }
+    uploadFlash(fc)
     return { smoke: sc, flash: fc }
   }
 
   function clear() {
-    for (const p of smokePool) p.life = 0
-    for (const p of flashPool) p.life = 0
+    for (let i = 0; i < maxSmoke; i++) smokePool[i].life = 0
+    for (let i = 0; i < maxFlash; i++) flashPool[i].life = 0
+    prevSmokeCount = prevFlashCount = 0
     smokeGeo.instanceCount = 0
     flashGeo.instanceCount = 0
     smokeMesh.visible = flashMesh.visible = false

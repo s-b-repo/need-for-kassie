@@ -91,7 +91,7 @@ function deliveryVan(skin, trim) {
   }
 }
 
-function model(k, addBatch, material, paint = material) {
+function model(k, addBatch, material, paint = material, anisotropy = 4) {
   const skin = new Parts(), trim = new Parts()
   let info, labels = null
   if (k === 4) { info = deliveryVan(skin,trim); skin.k.fill(COAT.paint) }
@@ -118,6 +118,7 @@ function model(k, addBatch, material, paint = material) {
     if (decal) {
       const mat = decal.material.clone()
       mat.map = decal.material.map.clone()
+      mat.map.anisotropy = anisotropy
       mat.map.needsUpdate = true
       labels = addBatch('labels',decal.geometry.clone().scale(1,1,size),mat)
     }
@@ -241,7 +242,7 @@ function glareTexture() {
 // shadows: the car bodies cast sun shadows (one more depth-only draw a batch). Wheels, lamps
 // and the ground decals never do. limit: how many cars at most, reach: out to how many metres.
 // parked: cars standing with nobody in them, so no lamps lit, no brake lights and no beams.
-export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:32,reach=110,parked=false}={}) {
+export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:32,reach=110,parked=false,anisotropy=low?4:8}={}) {
   const root=new THREE.Group(), far=reach*reach, farHold=far*1.69 // reach*1.3, squared: selected cars keep their model out to here
   root.name=parked?'parked-cars':'commuters'
   scene.add(root)
@@ -264,7 +265,7 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
   // The paint has a colour for each car and the rest does not, which are two programs. One material for
   // both would have three change its program, and work out which one it needs, at every other draw.
   const bodyMaterial=coat(), paintMaterial=coat()
-  const fleet=kinds.map((name,k)=>model(k,(part,g,m)=>batch(name+'-'+part,g,m,1,cast),bodyMaterial,paintMaterial))
+  const fleet=kinds.map((name,k)=>model(k,(part,g,m)=>batch(name+'-'+part,g,m,1,cast),bodyMaterial,paintMaterial,anisotropy))
   const tyres=batch('commuter-wheels',wheel(),bodyMaterial,6)
   const lenses=batch('commuter-lights',new THREE.BoxGeometry(1,1,1),new THREE.MeshBasicMaterial({toneMapped:false}),4)
   const tf=falloff(), sf=chassisShadow(), gf=glareTexture(), ground=new THREE.PlaneGeometry(1,1).rotateX(-pi/2)
@@ -321,8 +322,8 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
   const pkIdx=new Int32Array(limit), pkX=new Float64Array(limit), pkY=new Float64Array(limit), pkZ=new Float64Array(limit)
   const pkH=new Float64Array(limit), pkKind=new Uint8Array(limit), pkTint=new Uint8Array(limit)
   let pkCount=-1, pkSkipSize=-1
-  const prevCounts=new Int32Array(32)
-  let last=0, lastDusk=-1, disposed=false
+  const prevCounts=new Int32Array(batches.length)
+  let allZero=true, last=0, lastDusk=-1, disposed=false
   function place(mesh,matrix,colour){
     if(colour)mesh.setColorAt(mesh.count,colour)
     mesh.setMatrixAt(mesh.count++,matrix)
@@ -357,6 +358,11 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
         k++
       }
       pkCount=k
+    }
+    if(selected.size===0&&allZero){
+      last=clock
+      if(!parked&&phase.size>0){for(const [slot,st] of phase){phase.delete(slot);poolState.push(st)}}
+      return selected
     }
     for(const mesh of batches)mesh.count=0
     if(!parked){
@@ -432,8 +438,10 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
         place(braking?brakes:tails,tmp.multiplyMatrices(base,local))
       }
     }
+    let anyActive=false
     for(let bi=0,blen=batches.length;bi<blen;bi++){
       const mesh=batches[bi], c=mesh.count
+      if(c>0)anyActive=true
       mesh.visible=c>0
       if(c===0&&prevCounts[bi]===0)continue
       prevCounts[bi]=c
@@ -441,6 +449,7 @@ export function createCommuters(scene,{low=false,shadows:cast=!low,limit=low?24:
       mesh.instanceMatrix.needsUpdate=true
       if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true
     }
+    allZero=!anyActive
     return selected
   }
   function dispose(){

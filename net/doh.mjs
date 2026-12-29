@@ -12,6 +12,7 @@
 // resolver reported a DNSSEC-validated answer (the AD flag). Answers are cached for their TTL, clamped to
 // 1-60 minutes.
 import http2 from 'node:http2'
+import { isIPv4 } from 'node:net'
 
 export const RESOLVERS = [
   { name: 'cloudflare', url: 'https://cloudflare-dns.com/dns-query' },
@@ -42,13 +43,17 @@ export function decodeAnswer(buf) {
       if (o >= buf.length) break
       const n = buf[o]
       if (n === 0) return void o++
-      if ((n & 0xc0) === 0xc0) return void (o += 2) // a pointer ends the name here
+      if ((n & 0xc0) === 0xc0) {
+        if (o + 2 > buf.length) throw new Error('dns: truncated')
+        return void (o += 2) // a pointer ends the name here
+      }
       if (n & 0xc0) throw new Error('dns: bad label')
+      if (o + 1 + n > buf.length) throw new Error('dns: truncated')
       o += 1 + n
     }
     throw new Error('dns: bad name')
   }
-  for (let i = 0; i < qd; i++) { skipName(); o += 4 }
+  for (let i = 0; i < qd; i++) { skipName(); o += 4; if (o > buf.length) throw new Error('dns: truncated') }
   const Answer = []
   for (let i = 0; i < Math.min(an, 64); i++) {
     skipName()
@@ -62,7 +67,12 @@ export function decodeAnswer(buf) {
     else if (type === 28 && len === 16) data = [0, 2, 4, 6, 8, 10, 12, 14].map((j) => rd.readUInt16BE(j).toString(16)).join(':')
     else if (type === 16) {
       const strings = []
-      for (let j = 0; j < rd.length; j += 1 + rd[j]) strings.push(rd.subarray(j + 1, j + 1 + rd[j]).toString('latin1'))
+      for (let j = 0; j < rd.length; ) {
+        const slen = rd[j]
+        if (j + 1 + slen > rd.length) throw new Error('dns: truncated')
+        strings.push(rd.subarray(j + 1, j + 1 + slen).toString('latin1'))
+        j += 1 + slen
+      }
       data = strings.join('')
     }
     if (data !== null) Answer.push({ type, TTL, data })
@@ -88,13 +98,20 @@ export function h2fetch(url, { headers = {}, signal } = {}) {
   })
 }
 
-// One spelling per IPv6 address, so answers in either format can be compared.
-const canon = (type, v) => (type === 'AAAA' ? new URL(`http://[${v}]`).hostname.slice(1, -1) : v)
+// One spelling per IP address, rejecting malformed answers before quorum voting.
+function canon(type, v) {
+  if (type === 'A') return isIPv4(v) ? v : null
+  if (type === 'AAAA') {
+    try { return new URL(`http://[${v}]`).hostname.slice(1, -1) } catch { return null }
+  }
+  return v
+}
 
 export function createDoh({ fetch = globalThis.fetch, resolvers = RESOLVERS, quorum = 2, timeout = 4000, now = Date.now } = {}) {
   const cache = new Map()
   async function ask(r, name, type) {
     const url = new URL(r.url)
+    if (url.protocol !== 'https:') throw new Error('doh: https required')
     if (r.wire) url.searchParams.set('dns', encodeQuery(name, type).toString('base64url'))
     else { url.searchParams.set('name', name); url.searchParams.set('type', type) }
     const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), timeout)
@@ -112,10 +129,13 @@ export function createDoh({ fetch = globalThis.fetch, resolvers = RESOLVERS, quo
         if (text.length > 64 * 1024) throw new Error(r.name + ' answer too long')
         j = JSON.parse(text)
       }
+      if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error(r.name + ' bad response')
       if (j.Status !== 0) return { name: r.name, values: [], ad: !!j.AD, ttl: 300 }
       const want = TYPES[type]
       const rows = (Array.isArray(j.Answer) ? j.Answer : []).filter((a) => a && a.type === want && typeof a.data === 'string')
-      const values = rows.map((a) => (type === 'TXT' ? (r.wire ? a.data : a.data.replace(/^"|"$/g, '').replace(/"\s*"/g, '')) : canon(type, a.data.trim()))).filter((v) => v.length <= 1024)
+      const values = rows
+        .map((a) => (type === 'TXT' ? (r.wire ? a.data : a.data.replace(/^"|"$/g, '').replace(/"\s*"/g, '')) : canon(type, a.data.trim())))
+        .filter((v) => typeof v === 'string' && v.length <= 1024)
       const ttl = Math.min(...rows.map((a) => +a.TTL || 300), 3600)
       return { name: r.name, values, ad: !!j.AD, ttl }
     } finally { clearTimeout(timer) }

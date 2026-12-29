@@ -4,7 +4,7 @@ import * as THREE from './three.module.min.js'
 import { rng } from './roam.js'
 import { power, POWER_VERTEX } from './powermap.js'
 
-export function detailTexture(size=512) {
+export function detailTexture(size=512,anisotropy=8) {
   const random = rng(190947)
   const bytes = new Uint8Array(size * size * 4)
   const tone = new Float32Array(size * size)
@@ -61,7 +61,7 @@ export function detailTexture(size=512) {
   tex.minFilter=THREE.LinearMipmapLinearFilter
   tex.magFilter=THREE.LinearFilter
   tex.wrapS=tex.wrapT=THREE.RepeatWrapping
-  tex.anisotropy=8
+  tex.anisotropy=anisotropy
   tex.needsUpdate=true
   return tex
 }
@@ -73,7 +73,7 @@ export function detailTexture(size=512) {
 //   g  bare soil: clods, pits and drying cracks (mean 0.5)
 //   b  patches: soft blotches a few times larger, which decide where grass gives way to soil
 //   a  pebbles and grit
-export function turfTexture(size = 512) {
+export function turfTexture(size = 512, anisotropy = 8) {
   const random = rng(77321)
   const n = size * size, R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n), A = new Float32Array(n)
   const at = (x, y) => (((Math.floor(y) % size) + size) % size) * size + (((Math.floor(x) % size) + size) % size)
@@ -158,7 +158,7 @@ export function turfTexture(size = 512) {
   tex.minFilter = THREE.LinearMipmapLinearFilter
   tex.magFilter = THREE.LinearFilter
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.anisotropy = 8
+  tex.anisotropy = anisotropy
   tex.needsUpdate = true
   return tex
 }
@@ -586,8 +586,8 @@ const reflection=/* glsl */ `
 `
 
 // neon: the night-sign module (neon.js), or null. It adds sign light and reflections to the ground.
-export function applySurfaces(scene,materials,uniforms,neon=null){
-  const patina=detailTexture(), turf=turfTexture()
+export function applySurfaces(scene,materials,uniforms,neon=null,{anisotropy=8}={}){
+  const patina=detailTexture(512,anisotropy), turf=turfTexture(512,anisotropy)
   const shared={uPatina:{value:patina},uTurf:{value:turf},uSkyTint:{value:scene.fog?.color??new THREE.Color(.6,.72,.9)},uLights:{value:1},...power.uniforms,...uniforms}
   const effects={walls:facade,paving,roads:road,land:earth('.55'),roofs:roof,ground:earth('1.')}
   for(const [name,material] of Object.entries(materials)){

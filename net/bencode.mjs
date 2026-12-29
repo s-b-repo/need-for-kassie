@@ -25,6 +25,7 @@ export function encode(v) {
 export function decode(buf, { maxDepth = 12, maxItems = 2048 } = {}) {
   let i = 0, items = 0
   const fail = (why) => { throw new Error('bencode: ' + why) }
+  if (!Buffer.isBuffer(buf) || buf.length === 0) fail('empty or invalid input')
   const read = (depth) => {
     if (depth > maxDepth) fail('too deep')
     if (++items > maxItems) fail('too many items')

@@ -66,9 +66,22 @@ import { combine, createLegacy, LEFT } from './legacy.js'
 import { figures, graph, hint, shelf, badge, about, PART_ABOUT, PART_LABELS, TUNE_ROWS } from './tuneview.js'
 import { createEngineVoice } from './engineAudio.js'
 import { createShowroom, UPGRADE_REV_PARTS } from './showroom.js'
+import { renderLobbyPanel, formatLobbyPill, cleanRoomCode } from './mpLobby.js'
 import { createClassTracker } from './dashfeel.js'
 
 const $ = (id) => document.getElementById(id)
+// Escape untrusted/persisted text before interpolating into HTML templates, and strip prototype-polluting keys from JSON.
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+const BAD_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+function safeJsonParse(raw, fallback = null) {
+  if (typeof raw !== 'string' || !raw) return fallback
+  try {
+    const parsed = JSON.parse(raw, (k, v) => (BAD_JSON_KEYS.has(k) ? undefined : v))
+    return parsed ?? fallback
+  } catch {
+    return fallback
+  }
+}
 // Local profiles on this PC (accounts.js): no passwords, no online accounts — each named
 // profile is a separate save namespace in this browser. On a first run this migrates the
 // old single-profile save into "Player 1", losslessly. Every save below goes through
@@ -85,7 +98,8 @@ createSaveWarning()
 const GARAGE_KEY = 'need-for-kassie:garage:1'
 let saved = {}
 try {
-  saved = JSON.parse(acctStorage.getItem(GARAGE_KEY) || '{}') || {}
+  const parsedGarage = safeJsonParse(acctStorage.getItem(GARAGE_KEY), {})
+  if (parsedGarage && typeof parsedGarage === 'object' && !Array.isArray(parsedGarage)) saved = parsedGarage
 } catch {}
 // The player's cars by vehicle number; 5 to 8 (the KSS units) are left empty.
 const fleet = []
@@ -683,32 +697,32 @@ function redraw() {
   const gadgetEquipped = driveControls.gadget === curGadget.id && gadgetOwned
   const gadgetPrice = gadgetOwned ? 'Owned' : money(curGadget.price)
   const gadgetAction = !gadgetOwned && curGadget.price > 0
-    ? `<div class="row"><span>${curGadget.name}<small class="badge">${gadgetPrice}</small></span><button data-buygadget="${curGadget.id}">Buy &amp; fit</button></div>`
+    ? `<div class="row"><span>${esc(curGadget.name)}<small class="badge">${esc(gadgetPrice)}</small></span><button data-buygadget="${esc(curGadget.id)}">Buy &amp; fit</button></div>`
     : ''
   const techBlock =
     `<span class="head">Unique tactical ability &amp; spike protection</span>` +
-    `<div class="row">Gadget · Key 1<button data-gadget="1" aria-label="Tactical gadget"><b>‹</b>${curGadget.name}${gadgetEquipped ? '' : gadgetOwned ? ' · Owned' : ' · ' + money(curGadget.price)}<b>›</b></button></div>` +
-    `<p class="tactical-desc">${curGadget.desc}</p>` +
+    `<div class="row">Gadget · Key 1<button data-gadget="1" aria-label="Tactical gadget"><b>‹</b>${esc(curGadget.name)}${gadgetEquipped ? '' : gadgetOwned ? ' · Owned' : ' · ' + esc(money(curGadget.price))}<b>›</b></button></div>` +
+    `<p class="tactical-desc">${esc(curGadget.desc)}</p>` +
     gadgetAction
   const plateRows =
-    `<div class="row">Plate province<button data-prov="1" aria-label="Plate province"><b>‹</b>${driveControls.plateProv} · ${PROVINCES[driveControls.plateProv]}<b>›</b></button></div>` +
-    `<label class="tv-name">Number<input data-plate="1" maxlength="8" placeholder="KX 24 FT" value="${driveControls.plateText}" spellcheck="false" autocomplete="off" aria-label="Number plate, eight letters or figures at most"></label>`
+    `<div class="row">Plate province<button data-prov="1" aria-label="Plate province"><b>‹</b>${esc(driveControls.plateProv)} · ${esc(PROVINCES[driveControls.plateProv] ?? '')}<b>›</b></button></div>` +
+    `<label class="tv-name">Number<input data-plate="1" maxlength="8" placeholder="KX 24 FT" value="${esc(driveControls.plateText)}" spellcheck="false" autocomplete="off" aria-label="Number plate, eight letters or figures at most"></label>`
   // The page of one car: how well he knows it, what is written in its logbook, what is broken and what that costs.
   function carPage() {
     if (!owns(b.vehicle)) return '<p class="unit">Not yours yet. What you do with a car is written down here from the day you drive it out.</p>'
     const m = mastery.of(b.vehicle), jobs = bill(wear.of(b.vehicle), b.vehicle, { cut: repairCut() })
     mending ??= new Set(jobs.map((j) => j.id))
     const sum = jobs.reduce((n, j) => n + (mending.has(j.id) ? j.price : 0), 0)
-    return `<div class="ms-card">${ring(m, 64)}<div><input data-carname="1" maxlength="14" placeholder="Give it a name" value="${m.name}" spellcheck="false" autocomplete="off" aria-label="The name of this car"><small>${m.next ? 'Level ' + m.level + '  ·  ' + m.next + ' points to the next one' : 'You know all there is to know about it'}</small></div></div>` +
+    return `<div class="ms-card">${ring(m, 64)}<div><input data-carname="1" maxlength="14" placeholder="Give it a name" value="${esc(m.name)}" spellcheck="false" autocomplete="off" aria-label="The name of this car"><small>${m.next ? 'Level ' + m.level + '  ·  ' + m.next + ' points to the next one' : 'You know all there is to know about it'}</small></div></div>` +
       `<p class="tactical-desc">${m.km < 100 ? m.km.toFixed(1) : Math.round(m.km)} km  ·  ${m.races} ${m.races === 1 ? 'race' : 'races'}, ${m.wins} won${m.top ? '  ·  fastest ' + m.top + ' km/h' : ''}</p>` +
       '<span class="head">What is broken</span>' +
       (jobs.length
-        ? jobs.map((j) => `<div class="row"><span>${j.label}<small>${j.state}</small></span><button class="mend" data-mend="${j.id}" aria-pressed="${mending.has(j.id)}"><b>${mending.has(j.id) ? '✓' : ''}</b>${money(j.price)}</button></div>`).join('') +
-          `<button class="domend" data-domend="1"${!sum || sum > wallet.cash ? ' disabled' : ''}>${!sum ? 'Tick what must be done' : (sum > wallet.cash ? 'You need ' : 'Mend it for ') + money(sum)}</button>`
+        ? jobs.map((j) => `<div class="row"><span>${esc(j.label)}<small>${esc(j.state)}</small></span><button class="mend" data-mend="${esc(j.id)}" aria-pressed="${mending.has(j.id)}"><b>${mending.has(j.id) ? '✓' : ''}</b>${esc(money(j.price))}</button></div>`).join('') +
+          `<button class="domend" data-domend="1"${!sum || sum > wallet.cash ? ' disabled' : ''}>${!sum ? 'Tick what must be done' : (sum > wallet.cash ? 'You need ' : 'Mend it for ') + esc(money(sum))}</button>`
         : '<p class="tactical-desc">Not a scratch worth paying for.</p>') +
       '<span class="head">Number plate</span>' + plateRows +
       '<span class="head">What it gives back</span>' +
-      KNOWING.map((p) => `<div class="row know${m.level >= p.level ? ' got' : ''}"><span>${p.text}</span><small>${m.level >= p.level ? 'Yours' : 'Level ' + p.level}</small></div>`).join('') +
+      KNOWING.map((p) => `<div class="row know${m.level >= p.level ? ' got' : ''}"><span>${esc(p.text)}</span><small>${m.level >= p.level ? 'Yours' : 'Level ' + p.level}</small></div>`).join('') +
       '<p class="tactical-desc">10 points a kilometre, 60 a race and 120 more for a win, 80 a star on a strip, 40 a takedown, 30 a delivery.</p>' +
       (m.log.length ? '<span class="head">Its days</span>' + m.log.map((l) => `<div class="row know"><span>${esc(l.text)}</span><small>Day ${l.day}</small></div>`).join('') : '')
   }
@@ -722,25 +736,25 @@ function redraw() {
   ]
     .map(
       ([k, v, n]) =>
-        `<div class="stat">${k}<small>${v}</small></div><div class="meter"><div style="width:${Math.min(1, n) * 100}%"></div></div>`,
+        `<div class="stat">${esc(k)}<small>${esc(v)}</small></div><div class="meter"><div style="width:${Math.min(1, n) * 100}%"></div></div>`,
     )
     .join('')
   $('parts').innerHTML = unit
-    ? `<p class="unit">${unit.about}</p><p class="unit">${serviceOf(unit).about}</p>` + (unit.model ? '' : stats)
+    ? `<p class="unit">${esc(unit.about)}</p><p class="unit">${esc(serviceOf(unit).about)}</p>` + (unit.model ? '' : stats)
     : tab === 3 ? carPage()
     : (tab === 0 ? '<span class="head">Three looks for this car</span>' + shelf(tunes, 'look', b) + paintSwatches : tab === 1 ? '<span class="head">Underglow, headlights, tint &amp; gloss — also editable live in-game (F3)</span>' + lightSwatches
         : '<span class="head">Three set-ups for this car</span>' + shelf(tunes, 'setup', b) + '<span class="head">Engine, gears &amp; chassis</span>') +
       rows
         .map((k) => {
           const gate = later.includes(k) || protection.includes(k) || k === 'stage' ? opens(k) : null
-          const extra = k === 'casing' && b.casing === 2 ? ' <small class="badge">Spike-proof</small>' : k === 'armour' && (b.armour ?? 0) > 0 ? ` <small class="badge">${def.short}</small>` : ''
+          const extra = k === 'casing' && b.casing === 2 ? ' <small class="badge">Spike-proof</small>' : k === 'armour' && (b.armour ?? 0) > 0 ? ` <small class="badge">${esc(def.short)}</small>` : ''
           return (
             (k === 'stance' ? '<span class="head">Body &amp; trim · looks only</span>' : '') +
-            (k === 'armour' ? '<span class="head">Measured on a dry, level road</span>' + figures(before(), b) + graph(before(), b) + (hint(b) ? `<p class="tactical-desc">${hint(b)}</p>` : '') : '') +
+            (k === 'armour' ? '<span class="head">Measured on a dry, level road</span>' + figures(before(), b) + graph(before(), b) + (hint(b) ? `<p class="tactical-desc">${esc(hint(b))}</p>` : '') : '') +
             (k === 'armour' ? '<span class="head">Armour &amp; spike-proof tyres</span>' : '') +
-            `<div class="row">${labels[k]}${extra}${gate ? `<small>${k === 'stage' ? 'Stage 3: five jobs for a crew, or a captain beaten' : gate.crew + ' · ' + gate.title}</small>` : ''}` +
-            `<button data-part="${k}" aria-label="${labels[k]}"><b>‹</b>${options[k][b[k] ?? 0]}${tag(k)}<b>›</b></button></div>` +
-            (tab === 2 && k === touched && PART_ABOUT[k] ? `<p class="tactical-desc">${PART_ABOUT[k][b[k] ?? 0]}</p>` : '')
+            `<div class="row">${esc(labels[k])}${extra}${gate ? `<small>${k === 'stage' ? 'Stage 3: five jobs for a crew, or a captain beaten' : esc(gate.crew) + ' · ' + esc(gate.title)}</small>` : ''}` +
+            `<button data-part="${esc(k)}" aria-label="${esc(labels[k])}"><b>‹</b>${esc(options[k][b[k] ?? 0])}${tag(k)}<b>›</b></button></div>` +
+            (tab === 2 && k === touched && PART_ABOUT[k] ? `<p class="tactical-desc">${esc(PART_ABOUT[k][b[k] ?? 0])}</p>` : '')
           )
         })
         .join('') +
@@ -1065,8 +1079,6 @@ $('overlay').onclick = (e) => {
   if (e.target === $('overlay') && mode === 'garage' && !$('dialogContent').querySelector('input, select, textarea')) back()
 }
 const row = (label, v) => '<div class="row">' + label + '<b>' + v + '</b></div>'
-// Text from outside the game (place and street names from OpenStreetMap, kept in saves) goes into HTML escaped.
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 let overlayCleanup = null
 function clear(keepStage = false) {
   cancelAnimationFrame(animation)
@@ -1165,15 +1177,15 @@ function crews() {
     .map((c) => {
       const ranks = CREWS[c.path].ranks
       return (
-        `<h3 style="margin:1.3rem 0 0.4rem;font:italic 800 1.6rem Barlow;color:#ffce38">${c.crew} <small style="font:normal 0.85rem Space;color:#b9c4d2">${c.trade}</small></h3>` +
-        row('Standing', c.title + '  ·  ' + c.jobs + (c.jobs === 1 ? ' job' : ' jobs')) +
+        `<h3 style="margin:1.3rem 0 0.4rem;font:italic 800 1.6rem Barlow;color:#ffce38">${esc(c.crew)} <small style="font:normal 0.85rem Space;color:#b9c4d2">${esc(c.trade)}</small></h3>` +
+        row('Standing', esc(c.title) + '  ·  ' + c.jobs + (c.jobs === 1 ? ' job' : ' jobs')) +
         row('Pay for crew work', '×' + c.rate) +
-        row('Next rank', c.next ? c.next.title + ' in ' + c.next.need + (c.next.need === 1 ? ' job' : ' jobs') : 'Top of the crew') +
+        row('Next rank', c.next ? esc(c.next.title) + ' in ' + c.next.need + (c.next.need === 1 ? ' job' : ' jobs') : 'Top of the crew') +
         ranks
           .slice(1)
-          .map((r, j) => row((j + 1 <= c.best ? '✓ ' : '') + r.title + '  ·  ' + r.jobs + ' jobs', gift(r) || '—'))
+          .map((r, j) => row((j + 1 <= c.best ? '✓ ' : '') + esc(r.title) + '  ·  ' + r.jobs + ' jobs', esc(gift(r)) || '—'))
           .join('') +
-        `<p>${c.about}</p>`
+        `<p>${esc(c.about)}</p>`
       )
     })
     .join('')
@@ -1203,7 +1215,7 @@ $('crews').onclick = crews
 // What is on the list for today (goals.js): read here, done out there.
 $('crews').insertAdjacentHTML('beforebegin', '<button id="goals">Goals</button>')
 $('goals').onclick = () => {
-  const goals = createGoals(acctStorage), line = (t) => row((t.done ? '✓ ' : '') + t.text + '  ·  ' + t.title, t.done ? 'Done' : Math.floor(t.have) + ' of ' + t.of + '  ·  ' + money(t.pay))
+  const goals = createGoals(acctStorage), line = (t) => row((t.done ? '✓ ' : '') + esc(t.text) + '  ·  ' + esc(t.title), t.done ? 'Done' : Math.floor(t.have) + ' of ' + t.of + '  ·  ' + esc(money(t.pay)))
   modal(
     'Free roam',
     'Goals',
@@ -1351,7 +1363,8 @@ const socket = (() => {
   const localWs = !globalThis.bridge && location.protocol === 'http:' && !!location.host
   if (!localWs) return { readyState: 3, send() {}, close() {}, onclose: null, onmessage: null }
   try {
-    return new WebSocket('ws://' + location.host + '/' + location.hash.slice(1))
+    const wsToken = String(location.hash.slice(1) || '').replace(/[^A-Za-z0-9._~-]/g, '').slice(0, 128)
+    return new WebSocket('ws://' + location.host + '/' + wsToken)
   } catch {
     return { readyState: 3, send() {}, close() {}, onclose: null, onmessage: null }
   }
@@ -1372,9 +1385,10 @@ socket.onclose = () => {
   if (mode === 'pair' || mode === 'online') failed('Local launcher stopped.')
 }
 socket.onmessage = (e) => {
-  const m = JSON.parse(e.data)
+  const m = safeJsonParse(e.data, null)
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return
   if (m.type === 'addresses') {
-    ips = m.ips
+    ips = Array.isArray(m.ips) ? m.ips.filter((x) => typeof x === 'string') : []
     return
   }
   if (typeof m.type === 'string' && m.type.startsWith('mesh-')) return meshMessage(m)
@@ -1430,7 +1444,7 @@ function pair() {
   modal(
     'Two drivers   /   Direct TLS',
     'Peer race',
-    '<p>Host on an address your rival can reach. The host chooses the course: ' + tracks[id].name + '. Use 127.0.0.1 only for two windows on this device.</p><select id="ip"></select><div class="pair"><button class="action" id="host">Host race</button><button class="action" id="join">Join race</button></div>',
+    '<p>Host on an address your rival can reach. The host chooses the course: ' + esc(tracks[id].name) + '. Use 127.0.0.1 only for two windows on this device.</p><select id="ip"></select><div class="pair"><button class="action" id="host">Host race</button><button class="action" id="join">Join race</button></div>',
   )
   ips.forEach((ip) => $('ip').add(new Option(ip, ip)))
   $('host').onclick = () => {
@@ -1550,21 +1564,49 @@ function checkout() {
 }
 // ---- online world ---------------------------------------------------------------------------------
 // Joining publishes this machine's IP address on the public BitTorrent DHT, as any BitTorrent client
-// does, so the player agrees once (kept in localStorage) before anything goes out. play.mjs refuses
-// under --offline; the bridge refuses without consent: true.
+// does, so the player agrees once (kept in localStorage) before anything goes out. LAN-only play stays
+// on the local Wi-Fi/hotspot with zero internet or DHT. The bridge refuses without consent: true.
 const consentKey = 'need-for-kassie:online-consent:1'
 let meshOn = false,
   meshPoll = 0,
   meshWorldMsg = null,
-  meshStartMsg = null
+  meshStartMsg = null,
+  meshLanOnly = false,
+  meshOnionOnly = false,
+  meshI2pOnly = false,
+  meshRelay = false,
+  meshTunnelFailover = false,
+  meshTunnelStatus = 'off',
+  meshTunnelUrl = '',
+  meshTunnelHint = '',
+  meshTransportMode = 'public',
+  meshTransport = 'direct',
+  meshOnionHops = 0,
+  meshInviteTicket = '',
+  meshOwnB32 = '',
+  meshNetdbCount = 0,
+  meshI2pStats = null,
+  meshTicket = '',
+  meshB32 = '',
+  meshConnState = 'offline',
+  meshLanRooms = [],
+  meshPeers = [],
+  meshMembers = [],
+  meshPillClick = null,
+  activeLobby = null
 const meshListeners = new Set()
 function meshPill(text) {
   let pill = $('mesh-pill')
   if (!pill) {
-    pill = document.createElement('div')
+    pill = document.createElement('button')
     pill.id = 'mesh-pill'
+    pill.type = 'button'
     pill.setAttribute('aria-live', 'polite')
-    pill.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:60;padding:5px 12px;border-radius:14px;background:#0b1622cc;color:#9fe8ff;font:600 12px/1.4 system-ui,sans-serif;letter-spacing:.04em;pointer-events:none'
+    pill.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:60;padding:5px 12px;border:1px solid #31eac444;border-radius:14px;background:#0b1622dd;color:#9fe8ff;font:600 12px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.04em;pointer-events:auto;cursor:pointer'
+    pill.onclick = () => {
+      if (typeof meshPillClick === 'function') return meshPillClick()
+      goOnline(mode === 'roam')
+    }
     document.body.append(pill)
   }
   pill.hidden = !text
@@ -1579,54 +1621,184 @@ const cleanI2pUi = (v) => {
   return Number.isInteger(n) && n >= 1024 && n <= 65535 ? String(n) : ''
 }
 // The line dropped (sleep, a new Wi-Fi network): everybody goes quiet at once. If a world that had drivers in it
-// is empty for half a minute, look for one again, waiting longer each time. Leaving by hand stops it.
+// is empty for 12 s, probe LAN and look for drivers again with exponential backoff. Leaving by hand stops it.
 let meshHad = false, meshAlone = 0, meshTries = 0
 function meshKeep(members) {
   if (members > 0) { meshHad = true; meshAlone = 0; meshTries = 0; return }
   if (!meshHad) return
   meshAlone ||= Date.now()
-  if (Date.now() - meshAlone < 30000 * 2 ** Math.min(meshTries, 4)) return
+  if (Date.now() - meshAlone < 12000 * 2 ** Math.min(meshTries, 3)) return
   meshTries++
   meshAlone = Date.now()
-  meshPill('Online · line dropped, looking for drivers again…')
+  meshConnState = 'reconnecting'
+  meshPill(formatLobbyPill({
+    online: true,
+    state: 'reconnecting',
+    room: meshRoom || null,
+    lanOnly: meshLanOnly,
+    onionOnly: meshOnionOnly,
+    i2pOnly: meshI2pOnly,
+  }))
+  if (!meshI2pOnly && !meshOnionOnly) send({ type: 'mesh-lan-scan' })
   meshJoin()
 }
 function meshJoin() {
   meshWorldMsg = null
   meshStartMsg = null
-  send({ type: 'mesh-join', consent: true, ...(meshRoom.length >= 4 ? { room: meshRoom } : {}), ...(meshI2pPort ? { i2pPort: Number(meshI2pPort) } : {}) })
+  meshConnState = 'connecting'
+  send({
+    type: 'mesh-join',
+    consent: true,
+    ...(meshRoom.length >= 4 ? { room: meshRoom } : {}),
+    ...(meshLanOnly ? { lanOnly: true } : {}),
+    ...(meshOnionOnly ? { onionOnly: true } : {}),
+    ...(meshI2pOnly ? { i2pOnly: true } : {}),
+    ...(meshRelay && !meshLanOnly && !meshI2pOnly ? { relay: true } : {}),
+    ...(meshTunnelFailover && !meshLanOnly && !meshI2pOnly ? { tunnelFailover: true } : {}),
+    ...(meshTicket ? { ticket: meshTicket } : {}),
+    ...(meshB32 ? { b32: meshB32 } : {}),
+    ...(!meshLanOnly && meshI2pPort ? { i2pPort: Number(meshI2pPort) } : {}),
+  })
+}
+function pushLobbyStatus() {
+  activeLobby?.updateStatus?.({
+    online: meshOn,
+    state: meshConnState,
+    transport: meshTransport,
+    lanOnly: meshLanOnly,
+    onionOnly: meshOnionOnly,
+    i2pOnly: meshI2pOnly,
+    onionHops: meshOnionHops,
+    tunnelStatus: meshTunnelStatus,
+    tunnelUrl: meshTunnelUrl,
+    tunnelHint: meshTunnelHint,
+    peers: meshPeers,
+    members: meshMembers,
+    i2p: meshI2pStats,
+    inviteTicket: meshInviteTicket,
+    ownB32: meshOwnB32,
+    netdbCount: meshNetdbCount,
+  })
 }
 function meshMessage(m) {
+  if (m?.type === 'mesh-lan-rooms') {
+    meshLanRooms = Array.isArray(m.rooms) ? m.rooms : []
+    activeLobby?.updateLanRooms?.(meshLanRooms)
+  }
   if (meshOn && m?.type === 'mesh-world') meshWorldMsg = m
   else if (meshOn && m?.type === 'mesh-start') meshStartMsg = m
+  if (meshOn && m?.type === 'mesh-world') {
+    meshConnState = 'online'
+    meshLanOnly = !!m.lanOnly
+    meshOnionOnly = !!m.onionOnly
+    meshI2pOnly = !!m.i2pOnly
+    meshRelay = !!m.relay
+    meshTransport = m.transport ?? meshTransport
+    meshOnionHops = Number(m.onionHops) || 0
+    meshTunnelStatus = typeof m.tunnelStatus === 'string' ? m.tunnelStatus : 'off'
+    meshTunnelUrl = typeof m.tunnelUrl === 'string' ? m.tunnelUrl : ''
+    meshTunnelHint = typeof m.tunnelHint === 'string' ? m.tunnelHint : ''
+    meshInviteTicket = typeof m.inviteTicket === 'string' ? m.inviteTicket : ''
+    meshOwnB32 = typeof (m.i2pB32 ?? m.ownB32) === 'string' ? (m.i2pB32 ?? m.ownB32) : ''
+    meshNetdbCount = Number(m.netdbCount) || 0
+    meshI2pStats = m.i2p ?? null
+    meshMembers = Array.isArray(m.members) ? m.members : []
+    if (typeof m.room === 'string') meshRoom = cleanRoomCode(m.room)
+    pushLobbyStatus()
+  }
   for (const fn of meshListeners) try { fn(m) } catch {}
   if (!meshOn) return
-  if (m.type === 'mesh-status' && m.online) meshKeep(m.members.length)
+  if (m.type === 'mesh-status') {
+    meshConnState = m.state ?? (m.online ? 'online' : 'offline')
+    meshLanOnly = !!m.lanOnly
+    meshOnionOnly = !!m.onionOnly
+    meshI2pOnly = !!m.i2pOnly
+    meshRelay = !!m.relay
+    meshTransport = m.transport ?? meshTransport
+    meshOnionHops = Number(m.onionHops) || 0
+    meshTunnelStatus = typeof m.tunnelStatus === 'string' ? m.tunnelStatus : 'off'
+    meshTunnelUrl = typeof m.tunnelUrl === 'string' ? m.tunnelUrl : ''
+    meshTunnelHint = typeof m.tunnelHint === 'string' ? m.tunnelHint : ''
+    meshInviteTicket = typeof m.inviteTicket === 'string' ? m.inviteTicket : ''
+    meshOwnB32 = typeof (m.i2pB32 ?? m.ownB32) === 'string' ? (m.i2pB32 ?? m.ownB32) : ''
+    meshNetdbCount = Number(m.netdbCount) || 0
+    meshI2pStats = m.i2p ?? null
+    meshMembers = Array.isArray(m.members) ? m.members : []
+    meshPeers = Array.isArray(m.peers) ? m.peers : []
+    if (Array.isArray(m.lanRooms)) {
+      meshLanRooms = m.lanRooms
+      activeLobby?.updateLanRooms?.(meshLanRooms)
+    }
+    pushLobbyStatus()
+    if (m.online) meshKeep(meshMembers.length)
+  }
   if (m.type === 'mesh-world') {
-    const tag = m.room ? ` [${m.room}]` : ''
-    const i2pTag = m.i2p?.status === 'ready' ? ' · I2P' : ''
-    meshPill(m.created ? `Online${tag}${i2pTag} · your world · waiting for drivers` : `Online${tag}${i2pTag} · joined · ${m.members.length + 1} drivers`)
+    meshPill(formatLobbyPill({
+      online: true,
+      state: 'online',
+      transport: meshTransport,
+      room: m.room,
+      lanOnly: !!m.lanOnly,
+      onionOnly: !!m.onionOnly,
+      i2pOnly: !!m.i2pOnly,
+      tunnelStatus: meshTunnelStatus,
+      members: m.members,
+      peers: meshPeers,
+      i2p: m.i2p,
+      created: !!m.created,
+    }))
   } else if (m.type === 'mesh-status') {
-    const pings = m.peers.filter((p) => m.members.includes(p.id) && p.rtt != null).map((p) => p.rtt)
-    const relayed = m.peers.filter((p) => m.members.includes(p.id) && p.relayed).length
-    const tag = m.room ? ` [${m.room}]` : ''
-    const i2pTag = m.i2p?.status === 'ready' ? ' · I2P' : m.i2p?.status === 'unreachable' ? ' · I2P off' : ''
-    meshPill(m.online ? `Online${tag}${i2pTag} · ${m.members.length + 1} driver${m.members.length ? 's' : ''}${pings.length ? ' · ' + Math.min(...pings) + ' ms' : ''}${relayed ? ` · ${relayed} relay` : ''}` : null)
+    meshPill(formatLobbyPill({
+      online: !!m.online,
+      state: meshConnState,
+      transport: meshTransport,
+      room: m.room,
+      lanOnly: !!m.lanOnly,
+      onionOnly: !!m.onionOnly,
+      i2pOnly: !!m.i2pOnly,
+      tunnelStatus: meshTunnelStatus,
+      members: meshMembers,
+      peers: meshPeers,
+      i2p: m.i2p,
+    }))
   } else if (m.type === 'mesh-kicked') meshPill('Online · a cheating driver was removed')
   else if (m.type === 'mesh-error') meshPill('Online · ' + m.message)
 }
 // stay: already in free roam (the U key there, netplay.js): go online without starting it again.
-function joinOnline(stay = false, room = meshRoom, i2pPort = meshI2pPort) {
+function joinOnline(stay = false, roomOrOpts = meshRoom, i2pPort = meshI2pPort, lanOnly = meshLanOnly) {
   if (socket.readyState !== 1) {
     if (stay) return meshPill('Online needs the running launcher')
     return failed('Online needs the running launcher. Open the address it printed.')
   }
-  meshRoom = String(room || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12)
-  meshI2pPort = cleanI2pUi(i2pPort)
+  const opts = roomOrOpts && typeof roomOrOpts === 'object'
+    ? roomOrOpts
+    : { room: roomOrOpts, i2pPort, lanOnly }
+  meshRoom = cleanRoomCode(opts.room ?? '')
+  meshI2pPort = cleanI2pUi(opts.i2pPort ?? meshI2pPort)
+  meshLanOnly = !!opts.lanOnly
+  meshI2pOnly = !meshLanOnly && !!opts.i2pOnly
+  meshOnionOnly = !meshLanOnly && !meshI2pOnly && !!opts.onionOnly
+  meshRelay = !meshLanOnly && !meshI2pOnly && !!opts.relay
+  meshTunnelFailover = !meshLanOnly && !meshI2pOnly && !!opts.tunnelFailover
+  meshTunnelStatus = 'off'
+  meshTunnelUrl = ''
+  meshTunnelHint = ''
+  meshTicket = typeof opts.ticket === 'string' ? opts.ticket.trim() : ''
+  meshB32 = typeof opts.b32 === 'string' ? opts.b32.trim().toLowerCase() : ''
+  meshTransportMode = opts.mode ?? (meshLanOnly ? 'lan' : meshI2pOnly ? 'i2p' : meshOnionOnly ? 'onion' : meshRoom ? 'room' : 'public')
+  if (meshI2pOnly && !meshI2pPort) meshI2pPort = '7656'
   try { acctStorage.setItem('need-for-kassie:room:1', meshRoom) } catch {}
   try { acctStorage.setItem('need-for-kassie:i2p-port:1', meshI2pPort) } catch {}
   meshOn = true
-  meshPill(meshRoom ? `Online [${meshRoom}] · connecting…` : 'Online · finding drivers near you…')
+  meshConnState = 'connecting'
+  meshPill(formatLobbyPill({
+    online: true,
+    state: 'connecting',
+    room: meshRoom || null,
+    lanOnly: meshLanOnly,
+    onionOnly: meshOnionOnly,
+    i2pOnly: meshI2pOnly,
+  }))
   meshHad = false
   meshAlone = meshTries = 0
   meshJoin()
@@ -1637,8 +1809,20 @@ function joinOnline(stay = false, room = meshRoom, i2pPort = meshI2pPort) {
 // Free roam's listeners stay: going offline mid-drive keeps the world, and its netplay hears it went.
 function leaveOnline() {
   meshOn = false
+  meshConnState = 'offline'
   meshWorldMsg = null
   meshStartMsg = null
+  meshMembers = []
+  meshPeers = []
+  meshInviteTicket = ''
+  meshOwnB32 = ''
+  meshNetdbCount = 0
+  meshTunnelStatus = 'off'
+  meshTunnelUrl = ''
+  meshTunnelHint = ''
+  meshTicket = ''
+  meshB32 = ''
+  meshI2pStats = null
   clearInterval(meshPoll)
   send({ type: 'mesh-leave' })
   meshPill(null)
@@ -1647,17 +1831,8 @@ function leaveOnline() {
 function goOnline(stay = false, hold = null) {
   let agreed = false
   try { agreed = acctStorage.getItem(consentKey) === 'yes' } catch {}
-  if (agreed) return joinOnline(stay)
-  modal(
-    'Online world',
-    'Drive with other players',
-    '<p>Online worlds put you in Gauteng with other players, with no game server. Players find each other on the public BitTorrent network and join a random world among those with a good ping, up to 70 drivers in each. Press U in free roam to go online or offline. Everything is encrypted, and every car is checked for cheating.</p>' +
-      '<p><b>Your IP address will be visible</b> to the BitTorrent network and to the players you meet, as with any BitTorrent app. Nothing else about you is sent, and your player id is new each time you go online.</p>' +
-      '<div class="row"><span>Private room code (optional, 4–12 chars)</span><input id="mesh-room-in" maxlength="12" placeholder="Public lobby" value="' + esc(meshRoom) + '" style="background:#10151d;color:#e9eef5;border:1px solid #33404f;border-radius:6px;padding:6px 8px;font:inherit;text-transform:uppercase" /></div>' +
-      '<div class="row"><span>I2P SAM port (discovery only, optional)</span><input id="mesh-i2p-in" maxlength="5" placeholder="Off (e.g. 7656)" value="' + esc(meshI2pPort) + '" style="background:#10151d;color:#e9eef5;border:1px solid #33404f;border-radius:6px;padding:6px 8px;font:inherit" /></div>' +
-      '<button id="mesh-agree" class="action">I agree, go online</button>' +
-      (stay ? ' <button id="mesh-later" class="action">Not now</button>' : ''),
-  )
+  if (stay && agreed) return joinOnline(stay)
+  modal('Online world  /  Internet P2P, Onion & I2P', 'Drive with other players', '')
   // Asked from inside free roam (U): the question is raised over #roam-world (a later absolute section,
   // so on top; moving the overlay would trip explore()'s cover observer), and × and "Not now" only shut
   // it: back() would end the drive.
@@ -1665,9 +1840,13 @@ function goOnline(stay = false, hold = null) {
     $('overlay').style.zIndex = '5'
     hold?.(true)
   }
-  const releaseHold = () => { if (stay) hold?.(false) }
+  const releaseHold = () => {
+    activeLobby = null
+    if (stay) hold?.(false)
+  }
   const done = () => {
     if (overlayCleanup === releaseHold) overlayCleanup = null
+    activeLobby = null
     $('overlay').hidden = true
     $('overlay').style.zIndex = ''
     $('close').onclick = back
@@ -1676,15 +1855,47 @@ function goOnline(stay = false, hold = null) {
   if (stay) {
     overlayCleanup = releaseHold
     $('close').onclick = done
-    $('mesh-later').onclick = done
+  } else {
+    overlayCleanup = () => { activeLobby = null }
   }
-  $('mesh-agree').onclick = () => {
-    const code = $('mesh-room-in')?.value ?? meshRoom
-    const i2pVal = $('mesh-i2p-in')?.value ?? meshI2pPort
-    try { acctStorage.setItem(consentKey, 'yes') } catch {}
-    done()
-    joinOnline(stay, code, i2pVal)
-  }
+  const lobby = renderLobbyPanel({
+    doc: document,
+    consented: agreed,
+    stay,
+    room: meshRoom,
+    lanOnly: meshLanOnly,
+    onionOnly: meshOnionOnly,
+    i2pOnly: meshI2pOnly,
+    transportMode: meshTransportMode,
+    relay: meshRelay,
+    tunnelFailover: meshTunnelFailover,
+    tunnelStatus: meshTunnelStatus,
+    tunnelUrl: meshTunnelUrl,
+    tunnelHint: meshTunnelHint,
+    i2pPort: meshI2pPort,
+    lanRooms: meshLanRooms,
+    inviteTicket: meshInviteTicket,
+    ownB32: meshOwnB32,
+    netdbCount: meshNetdbCount,
+    online: meshOn,
+    state: meshConnState,
+    transport: meshTransport,
+    members: meshMembers,
+    peers: meshPeers,
+    i2p: meshI2pStats,
+    onScan: () => socket.readyState === 1 && send({ type: 'mesh-lan-scan' }),
+    onCancel: done,
+    onJoin: (payload) => {
+      if (!payload.lanOnly && !payload.i2pOnly) {
+        try { acctStorage.setItem(consentKey, 'yes') } catch {}
+      }
+      done()
+      joinOnline(stay, payload)
+    },
+  })
+  activeLobby = lobby
+  if (lobby?.node) $('dialogContent').replaceChildren(lobby.node)
+  if (socket.readyState === 1) send({ type: 'mesh-lan-scan' })
 }
 const mapSetup = createMapSetup({ root: $('garage') })
 // Free roam lives in world.js, which loads on first use together with three.js and the map.
@@ -1756,7 +1967,12 @@ async function explore(mission = null, after = null, drive = ride(), race = null
       // Always there: the U key in free roam goes online or offline (netplay.js), with the consent first.
       online: {
         send: (u) => meshOn && send({ type: 'mesh-state', u }),
-        event: (ev) => meshOn && send({ type: 'mesh-world-event', event: ev }),
+        event: (ev, opts) => meshOn && send({
+          type: 'mesh-world-event',
+          event: ev,
+          ...(opts?.to ? { to: opts.to } : {}),
+          ...(opts?.echo !== undefined ? { echo: opts.echo } : {}),
+        }),
         on: (fn) => {
           meshListeners.add(fn)
           if (meshOn) {
@@ -1766,15 +1982,52 @@ async function explore(mission = null, after = null, drive = ride(), race = null
         },
         off: (fn) => meshListeners.delete(fn),
         get active() { return meshOn },
+        get state() { return meshConnState },
         get room() { return meshRoom },
-        setRoom(code) { meshRoom = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12); try { acctStorage.setItem('need-for-kassie:room:1', meshRoom) } catch {} },
+        get lanOnly() { return meshLanOnly },
+        get onionOnly() { return meshOnionOnly },
+        get i2pOnly() { return meshI2pOnly },
+        get relay() { return meshRelay },
+        get tunnelFailover() { return meshTunnelFailover },
+        get tunnelStatus() { return meshTunnelStatus },
+        get tunnelUrl() { return meshTunnelUrl },
+        get tunnelHint() { return meshTunnelHint },
+        get transport() { return meshTransport },
+        get onionHops() { return meshOnionHops },
+        get inviteTicket() { return meshInviteTicket },
+        get ownB32() { return meshOwnB32 },
+        get i2pB32() { return meshOwnB32 },
+        get netdbCount() { return meshNetdbCount },
+        get i2p() { return meshI2pStats },
+        get lanRooms() { return meshLanRooms },
+        get peers() { return meshPeers },
+        get members() { return meshMembers },
+        lanScan: () => socket.readyState === 1 && send({ type: 'mesh-lan-scan' }),
+        startTunnel: () => socket.readyState === 1 && send({ type: 'mesh-tunnel-start' }),
+        stopTunnel: () => socket.readyState === 1 && send({ type: 'mesh-tunnel-stop' }),
+        joinRoom: ({
+          mode,
+          room = meshRoom,
+          ticket = '',
+          b32 = '',
+          lanOnly = meshLanOnly,
+          onionOnly = meshOnionOnly,
+          i2pOnly = meshI2pOnly,
+          relay = meshRelay,
+          tunnelFailover = meshTunnelFailover,
+          i2pPort = meshI2pPort,
+        } = {}) => joinOnline(true, { mode, room, ticket, b32, lanOnly, onionOnly, i2pOnly, relay, tunnelFailover, i2pPort }),
+        leave: () => leaveOnline(),
+        setRoom(code) { meshRoom = cleanRoomCode(code); try { acctStorage.setItem('need-for-kassie:room:1', meshRoom) } catch {} },
         get i2pPort() { return meshI2pPort },
         setI2pPort(port) { meshI2pPort = cleanI2pUi(port); try { acctStorage.setItem('need-for-kassie:i2p-port:1', meshI2pPort) } catch {} },
+        onPillClick: (fn) => { meshPillClick = typeof fn === 'function' ? fn : null },
         toggle: (hold) => (meshOn ? leaveOnline() : goOnline(true, hold)),
       },
       exit: (result) => {
         if (closed || token !== world) return
         closed = true
+        meshPillClick = null
         if (meshOn) leaveOnline()
         watch.disconnect()
         if (!after) return home()
@@ -1889,7 +2142,7 @@ function noPauses() {
 let gated = !adult()
 function ageGate() {
   modal('Rated ' + RATED, 'Are you 18 or older?',
-    '<p>Need for Kassie is for adults. It has ' + CONTAINS.join(', ') + '.</p>' +
+    '<p>Need for Kassie is for adults. It has ' + esc(CONTAINS.join(', ')) + '.</p>' +
     '<button class="action" id="age-adult">I am 18 or older</button><button class="choice" id="age-minor">I am under 18</button>')
   // Behind the question the garage takes no clicks, focus or keys.
   $('close').hidden = true
@@ -1903,7 +2156,7 @@ function ageGate() {
     adsQuestion()
   }
   $('age-minor').onclick = () => {
-    $('dialogContent').innerHTML = '<p>Sorry. Need for Kassie is rated ' + RATED + ' and is for adults only.</p>'
+    $('dialogContent').innerHTML = '<p>Sorry. Need for Kassie is rated ' + esc(RATED) + ' and is for adults only.</p>'
   }
   $('age-adult').focus()
 }
@@ -2055,17 +2308,17 @@ function results(net) {
   }
 }
 const down = (...ks) => ks.some((k) => keys.has(k))
+const sprintInput = { gas: false, brake: false, dir: 0, boost: false }
 function frame(now) {
   const net = mode === 'online'
   if ((!net && mode !== 'solo') || paused) return
   const track = tracks[id],
     elapsed = (now - start) / 1000
-  const input = {
-    gas: down('KeyW', 'ArrowUp'),
-    brake: down('KeyS', 'ArrowDown'),
-    dir: +down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft'),
-    boost: down('ShiftLeft', 'ShiftRight', 'Space'),
-  }
+  const input = sprintInput
+  input.gas = down('KeyW', 'ArrowUp')
+  input.brake = down('KeyS', 'ArrowDown')
+  input.dir = +down('KeyD', 'ArrowRight') - down('KeyA', 'ArrowLeft')
+  input.boost = down('ShiftLeft', 'ShiftRight', 'Space')
   self.brake = input.brake
   if (elapsed < 0 && Math.ceil(-elapsed) < cue) {
     cue = Math.ceil(-elapsed)
@@ -2189,7 +2442,7 @@ setTimeout(() => $('boot').remove(), 600)
     const note = v.state === 'outdated' ? `v${v.latest} is out on GitHub` : say[v.state]
     $('version').textContent = 'v' + v.version + (note ? '  ·  ' + note : '')
     $('version').classList.toggle('outdated', v.state === 'outdated')
-    if (v.state === 'outdated') $('version').title = v.url
+    if (v.state === 'outdated' && typeof v.url === 'string' && /^https?:\/\//i.test(v.url)) $('version').title = v.url
     if (v.state !== 'checking') return
     await new Promise((r) => setTimeout(r, 4000))
   }

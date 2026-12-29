@@ -49,7 +49,7 @@ test('install.sh passes POSIX sh -n syntax check, is executable, and documents a
   execFileSync('sh', ['-n', p])
   assert.ok((statSync(p).mode & 0o111) !== 0, 'install.sh must be executable')
   const help = execFileSync('sh', [p, '--help'], { encoding: 'utf8' })
-  for (const flag of ['--dir', '--version', '--no-launch', '--portable', '--dry-run', '--help']) {
+  for (const flag of ['--dir', '--version', '--no-launch', '--portable', '--allow-unverified', '--dry-run', '--help']) {
     assert.ok(help.includes(flag), `help output must mention ${flag}`)
   }
 })
@@ -134,6 +134,7 @@ test('install.sh verifies SHA-256, bootstraps portable Node 24, creates shortcut
   const nodeHash = sha256(nodeTar)
 
   let corruptSum = true
+  let nodeDistHits = 0
   const server = http.createServer((req, res) => {
     const base = `http://127.0.0.1:${server.address().port}`
     if (req.url === '/releases/latest') {
@@ -152,9 +153,13 @@ test('install.sh verifies SHA-256, bootstraps portable Node 24, creates shortcut
       return res.writeHead(200, { Connection: 'close' }).end(`${sum}  Need-for-Kassie-v0.10.0-linux-x64.tar.gz\n`)
     }
     if (req.url === '/node-dist/SHASUMS256.txt') {
+      nodeDistHits++
       return res.writeHead(200, { Connection: 'close' }).end(`${nodeHash}  node-v24.99.0-linux-x64.tar.gz\n`)
     }
-    if (req.url === '/node-dist/node-v24.99.0-linux-x64.tar.gz') return res.writeHead(200, { Connection: 'close' }).end(nodeTar)
+    if (req.url === '/node-dist/node-v24.99.0-linux-x64.tar.gz') {
+      nodeDistHits++
+      return res.writeHead(200, { Connection: 'close' }).end(nodeTar)
+    }
     res.writeHead(404, { Connection: 'close' }).end()
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -205,6 +210,13 @@ test('install.sh verifies SHA-256, bootstraps portable Node 24, creates shortcut
   const desktopTxt = readFileSync(desktop, 'utf8')
   assert.ok(desktopTxt.includes(`Exec="${path.join(installDir, 'run.sh')}" --pause`))
   assert.ok(desktopTxt.includes(`Icon=${path.join(installDir, 'desktop', 'icon.png')}`))
+
+  // 4. Re-running installer reuses existing verified .node v24 runtime without re-downloading Node.
+  const hitsBefore = nodeDistHits
+  assert.ok(hitsBefore >= 2, 'first install fetched SHASUMS256.txt and Node tarball')
+  const ok2 = await runAsync('sh', [inst, '--dir', installDir, '--no-launch'], { env })
+  assert.equal(ok2.status, 0, ok2.stderr)
+  assert.equal(nodeDistHits, hitsBefore, 'update must reuse existing .node runtime without re-downloading')
 })
 
 test('install.ps1 has valid structure, URLs, SHA-256 checks, Node 24 bootstrap, save preservation, and shortcuts', () => {
@@ -253,6 +265,13 @@ test('install.ps1 has valid structure, URLs, SHA-256 checks, Node 24 bootstrap, 
     'NFK_DIR',
     'NFK_VERSION',
     'NFK_NO_LAUNCH',
+    'NFK_ALLOW_UNVERIFIED',
+    'Assert-AllowedUrl',
+    'Assert-SafeZipArchive',
+    'https://github.com/s-b-repo/need-for-kassie/releases/download/',
+    'https://objects.githubusercontent.com/',
+    'https://nodejs.org/dist/',
+    'TimeoutSec',
     'Need for Kassie',
     '.node',
     'Unblock-File',
@@ -366,8 +385,10 @@ test('run.bat preserves CRLF line endings, prefers .\\.node, respects --offline,
     '--offline',
     'KASSIE_OFFLINE',
     'https://nodejs.org/dist/latest-v24.x',
+    'https://nodejs.org/dist/',
     'SHASUMS256.txt',
     'Get-FileHash',
+    'ZipFile',
     'Expand-Archive',
     'Unblock-File',
     'Invoke-WebRequest',
@@ -473,5 +494,22 @@ test('Need-for-Kassie.desktop and release bundler include all installers and lau
   const bundler = readFileSync(path.join(rootDir, 'tools', 'build-release.mjs'), 'utf8')
   for (const f of ['install.sh', 'install.ps1', 'run.sh', 'run.bat', 'Need-for-Kassie.desktop', 'Launch-Linux.sh', 'Launch-macOS.command', 'Launch-Windows.bat', 'Play.sh']) {
     assert.ok(bundler.includes(`'${f}'`), `tools/build-release.mjs must package ${f}`)
+  }
+})
+
+test('all key documentation files include both exact 1-command install lines', () => {
+  const winCmd = 'irm https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.ps1 | iex'
+  const unixCmd = 'curl -fsSL https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.sh | sh'
+  for (const rel of [
+    'README.md',
+    'GUIDE.md',
+    'NETWORK.md',
+    'CHANGELOG.md',
+    'tools/build-release.mjs',
+    'releases/v0.10.0/RELEASE-NOTES.md',
+  ]) {
+    const txt = readFileSync(path.join(rootDir, rel), 'utf8')
+    assert.ok(txt.includes(winCmd), `${rel} must include exact Windows 1-command install line`)
+    assert.ok(txt.includes(unixCmd), `${rel} must include exact Linux/macOS 1-command install line`)
   }
 })

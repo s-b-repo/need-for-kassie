@@ -43,6 +43,26 @@ export const CONSENT = {
 const WIDE_PLACES = ['billboard', 'board', 'roadside', 'rank']
 const TALL_PLACES = ['shelter', 'wall']
 const NAME = /^[\w-]{1,64}$/, SCRIPT = /^[\w-]+(\/[\w-]+)*\.js$/, KEY = /^[\w-]{8,128}$/, VENDOR_KEY = /^[A-Za-z0-9_=+/-]{8,128}$/
+const LOCAL_BASE = /^\/(?:[\w-]+\/)*$/
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function hasBadKeys(v, depth = 0) {
+  if (!v || typeof v !== 'object') return false
+  if (depth > 5) return true
+  if (Array.isArray(v)) {
+    for (const item of v) if (hasBadKeys(item, depth + 1)) return true
+    for (const k of Object.keys(v)) if (BAD_KEYS.has(k)) return true
+    return false
+  }
+  for (const k of Object.keys(v)) {
+    if (BAD_KEYS.has(k) || hasBadKeys(v[k], depth + 1)) return true
+  }
+  return false
+}
+
+export function safeLocalBase(base) {
+  return typeof base === 'string' && LOCAL_BASE.test(base) && !base.includes('..') ? base : null
+}
 
 const { max, min, acos, PI } = Math
 const clamp01 = (v) => (Number.isFinite(v) ? max(0, min(1, v)) : 0)
@@ -53,23 +73,24 @@ export function consented(storage = globalThis.localStorage) {
 
 // The settings file, checked: { appKey, wide, tall, video, logLevel } or null.
 export function cleanConfig(json) {
-  if (!json || typeof json !== 'object' || !KEY.test(json.appKey ?? '')) return null
+  if (!json || typeof json !== 'object' || Array.isArray(json) || hasBadKeys(json) || !KEY.test(json.appKey ?? '')) return null
   const names = (list, kind) => {
-    const out = (Array.isArray(list) ? list : Array.from({ length: 8 }, (_, i) => `kassie_${kind}_${i + 1}`)).filter((n) => NAME.test(n ?? ''))
+    const out = (Array.isArray(list) ? list : Array.from({ length: 8 }, (_, i) => `kassie_${kind}_${i + 1}`)).filter((n) => typeof n === 'string' && !BAD_KEYS.has(n) && NAME.test(n))
     return [...new Set(out)].slice(0, 8)
   }
   const level = Number.isInteger(json.logLevel) && json.logLevel >= 0 && json.logLevel <= 4 ? json.logLevel : 3
-  const scripts = Array.isArray(json.scripts) && json.scripts.every((s) => SCRIPT.test(s)) ? json.scripts : ANZU_SCRIPTS
+  const scripts = Array.isArray(json.scripts) && json.scripts.length > 0 && json.scripts.length <= 16 && json.scripts.every((s) => typeof s === 'string' && SCRIPT.test(s)) ? json.scripts : ANZU_SCRIPTS
   return { appKey: json.appKey, wide: names(json.wide, 'wide'), tall: names(json.tall, 'tall'), video: json.video === true, logLevel: level, scripts }
 }
 
 // Loads the SDK from base (same site: the game's CSP allows no other scripts), one file after another in the
 // documented order. null when the player has not said yes, the files are not installed, or they fail to load.
 export async function loadAnzu({ base = '/vendor/anzu/', storage = globalThis.localStorage, doc = globalThis.document, fetcher = (u) => fetch(u, { cache: 'no-store' }) } = {}) {
-  if (!consented(storage) || !doc) return null
+  const safeBase = safeLocalBase(base)
+  if (!safeBase || !consented(storage) || !doc) return null
   let config = null
   try {
-    const r = await fetcher(base + 'anzu.json')
+    const r = await fetcher(safeBase + 'anzu.json')
     config = r.ok ? cleanConfig(await r.json()) : null
   } catch {}
   if (!config) return null
@@ -78,15 +99,16 @@ export async function loadAnzu({ base = '/vendor/anzu/', storage = globalThis.lo
   const have = () => typeof g.AnzuCore?.initialize === 'function' && typeof g.AnzuAd === 'function'
   if (have()) return { AnzuCore: g.AnzuCore, AnzuAd: g.AnzuAd, config }
   for (const file of config.scripts) {
+    if (typeof file !== 'string' || !SCRIPT.test(file)) return null
     const ok = await new Promise((done) => {
       const s = doc.createElement('script')
-      s.src = base + file
+      s.src = safeBase + file
       s.async = false
       s.onload = () => done(true)
       s.onerror = () => done(false)
       doc.head.append(s)
     })
-    if (!ok) { console.warn('adnetwork: could not load', base + file); return null }
+    if (!ok) { console.warn('adnetwork: could not load', safeBase + file); return null }
   }
   if (typeof g.AnzuCore?.initialize !== 'function' || typeof g.AnzuAd !== 'function') { console.warn('adnetwork: the Anzu SDK did not define AnzuCore and AnzuAd'); return null }
   return { AnzuCore: g.AnzuCore, AnzuAd: g.AnzuAd, config }
@@ -198,7 +220,7 @@ export function createMultiAdNetwork(providers = []) {
       let items = []
       try { items = p.creatives ?? [] } catch { continue }
       for (const c of items) {
-        if (!c || typeof c.id !== 'string' || !c.id || owner.has(c.id)) continue
+        if (!c || typeof c.id !== 'string' || !c.id || BAD_KEYS.has(c.id) || owner.has(c.id)) continue
         owner.set(c.id, p)
         merged.push(c)
       }
@@ -241,7 +263,9 @@ export function createMultiAdNetwork(providers = []) {
       const out = {}
       for (const p of list) {
         try {
-          for (const [k, v] of Object.entries(p.stats?.() ?? {})) out[k] = v
+          for (const [k, v] of Object.entries(p.stats?.() ?? {})) {
+            if (!BAD_KEYS.has(k)) out[k] = v
+          }
         } catch {}
       }
       return out
@@ -261,24 +285,26 @@ export function createMultiAdNetwork(providers = []) {
 // Expects <base>/<id>/config.json with { appKey, scripts: [...], adapter: "<file>.js" } where the adapter
 // exports createProvider({ config, consent }). Never loads anything without player consent or installed files.
 export async function loadVendorNetwork(id, { base = '/vendor/', storage = globalThis.localStorage, doc = globalThis.document, fetcher = (u) => fetch(u, { cache: 'no-store' }) } = {}) {
-  if (!NAME.test(id ?? '') || !consented(storage) || !doc) return null
+  const safeBase = safeLocalBase(base)
+  if (!safeBase || !NETWORK_ORDER.includes(id) || !NAME.test(id ?? '') || BAD_KEYS.has(id) || !consented(storage) || !doc) return null
   if (id === 'anzu') {
-    const sdk = await loadAnzu({ base: base + 'anzu/', storage, doc, fetcher })
+    const sdk = await loadAnzu({ base: safeBase + 'anzu/', storage, doc, fetcher })
     if (!sdk) return null
     const net = createAdNetwork({ sdk })
     return net ? Object.assign(net, { name: 'anzu' }) : null
   }
   let config = null
   try {
-    const r = await fetcher(`${base}${id}/config.json`)
+    const r = await fetcher(`${safeBase}${id}/config.json`)
     if (!r.ok) return null
     const json = await r.json()
-    if (!json || !VENDOR_KEY.test(json.appKey ?? '')) return null
+    if (!json || typeof json !== 'object' || Array.isArray(json) || hasBadKeys(json) || !VENDOR_KEY.test(json.appKey ?? '')) return null
+    if (json.scripts !== undefined && (!Array.isArray(json.scripts) || json.scripts.length > 16 || !json.scripts.every((s) => typeof s === 'string' && SCRIPT.test(s)))) return null
     config = json
   } catch { return null }
-  if (!SCRIPT.test(config.adapter ?? '')) return null
+  if (typeof config.adapter !== 'string' || !SCRIPT.test(config.adapter)) return null
   try {
-    const mod = await import(`${base}${id}/${config.adapter}`)
+    const mod = await import(`${safeBase}${id}/${config.adapter}`)
     const net = typeof mod?.createProvider === 'function' ? await mod.createProvider({ config, consent: true }) : null
     return net ? Object.assign(net, { name: id }) : null
   } catch (e) {

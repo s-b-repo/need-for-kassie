@@ -1,6 +1,7 @@
 import http from 'node:http'
-import { readFile, open, stat } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { readFile, open, stat, realpath } from 'node:fs/promises'
+import { existsSync, realpathSync } from 'node:fs'
+import { resolve as resolvePath, sep as pathSep } from 'node:path'
 import { gzipSync, gunzipSync } from 'node:zlib'
 import { randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -13,6 +14,21 @@ import { createMapSetup } from './tools/get-map.mjs'
 import { openBrowser, openWindow, remember, running } from './open.mjs'
 
 const ticket = randomBytes(24).toString('hex')
+const PUBLIC_ROOT = realpathSync(fileURLToPath(new URL('public/', import.meta.url)))
+const PUBLIC_PREFIX = PUBLIC_ROOT.endsWith(pathSep) ? PUBLIC_ROOT : PUBLIC_ROOT + pathSep
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
+}
+const BAD_WS_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+const MAX_WS_CLIENTS = 16
+const MAX_PACKED = 512
+const UNCOMPRESSED_MIMES = new Set(['font/woff2', 'audio/ogg', 'image/webp', 'image/ktx2'])
+
 const files = {
   html: 'text/html',
   js: 'text/javascript',
@@ -27,16 +43,59 @@ const files = {
   ogg: 'audio/ogg',
   txt: 'text/plain', // the map pack's notices, linked from the README
 }
+
+// Resolve a static path strictly inside public/, rejecting lexical traversal and escaping symlinks.
+async function resolvePublicFile(relPath) {
+  if (typeof relPath !== 'string' || !relPath.startsWith('/') || relPath.includes('..') || relPath.includes('\\') || relPath.includes('\0')) {
+    throw Error('Invalid static path')
+  }
+  const candidate = resolvePath(PUBLIC_ROOT, '.' + relPath)
+  if (!candidate.startsWith(PUBLIC_PREFIX)) throw Error('Path escapes public root')
+  const real = await realpath(candidate)
+  if (!real.startsWith(PUBLIC_PREFIX)) throw Error('Symlink escapes public root')
+  return real
+}
+
+const weakEtag = (stats) => `W/"${stats.size.toString(16)}-${Math.trunc(stats.mtimeMs).toString(16)}"`
+function etagMatches(header, tag) {
+  if (typeof header !== 'string' || !header) return false
+  const norm = (s) => s.trim().replace(/^W\//, '')
+  const want = norm(tag)
+  return header.split(',').some((part) => {
+    const p = part.trim()
+    return p === '*' || norm(p) === want
+  })
+}
+
+const isLoopbackAddress = (addr) => addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'
+
 // Code and styles compress about four to one. Map tiles are stored already gzipped as name.gz.
 const packed = new Map()
+function getPacked(key, raw) {
+  let hit = packed.get(key)
+  if (hit) {
+    packed.delete(key)
+    packed.set(key, hit)
+    return hit
+  }
+  hit = gzipSync(raw)
+  if (packed.size >= MAX_PACKED) packed.delete(packed.keys().next().value)
+  packed.set(key, hit)
+  return hit
+}
+
 // Street tiles live in one pack file. The index maps "x_y" to a byte range holding one gzip member.
 // The building looks (looks.pack, public/looks.js) are packed the same way, one member a tile.
 const atlases = {}
 async function tile(key, name = 'tiles') {
+  if (name !== 'tiles' && name !== 'looks') return null
   // A pack rebuilt while the launcher runs is picked up: both files' modification times are checked
   // on each request, and a change reopens them (the old handle closes once reads on it are done).
-  const files = [`public/map/${name}.idx.json`, `public/map/${name}.pack`].map((f) => new URL(f, import.meta.url))
-  const when = (await Promise.all(files.map((f) => stat(f)))).map((s) => s.mtimeMs).join(':')
+  const packFiles = await Promise.all([
+    resolvePublicFile(`/map/${name}.idx.json`),
+    resolvePublicFile(`/map/${name}.pack`),
+  ])
+  const when = (await Promise.all(packFiles.map((f) => stat(f)))).map((s) => s.mtimeMs).join(':')
   let held = atlases[name]
   if (held && held.when !== when) {
     const old = held.map
@@ -47,8 +106,8 @@ async function tile(key, name = 'tiles') {
     held = atlases[name] = {
       when,
       map: (async () => {
-        const index = JSON.parse(await readFile(files[0]))
-        return { index, pack: await open(files[1]) }
+        const index = JSON.parse(await readFile(packFiles[0]))
+        return { index, pack: await open(packFiles[1]) }
       })(),
     }
     // A pack being rebuilt can fail the first load. Forget it so a later request retries instead
@@ -84,7 +143,14 @@ const adSource = createAdSource({ online })
 // report (the Origin check; adslots.js posts JSON, so the browser always sends its origin).
 let adViews = null
 const counter = () => (adViews ??= createCollector({ dir: fileURLToPath(new URL('data/ads/', import.meta.url)), key: process.env.KASSIE_ADS_KEY || null }))
-const sendJson = (res, body) => res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(JSON.stringify(body))
+const sendJson = (res, body) =>
+  res
+    .writeHead(200, {
+      ...SECURITY_HEADERS,
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store',
+    })
+    .end(JSON.stringify(body))
 function readBody(req, cap) {
   return new Promise((done) => {
     const parts = []
@@ -96,6 +162,8 @@ function readBody(req, cap) {
 }
 const local = http.createServer(async (req, res) => {
   try {
+    if (!isLoopbackAddress(req.socket?.remoteAddress)) throw Error()
+    if (typeof req.url !== 'string' || /[\x00\\]|%2e|%2f|%5c|%00/i.test(req.url)) throw Error()
     const at = req.url.split('?')[0]
     if (at === '/version.json' || at === '/map-setup.json' || at.startsWith('/ads/')) {
       if (req.headers.host !== address || (req.method !== 'GET' && req.headers.origin !== 'http://' + address)) throw Error()
@@ -109,14 +177,31 @@ const local = http.createServer(async (req, res) => {
       if (at === '/ads/sponsors.json' && req.method === 'GET') {
         const list = await adSource.sponsors()
         if (list) return sendJson(res, list)
-        const shipped = await readFile(new URL('public/assets/sponsors.json', import.meta.url), 'utf8').catch(() => '{"creatives":[]}')
-        return res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(shipped)
+        const shippedPath = await resolvePublicFile('/assets/sponsors.json').catch(() => null)
+        const shipped = shippedPath ? await readFile(shippedPath, 'utf8').catch(() => '{"creatives":[]}') : '{"creatives":[]}'
+        return res
+          .writeHead(200, {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-store',
+          })
+          .end(shipped)
       }
       const picture = at.match(/^\/ads\/([\w-]{1,64}\.webp)$/)
       if (picture && req.method === 'GET') {
-        const bytes = (await adSource.image(picture[1])) ?? (await readFile(new URL('public/assets/' + picture[1], import.meta.url)).catch(() => null))
+        let bytes = await adSource.image(picture[1])
+        if (!bytes) {
+          const picPath = await resolvePublicFile('/assets/' + picture[1]).catch(() => null)
+          if (picPath) bytes = await readFile(picPath).catch(() => null)
+        }
         if (!bytes) throw Error()
-        return res.writeHead(200, { 'Content-Type': 'image/webp', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(bytes)
+        return res
+          .writeHead(200, {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'image/webp',
+            'Cache-Control': 'no-store',
+          })
+          .end(bytes)
       }
       // A view report: counted here, and sent on to cybersec.org.za when its list asks for the counts.
       if (at === '/ads/impressions' && req.method === 'POST') {
@@ -124,9 +209,11 @@ const local = http.createServer(async (req, res) => {
         let body = null
         try { body = JSON.parse(text) } catch {}
         const r = checkReport(body)
-        if (!r || !counter().accept(body)) return res.writeHead(400, { 'Content-Type': 'text/plain' }).end('not a report')
+        if (!r || !counter().accept(body)) {
+          return res.writeHead(400, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' }).end('not a report')
+        }
         adSource.report({ v: 1, game: 'need-for-kassie', version: own.version, session: r.session, day: r.day, counts: r.counts })
-        return res.writeHead(204).end()
+        return res.writeHead(204, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store' }).end()
       }
       if (counter().handle(req, res)) return
     }
@@ -145,22 +232,31 @@ const local = http.createServer(async (req, res) => {
     )
       throw Error()
     const zipped = /\bgzip\b/.test(req.headers['accept-encoding'] ?? '')
+    const cacheControl = map && version ? 'private, max-age=604800, immutable' : 'private, no-cache'
     let data,
-      encoded = false
+      encoded = false,
+      etag = null
     const cell = path.match(/^\/map\/([tl])_(-?\d{1,5}_-?\d{1,5})\.(json|bin)$/)
     if (cell && (cell[1] === 't') === (cell[3] === 'json')) {
       // l_x_y.bin: a tile's building looks. They are optional, so a missing looks.pack answers 204.
       data = cell[1] === 'l' ? await tile(cell[2], 'looks').catch(() => null) : await tile(cell[2])
-      if (!data) return res.writeHead(204, { 'Cache-Control': 'no-store' }).end()
+      if (!data) return res.writeHead(204, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store' }).end()
       encoded = zipped
       if (!zipped) data = gunzipSync(data)
     } else if (map) {
       // Optional parts of a map pack (satellite ground, landmark heights) answer "nothing here" when absent.
-      data = await readFile(new URL('public' + path, import.meta.url)).catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)))
-      if (!data) return res.writeHead(204, { 'Cache-Control': 'no-store' }).end()
+      const realPath = await resolvePublicFile(path).catch((e) => (e.code === 'ENOENT' ? null : Promise.reject(e)))
+      if (!realPath) return res.writeHead(204, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store' }).end()
+      const stats = await stat(realPath)
+      if (!stats.isFile()) throw Error()
+      etag = weakEtag(stats)
+      if (etagMatches(req.headers['if-none-match'], etag)) {
+        return res.writeHead(304, { ...SECURITY_HEADERS, ETag: etag, 'Cache-Control': cacheControl, Vary: 'Accept-Encoding' }).end()
+      }
+      data = await readFile(realPath)
       // The elevation grid is large and only ever travels over loopback, so it is sent as it is.
-      if (zipped && data.length > 1400 && mime !== files.bin && mime !== files.webp) {
-        data = gzipSync(data)
+      if (zipped && data.length > 512 && mime !== files.bin && !UNCOMPRESSED_MIMES.has(mime)) {
+        data = getPacked(path + ':' + data.length + ':' + stats.mtimeMs, data)
         encoded = true
       }
     } else {
@@ -169,23 +265,28 @@ const local = http.createServer(async (req, res) => {
       // A GPU-compressed atlas is optional (tools/ktx2.sh makes them; textures.js falls back to the .webp).
       // The ad network's settings file is optional too: without it (the usual case) the answer is "nothing here", not an error.
       const optional = path.endsWith('.ktx2') || /^\/vendor\/(anzu|gadsme|adverty|frameplay)\/(anzu|config)\.json$/.test(path)
-      const stats = await stat(new URL('public' + path, import.meta.url)).catch((e) => (e.code === 'ENOENT' && optional ? null : Promise.reject(e)))
-      if (!stats) return res.writeHead(204, { 'Cache-Control': 'no-store' }).end()
+      const realPath = await resolvePublicFile(path).catch((e) => (e.code === 'ENOENT' && optional ? null : Promise.reject(e)))
+      if (!realPath) return res.writeHead(204, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store' }).end()
+      const stats = await stat(realPath)
+      if (!stats.isFile()) throw Error()
+      etag = weakEtag(stats)
+      if (etagMatches(req.headers['if-none-match'], etag)) {
+        return res.writeHead(304, { ...SECURITY_HEADERS, ETag: etag, 'Cache-Control': cacheControl, Vary: 'Accept-Encoding' }).end()
+      }
       const { mtimeMs } = stats
-      data = await readFile(new URL('public' + path, import.meta.url))
-      if (zipped && mime !== 'font/woff2' && mime !== 'audio/ogg' && data.length > 1400) {
-        const key = path + ':' + data.length + ':' + mtimeMs
-        if (!packed.has(key)) packed.set(key, gzipSync(data))
-        data = packed.get(key)
+      data = await readFile(realPath)
+      if (zipped && !UNCOMPRESSED_MIMES.has(mime) && data.length > 512) {
+        data = getPacked(path + ':' + data.length + ':' + mtimeMs, data)
         encoded = true
       }
     }
     res.writeHead(200, {
+      ...SECURITY_HEADERS,
       'Content-Type': mime,
       ...(encoded ? { 'Content-Encoding': 'gzip' } : {}),
+      ...(etag ? { ETag: etag } : {}),
       Vary: 'Accept-Encoding',
-      'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': map && version ? 'private, max-age=604800, immutable' : 'no-store',
+      'Cache-Control': cacheControl,
       'Content-Security-Policy':
         // WebAssembly may be compiled, for Rapier physics; 'wasm-unsafe-eval' allows no JavaScript eval.
         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:" +
@@ -194,20 +295,21 @@ const local = http.createServer(async (req, res) => {
         address +
         adCsp +
         "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'none'",
-      'Referrer-Policy': 'no-referrer',
     })
     res.end(data)
   } catch {
-    res.writeHead(404).end()
+    res.writeHead(404, { ...SECURITY_HEADERS, 'Cache-Control': 'no-store' }).end()
   }
 })
 const ws = new WebSocketServer({ noServer: true, maxPayload: 2048 })
-// Online worlds (net/, NETWORK.md): players only of this game version and map pack meet. Never under
-// --offline, and the bridge itself starts nothing until the page sends the player's consent.
+// Online worlds (net/, NETWORK.md): players only of this game version and map pack meet. Under
+// --offline, clearnet WAN/DHT joins stay disabled while LAN Wi-Fi and loopback I2P Only remain available on consent.
 let meshCompat = null
-if (online) try { meshCompat = compatOf(new URL('./', import.meta.url)) } catch {}
+try { meshCompat = compatOf(new URL('./', import.meta.url)) } catch {}
 local.on('upgrade', (req, socket, head) => {
   if (
+    !isLoopbackAddress(req.socket?.remoteAddress) ||
+    ws.clients.size >= MAX_WS_CLIENTS ||
     req.headers.host !== address ||
     req.headers.origin !== 'http://' + address ||
     req.url !== '/' + ticket
@@ -226,18 +328,31 @@ local.on('upgrade', (req, socket, head) => {
             if (msg.type === 'mesh-car' && w.bufferedAmount > 4096) return
             if (w.readyState === 1) w.send(JSON.stringify(msg))
           },
-          { compat: meshCompat },
+          { compat: meshCompat, offlineOnly: !online },
         )
       : null
+    let tokens = 240
+    let lastRefill = Date.now()
     w.on('close', () => {
       p.stop()
       m?.stop()
     })
     w.on('error', () => w.terminate())
     w.on('message', (raw) => {
+      const now = Date.now()
+      tokens = Math.min(240, tokens + ((now - lastRefill) / 1000) * 120)
+      lastRefill = now
+      if (tokens < 1) return w.terminate()
+      tokens--
       try {
         const msg = JSON.parse(raw)
-        if (typeof msg?.type === 'string' && msg.type.startsWith('mesh-')) {
+        if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string' || msg.type.length > 48) {
+          return w.terminate()
+        }
+        for (const k of Object.keys(msg)) {
+          if (BAD_WS_KEYS.has(k)) return w.terminate()
+        }
+        if (msg.type.startsWith('mesh-')) {
           if (m) m.command(msg)
           else w.send(JSON.stringify({ type: 'mesh-error', message: 'Online worlds are off in this build or with --offline.' }))
         } else p.command(msg)

@@ -300,7 +300,7 @@ function particles(count, box, vertexShader, fragmentShader, uniforms, seed) {
   return mesh
 }
 
-export function createWeather({ scene, renderer, camera, seed = 20261216, declination = -10, shadows = 'near' } = {}) {
+export function createWeather({ scene, renderer, camera, seed = 20261216, declination = -10, shadows = 'near', low = false } = {}) {
   const { half: SHADOW_HALF, map: SHADOW_MAP, distance: SHADOW_DISTANCE } = SHADOWS[shadows] ?? SHADOWS.near
   const previous = {
     fog: scene.fog,
@@ -383,11 +383,13 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
   sky.frustumCulled = false
   sky.renderOrder = 1000
   sky.matrixAutoUpdate = false
-  const rain = particles(RAIN_MAX, RAIN_BOX, rainVertex, rainFragment, { uStreak: { value: new THREE.Vector3(0, -0.4, 0) }, uWidth: { value: 0.014 } }, 9157)
+  const rainMax = low ? 1600 : RAIN_MAX
+  const snowMax = low ? 1400 : SNOW_MAX
+  const rain = particles(rainMax, RAIN_BOX, rainVertex, rainFragment, { uStreak: { value: new THREE.Vector3(0, -0.4, 0) }, uWidth: { value: low ? 0.022 : 0.014 } }, 9157)
   rain.name = 'weather-rain'
-  const snowfall = particles(SNOW_MAX, SNOW_BOX, snowVertex, snowFragment, { uSize: { value: 0.045 }, uTime: { value: 0 } }, 4421)
+  const snowfall = particles(snowMax, SNOW_BOX, snowVertex, snowFragment, { uSize: { value: low ? 0.055 : 0.045 }, uTime: { value: 0 } }, 4421)
   snowfall.name = 'weather-snow'
-  const HAIL = shadows === 'near' ? 900 : 3200
+  const HAIL = low || shadows === 'near' ? 900 : 3200
   const hailfall = particles(HAIL, HAIL_BOX, snowVertex, snowFragment, { uSize: { value: 0.05 }, uTime: { value: 0 } }, 7331)
   hailfall.name = 'weather-hail'
   const stones = particles(HAIL, STONE_BOX, bounceVertex, snowFragment, { uSize: { value: 0.055 }, uTime: { value: 0 }, uGround: { value: 0 } }, 6113)
@@ -645,7 +647,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     hasEye = true
     const particleLight = mix(0.3, 1, daylight * (1 - 0.42 * cur.dark)) + flash * 1.1
     const rainAmount = clamp(cur.rain, 0, 1),
-      rainCount = rainAmount > 0.02 ? Math.floor(RAIN_MAX * rainAmount ** 0.8) : 0
+      rainCount = rainAmount > 0.02 ? Math.floor(rainMax * rainAmount ** 0.8) : 0
     rain.visible = rainCount > 0
     rain.geometry.instanceCount = rainCount
     if (rainCount) {
@@ -663,7 +665,7 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
       u.uOpacity.value = 0.32 + 0.16 * rainAmount
     }
     const snowAmount = clamp(cur.snow, 0, 1),
-      snowCount = snowAmount > 0.02 ? Math.floor(SNOW_MAX * snowAmount) : 0
+      snowCount = snowAmount > 0.02 ? Math.floor(snowMax * snowAmount) : 0
     snowfall.visible = snowCount > 0
     snowfall.geometry.instanceCount = snowCount
     if (snowCount) {

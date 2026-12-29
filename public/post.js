@@ -93,7 +93,9 @@ void main() {
     rainBead = clamp(r1.z * 0.7 + r2d.z * 0.5, 0.0, 1.0) * uRain;
   }
   vec2 fringe = c * (r2 * uLens * 0.012 + smoothstep(0.04, 0.45, r2) * uChroma);
-  vec3 col = vec3(texture2D(inputBuffer, uv + fringe).r, texture2D(inputBuffer, uv).g, texture2D(inputBuffer, uv - fringe).b);
+  vec3 col = (uLens > 0.0005 || uChroma > 0.0005)
+    ? vec3(texture2D(inputBuffer, uv + fringe).r, texture2D(inputBuffer, uv).g, texture2D(inputBuffer, uv - fringe).b)
+    : texture2D(inputBuffer, uv).rgb;
   if (uRush > 0.0) {
     // At speed (and boost/overdrive) the edges of the frame streak towards the vanishing point.
     vec2 streak = c * uRush * smoothstep(0.03, 0.42, r2);
@@ -176,6 +178,7 @@ export function createPost(renderer) {
   for (const p of [shot, ao, grade, plainGrade, edges, dashcam]) composer.addPass(p)
   const u = dashcam.fullscreenMaterial.uniforms
   const css = new THREE.Vector2(), seen = new THREE.Vector2()
+  const plainOpts = { plain: true, shade: 0, lens: 0, rush: 0, grain: 0, vignette: 0, night: 0, chroma: 0, rain: 0, golden: 0, slowmo: 0, pursuit: 0, sunGlow: null, time: 0 }
   let last = performance.now()
 
   // msaa: multisampling under SMAA, 0 unless set (2 or 4 for a stronger GPU).
@@ -185,7 +188,7 @@ export function createPost(renderer) {
     // streaks, 0..0.1), grain, vignette, night, time, chroma, rain, golden, sunGlow, slowmo, pursuit,
     // plain (camera effects off: all of those off) }
     render(world, camera, o = {}) {
-      if (o.plain) o = { plain: true, shade: 0, lens: 0, rush: 0, grain: 0, vignette: 0, night: 0, chroma: 0, rain: 0, golden: 0, slowmo: 0, pursuit: 0, sunGlow: null, time: o.time }
+      if (o.plain) { plainOpts.time = o.time ?? 0; o = plainOpts }
       renderer.getSize(css)
       if (!css.equals(seen)) { seen.copy(css); composer.setSize(css.x, css.y, false) }
       shot.mainScene = world

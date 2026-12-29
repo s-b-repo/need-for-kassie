@@ -8,18 +8,18 @@ It runs on your own computer, in 3D, on Linux, Windows and macOS. All crews, com
 
 ## Instant 1-Command Install & Play
 
-**No manual Node.js setup needed** — the installer picks the right build for your OS, verifies its SHA-256 checksum, sets up portable Node.js 24 LTS automatically if needed (zero admin / zero sudo), creates shortcuts, preserves your garage saves across updates, and launches straight into the game:
+**No manual Node.js setup needed** — the installer picks the right build for your OS, enforces HTTPS (TLS 1.2+) with a strict download origin allowlist, performs fail-closed SHA-256 verification against release `SHA256SUMS*.txt` (and Node.js `SHASUMS256.txt`), blocks zip-slip / symlink archive traversal, reuses or sets up portable Node.js 24 LTS automatically (zero admin / zero sudo), creates shortcuts, preserves your garage saves across updates, and launches straight into the game:
 
 - **Windows (PowerShell):**
   ```powershell
   irm https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.ps1 | iex
   ```
-- **Linux & macOS (Terminal):**
+- **Linux / macOS (Terminal):**
   ```sh
   curl -fsSL https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.sh | sh
   ```
 
-Re-run the same command anytime to update while keeping your saves and map pack intact. (`install.sh --help` lists options like `--dir`, `--version`, `--portable`, and `--no-launch`; on Windows set `$env:NFK_DIR`, `$env:NFK_VERSION`, or `$env:NFK_NO_LAUNCH=1`.)
+Re-run the same command anytime to update while keeping your saves, map pack, and `.node` runtime intact. (`install.sh --help` lists options including `--dir`, `--version`, `--portable`, `--no-launch`, and `--allow-unverified`; on Windows set `$env:NFK_DIR`, `$env:NFK_VERSION`, `$env:NFK_NO_LAUNCH=1`, or `$env:NFK_ALLOW_UNVERIFIED=1`. See [NETWORK.md](NETWORK.md#instant-1-command-install--download-security) for verification details.)
 
 ## Or Download & Double-Click
 

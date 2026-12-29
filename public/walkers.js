@@ -405,7 +405,7 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
   const rigs = []
   // The finest figures (people4, about 18,000 triangles), for the few people nearest the car.
   const fine = [], nearest = []
-  let gone = false, started = false, dirty = false, knocked = 0, down = 0, fleeing = 0, tick = 0, lastMeshCount = -1
+  let gone = false, started = false, dirty = false, knocked = 0, down = 0, fleeing = 0, tick = 0, lastMeshCount = -1, lastTotalCount = -1, lastFineLen = 0
   // Before a pack arrives (or with no page to fetch from), the plain figure is drawn.
   async function fetched(names = packs) {
     for (const name of names) {
@@ -833,24 +833,37 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
     if (into < 0) { p.vx -= into * nx; p.vz -= into * nz }
   }
   function draw() {
+    const nPeople = people.length
+    if (nPeople === 0 && lastTotalCount === 0 && !dirty) return
+    lastTotalCount = nPeople
     const hasRigs = rigs.length > 0, rCount = rigs.length
-    mesh.visible = !hasRigs
+    mesh.visible = !hasRigs && nPeople > 0
     for (let k = 0; k < rCount; k++) rigs[k].count = 0
+    let fineChanged = fine.length !== lastFineLen
+    lastFineLen = fine.length
     if (fine.length) {
       for (let k = 0; k < fine.length; k++) fine[k].count = 0
       // The nearest few. Someone already drawn finely keeps it a little further out, so nobody flickers.
       nearest.length = 0
       const reach = closeReach * closeReach
-      for (const p of people) {
+      for (let i = 0; i < nPeople; i++) {
+        const p = people[i]
+        p._wasFine = !!p.fine
         const d = p._d2 * (p.fine ? 0.8 : 1)
         p.fine = false
         if (d < reach) { p._near = d; nearest.push(p) }
       }
       nearest.sort((a, b) => a._near - b._near)
       if (nearest.length > closeUp) nearest.length = closeUp
-      for (const p of nearest) p.fine = true
+      for (let i = 0, nl = nearest.length; i < nl; i++) nearest[i].fine = true
+      if (!fineChanged) {
+        for (let i = 0; i < nPeople; i++) {
+          if (!!people[i].fine !== people[i]._wasFine) { fineChanged = true; break }
+        }
+      }
     }
-    for (let i = 0, n = people.length; i < n; i++) {
+    const writeColours = dirty || fineChanged
+    for (let i = 0; i < nPeople; i++) {
       const p = people[i], r = p.fine && fine.length ? fine[p.kind % rCount] : hasRigs ? rigs[p.kind % rCount] : mesh, j = hasRigs ? r.count++ : i, a = r.geometry.attributes
       if (hasRigs || dirty || p._moved) {
         p.size = p.scale * r.userData.size
@@ -863,16 +876,17 @@ export function createWalkers({ scene, city, ground, random = Math.random, capac
         gait[o] = p.phase; gait[o + 1] = p.gait; gait[o + 2] = p.tilt; gait[o + 3] = p.seed
         pose[o] = (p.act === 3 && p.round ? 8 : p.act) + r.userData.armX; pose[o + 1] = -p.head; pose[o + 2] = p.limp; pose[o + 3] = p.bend
       }
-      // With the finest figures the places in each rig change as people come and go from the camera.
-      if (dirty || fine.length) { a.aTop.array.set(p.top, 3 * j); a.aLegs.array.set(p.legs, 3 * j); a.aSkin.array.set(p.skin, 4 * j) }
+      // Re-pack static clothing/skin buffers only when membership or close-up rig assignment changed.
+      if (writeColours) { a.aTop.array.set(p.top, 3 * j); a.aLegs.array.set(p.legs, 3 * j); a.aSkin.array.set(p.skin, 4 * j) }
     }
-    mesh.count = hasRigs ? 0 : people.length
+    mesh.count = hasRigs ? 0 : nPeople
     if (hasRigs) {
       for (let k = 0; k < rCount + fine.length; k++) {
         const r = k < rCount ? rigs[k] : fine[k - rCount], a = r.geometry.attributes
+        r.visible = r.count > 0
         if (r.count > 0 || dirty) {
           r.instanceMatrix.needsUpdate = a.aGait.needsUpdate = a.aPose.needsUpdate = true
-          if (dirty || fine.length) a.aTop.needsUpdate = a.aLegs.needsUpdate = a.aSkin.needsUpdate = true
+          if (writeColours) a.aTop.needsUpdate = a.aLegs.needsUpdate = a.aSkin.needsUpdate = true
         }
       }
     } else if (mesh.count > 0 || lastMeshCount > 0 || dirty) {

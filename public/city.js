@@ -130,6 +130,9 @@ function roadAtlas() {
   const t = new THREE.CanvasTexture(c)
   t.wrapS = THREE.ClampToEdgeWrapping
   t.wrapT = THREE.RepeatWrapping
+  t.generateMipmaps = true
+  t.minFilter = THREE.LinearMipmapLinearFilter
+  t.magFilter = THREE.LinearFilter
   t.colorSpace = THREE.SRGBColorSpace
   t.anisotropy = 8
   return t
@@ -148,6 +151,9 @@ function groundTexture() {
   const t = new THREE.CanvasTexture(c)
   t.wrapS = t.wrapT = THREE.RepeatWrapping
   t.repeat.set(120, 120)
+  t.generateMipmaps = true
+  t.minFilter = THREE.LinearMipmapLinearFilter
+  t.magFilter = THREE.LinearFilter
   t.colorSpace = THREE.SRGBColorSpace
   return t
 }
@@ -198,6 +204,9 @@ function shopAtlas() {
     g.fillText(trade, mid, y+109, wide - 6)
   })
   const t = new THREE.CanvasTexture(c)
+  t.generateMipmaps = true
+  t.minFilter = THREE.LinearMipmapLinearFilter
+  t.magFilter = THREE.LinearFilter
   t.colorSpace = THREE.SRGBColorSpace
   return t
 }
@@ -470,7 +479,7 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
   const uniforms = { uNight: { value: 0 }, uLights: { value: 1 }, uTime: { value: 0 }, uWet: { value: 0 }, uSnow: { value: 0 }, uGround: { value: seen?.texture ?? null }, uGroundBox: { value: seen?.box ?? new THREE.Vector4(0, 0, 0, 0) }, uGroundGain: { value: seen?.gain ?? 1 } }
   const road = roadAtlas()
   const shop = shopAtlas()
-  shop.anisotropy = min(4, anisotropy)
+  shop.anisotropy = anisotropy
   const signs = new THREE.MeshStandardMaterial({ map: shop, emissiveMap: shop, emissive: 0xffffff, emissiveIntensity: 0.08, roughness: 0.6 })
   // The shop signs of a block without power are only boards (powermap.js).
   signs.customProgramCacheKey = () => 'kassie-shop-signs'
@@ -569,10 +578,13 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
   groundGeo.setIndex(new THREE.BufferAttribute(gi, 1))
   const groundMap = groundTexture()
   groundMap.repeat.set(1, 1)
+  groundMap.anisotropy = anisotropy
   const ground = new THREE.Mesh(groundGeo, new THREE.MeshStandardMaterial({ map: groundMap, color: 0x8d8a5c, roughness: 1 }))
   ground.frustumCulled = false
   ground.receiveShadow = true
   ground.matrixAutoUpdate = false
+  // Draw after opaque streets/buildings (0) so early-Z skips covered ground, and before pothole stencils (50..52).
+  ground.renderOrder = 40
   scene.add(ground)
   let centreI = Infinity, centreJ = Infinity
   function layGround(ci, cj) {
@@ -592,7 +604,7 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
     groundGeo.attributes.normal.needsUpdate = true
     groundGeo.attributes.uv.needsUpdate = true
   }
-  const disposeSurfaces = applySurfaces(scene, { walls, roads, paving, land, roofs, ground: ground.material }, uniforms, neon)
+  const disposeSurfaces = applySurfaces(scene, { walls, roads, paving, land, roofs, ground: ground.material }, uniforms, neon, { anisotropy })
   const groundBase = new THREE.Color(0x8d8a5c), snowColor = new THREE.Color(0xe8edf2), wetGround = new THREE.Color(0x5c5a3e)
   const materials = [roads, paving, land, roofs, walls, water, signs, concrete]
   const H = (x, z) => terrain.height(x, z)
@@ -868,6 +880,7 @@ export function createCity(scene, { anisotropy = 8, terrain = new Terrain(), low
     const add = (m, name) => {
       if (!m) return
       m.userData.still = true // in world coordinates, and only ever falls down: sight.js goes by its box
+      if (name === 'walls' || name === 'walls1') m.renderOrder = -1
       group.add(m)
       if (name) group.userData[name] = m
     }

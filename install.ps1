@@ -1,6 +1,6 @@
 # Instant installer & updater for Need for Kassie (Windows PowerShell 5.1 & 7+).
 #   irm https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.ps1 | iex
-# Optional env vars: $env:NFK_DIR, $env:NFK_VERSION, $env:NFK_NO_LAUNCH, $env:NFK_PORTABLE
+# Optional env vars: $env:NFK_DIR, $env:NFK_VERSION, $env:NFK_NO_LAUNCH, $env:NFK_PORTABLE, $env:NFK_ALLOW_UNVERIFIED
 
 & {
   $ErrorActionPreference = 'Stop'
@@ -25,9 +25,60 @@
   if ($ReqVersion -and -not $ReqVersion.StartsWith('v')) {
     $ReqVersion = "v$ReqVersion"
   }
+  if ($ReqVersion -and ($ReqVersion -notmatch '^[A-Za-z0-9._-]+$' -or $ReqVersion -like '*..*')) {
+    throw "Invalid release version tag: $ReqVersion"
+  }
   $NoLaunch = Test-Truthy $env:NFK_NO_LAUNCH
   $ForcePortable = Test-Truthy $env:NFK_PORTABLE
   $DryRun = Test-Truthy $env:NFK_DRY_RUN
+  $AllowUnverified = Test-Truthy $env:NFK_ALLOW_UNVERIFIED
+
+  function Get-LoopbackOrigin([string]$Raw) {
+    if (-not $Raw) { return $null }
+    if ($Raw -match '^(http://127\.0\.0\.1:(\d{1,5}))(?:/|$)') {
+      $p = [int]$Matches[2]
+      if ($p -ge 1 -and $p -le 65535) { return $Matches[1] }
+    }
+    return $null
+  }
+
+  $LoopbackApiOrigin = Get-LoopbackOrigin $env:NFK_API_BASE
+  $LoopbackNodeOrigin = Get-LoopbackOrigin $env:NFK_NODE_DIST_URL
+
+  function Assert-AllowedUrl([string]$Url) {
+    if (-not $Url -or $Url -match '[\s\\\x00-\x1f\x7f]') {
+      throw "Refusing malformed or disallowed URL: $Url"
+    }
+    $parsed = $null
+    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$parsed)) {
+      throw "Refusing invalid URL: $Url"
+    }
+    if ($parsed.UserInfo) {
+      throw "Refusing URL with embedded credentials: $Url"
+    }
+    $pathOnly = $parsed.AbsolutePath
+    if ($pathOnly -match '(^|/)\.\.(/|$)') {
+      throw "Refusing URL with path traversal: $Url"
+    }
+    if ($parsed.Scheme -eq 'https') {
+      if (
+        $Url.StartsWith('https://api.github.com/repos/s-b-repo/need-for-kassie/', [StringComparison]::Ordinal) -or
+        $Url.StartsWith('https://github.com/s-b-repo/need-for-kassie/releases/download/', [StringComparison]::Ordinal) -or
+        $Url.StartsWith('https://objects.githubusercontent.com/', [StringComparison]::Ordinal) -or
+        $Url.StartsWith('https://nodejs.org/dist/', [StringComparison]::Ordinal)
+      ) {
+        return
+      }
+    } elseif ($parsed.Scheme -eq 'http') {
+      if ($LoopbackApiOrigin -and $Url.StartsWith("$LoopbackApiOrigin/", [StringComparison]::Ordinal)) {
+        return
+      }
+      if ($LoopbackNodeOrigin -and $Url.StartsWith("$LoopbackNodeOrigin/", [StringComparison]::Ordinal)) {
+        return
+      }
+    }
+    throw "Refusing non-HTTPS or non-allowlisted download URL: $Url"
+  }
 
   $ApiHeaders = @{
     'User-Agent' = 'need-for-kassie-installer'
@@ -37,16 +88,67 @@
     'User-Agent' = 'need-for-kassie-installer'
   }
 
+  function Invoke-WithRetry([scriptblock]$Action, [int]$Attempts = 3) {
+    $lastErr = $null
+    for ($i = 1; $i -le $Attempts; $i++) {
+      try {
+        return (& $Action)
+      } catch {
+        $lastErr = $_
+        if ($i -lt $Attempts) {
+          Start-Sleep -Seconds $i
+        }
+      }
+    }
+    throw $lastErr
+  }
+
   function Invoke-Download([string]$Uri, [string]$OutFile) {
+    Assert-AllowedUrl $Uri
     $params = @{
-      Uri     = $Uri
-      OutFile = $OutFile
-      Headers = $RawHeaders
+      Uri        = $Uri
+      OutFile    = $OutFile
+      Headers    = $RawHeaders
+      TimeoutSec = 30
     }
     if ($PSVersionTable.PSVersion.Major -lt 6) {
       $params['UseBasicParsing'] = $true
     }
-    Invoke-WebRequest @params
+    Invoke-WithRetry { Invoke-WebRequest @params | Out-Null }
+  }
+
+  function Assert-SafeZipArchive([string]$ZipPath, [string]$DestDir) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $fullDest = [IO.Path]::GetFullPath($DestDir)
+    if (-not $fullDest.EndsWith([IO.Path]::DirectorySeparatorChar)) {
+      $fullDest += [IO.Path]::DirectorySeparatorChar
+    }
+    $zip = [IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+      if ($zip.Entries.Count -eq 0) {
+        throw "Refusing empty archive: $ZipPath"
+      }
+      foreach ($entry in $zip.Entries) {
+        $name = $entry.FullName
+        if (-not $name -or $name.StartsWith('/') -or $name.StartsWith('\') -or $name -match '^[A-Za-z]:' -or $name -match '[\x00-\x1f\x7f]') {
+          throw "Refusing unsafe archive entry path: $name"
+        }
+        $norm = $name.Replace('\', '/')
+        if ($norm -match '(^|/)\.\.(/|$)') {
+          throw "Refusing zip-slip archive entry: $name"
+        }
+        $unixMode = (($entry.ExternalAttributes -shr 16) -band 0xF000)
+        if ($unixMode -eq 0xA000) {
+          throw "Refusing archive symlink entry on Windows: $name"
+        }
+        $resolved = [IO.Path]::GetFullPath((Join-Path $fullDest $name))
+        if (-not $resolved.StartsWith($fullDest, [StringComparison]::OrdinalIgnoreCase)) {
+          throw "Refusing archive entry escaping target directory: $name"
+        }
+      }
+    } finally {
+      $zip.Dispose()
+    }
   }
 
   function Get-NodeMajor([string]$NodeExe) {
@@ -67,6 +169,7 @@
   function Find-UsableNode([string]$TargetDir) {
     $candidates = @()
     $candidates += Join-Path $TargetDir '.node\node.exe'
+    $candidates += Join-Path $DefaultBase 'Need for Kassie\.node\node.exe'
     $cmd = Get-Command node -ErrorAction SilentlyContinue
     if ($cmd -and $cmd.Source) {
       $candidates += $cmd.Source
@@ -109,15 +212,17 @@
   }
 
   $ReleaseUrl = if ($ReqVersion) { "$ApiBase/releases/tags/$ReqVersion" } else { "$ApiBase/releases/latest" }
+  Assert-AllowedUrl $ReleaseUrl
   Write-Host "Checking Need for Kassie release ($(if ($ReqVersion) { $ReqVersion } else { 'latest' }))..."
   $irmParams = @{
-    Uri     = $ReleaseUrl
-    Headers = $ApiHeaders
+    Uri        = $ReleaseUrl
+    Headers    = $ApiHeaders
+    TimeoutSec = 30
   }
   if ($PSVersionTable.PSVersion.Major -lt 6) {
     $irmParams['UseBasicParsing'] = $true
   }
-  $Release = Invoke-RestMethod @irmParams
+  $Release = Invoke-WithRetry { Invoke-RestMethod @irmParams }
   $TagName = if ($Release.tag_name) { [string]$Release.tag_name } else { 'latest' }
   $Assets = @($Release.assets)
 
@@ -129,6 +234,10 @@
   if (-not $Asset) {
     throw "No compatible Windows or portable zip asset found in release $TagName."
   }
+  if ($Asset.name -match '[/\\]' -or $Asset.name -like '*..*') {
+    throw "Invalid release asset filename: $($Asset.name)"
+  }
+  Assert-AllowedUrl ([string]$Asset.browser_download_url)
 
   $ExistingNode = Find-UsableNode $InstallDir
   if ($DryRun) {
@@ -149,16 +258,16 @@
     Write-Host "Downloading $($Asset.name) ($TagName)..."
     Invoke-Download -Uri $Asset.browser_download_url -OutFile $ArchivePath
 
-    # Verify SHA-256 checksum if SHA256SUMS*.txt is published on the release.
+    # Fail-closed SHA-256 verification against SHA256SUMS*.txt on the release.
     $SumAssets = @($Assets | Where-Object { $_.name -like 'SHA256SUMS*.txt' })
+    $ExpectedSha = $null
     if ($SumAssets.Count -gt 0) {
-      $ExpectedSha = $null
       foreach ($sa in $SumAssets) {
         $sumFile = Join-Path $WorkDir $sa.name
         try {
           Invoke-Download -Uri $sa.browser_download_url -OutFile $sumFile
           foreach ($line in (Get-Content -LiteralPath $sumFile)) {
-            if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$') {
+            if ($line -match '^\s*([0-9a-fA-F]{64})\s+\*?(?:\./)?(.+?)\s*$') {
               if ($Matches[2] -eq $Asset.name) {
                 $ExpectedSha = $Matches[1].ToLowerInvariant()
                 break
@@ -170,16 +279,23 @@
         }
         if ($ExpectedSha) { break }
       }
-      if ($ExpectedSha) {
-        $ActualSha = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($ActualSha -ne $ExpectedSha) {
-          throw "SHA-256 checksum mismatch for $($Asset.name) (expected $ExpectedSha, got $ActualSha)."
-        }
-        Write-Host "Verified SHA-256 checksum for $($Asset.name)."
+    }
+
+    if ($ExpectedSha) {
+      $ActualSha = (Get-FileHash -LiteralPath $ArchivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+      if ($ActualSha -ne $ExpectedSha) {
+        throw "SHA-256 checksum mismatch for $($Asset.name) (expected $ExpectedSha, got $ActualSha)."
       }
+      Write-Host "Verified SHA-256 checksum for $($Asset.name)."
+    } elseif ($AllowUnverified) {
+      Write-Warning "No SHA-256 checksum found for $($Asset.name); continuing because NFK_ALLOW_UNVERIFIED=1 is set."
+    } else {
+      throw "SHA-256 verification failed: no checksum found for $($Asset.name) in release SHA256SUMS*.txt. Refusing unverified download (set `$env:NFK_ALLOW_UNVERIFIED=1 to override)."
     }
 
     $ExtractDir = Join-Path $WorkDir 'extract'
+    New-Item -ItemType Directory -Path $ExtractDir -Force | Out-Null
+    Assert-SafeZipArchive -ZipPath $ArchivePath -DestDir $ExtractDir
     Write-Host "Extracting $($Asset.name)..."
     Expand-Archive -LiteralPath $ArchivePath -DestinationPath $ExtractDir -Force
 
@@ -236,7 +352,7 @@
 
       $NodeSha = $null
       $NodeFile = $null
-      $Pattern = "^\s*([0-9a-fA-F]{64})\s+\*?(node-v24\.[^\s]+-win-$WinArch\.zip)\s*$"
+      $Pattern = "^\s*([0-9a-fA-F]{64})\s+\*?(node-v24\.[0-9]+\.[0-9]+-win-$WinArch\.zip)\s*$"
       foreach ($line in (Get-Content -LiteralPath $NodeSumsPath)) {
         if ($line -match $Pattern) {
           $NodeSha = $Matches[1].ToLowerInvariant()
@@ -257,6 +373,8 @@
       Write-Host "Verified SHA-256 checksum for $NodeFile."
 
       $NodeExtract = Join-Path $WorkDir 'node-extract'
+      New-Item -ItemType Directory -Path $NodeExtract -Force | Out-Null
+      Assert-SafeZipArchive -ZipPath $NodeZipPath -DestDir $NodeExtract
       Expand-Archive -LiteralPath $NodeZipPath -DestinationPath $NodeExtract -Force
       $NodeSrc = Get-ChildItem -LiteralPath $NodeExtract -Directory | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'node.exe') } | Select-Object -First 1
       if (-not $NodeSrc) {

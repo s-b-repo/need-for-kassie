@@ -4,19 +4,36 @@ const { app, BrowserWindow, Menu, session, shell } = require('electron')
 const { spawn } = require('node:child_process')
 const { existsSync } = require('node:fs')
 const { writeFile } = require('node:fs/promises')
+const os = require('node:os')
 const path = require('node:path')
 
 function resolveNode() {
   if (process.env.NFK_NODE && existsSync(process.env.NFK_NODE)) return process.env.NFK_NODE
+  const home = os.homedir()
+  const xdg = process.env.XDG_DATA_HOME || path.join(home, '.local', 'share')
   const candidates = process.platform === 'win32'
     ? [
         path.join(root, '.node', 'node.exe'),
+        path.join(process.env.LOCALAPPDATA || '', 'Need for Kassie', '.node', 'node.exe'),
         path.join(process.env.ProgramFiles || 'C:\\Program Files', 'nodejs', 'node.exe'),
         path.join(process.env.LOCALAPPDATA || '', 'Programs', 'nodejs', 'node.exe'),
       ]
     : process.platform === 'darwin'
-      ? [path.join(root, '.node', 'bin', 'node'), '/opt/homebrew/bin/node', '/usr/local/bin/node', '/usr/bin/node']
-      : [path.join(root, '.node', 'bin', 'node'), '/usr/local/bin/node', '/usr/bin/node']
+      ? [
+          path.join(root, '.node', 'bin', 'node'),
+          path.join(xdg, 'need-for-kassie', '.node', 'bin', 'node'),
+          path.join(home, '.local', 'share', 'need-for-kassie', '.node', 'bin', 'node'),
+          '/opt/homebrew/bin/node',
+          '/usr/local/bin/node',
+          '/usr/bin/node',
+        ]
+      : [
+          path.join(root, '.node', 'bin', 'node'),
+          path.join(xdg, 'need-for-kassie', '.node', 'bin', 'node'),
+          path.join(home, '.local', 'share', 'need-for-kassie', '.node', 'bin', 'node'),
+          '/usr/local/bin/node',
+          '/usr/bin/node',
+        ]
   for (const c of candidates) {
     if (c && existsSync(c)) return c
   }
@@ -35,6 +52,26 @@ app.commandLine.appendSwitch('disable-background-timer-throttling')
 app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
 if (flag('software')) app.disableHardwareAcceleration()
 if (flag('second') === undefined && !app.requestSingleInstanceLock()) app.quit()
+
+function isAllowedOrigin(target, allowedOrigin) {
+  if (typeof target !== 'string' || !target) return false
+  try {
+    const u = new URL(target)
+    return u.protocol === 'http:' && u.origin === allowedOrigin
+  } catch {
+    return false
+  }
+}
+
+function isSafeExternalUrl(target) {
+  if (typeof target !== 'string' || !target || /[\x00-\x1f\x7f]/.test(target)) return false
+  try {
+    const u = new URL(target)
+    return u.protocol === 'https:' && !u.username && !u.password && u.hostname.length > 0
+  } catch {
+    return false
+  }
+}
 
 function launch() {
   return new Promise((resolve, reject) => {
@@ -70,8 +107,12 @@ async function open() {
   // keyboardLock: in fullscreen, Esc reaches the game (pause) instead of only leaving fullscreen.
   const allowed = new Set(['fullscreen', 'pointerLock', 'keyboardLock', 'clipboard-sanitized-write'])
   session.defaultSession.setPermissionRequestHandler((contents, permission, done) =>
-    done(allowed.has(permission) && new URL(contents.getURL()).origin === origin),
+    done(allowed.has(permission) && isAllowedOrigin(contents?.getURL?.(), origin)),
   )
+  session.defaultSession.setPermissionCheckHandler((contents, permission, requestingOrigin) =>
+    allowed.has(permission) && isAllowedOrigin(requestingOrigin || contents?.getURL?.(), origin),
+  )
+  session.defaultSession.setDevicePermissionHandler?.(() => false)
   window = new BrowserWindow({
     width: 1600,
     height: 900,
@@ -89,16 +130,27 @@ async function open() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      webviewTag: false,
+      navigateOnDragDrop: false,
+      safeDialogs: true,
       backgroundThrottling: false,
       spellcheck: false,
     },
   })
   // The window only ever shows the local game. Links such as the map licence open in the system browser.
   window.webContents.on('will-navigate', (event, target) => {
-    if (new URL(target).origin !== origin) event.preventDefault()
+    if (!isAllowedOrigin(target, origin)) event.preventDefault()
+  })
+  window.webContents.on('will-redirect', (event, target) => {
+    if (!isAllowedOrigin(target, origin)) event.preventDefault()
+  })
+  window.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault()
   })
   window.webContents.setWindowOpenHandler(({ url: target }) => {
-    if (/^https:\/\//.test(target)) shell.openExternal(target)
+    if (isSafeExternalUrl(target)) shell.openExternal(new URL(target).href)
     return { action: 'deny' }
   })
   window.webContents.on('before-input-event', (event, input) => {

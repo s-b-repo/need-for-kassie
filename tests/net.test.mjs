@@ -241,6 +241,7 @@ test('mesh: join a random world, play, relay round a blocked route, and kick a c
   const A = await createMesh(opts(0, { relay: true }))
   const B = await createMesh(opts(1, { filter: (...a) => blocked('B', 'C')(...a) }))
   const C = await createMesh(opts(2, { filter: (...a) => blocked('C', 'B')(...a) }))
+  let X = null
   ports.A = A.port; ports.B = B.port; ports.C = C.port
   try {
     const made = await A.create()
@@ -274,7 +275,7 @@ test('mesh: join a random world, play, relay round a blocked route, and kick a c
     A.prunePending()
     assert.ok(!A.links.has('udp:127.0.0.1:9'))
     // A cheater joins and teleports: the others kick it.
-    const X = await createMesh(opts(3))
+    X = await createMesh(opts(3))
     const kicked = new Promise((r) => A.on('kicked', (id, flags) => id === X.me.id && r(flags)))
     const x = await X.joinRandom()
     assert.equal(x.world, made.world)
@@ -284,8 +285,9 @@ test('mesh: join a random world, play, relay round a blocked route, and kick a c
     assert.ok(!A.world.members.has(X.me.id))
     assert.ok(A.book.isBanned(X.me.id))
     await X.close()
+    X = null
   } finally {
-    await Promise.all([A.close(), B.close(), C.close()])
+    await Promise.all([A.close(), B.close(), C.close(), X?.close()].filter(Boolean))
     for (const n of swarm) { n.dht.destroy(); n.sock.close() }
   }
 })

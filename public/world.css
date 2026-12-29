@@ -5,6 +5,7 @@
   background: var(--ink);
   isolation: isolate;
   font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
 }
 #rw-view,
 #roam-world::before,
@@ -41,6 +42,7 @@
 #rw-street,
 #rw-status,
 #rw-goal {
+  contain: layout style;
   width: fit-content;
   max-width: 100%;
   padding: 0.76rem 1.35rem;
@@ -61,6 +63,7 @@
   display: block;
   color: var(--accent);
   font: bold 0.91rem/1.35 Space;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.13em;
   text-transform: uppercase;
 }
@@ -124,6 +127,7 @@
   display: block;
   color: #ff8d4a;
   font: bold 0.91rem/1.35 Space;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.13em;
   text-transform: uppercase;
 }
@@ -140,9 +144,11 @@
   display: block;
   margin-top: 0.3rem;
   font-size: 1.14rem;
+  font-variant-numeric: tabular-nums;
   color: var(--mint);
 }
 #rw-toast {
+  contain: layout style;
   position: absolute;
   top: 8.8rem;
   left: 50%;
@@ -178,6 +184,7 @@
   background: #072226d8;
   color: var(--mint);
   font: italic 800 1.05rem/1.1 Barlow, sans-serif;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   transform: skewX(-10deg);
@@ -200,6 +207,7 @@
 }
 /* Arcade Stunt / Action Callout Banner */
 #rw-callout {
+  contain: layout style;
   position: absolute;
   top: 13.8rem;
   left: 50%;
@@ -247,14 +255,20 @@
   to { opacity: 1; transform: translateX(-50%) skewX(-8deg) translateY(0) scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #rw-callout, #rw-gadget.ready, #rw-mult.max, #rw-shift.redline i, #rw-shift.flash i, #rw-tank.charging, #rw-bust.urgent, #rw-hustle.low, #rw-tree.perfect, #rw-dash.milestone #rw-speed strong, #rw-toys .rw-toys-ring { animation: none; }
-  #rw-speed small.pop, #rw-toys .rw-toy-slice, #rw-fun-nav, #rw-offer.clickable, #rw-limit { transition: none; }
+  #rw-callout, #rw-gadget.ready, #rw-mult.max, #rw-shift.redline i, #rw-shift.flash i, #rw-tank.charging, #rw-bust.urgent, #rw-hustle.low, #rw-tree.perfect, #rw-dash.milestone #rw-speed strong, #rw-toys .rw-toys-ring, #rw-heat.jammed, #rw-goal-clock.crit, #rw-def-badges span.flat, #rw-rec::before, #rw-yells .yell { animation: none; }
+  #rw-speed small.pop, #rw-toys .rw-toy-slice, #rw-fun-nav, #rw-offer.clickable, #rw-limit, #rw-gadget, #rw-toys-btn, #rw-cash b { transition: none; }
 }
-/* Skip live canvas backdrop blur on low/software WebGL to avoid extra compositor readbacks. */
+/* Skip live canvas backdrop blur and drop-shadow compositing on low/software WebGL. */
 #roam-world.low-gfx :is(#rw-street, #rw-status, #rw-goal, #rw-dash, #rw-map, #rw-signal, #rw-callout, #rw-customizer, #rw-toys .rw-toys-hub, #rw-toys .rw-toy-slice) {
   backdrop-filter: none;
 }
+#roam-world.low-gfx #rw-dash,
+#roam-world.low-gfx #rw-speed strong,
+#roam-world.low-gfx #rw-hustle-score {
+  filter: none;
+}
 #rw-map {
+  contain: layout style;
   position: absolute;
   bottom: 2.8rem;
   left: 2.6rem;
@@ -451,6 +465,7 @@
 }
 #rw-speed strong {
   font-size: 6.1rem;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   line-height: 0.92;
   background: linear-gradient(180deg, #ffffff 22%, #c9ddf2 100%);
@@ -501,6 +516,7 @@
   background: white;
   color: var(--ink);
   font: 600 1.6rem/1 Barlow;
+  font-variant-numeric: tabular-nums;
   border: 0.29rem solid #e43a39;
   text-shadow: none;
   cursor: pointer;
@@ -867,6 +883,7 @@
   padding-top: 3rem;
   text-shadow: 0 0.12rem 0.22rem #000;
   font: bold 1rem monospace;
+  font-variant-numeric: tabular-nums;
 }
 #rw-cam i {
   display: none;
@@ -1115,6 +1132,7 @@
 }
 @keyframes rw-rec-blink { to { visibility: hidden; } }
 #rw-gps {
+  contain: layout style;
   position: absolute;
   left: 2.6rem;
   bottom: 22.6rem;
@@ -1140,6 +1158,7 @@
 }
 #rw-gps strong {
   font: bold 1.35rem/1.1 Space;
+  font-variant-numeric: tabular-nums;
   letter-spacing: normal;
   text-transform: none;
 }
@@ -1417,6 +1436,7 @@
 }
 #rw-hustle-score {
   font: italic 800 1.75rem/0.95 Barlow, sans-serif;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
   white-space: pre;
   background: linear-gradient(180deg, #fff6c2 0%, #ffd24a 48%, #ff9a1a 100%);
@@ -1895,6 +1915,7 @@ body:has(#rw-panel:not([hidden])) #stage-line {
   display: none;
 }
 #rw-telemetry {
+  contain: layout style;
   position: absolute;
   left: 18.2rem;
   bottom: 2.8rem;
@@ -1903,6 +1924,7 @@ body:has(#rw-panel:not([hidden])) #stage-line {
   background: #07101bd8;
   color: #dbe8f6;
   font: 600 0.82rem/1.25 monospace;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
   pointer-events: none;
   white-space: nowrap;
@@ -1930,6 +1952,7 @@ body:has(#rw-panel:not([hidden])) #stage-line {
   background: #45ffd01f;
   color: var(--mint);
   font: 700 0.95rem/1 Space;
+  font-variant-numeric: tabular-nums;
 }
 #rw-goal-pay[hidden] {
   display: none;
@@ -1942,6 +1965,7 @@ body:has(#rw-panel:not([hidden])) #stage-line {
 }
 #rw-goal-clock {
   font: 700 1.3rem/1 Space;
+  font-variant-numeric: tabular-nums;
   color: #fff;
 }
 #rw-goal-clock.low {
@@ -2424,6 +2448,7 @@ body:has(#rw-panel:not([hidden])) #stage-line {
 }
 /* Open-world race 3-2-1-GO start lights gantry (drivefeel.js). */
 #rw-lights {
+  contain: layout style;
   position: absolute;
   top: 12.2rem;
   left: 50%;
@@ -2466,6 +2491,7 @@ body:has(#rw-panel:not([hidden])) #stage-line {
 }
 #rw-lights-word {
   font: italic 800 2rem/1 Barlow, sans-serif;
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.06em;
   color: #fff;
   text-shadow: 0 0 0.7rem #ff453a66;
@@ -2482,6 +2508,7 @@ body:has(#rw-panel:not([hidden])) #stage-line {
 #rw-lights-hint[hidden] { display: none; }
 /* Police bust proximity bar above the bottom subtitles (drivefeel.js). */
 #rw-bust {
+  contain: layout style;
   position: absolute;
   bottom: 10.6rem;
   left: 50%;
@@ -2525,6 +2552,7 @@ body:has(#rw-panel:not([hidden])) #stage-line {
 }
 /* Free-roam Speed Blitz / Cash Drop directional badge in the top-center slot when no goal card is shown (drivefeel.js). */
 #rw-fun-nav {
+  contain: layout style;
   position: absolute;
   top: 2.3rem;
   left: 50%;
@@ -2572,6 +2600,7 @@ body:has(#rw-panel:not([hidden])) #stage-line {
 }
 #rw-fun-dist {
   font: 700 0.78rem/1.1 Space, monospace;
+  font-variant-numeric: tabular-nums;
   color: #ffd147;
 }
 #rw-fun-nav.blitz #rw-fun-dist { color: #38d6ff; }
@@ -3206,4 +3235,280 @@ body:has(#rw-panel:not([hidden])) #stage-line {
   #rw-toys .rw-toys-ring { width: 24rem; height: 24rem; }
   #rw-toys .rw-toys-hub { width: 7.2rem; height: 7.2rem; }
   #rw-toys .rw-toy-slice { width: 5.2rem; transform: translate(-50%, -50%) rotate(var(--a)) translateY(-9.4rem) rotate(calc(-1 * var(--a))); }
+}
+
+/* ---- Toy Wheel Online Quick Bar (#rw-toys-mp) ---- */
+#rw-toys .rw-toys-mp {
+  position: absolute;
+  bottom: 2.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 999px;
+  border: 1px solid #45ffd044;
+  background: rgba(7, 15, 27, 0.9);
+  box-shadow: 0 0.5rem 1.8rem #000a;
+}
+#rw-toys .rw-toys-mp[hidden] { display: none; }
+#rw-toys .rw-toys-mp button {
+  padding: 0.38rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid #9ec4e844;
+  background: #102035;
+  color: #eef5fc;
+  font: 700 0.76rem/1.1 Space, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+#rw-toys .rw-toys-mp button:hover,
+#rw-toys .rw-toys-mp button:focus-visible {
+  border-color: var(--mint);
+  color: var(--mint);
+  outline: none;
+}
+
+/* ---- Multiplayer Social Overlay: Convoy Pill, Chat Feed & Quick-Chat Strip ---- */
+/* Prevent #mesh-pill from colliding with top-center HUD (#rw-goal, #rw-fun-nav, #rw-toast.cut). */
+body:has(#roam-world #rw-panel:not([hidden])) #mesh-pill { display: none; }
+body:has(#mesh-pill:not([hidden])) #rw-goal { margin-top: 2.2rem; }
+body:has(#mesh-pill:not([hidden])) #rw-fun-nav { top: 4.3rem; }
+body:has(#mesh-pill:not([hidden])) #rw-top:has(#rw-goal:not([hidden])) ~ #rw-toast { top: 14.2rem; }
+body:has(#mesh-pill:not([hidden])) #rw-top:has(#rw-goal:not([hidden])) ~ #rw-callout { top: 16.5rem; }
+/* Hide free-roam Speed Blitz / Stash Drop pill whenever a goal card (Kasi Crown, MP Race, Duel, Job) is active. */
+#roam-world:has(#rw-goal:not([hidden])) #rw-fun-nav { display: none; }
+.mp-social-overlay {
+  position: absolute;
+  left: 2.6rem;
+  bottom: 18.8rem;
+  z-index: 9;
+  width: min(24rem, 42vw);
+  display: grid;
+  gap: 0.42rem;
+  pointer-events: none;
+  contain: layout style;
+}
+.mp-convoy-pill {
+  justify-self: start;
+  padding: 0.28rem 0.72rem;
+  border-radius: 999px;
+  border: 1px solid #45ffd055;
+  background: rgba(7, 17, 29, 0.84);
+  color: #9fe8ff;
+  font: 700 0.72rem/1.2 Space, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.mp-convoy-pill.active {
+  border-color: var(--mint);
+  color: var(--mint);
+  box-shadow: 0 0 0.9rem #45ffd033;
+}
+.mp-convoy-pill[hidden] { display: none; }
+.mp-chat-feed {
+  display: grid;
+  gap: 0.24rem;
+}
+.mp-chat-feed[hidden] { display: none; }
+.mp-chat-line {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.28rem 0.62rem;
+  border-radius: 0.35rem;
+  border-left: 2px solid #8ea8c6;
+  background: rgba(7, 15, 27, 0.78);
+  color: #e9eef5;
+  font: 500 0.8rem/1.3 Space, sans-serif;
+  overflow-wrap: anywhere;
+}
+.mp-chat-line b {
+  margin-right: 0.45rem;
+  font-weight: 700;
+  color: #9fe8ff;
+}
+.mp-chat-line.tone-gold { border-left-color: #ffce38; }
+.mp-chat-line.tone-gold b { color: #ffce38; }
+.mp-chat-line.tone-mint { border-left-color: var(--mint); }
+.mp-chat-line.tone-mint b { color: var(--mint); }
+.mp-chat-line.tone-pink { border-left-color: #ff6b9d; }
+.mp-chat-line.tone-pink b { color: #ff6b9d; }
+.mp-chat-line.tone-red { border-left-color: #ff5d5d; }
+.mp-chat-line.tone-red b { color: #ff5d5d; }
+.mp-chat-line.is-sys {
+  background: rgba(15, 24, 38, 0.86);
+  color: #ffdf7a;
+}
+.mp-chat-strip {
+  pointer-events: auto;
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 0.55rem;
+  border: 1px solid #9ec4e844;
+  background: rgba(7, 15, 27, 0.94);
+  box-shadow: 0 0.6rem 1.8rem #000a;
+}
+.mp-chat-strip[hidden] { display: none; }
+.mp-quick-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.3rem;
+}
+.mp-quick-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.32rem 0.45rem;
+  border-radius: 0.35rem;
+  border: 1px solid #354c66;
+  background: #102033;
+  color: #eef5fc;
+  font: 600 0.74rem/1.15 Space, sans-serif;
+  cursor: pointer;
+  text-align: left;
+}
+.mp-quick-btn kbd {
+  padding: 0.08rem 0.3rem;
+  border-radius: 0.2rem;
+  background: #1a2e47;
+  color: #ffce38;
+  font: 700 0.68rem/1 Space, sans-serif;
+}
+.mp-quick-btn:hover,
+.mp-quick-btn:focus-visible {
+  border-color: var(--mint);
+  outline: none;
+}
+.mp-chat-input-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 0.32rem;
+}
+.mp-chat-input {
+  min-width: 0;
+  padding: 0.36rem 0.55rem;
+  border-radius: 0.35rem;
+  border: 1px solid #3c546e;
+  background: #0a1421;
+  color: #f0f6fc;
+  font: 500 0.8rem/1.2 Space, sans-serif;
+}
+.mp-send-btn,
+.mp-close-btn {
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.35rem;
+  border: 1px solid #3c546e;
+  background: #162b44;
+  color: #f0f6fc;
+  font: 700 0.74rem/1 Space, sans-serif;
+  cursor: pointer;
+}
+.mp-send-btn:hover { border-color: var(--mint); color: var(--mint); }
+#roam-world:has(#rw-panel:not([hidden])) .mp-social-overlay { display: none; }
+
+/* ---- Online Hub, Live Player Roster, Pin Bar & Podium ---- */
+.mp-hub-col .mp-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+.mp-room-input {
+  flex: 1 1 9rem;
+  min-width: 8rem;
+  padding: 0.42rem 0.6rem;
+  border-radius: 0.35rem;
+  border: 1px solid #3c546e;
+  background: #0a1421;
+  color: #f0f6fc;
+  font: 600 0.86rem/1.2 Space, sans-serif;
+  text-transform: uppercase;
+}
+.mp-lan-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+  align-items: center;
+  margin-top: 0.45rem;
+}
+.mp-roster-row {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.58rem 0.7rem;
+  border-radius: 0.45rem;
+  border: 1px solid #2b415a;
+  background: rgba(9, 19, 32, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+.mp-roster-head {
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  flex-wrap: wrap;
+}
+.mp-dot {
+  width: 0.56rem;
+  height: 0.56rem;
+  border-radius: 50%;
+  background: #7b8798;
+  flex: 0 0 auto;
+}
+.mp-dot.good { background: #31eac4; }
+.mp-dot.fair { background: #ffcf3a; }
+.mp-dot.poor { background: #ff5d5d; }
+.mp-badge {
+  margin-left: auto;
+  padding: 0.14rem 0.46rem;
+  border-radius: 999px;
+  background: #1b2f47;
+  color: #cbd8e8;
+  font: 700 0.68rem/1.2 Space, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.mp-badge.tone-gold { background: #3b2d0a; color: #ffcf3a; }
+.mp-badge.tone-mint { background: #0c3530; color: #45ffd0; }
+.mp-badge.tone-fire, .mp-badge.tone-red { background: #3b1318; color: #ff6b6b; }
+.mp-badge.tone-pink { background: #3b122b; color: #ff6b9d; }
+.mp-badge.tone-purple { background: #271540; color: #cfa2ff; }
+.mp-roster-meta {
+  color: #a9bcd0;
+  font: 500 0.78rem/1.25 Space, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.mp-roster-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+.mp-roster-acts button {
+  padding: 0.28rem 0.55rem;
+  font-size: 0.74rem;
+}
+.mp-podium p {
+  font-variant-numeric: tabular-nums;
+  margin: 0.22rem 0;
+}
+.mp-podium p.is-me {
+  color: #45ffd0;
+  font-weight: 700;
+}
+.mp-podium p.mp-payout {
+  color: #ffce38;
+  font-weight: 700;
+  margin-top: 0.5rem;
+}
+.mp-pin-bar[hidden] { display: none; }
+.mp-act-gold {
+  border-color: #ffce3888;
+  color: #ffdf7a;
+}
+#roam-world.low-gfx .mp-convoy-pill.active { box-shadow: none; }
+@media (max-width: 800px), (max-height: 520px) {
+  .mp-social-overlay { bottom: 11.5rem; width: min(21rem, 86vw); }
 }

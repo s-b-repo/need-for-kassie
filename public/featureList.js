@@ -41,6 +41,8 @@ import { createBoomboxLife } from './boomboxlife.js'
 import { createSpinShowLife } from './spinshowlife.js'
 import { createStreetVoiceLife } from './streetvoicelife.js'
 import { createEncountersLife } from './encounterslife.js'
+import { createMpSocialLife } from './mpSocialLife.js'
+import { createMpArenaLife } from './mpArenaLife.js'
 import { createGoalsLife } from './goalslife.js'
 import { createLessonsLife } from './lessonslife.js'
 
@@ -86,5 +88,7 @@ export const FEATURES = [
   ['spinshow', createSpinShowLife],
   ['streetvoice', createStreetVoiceLife],
   ['encounters', createEncountersLife],
+  ['mpsocial', createMpSocialLife],
+  ['mparena', createMpArenaLife],
   ['goals', createGoalsLife], // last: it counts what the others have finished
 ]

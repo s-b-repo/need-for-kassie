@@ -5,7 +5,28 @@ There are two ways to play with other people:
 - **[Peer races](#peer-races):** race one friend directly, with an invite.
 - **[Online worlds](#online-worlds):** share free roam with up to 70 players, with no game server.
 
-The last section lists [what the game fetches online](#what-the-game-fetches-online) by itself.
+The last section lists [what the game fetches online](#what-the-game-fetches-online) and [installer download security](#instant-1-command-install--download-security).
+
+## Instant 1-Command Install & Download Security
+
+Install or update Need for Kassie in one command with zero manual Node.js setup:
+
+- **Windows (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.ps1 | iex
+  ```
+- **Linux / macOS (Terminal):**
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/s-b-repo/need-for-kassie/main/install.sh | sh
+  ```
+
+Both installers (`install.sh`, `install.ps1`) and the self-healing launchers (`run.sh`, `run.bat`) enforce:
+
+- **Strict HTTPS (TLS 1.2+) & URL origin allowlist:** downloads are restricted exclusively to `https://api.github.com/repos/s-b-repo/need-for-kassie/`, `https://github.com/s-b-repo/need-for-kassie/releases/download/`, `https://objects.githubusercontent.com/`, and `https://nodejs.org/dist/`. Any non-HTTPS URL, embedded credentials, path traversal (`..`), or off-origin download is refused (`--proto =https --proto-redir =https --tlsv1.2` in `curl`; TLS 1.2/1.3 in PowerShell).
+- **Fail-closed SHA-256 verification:** release archives are verified against release `SHA256SUMS*.txt` and portable Node.js 24 LTS binaries are verified against `SHASUMS256.txt` before extraction. A missing checksum fails closed unless you explicitly opt in with `--allow-unverified` (Linux/macOS) or `$env:NFK_ALLOW_UNVERIFIED=1` (Windows); a checksum mismatch is always rejected.
+- **Archive traversal & symlink escape guard:** `.tar.gz` and `.zip` archives are inspected prior to extraction to reject absolute paths, drive-letter paths, `..` zip-slip entries, special device nodes, and symlinks or hardlinks escaping the extraction directory.
+- **Private temp directories & runtime reuse:** installers run with `umask 077` / private temp directories cleaned on `EXIT`/`INT`/`TERM` traps and reuse an existing verified `.node` Node.js 20+/24 runtime across updates without re-downloading.
+- **Hardened local server & desktop window:** `play.mjs` enforces loopback-only HTTP/WebSocket binding, `Origin` + per-launch capability token checks, WebSocket connection/message rate limits, symlink-contained static file serving under `public/`, weak `ETag` + `304 Not Modified` caching, gzip compression, and strict security headers (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, `Permissions-Policy`). `desktop/main.cjs` enforces `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, blocks non-local navigation/redirects/webviews, and denies unnecessary browser permissions.
 
 ## Peer races
 
@@ -41,25 +62,85 @@ BitTorrent client does. The bridge refuses to start until the page sends `consen
 
 ### How a player joins a world
 
-1. **DNS.** The bootstrap routers (`router.bittorrent.com`, `dht.transmissionbt.com`,
-   `router.utorrent.com`) are looked up over HTTPS at Cloudflare, Google and Quad9. An address is used
-   only if two resolvers return it. Nothing is asked of the local resolver. (`net/doh.mjs`; Quad9 takes
-   the RFC 8484 wire format over HTTP/2.)
-2. **DHT.** The player joins the Mainline DHT (BEP 5). Nodes saved from the last session
-   (`~/.config/need-for-kassie/dht-nodes.json`) speed this up. The player then looks up the lobby key
-   `sha1('nfk-mesh-1|<compat>|lobby')`. `compat` is the protocol, the game version and the map-pack
-   stamp, so only identical builds meet. (`net/dht.mjs`)
-3. **Handshakes.** It opens encrypted sessions with up to 12 of the players found. (`net/session.mjs`)
-4. **Records.** Each player sends its own signed record: its addresses, its world, how full that world
-   is, and whether it relays. Players then exchange more records, BitTorrent style; a record is signed by
-   its subject, so whoever passes it on cannot change it. (`net/records.mjs`)
-5. **A random world nearby.** The player pings the players it reached and joins one of the open worlds
-   at random among those whose member answers quickly (within 120 ms, or 1.5 times the fastest), so
-   players meet anyone, not always the same crowd. A world holds 70 players. If no world has room, it
-   starts one and announces it.
-6. **Introductions.** The member it joined through vouches for it to the others. It then reaches each
-   of them directly, or by an introduction in which both sides send at once to open their routers, or
-   through a relay. (`net/mesh.mjs`)
+Need for Kassie supports five serverless P2P transport modes covering local Wi-Fi, open internet
+(including behind symmetric CGNAT), multi-hop onion circuits, and full I2P `.b32.i2p` tunnels:
+
+1. **Instant LAN / Wi-Fi discovery (`net/lan.mjs`).** Before waiting on the internet, the game sends a
+   local UDPv4 multicast (`239.255.77.77:42779`, TTL 1) and subnet broadcast probe carrying a signed
+   record and `roomHash`. Two PCs on the same Wi-Fi or hotspot verify each other's Ed25519 signature +
+   proof of work, pin the peer address to the packet's actual local source IP, and connect directly in
+   milliseconds. Players can also select **LAN Wi-Fi** mode (including under `--offline`) to play locally
+   with zero DoH/DHT traffic. Private addresses are accepted *only* from this local subnet listener —
+   `net/addr.mjs` `isPublic()` remains strict for DHT, PEX, and I2P.
+2. **Signed NetDB Gossip & Universal `nfk1:` Invite Tickets (`net/netdb.mjs`).** Every mesh node runs
+   an I2P-style decentralized peer NetDB (`~/.config/need-for-kassie/netdb.json`, mode `0600`) that
+   stores Ed25519+PoW verified signed peer records (advertising each peer's X25519 `onion` key,
+   volunteer `relay` status, and optional `.b32.i2p` tunnel) with TTL pruning and a `/16` subnet
+   anti-eclipse cap (`maxPerSubnet16 = 6`). Connected peers periodically gossip signed NetDB batches
+   (`k: 'netdb'`, room-isolated for private rooms) so peers stay discoverable even if DHT routers are
+   slow or unreachable. Any player can click **Copy Invite Ticket** to share a compact `nfk1:<base64url>`
+   ticket (`<= 1200` chars) encoding their room code, `compat` tag, direct endpoints, volunteer onion
+   relays, and/or `.b32.i2p` address for one-paste joining across the internet.
+3. **DNS & Mainline DHT (`net/doh.mjs`, `net/dht.mjs`).** For Internet P2P and Private Rooms, bootstrap
+   routers (`router.bittorrent.com`, `dht.transmissionbt.com`, `router.utorrent.com`) are looked up
+   over HTTPS at Cloudflare, Google and Quad9 (2-of-3 quorum; Quad9 uses RFC 8484 wire format over
+   HTTP/2). Nodes saved in `~/.config/need-for-kassie/dht-nodes.json` accelerate startup. Lobby keys
+   use `sha1('nfk-mesh-1|<compat>|lobby')` or `sha1('nfk-mesh-1|<compat>|room|<ROOM>')`.
+4. **Post-Quantum Handshakes & NAT Reflection (`net/session.mjs`, `net/mesh.mjs`).** Players open
+   hybrid post-quantum (`X25519 + ML-KEM-768`) mutually authenticated sessions. Peers reflect observed
+   UDP endpoints (`you`) during record exchange so each node detects cone vs. symmetric CGNAT and
+   automatically escalates unreachable routes.
+5. **Multi-Hop Onion Relay (`net/onion.mjs`).** Two players behind strict symmetric CGNAT (or anyone
+   selecting **Onion Relay** mode) route traffic through volunteer internet peers using layered
+   `X25519 + HKDF-SHA256 + ChaCha20-Poly1305` onion cells (`ONION_MAGIC = 0x4f`, 1024-packet sliding
+   replay window, AEAD-layered return paths, per-circuit rate limits, and MTU-safe chunking under
+   1452 B). Each hop peels only its own routing header and never sees inner plaintext gameplay or both
+   endpoints simultaneously; the inner session remains end-to-end post-quantum encrypted.
+6. **Full Bidirectional I2P Only (`.b32.i2p`) Transport (`net/i2p.mjs`).** Players running a local I2P
+   router (`i2pd` or Java I2P with SAM v3 on `127.0.0.1:7656`) can choose **I2P Only** (also available
+   under `--offline`). In `i2pOnly` mode, the mesh binds **zero clearnet UDP sockets** and skips DoH
+   and BitTorrent DHT completely — zero clearnet IP exposure. Peer discovery, `NAMING LOOKUP`
+   (including `ME` for the canonical `.b32.i2p` address with SHA-256 base32 pinning), and all live
+   encrypted gameplay frames (`NFK1` binary datagrams `<= 1536` B) run bidirectionally over local
+   loopback SAM v3 tunnels. Hybrid Internet + I2P mode bridges clearnet peers and `.b32.i2p` peers in
+   the same world.
+7. **Built-in Native Cloudflare Quick Tunnel P2P Failover (`net/cfnative.mjs`, `net/capnp.mjs`, `net/tunnel.mjs`).**
+   When a host enables **Cloudflare Tunnel Failover** (or clicks **Spin up CF Tunnel** in the Online
+   Hub / **F7**), the game binds a strictly loopback-only WebSocket bridge (`127.0.0.1:0`,
+   `/nfk-p2p?t=<24-hex-token>`, constant-time verified). With **zero external binary required**, the
+   built-in pure Node.js Quick Tunnel client (`net/cfnative.mjs` + `net/capnp.mjs`) provisions an
+   ephemeral `https://<id>.trycloudflare.com` tunnel via `POST https://api.trycloudflare.com/tunnel`,
+   discovers Cloudflare edge nodes via DNS SRV `_v2-origintunneld._tcp.argotunnel.com`, connects
+   outbound TLS 1.3 (`ALPN: h2`, SNI `h2.cftunnel.com`, port `7844`) running an HTTP/2 reverse server
+   (`http2.performServerHandshake`), authenticates with Cap'n Proto RPC
+   (`RegistrationServer.registerConnection`), and bridges incoming WebSocket upgrade streams directly
+   to the local loopback WS server. If an external `cloudflared` binary is installed (`PATH` or
+   `NFK_CLOUDFLARED`), `engine: 'auto'` seamlessly uses it (adding QUIC support) and falls back to the
+   built-in native port whenever `cloudflared` is absent. The live `{ url, token, peer }` failover is
+   embedded directly inside **Copy Invite Ticket** (`nfk1:...`). When a friend joins using the ticket,
+   the mesh tries **LAN → Direct UDP → Multi-Hop Onion → I2P** first; if strict firewalls or CGNAT
+   blackhole all UDP within `4.5 s`, it automatically fails over to `wss://<id>.trycloudflare.com/nfk-p2p`
+   over HTTPS port 443. The tunnel carries the exact same end-to-end **X25519 + ML-KEM-768**
+   `session.mjs` frames pinned to the host's Ed25519 ID, so Cloudflare's edge cannot read or forge
+   gameplay traffic. Strictly disabled in **I2P Only**, **LAN Wi-Fi**, and `--offline` modes.
+
+### Vivid remote car sync & structured multiplayer events
+
+- **Compact FX state (`net/bridge.mjs`, `public/meshcars.js`, `public/mpFx.js`):** Alongside position,
+  heading, velocity and build, states optionally carry a compact 12-bit `fx` bitmask (boost flames,
+  overdrive surge, brake lamps, drifting, headlights, brights flash, hazards, left/right indicators,
+  KSS blue-light strobe, stealth lights-out, kinetic shunt) plus quantized steering (`st`), bonnet
+  damage (`dmg`), exhaust backfire (`bf`) and underglow pattern (`gm`). Remote cars emit pooled drift
+  smoke, backfire pops, distance-attenuated stereo horns, and net-safe clamped car-to-car collision /
+  shunt impulses (`<= 14 m/s`, verified inside `anticheat.js` bounds).
+- **Per-channel structured events (`net/protocol.mjs`, `public/mpTransport.js`):** Multiplayer mode
+  envelopes (`mp-race-*`, `mp-duel-*`, `mp-crown-*`, `mp-convoy-*`, `mp-spin-hype`, `mp-shunt`,
+  `mp-chat`, `mp-horn`, `mp-ping`, `mp-ack`, `mp-sync-*`) travel inside `mesh-world-event` (`<= 960 B`
+  JSON, depth `<= 5`, prototype-key & XSS/bidi/URI-scheme sanitized, sender pinned to the authenticated
+  Ed25519 peer ID). `net/mesh.mjs` applies independent per-channel rate buckets (`gameplay` 8/s burst 20,
+  `social` 2/s burst 6, `control` 6/s burst 12) so chat or horn bursts never starve race/crown traffic,
+  and `net/bridge.mjs` supports unicast `to` routing for 1v1 events. Keepalive pings track live EWMA RTT
+  every 5 seconds for all world members.
 
 ### Layers of protection
 
@@ -73,7 +154,9 @@ BitTorrent client does. The bridge refuses to start until the page sends `consen
 | ChaCha20-Poly1305 frames, 1024-frame replay window, keys per direction | Tampering, replay, reflection |
 | Strict message shapes, 40 KB message cap (a welcome carries up to 70 records of about 400 bytes), sealed fragments with bounded reassembly, fail-closed depth and prototype-key checks (including arrays) on `mesh-world-event` | Parser abuse, prototype pollution, memory exhaustion |
 | Expected peer-ID checks on connect, live-session overwrite guards, room-isolated `joinRandom()` filtering and idempotent `close()` teardown | Session clobbering, cross-room leakage, zombie worlds |
-| Optional loopback-only (`127.0.0.1` / `::1`) I2P SAM v3 discovery with streaming oversized-datagram discard and strict signed-record allow-listing (`net/i2p.mjs`) | SAM control-line injection, gameplay-packet smuggling over I2P |
+| Optional loopback-only (`127.0.0.1` / `::1`) I2P SAM v3 bidirectional transport with streaming oversized-datagram discard, `.b32.i2p` SHA-256 lookup pinning, and strict signed-record / `NFK1` frame validation (`net/i2p.mjs`) | SAM control-line injection, destination spoofing, clearnet IP leak in `i2pOnly` mode |
+| Multi-hop X25519 + HKDF-SHA256 + ChaCha20-Poly1305 onion circuits (`net/onion.mjs`) with 1024-packet replay windows, return-source pinning, per-circuit rate limits, and `/16` NetDB anti-eclipse caps (`net/netdb.mjs`) | Relay eavesdropping, relay traffic amplification, replay attacks, Sybil `/16` NetDB eclipse |
+| Optional Cloudflare Quick Tunnel failover (`net/tunnel.mjs`) strictly allowlisting `https://*.trycloudflare.com`, constant-time 96-bit `/nfk-p2p?t=` capability tokens, per-connection rate/frame caps, E2E post-quantum `session.mjs` framing, and guaranteed child teardown (disabled in `i2pOnly`/`lanOnly`/`--offline`) | SSRF to arbitrary hosts, scanner attachment, Cloudflare edge eavesdropping, orphan `cloudflared` processes, clearnet leaks |
 | Per-session incoming limits (states 30 a second, other messages 10); a welcome or full only from the member asked; one 'you' address vote per peer | Floods, a stranger answering a join, address poisoning |
 | Half-open handshakes expire after 5 s, strangers' half-open answers are capped at 32, all HELLOs share one budget (40 a second), a peer holds at most 4 links, and eviction never removes a world member | Slot exhaustion by strangers |
 | Both sides dialling at once: the larger id answers, the smaller keeps its own dial | Crossed sessions after a hole punch |
@@ -87,15 +170,23 @@ strips unknown fields, keeps only the model's own build parts, refuses builds th
 allow, and clears held states without advancing the sequence when validation fails. A state the
 20-a-second limit skips passes its shots on to the next one.
 
-### Optional I2P SAM v3 discovery
+### Full I2P SAM v3 transport (`I2P Only` & hybrid)
 
-Players who run a local I2P router can supply its loopback SAM v3 port (for example `7656`) in the
-online dialog or under **F7** (`net/i2p.mjs`). I2P is strictly opt-in and **discovery-only**: it
-exchanges compact signed peer records (`net/records.mjs`) over `127.0.0.1` or `::1` and feeds
-verified records into the mesh address book (`net/bridge.mjs`). Gameplay packets (`mesh-car`,
-positions, shots, chat, world events and guild payloads) are never sent or accepted over I2P.
-Oversized SAM datagrams are discarded in streaming fashion without buffering untrusted bytes as SAM
-control lines, and an unreachable SAM bridge degrades cleanly without disturbing regular multiplayer.
+Players who run a local I2P router (`i2pd` or Java I2P) can supply its loopback SAM v3 port (default
+`7656`) in the online lobby, Online Hub (`U`), or **F7** (`net/i2p.mjs`). I2P is strictly opt-in and
+always loopback-only (`127.0.0.1` or `::1`):
+
+- **I2P Only (`.b32.i2p`):** Binds **zero** clearnet UDP sockets and skips DoH and BitTorrent DHT
+  completely. Both signed peer records and live encrypted gameplay frames (`NFK1` binary datagrams up
+  to 1536 B carrying post-quantum `session.mjs` frames or onion cells) flow bidirectionally over SAM
+  v3. Share your `.b32.i2p` address or an `nfk1:` Universal Invite Ticket to play with zero clearnet
+  IP exposure.
+- **Hybrid Internet + I2P:** Exchanges verified signed peer records over I2P alongside clearnet
+  NetDB/DHT and lets clearnet and `.b32.i2p` peers meet in the same world.
+- **Framing & anti-spoof hardening:** Oversized SAM datagrams are discarded in streaming fashion
+  without buffering untrusted bytes as SAM control lines (`#48`), `NAMING LOOKUP` replies for 52-char
+  `.b32.i2p` addresses are SHA-256 pinned to their returned destination, and an unreachable SAM bridge
+  degrades cleanly without disturbing regular multiplayer.
 
 ### Seventy players
 
@@ -157,6 +248,7 @@ for consent over the running world; "Not now" and × close only the question.
 | File | What |
 | --- | --- |
 | `~/.config/need-for-kassie/dht-nodes.json` | Up to 64 public DHT node addresses from the last session (mode 0600) |
+| `~/.config/need-for-kassie/netdb.json` | Verified Ed25519+PoW signed NetDB peer & volunteer relay records with `/16` anti-eclipse cap (mode 0600, atomic rename) |
 
 The player's key is made fresh, in memory, each time they go online (about a second of proof of work),
 and never saved. Builds before 2026-12-19 kept one in `mesh-identity.json` there; it is no longer read.
