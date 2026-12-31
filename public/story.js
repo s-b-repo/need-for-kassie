@@ -2,10 +2,10 @@ import { activeStorage } from './accounts.js'
 import { tracks } from './model.js'
 import { wallet, money } from './career.js'
 import { createReputation } from './reputation.js'
-import { acts, cast, chapters, choices, missions, resolve, needs, shown, spoken, ending, court, courtCase, dealOutcome, sceneOf } from './saga.js'
+import { acts, cast, chapters, choices, missions, resolve, needs, shown, spoken, ending, allEndings, court, courtCase, dealOutcome, probationOffer, probationOutcome, sceneOf } from './saga.js'
 import { blueside } from './blueside.js'
 import { earned, leftBy } from './legacy.js'
-import { replies, nature, NATURE, sprints, foes, answerTime, QUICK, COMBO, createDirector, createView, allowed, setState, checkpoint, resume, collect } from './missionbeats.js'
+import { replies, nature, NATURE, sprints, foes, sprintBonus, showdownBonus, bossSignature, answerTime, QUICK, COMBO, createDirector, createView, allowed, setState, checkpoint, resume, collect } from './missionbeats.js'
 
 // The whole campaign lives in saga.js: three acts, their chapters, the scenes between them and the two choices.
 // Sprints carry a course and the rival's pace in m/s. Showdowns carry a foe. Drives name an open-world mission.
@@ -126,6 +126,33 @@ function fighter(rival,boss){
   </svg>`
 }
 
+// Pure showdown boss pattern helper so each of the 4 bosses has a distinct signature move (testable in Node).
+// Returns { expected, trap, armourCharge, oilWindow, cue, prompt, ms, dmg } where expected is 0 (Strike), 1 (Block), 2 (Feint), or -2 (Hold back / Bribe trap).
+export function bossStep(foeName, { turn = 0, opening = false, doublePending = false, armourBlocks = 0, hits = 5, foe = 5 } = {}, random = Math.random) {
+  const baseMs = answerTime(hits, foe)
+  if (opening) {
+    if (foeName === 'Steel' && (turn % 2 === 1 || random() < 0.45)) {
+      return { expected: 0, oilWindow: true, trap: false, armourCharge: false, cue: 'Steel slips in the cutting oil — FLASH WINDOW!', prompt: 'DOUBLE STRIKE  /  J', ms: Math.max(780, Math.round(baseMs * 0.85)), dmg: 2 }
+    }
+    return { expected: 0, oilWindow: false, trap: false, armourCharge: false, cue: null, prompt: 'Strike  /  J', ms: baseMs, dmg: 1 }
+  }
+  if (foeName === 'Fuse' && doublePending) {
+    return { expected: 1, oilWindow: false, trap: false, armourCharge: false, cue: 'Fuse snaps a fast SECOND swing!', prompt: 'Block fast  /  K', ms: Math.max(820, Math.round(baseMs * 0.82)), dmg: 1 }
+  }
+  if (foeName === 'Chrome' && turn >= 1 && (turn % 3 === 1 || random() < 0.28)) {
+    return { expected: -2, oilWindow: false, trap: true, armourCharge: false, cue: 'Chrome flashes a cash envelope — BRIBE FEINT! Hold back!', prompt: 'HOLD BACK (do not click)', ms: Math.max(950, Math.round(baseMs * 0.95)), dmg: 1 }
+  }
+  if (foeName === 'Koos' && (armourBlocks === 1 || (turn >= 1 && (turn % 2 === 1 || random() < 0.45)))) {
+    const second = armourBlocks === 1
+    return { expected: 1, oilWindow: false, trap: false, armourCharge: true, cue: second ? 'Second heavy impact — BLOCK AGAIN to stagger Koos!' : 'Koos revs his armoured charge — brace for a DOUBLE BLOCK!', prompt: second ? 'Stagger block  /  K' : 'Block charge  /  K', ms: baseMs, dmg: 1 }
+  }
+  const expected = turn === 0 ? 1 : turn === 1 ? 2 : random() < 0.5 ? 1 : 2
+  return { expected, oilWindow: false, trap: false, armourCharge: false, cue: null, prompt: ['Strike', 'Block', 'Feint'][expected] + '  /  ' + 'JKL'[expected], ms: baseMs, dmg: 1 }
+}
+
+// Post-story Fight Club rematch payouts for the 4 bosses.
+export const REMATCH_PAY = { Fuse: 10000, Chrome: 20000, Koos: 30000, Steel: 40000 }
+
 // voice: (id) => seconds | undefined, plays a cut-scene line's clip (soundstage.js scene); voice(null) stops it.
 // world: () => ({ renderer, scene, anchor }) | null, the game's view round the car, for 'world' cut scenes.
 // Both are optional: without voice the scenes are text, and without world a 'world' scene plays as text.
@@ -137,7 +164,9 @@ export function campaign({race,exit,roam,voice=null,world=null}){
   document.querySelector('main').append(root)
   const find=id=>root.querySelector('#sk-'+id)
   // screen, scenePos and sceneLen are read by the scripted checks through window.kassieStory.
-  let progress=0,selected=0,frame=0,action=null,saveError=false,flags={},onKey=null,screen='hidden',scenePos=0,sceneLen=0
+  let progress=0,selected=0,frame=0,action=null,saveError=false,flags={},whatIf=null,onKey=null,screen='hidden',scenePos=0,sceneLen=0
+  let sprintRun=null,fightRun=null
+  const activeFlags=()=>whatIf??flags
   // Story progress and choices are saved per local profile (accounts.js): the active
   // profile's namespaced storage. Switching profile reloads the page, so this is stable.
   let store
@@ -186,10 +215,19 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     try{
       if(!ride||ride.id!==chapter.id||s.time<ride.time-1){
         quit()
+        sprintRun={id:chapter.id,hits:0,wasHit:false,minLead:Infinity,halfLead:null}
         const beats=sprints[chapter.id]
         if(!beats)return
         const colours=Object.fromEntries(Object.entries(cast).map(([k,c])=>[k,c.colour]))
         ride={id:chapter.id,time:s.time,talk:createDirector(beats,{ok:allowed,delay:2.5}),view:createView(document.body,{colours})}
+      }
+      if(sprintRun&&sprintRun.id===chapter.id){
+        if(s.hit&&!sprintRun.wasHit)sprintRun.hits++
+        sprintRun.wasHit=!!s.hit
+        if(s.progress>=0.5){
+          if(sprintRun.halfLead===null)sprintRun.halfLead=s.lead??0
+          sprintRun.minLead=Math.min(sprintRun.minLead,s.lead??0)
+        }
       }
       const dt=Math.min(.25,Math.max(0,s.time-ride.time))
       ride.time=s.time
@@ -227,40 +265,58 @@ export function campaign({race,exit,roam,voice=null,world=null}){
   }
   // What the player chose, for the epilogue card.
   function summary(){
-    const bits=[]
-    if(flags.trust)bits.push(flags.trust==='kss'?'Trusted the KSS':'Trusted the street')
-    if(flags.koos)bits.push(flags.koos==='spared'?'Spared Koos':'Left Koos')
+    const cur=activeFlags(),bits=[]
+    if(cur.trust)bits.push(cur.trust==='kss'?'Trusted the KSS':'Trusted the street')
+    if(cur.koos)bits.push(cur.koos==='spared'?'Spared Koos':'Left Koos')
     const way=nature(tones)
     if(way)bits.push(way==='heart'?'Spoke from the heart':'Spoke with fire')
+    if(whatIf)bits.push('What If preview')
     return bits.join(' • ')||'All chapters unlocked'
   }
   function menu(){
+    const cur=activeFlags()
     const complete=selected===stages.length
-    const s=complete?null:resolve(stages[selected],flags)
-    const end=complete?ending(flags):null
+    const s=complete?null:resolve(stages[selected],cur)
+    const end=complete?ending(cur):null
     const act=complete?acts.at(-1):acts.find(a=>a.n===s.act)
     const until=acts.find(a=>a.n===act.n+1)?.from??stages.length
     const next=complete?'Return to garage':s.foe?'Start fight':s.roam?'Start drive':s.police?'Start police heat':'Start sprint'
     const stamp=complete?'Epilogue':'Act '+roman(s.act)+' &nbsp; / &nbsp; '+num(selected)+' &nbsp; / &nbsp; '+tag(s)
     const prize=complete?summary():wallet.paid('story:'+s.id)?'Replay • Reward collected':s.prize?money(s.prize)+' + '+s.reward:s.reward
+    const bonusDef=complete?null:s.foe?showdownBonus(s.foe):s.track!==undefined?sprintBonus(s.id):null
+    const bonusDone=!complete&&wallet.paid('bonus:'+s.id)
+    const sig=!complete&&s.foe?bossSignature(s.foe):null
+    const prob=probationOffer({progress,...blueside.summary()})
+    const beatenFoes=stages.filter((st,i)=>st.foe&&i<progress)
+    const whatIfBar=progress===stages.length?`<div class="sk-whatif"><small>What If branch replay (safe — never wipes save):</small>
+      <button id="sk-wi-koos">Koos: ${cur.koos==='left'?'Left':'Spared'}</button>
+      <button id="sk-wi-trust">Trust: ${cur.trust==='street'?'Street':'KSS'}</button>
+      ${whatIf?'<button id="sk-wi-reset">Reset to my save</button>':''}</div>`:''
+    const rematchBar=beatenFoes.length?`<div class="sk-rematch"><small>Fight Club Rematch:</small>
+      ${beatenFoes.map(st=>`<button data-rematch="${st.id}">${escape(st.foe)} (${money(REMATCH_PAY[st.foe]??15000)})</button>`).join('')}</div>`:''
     display(`
       <div class="sk-shadow"></div>
       ${portrait(progress)}
       <div class="sk-card">
         <label><em></em>${stamp} &nbsp; • &nbsp; ${escape(complete?end.place:s.place)}</label>
-        <h2>${escape(complete?end.title:s.title)}</h2>
+        <h2>${escape(complete?end.title:s.title)}${bonusDone?' ★':''}</h2>
         <p>${escape(complete?[end.text,NATURE[nature(tones)]].filter(Boolean).join(' '):s.story)}</p>
         <div class="sk-quote">${escape(complete?end.quote:s.quote)}<small>— ${escape(complete?end.speaker:s.speaker==='gogo'?'A gogo in Dube':s.speaker)}</small></div>
         <div class="sk-goal"><label>${complete?'Story complete':'Objective'}</label>
         <b>${complete?'Maseko Motor Works':escape(goal(s))}</b><small>${escape(prize)}</small></div>
+        ${sig?`<p class="sk-earned">Boss signature: ${escape(sig.name)} — ${escape(sig.desc)}</p>`:''}
+        ${bonusDef?`<p class="sk-earned">${bonusDone?'★ Gold Star earned: ':'☆ Side goal (+'+money(bonusDef.pay)+'): '}${escape(bonusDef.label)}</p>`:''}
         <p class="sk-earned">${escape(complete?'What it left you works in free roam: Papers (F10), under Story.':s.reward+' in free roam: '+earned(s.id))}</p>
         <button class="sk-primary" id="sk-play">${next} &nbsp; ›</button>
+        ${prob?'<button id="sk-probation">Captain Mokoena’s KSS Probation Offer &nbsp; ›</button>':''}
+        ${whatIfBar}
+        ${rematchBar}
       </div>
       <div class="sk-sequence">
         <div class="sk-acts">${acts.map(a=>`<button data-act="${a.n}" ${a.from>progress?'disabled':''} aria-current="${a===act}">
           <label>Act ${roman(a.n)}</label><span>${escape(a.title)}</span></button>`).join('')}</div>
-        ${stages.slice(act.from,until).map((stage,k)=>{const i=act.from+k;return `<button data-stage="${i}" ${i>progress?'disabled':''} aria-current="${selected===i}">
-        <label>${num(i)} &nbsp; / &nbsp; ${tag(resolve(stage,flags))}</label><span>${escape(stage.short)}</span>${i<progress?'<b>✓</b>':''}
+        ${stages.slice(act.from,until).map((stage,k)=>{const i=act.from+k,star=wallet.paid('bonus:'+stage.id);return `<button data-stage="${i}" ${i>progress?'disabled':''} aria-current="${selected===i}">
+        <label>${num(i)} &nbsp; / &nbsp; ${tag(resolve(stage,cur))}</label><span>${escape(stage.short)}</span>${star?'<b>★</b>':i<progress?'<b>✓</b>':''}
         </button>`}).join('')}
       </div>
       ${progress===stages.length&&!complete?'<button id="sk-ending">Epilogue ›</button>':''}
@@ -273,6 +329,14 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       selected=progress>=a.from&&progress<to?progress:a.from
       menu()
     }
+    if(find('wi-koos'))find('wi-koos').onclick=()=>{const c=activeFlags();whatIf={...c,koos:c.koos==='left'?'spared':'left'};menu()}
+    if(find('wi-trust'))find('wi-trust').onclick=()=>{const c=activeFlags();whatIf={...c,trust:c.trust==='street'?'kss':'street'};menu()}
+    if(find('wi-reset'))find('wi-reset').onclick=()=>{whatIf=null;menu()}
+    for(const el of root.querySelectorAll('[data-rematch]'))el.onclick=()=>{
+      const st=stages.find(x=>x.id===el.dataset.rematch)
+      if(st)fight(resolve(st,cur),{rematch:true})
+    }
+    if(find('probation'))find('probation').onclick=()=>{runProbation(prob).catch(()=>menu())}
     if(find('ending'))find('ending').onclick=open
     find('play').onclick=complete?()=>{hide();exit()}:()=>play()
   }
@@ -414,13 +478,14 @@ export function campaign({race,exit,roam,voice=null,world=null}){
   },true)
   // again: carry on from the last stop made in a drive (missionbeats.js checkpoint), past the intro.
   function play(again=false){
-    const base=stages[selected]
+    const base=stages[selected],cur=activeFlags()
     // A save from before the choices existed is asked here, before the first chapter that depends on one.
-    const missing=needs(base).find(k=>!flags[k])
+    const missing=!whatIf&&needs(base).find(k=>!flags[k])
     if(missing)return choose(missing,()=>play(again))
-    const s=resolve(base,flags)
+    const s=resolve(base,cur)
     const begin=()=>{
-      setState({flags,tone:nature(tones),rating:rating()})
+      sprintRun=null;fightRun=null
+      setState({flags:cur,tone:nature(tones),rating:rating()})
       resume(again)
       if(s.foe)fight(s)
       else if(s.roam){hide();roam(s.roam,s.vehicle??null)}
@@ -433,7 +498,7 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     const opening=acts.find(a=>a.from===selected)
     const said=[...(s.intro??[])]
     if(replies[s.id])said.splice(replies[s.id].at,0,{id:s.id,reply:replies[s.id]})
-    const lines=said.filter(l=>l.reply||shown(l,flags))
+    const lines=said.filter(l=>l.reply||shown(l,cur))
     scene(opening?[{act:opening},...lines]:lines,begin,s)
   }
   // ---- the court (saga.js court): a bust at the first race goes before the magistrate ----------------
@@ -456,9 +521,9 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     await new Promise(done=>scene(sc.lines,done,{...s,title:sc.title?.title??s.title}))
   }
   // The deal, asked like a story choice: 1 or 2. Resolves with the option's value.
-  function deal(s){
+  function deal(s,dealDef=court.deal){
     return new Promise(answer=>{
-      const c=court.deal
+      const c=dealDef
       display(`<div class="sk-shadow sk-dark"></div>${portrait(progress)}
         <div class="sk-choice"><label><em></em>The deal &nbsp; • &nbsp; ${escape(s.title)}</label>
           <h2>${escape(c.prompt)}</h2>
@@ -481,6 +546,24 @@ export function campaign({race,exit,roam,voice=null,world=null}){
         return true
       }
     })
+  }
+  async function runProbation(prob){
+    const s=stages.find(x=>x.id==='homecoming')??stages[0]
+    const play1=async id=>{const sc=sceneOf(id,{rating:rating(),captain:true});if(sc)await cutscene(sc,s)}
+    await play1(prob.scene)
+    const o=probationOutcome(await deal(s,prob.deal))
+    if(o){
+      await play1(o.scene)
+      if(o.join)blueside.join('probation')
+      display(`<div class="sk-shadow"></div>${portrait(progress)}
+        <div class="sk-card">
+        <label><em></em>KSS Central &nbsp; • &nbsp; Captain Mokoena</label>
+        <h2>${o.join?'Probation signed':'Independent'}</h2>
+        <p>${escape(o.result)}</p>
+        <button class="sk-primary" id="sk-chapters">Back to Story &nbsp; ›</button></div>`)
+      screen='result'
+      find('chapters').onclick=menu
+    }
   }
   // Mokoena is a captain from Act II, or once the blue side has made Kestrel.
   const captain=()=>progress>=(acts.find(a=>a.n===2)?.from??Infinity)||(blueside.summary().rank??0)>=3
@@ -537,8 +620,10 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       // The first win of a chapter is talked about on the street (reputation.js). A replay is not.
       if(!replay)try{createReputation(store).note('chapter',{id:s.id})}catch{}
     }
-    // The side goal of a drive, paid once. The last word of a lost chapter is said on its card.
-    const side=won?run?.bonus:null
+    // The side goal of a drive, sprint or showdown, paid once with a Gold Star stamp.
+    const sb=won&&s.track!==undefined?sprintBonus(s.id):null
+    const fb=won&&s.foe?showdownBonus(s.foe):null
+    const side=won?(run?.bonus??(sb?{label:sb.label,pay:sb.pay,kept:!!sb.keep(sprintRun??{hits:0,halfLead:0,minLead:0})}:fb?{label:fb.label,pay:fb.pay,kept:!!fb.keep(fightRun??{})}:null)):null
     const first=!!side?.kept&&wallet.award('bonus:'+s.id,side.pay,'Side goal · '+s.title)
     const fail=won?null:s.foe?foes[s.foe]?.fail:s.roam?run?.line:sprints[s.id]?.fail[bust?.busted?'bust':'time']
     const from=won||!s.roam?null:checkpoint(s.roam)
@@ -571,8 +656,9 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     }
     if(!won)return card()
     // A won chapter plays its outro, then asks its choice if it has one not yet made, then shows the card.
-    const after=()=>base.choice&&!flags[base.choice]?choose(base.choice,card):card()
-    scene((s.outro??[]).filter(l=>shown(l,flags)),after,s)
+    const cur=activeFlags()
+    const after=()=>!whatIf&&base.choice&&!flags[base.choice]?choose(base.choice,card):card()
+    scene((s.outro??[]).filter(l=>shown(l,cur)),after,s)
   }
   const moves=['Strike','Block','Feint']
   window.addEventListener('keydown',e=>{
@@ -582,14 +668,13 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     e.preventDefault()
     action(index)
   })
-  // A showdown. The foe attacks, guards or drops his hands; the answer is marked, and the time for it shortens
-  // as he weakens. Quick answers in a row make the next strike count double. Knocked down once, Sbu can get up.
-  function fight(s){
-    const boss=s.hits>3,them=foes[s.foe]??{}
+  // A showdown. Each of the 4 bosses brings a signature mechanic (bossStep). Supports post-story Fight Club Rematch.
+  function fight(s,{rematch=false}={}){
+    const boss=s.hits>3,them=foes[s.foe]??{},sig=bossSignature(s.foe)
     const pick=list=>list?.length?list[Math.floor(Math.random()*list.length)]:null
     const health=(name,id)=>`<div class="sk-health"><strong>${name}</strong><div><div id="sk-${id}"></div></div></div>`
     display(`<div class="sk-duel">
-      <div class="sk-stats">${health('Sbu','hp')}<strong>VS</strong>${health(s.foe,'foe')}</div>
+      <div class="sk-stats">${health('Sbu','hp')}<strong>VS</strong>${health(s.foe+(rematch?' (Rematch)':''),'foe')}</div>
       <div id="sk-arena">${fighter(false)}${fighter(true,boss)}</div>
       <div class="sk-command"><small id="sk-hint"></small><strong id="sk-move" aria-live="polite"></strong>
         <div><div id="sk-time"></div></div>
@@ -602,6 +687,21 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     const arena=find('arena'),hint=find('hint'),move=find('move'),timer=find('time'),said=find('said'),chain=find('combo')
     let hp=5,foe=s.hits,expected=-1,duration=1900,remain=duration,last=performance.now(),turn=0,opening=false
     let combo=0,floored=false,rising=false,halved=false,lowered=false,talked=0
+    let hitsTaken=0,baited=false,staggers=0,doublePending=false,armourBlocks=0,stepInfo=null
+    function endRematch(won){
+      const pay=won?(REMATCH_PAY[s.foe]??15000):0
+      if(pay)wallet.earn(pay,'Fight Club Rematch · '+s.foe)
+      display(`<div class="sk-shadow"></div>${portrait(progress)}
+        <div class="sk-card">
+        <label><em></em>Fight Club Rematch &nbsp; • &nbsp; ${escape(s.foe)}</label>
+        <h2>${won?'Rematch won':'Knocked out'}</h2>
+        <p>${escape(won?'You read '+s.foe+'’s '+ (sig?.name??'moves') +' clean. '+money(pay)+' from the ring.':'Shake it off and step back into the ring whenever you want.')}</p>
+        <button class="sk-primary" id="sk-again">Fight again &nbsp; ›</button>
+        <button id="sk-chapters">Chapters</button></div>`)
+      screen='result'
+      find('again').onclick=()=>fight(s,{rematch:true})
+      find('chapters').onclick=menu
+    }
     function say(line){
       if(!line)return
       talked=turn
@@ -618,30 +718,34 @@ export function campaign({race,exit,roam,voice=null,world=null}){
       find('foe').style.width=foe*100/s.hits+'%'
       chain.textContent=combo>=COMBO?'★ NEXT STRIKE COUNTS DOUBLE':'●'.repeat(combo)
     }
-    setCue('Match the gold prompt','Get ready',1900)
+    setCue(sig?sig.name+': '+sig.desc:'Match the gold prompt','Get ready',1900)
     say(them.start)
     function advance(){
-      if(foe===0){finish(true);return}
+      if(foe===0){fightRun={hitsTaken,baited,floored,staggers};return rematch?endRematch(true):finish(true)}
       if(hp===0){
-        if(floored){finish(false);return}
+        if(floored){fightRun={hitsTaken,baited,floored,staggers};return rematch?endRematch(false):finish(false)}
         // On the floor, once: get up in time and the fight goes on.
         floored=rising=true
         expected=1
+        doublePending=false;armourBlocks=0;stepInfo=null
         arena.className='hit'
         setCue('Sbu is down','Get up  /  K',2200)
         say(them.down)
         return
       }
-      expected=opening?0:turn===0?1:turn===1?2:Math.random()<.5?1:2
-      if(!opening)turn++
-      arena.className=['open','attack','guard'][expected]
+      stepInfo=bossStep(s.foe,{turn,opening,doublePending,armourBlocks,hits:s.hits,foe})
+      expected=stepInfo.expected
+      if(!opening&&!doublePending&&armourBlocks===0)turn++
+      arena.className=expected===-2?'guard':['open','attack','guard'][expected]
       if(turn-talked>3)said.textContent=''
-      setCue(pick([them.open,them.attack,them.guard][expected])??s.foe+[' is open',' attacks',' guards'][expected],moves[expected]+'  /  '+'JKL'[expected],answerTime(s.hits,foe))
+      const cueText=stepInfo.cue??pick([them.open,them.attack,them.guard][expected])??s.foe+[' is open',' attacks',' guards'][expected]
+      setCue(cueText,stepInfo.prompt,stepInfo.ms)
     }
     action=index=>{
-      if(expected<0)return
-      const success=index===expected,quick=remain/duration>=1-QUICK
+      if(expected===-1)return
+      const quick=remain/duration>=1-QUICK
       if(rising){
+        const success=index===expected
         rising=false
         expected=-1
         opening=false
@@ -651,22 +755,63 @@ export function campaign({race,exit,roam,voice=null,world=null}){
         setCue('',success?'Back up':'Stay down',success?700:900)
         return
       }
-      opening=success&&index!==0
+      // Chrome's bribe-feint trap: doing nothing until timeout wins the exchange; clicking gets punished!
+      if(expected===-2){
+        if(index===-1){
+          opening=true
+          combo=Math.min(COMBO,combo+1)
+          arena.className='feint'
+          expected=-1
+          setCue('Ignored the envelope — Chrome is wide open!','Clean read',520)
+        }else{
+          baited=true;hitsTaken++;hp--;combo=0;opening=false
+          arena.className='hit'
+          say(them.hit)
+          bars()
+          expected=-1
+          setCue('You fell for Chrome’s bribe feint!','Baited',620)
+        }
+        return
+      }
+      const success=index===expected
       let outcome
       if(success){
-        const big=index===0&&combo>=COMBO
+        if(s.foe==='Fuse'&&index===1&&!doublePending&&turn>=1){
+          doublePending=true
+          opening=false
+          combo=quick?Math.min(COMBO,combo+1):Math.min(combo,COMBO-1)
+          arena.className='block'
+          bars();expected=-1
+          setCue('First swing blocked — watch the second!','Quick block',360)
+          return
+        }
+        if(doublePending){doublePending=false;opening=true}
+        else if(stepInfo?.armourCharge&&index===1){
+          armourBlocks++
+          if(armourBlocks<2){
+            opening=false
+            combo=quick?Math.min(COMBO,combo+1):Math.min(combo,COMBO-1)
+            arena.className='block'
+            bars();expected=-1
+            setCue('Armour shook — one more block to stagger!','Brace again',420)
+            return
+          }
+          armourBlocks=0;staggers++;opening=true
+        }else{
+          opening=index!==0
+        }
+        const big=index===0&&(combo>=COMBO||stepInfo?.oilWindow)
         if(index===0){
           foe=Math.max(0,foe-(big?2:1))
-          if(big)combo=0
+          if(combo>=COMBO)combo=0
           if(foe===1&&!lowered){lowered=true;say(them.low)}
           else if(foe>1&&foe<=s.hits/2&&!halved){halved=true;say(them.half)}
         }
         if(!big)combo=quick?Math.min(COMBO,combo+1):Math.min(combo,COMBO-1)
         arena.className=['strike','block','feint'][index]
-        outcome=big?'Double hit':(quick?['Clean hit','Blocked','Guard broken']:['Hit','Just blocked','Guard broken'])[index]
+        outcome=big?(stepInfo?.oilWindow?'Oil-slip double hit!':'Double hit'):(quick?['Clean hit','Blocked','Guard broken']:['Hit','Just blocked','Guard broken'])[index]
       }else{
-        hp--
-        combo=0
+        hitsTaken++;hp--;combo=0;doublePending=false;armourBlocks=0;opening=false
         arena.className='hit'
         outcome=index===-1?'Too slow':'Wrong move'
         if(hp===3||hp===1)say(them.hit)
@@ -679,7 +824,7 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     function tick(now){
       if(!document.hidden)remain-=Math.max(0,Math.min(now-last,80))
       last=now
-      if(remain<=0)expected<0?advance():action(-1)
+      if(remain<=0)expected===-1?advance():action(-1)
       if(!action)return
       timer.style.transform='scaleX('+remain/duration+')'
       frame=requestAnimationFrame(tick)
@@ -687,6 +832,6 @@ export function campaign({race,exit,roam,voice=null,world=null}){
     frame=requestAnimationFrame(tick)
   }
   // Read-only state for the scripted browser checks (tests/play.py).
-  window.kassieStory=()=>({progress,selected,total:stages.length,id:stages[selected]?.id??null,act:stages[selected]?.act??null,flags:{...flags},screen,reply:!!find('replies')&&!find('replies').hidden,line:scenePos,lines:sceneLen})
-  return { open, finish, hide, during, get progress(){return progress} }
+  window.kassieStory=()=>({progress,selected,total:stages.length,id:stages[selected]?.id??null,act:stages[selected]?.act??null,flags:{...activeFlags()},whatIf:whatIf?{...whatIf}:null,screen,reply:!!find('replies')&&!find('replies').hidden,line:scenePos,lines:sceneLen})
+  return { open, finish, hide, during, get progress(){return progress}, setWhatIf(v){whatIf=v?{...v}:null}, get whatIf(){return whatIf} }
 }

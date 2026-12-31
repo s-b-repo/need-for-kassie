@@ -291,3 +291,148 @@ export function minutes(s) {
   const m = max(1, ceil(s / 60)), h = Math.floor(m / 60)
   return [h && h + ' h', m % 60 && (m % 60) + ' min'].filter(Boolean).join(' ')
 }
+
+// ---- on-duty free patrol (dash light active) & double-agent tip choices ----
+export const PATROL_TYPES = {
+  speeder: { id: 'speeder', title: 'Reckless speeder', pay: 900, heatCool: 8, suspicion: -4, hold: 2.2, range: 120, speedMin: 18 },
+  stolen: { id: 'stolen', title: 'Stolen car alert', pay: 1800, heatCool: 12, suspicion: -5, hold: 2.8, range: 140, speedMin: 4 },
+  crime: { id: 'crime', title: 'Street crime intercept', pay: 1400, heatCool: 10, suspicion: -5, hold: 0, range: 140, speedMin: 0 },
+}
+
+export const TIP_CHOICES = [
+  { id: 'ghost', name: 'Ghost Plates', path: 'syndicate', desc: 'Warn Ghost Plates so their yard clears before Nkosi arrives (+8 standing).' },
+  { id: 'ledger', name: 'The Ledger', path: 'inkabi', desc: 'Warn The Ledger so their counting room empties ahead of the warrant (+8 standing).' },
+]
+
+export function tipOffer(rank = 0, network = 'ghost', rush = false) {
+  const base = [5000, 9000, 15000, 22000, 30000, 40000][max(0, min(5, Math.floor(+rank || 0)))]
+  const target = TIP_CHOICES.find((c) => c.id === network) ?? TIP_CHOICES[0]
+  const bonus = rush ? round((base * 0.35) / 10) * 10 : 0
+  return { ...target, basePay: base, rushBonus: bonus, pay: base + bonus, standingGain: rush ? 12 : 8 }
+}
+
+export function createPatrol({ random = Math.random } = {}) {
+  let target = null, cool = 0, grace = 0
+  const stats = { total: 0, speeder: 0, stolen: 0, crime: 0 }
+  const dist = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz)
+
+  function scan({ active = false, car = null, traffic = null, crimes = null, rate = 1 } = {}) {
+    if (!active || !car || target || cool > 0) return null
+    // Priority 1: active street crime in crimes.js
+    for (const c of crimes?.live ?? []) {
+      if (c.phase === 'over') continue
+      const d = dist(c.x, c.z, car.x, car.z)
+      if (d <= PATROL_TYPES.crime.range) {
+        const def = PATROL_TYPES.crime
+        target = {
+          id: 'patrol-crime-' + c.key,
+          kind: 'crime',
+          crimeKey: c.key,
+          title: 'Street crime: ' + (c.def?.title ?? 'Incident'),
+          x: c.x, z: c.z,
+          hold: 0, need: 0,
+          pay: round((def.pay * rate) / 10) * 10,
+          heatCool: def.heatCool,
+          suspicion: def.suspicion,
+        }
+        grace = 0
+        return { event: 'flagged', target: { ...target } }
+      }
+    }
+    // Priority 2: nearby traffic speeder or flagged stolen car
+    if (traffic && traffic.n > 0) {
+      let best = null, bestD = PATROL_TYPES.stolen.range
+      for (let i = 0; i < traffic.n; i++) {
+        if (traffic.kind?.[i] === 5 || traffic.wrecked?.[i]) continue
+        const tx = traffic.x[i], tz = traffic.z[i], tv = traffic.v?.[i] ?? 0
+        const d = dist(tx, tz, car.x, car.z)
+        if (d < 8 || d > bestD) continue
+        const isSpeeder = tv >= PATROL_TYPES.speeder.speedMin
+        const isStolen = !isSpeeder && tv >= PATROL_TYPES.stolen.speedMin && random() < 0.28
+        if (!isSpeeder && !isStolen) continue
+        bestD = d
+        best = { i, kind: isSpeeder ? 'speeder' : 'stolen', x: tx, z: tz }
+      }
+      if (best) {
+        const def = PATROL_TYPES[best.kind]
+        target = {
+          id: 'patrol-' + best.kind + '-' + best.i,
+          kind: best.kind,
+          trafficIndex: best.i,
+          title: def.title,
+          x: best.x, z: best.z,
+          hold: 0, need: def.hold,
+          pay: round((def.pay * rate) / 10) * 10,
+          heatCool: def.heatCool,
+          suspicion: def.suspicion,
+        }
+        grace = 0
+        return { event: 'flagged', target: { ...target } }
+      }
+    }
+    return null
+  }
+
+  function step(dt, ctx = {}) {
+    dt = max(0, min(0.5, +dt || 0))
+    if (cool > 0) cool = max(0, cool - dt)
+    if (!target) return scan(ctx)
+    const { active = false, car = null, traffic = null, crimes = null } = ctx
+    if (!car) return null
+    if (!active) {
+      grace += dt
+      if (grace > 14) { target = null; cool = 8; return { event: 'lost', reason: 'light-off' } }
+    } else grace = 0
+
+    if (target.kind === 'crime') {
+      const c = (crimes?.live ?? []).find((x) => x.key === target.crimeKey)
+      if (!c) { target = null; cool = 6; return { event: 'lost', reason: 'gone' } }
+      target.x = c.ride?.moving ? c.ride.x : c.x
+      target.z = c.ride?.moving ? c.ride.z : c.z
+      if (c.phase === 'over') {
+        const done = target
+        target = null
+        cool = 12
+        if (c.good && !c.wronged) {
+          stats.total++; stats.crime++
+          return { event: 'intercepted', kind: 'crime', title: done.title, pay: done.pay, heatCool: done.heatCool, suspicion: done.suspicion }
+        }
+        return { event: 'lost', reason: 'missed' }
+      }
+      return null
+    }
+
+    const i = target.trafficIndex
+    if (!traffic || i >= traffic.n || traffic.wrecked?.[i]) {
+      const done = target
+      target = null; cool = 10
+      if (traffic?.wrecked?.[i]) {
+        stats.total++; stats[done.kind]++
+        return { event: 'intercepted', kind: done.kind, title: done.title, pay: done.pay, heatCool: done.heatCool, suspicion: done.suspicion }
+      }
+      return { event: 'lost', reason: 'gone' }
+    }
+    target.x = traffic.x[i]; target.z = traffic.z[i]
+    const d = dist(target.x, target.z, car.x, car.z)
+    if (d > 260) { target = null; cool = 8; return { event: 'lost', reason: 'escaped' } }
+    if (active && d < 36 && traffic.v) traffic.v[i] = max(0, traffic.v[i] - 11 * dt)
+    const tv = traffic.v?.[i] ?? 0
+    if (d < 16 && Math.abs(car.speed ?? 0) < 5 && tv < 4.5) {
+      target.hold += dt
+      if (target.hold >= target.need) {
+        const done = target
+        target = null; cool = 15
+        stats.total++; stats[done.kind]++
+        return { event: 'intercepted', kind: done.kind, title: done.title, pay: done.pay, heatCool: done.heatCool, suspicion: done.suspicion }
+      }
+    } else target.hold = max(0, target.hold - dt * 0.5)
+    return null
+  }
+
+  return {
+    get target() { return target ? { ...target } : null },
+    get stats() { return { ...stats } },
+    scan, step,
+    clear() { target = null; grace = 0 },
+  }
+}

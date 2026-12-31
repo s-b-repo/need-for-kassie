@@ -62,6 +62,24 @@ export const unmarked = (e) => e.kind >= 7 || (e.kind >= 5 && surfaceOf(e) >= BR
 // Grass and soil beside the tar instead of a paved footway.
 export const bareVerge = (e) => (e.kind === 6 || e.kind === 7) && (surfaceOf(e) === RAW || (surfaceOf(e) === WORN && rng(streetSeed(e) ^ 0x7e26)() < 0.6))
 
+// Pure surface tactile feedback (grip, rumble, dust) for HUD/wear/satnav consumers.
+export function surfaceFeedback(e, { wet = 0, speed = 0 } = {}) {
+  const s = e ? surfaceOf(e) : WORN
+  const q = e ? condition(e) : 0.4
+  const v = max(0, Number(speed) || 0)
+  const damp = max(0, min(1, Number(wet) || 0))
+  const gripBase = s === FRESH ? 1.0 : s === WORN ? 0.96 - q * 0.08 : s === BRICK ? 0.92 : s === RAW ? 0.84 : 0.78
+  const grip = max(0.45, gripBase * (1 - damp * (s >= RAW ? 0.25 : 0.16)))
+  const rumble = (s === FRESH ? 0.05 : s === WORN ? 0.15 + q * 0.35 : s === BRICK ? 0.35 : s === RAW ? 0.65 : 0.75) * min(1, v / 20)
+  const dust = (s === GRAVEL ? 0.85 : s === RAW ? 0.45 : 0) * (1 - damp * 0.85) * min(1, v / 18)
+  return { surface: s, condition: q, grip, rumble, dust }
+}
+export function potholeSeverity(dip = 0, speed = 0) {
+  const d = max(0, Number(dip) || 0), v = max(0, Number(speed) || 0)
+  const jolt = min(1, (d / 0.22) * min(1.5, v / 14))
+  return { dip: d, jolt, warn: jolt >= 0.45, heavy: jolt >= 0.75 }
+}
+
 // ---- tree roots --------------------------------------------------------------------------------
 // A tree on the verge, 1.3 m behind the kerb, whose roots run under the road. Each root is a ridge
 // that winds out from the trunk; between them the whole slab is domed.

@@ -318,12 +318,16 @@ export function createAdBoards({ scene = null, low = false, load = typeof docume
     paid?.hide('board:' + i)
     b.t = 0
     const speed = hypot(push.vx ?? 0, push.vz ?? 0)
+    const fast = Boolean(push.fast) || speed >= 120 / 3.6
+    const kick = fast ? 1.4 : 1
+    b.fast = fast
+    b.streak = push.streak ?? 1
     let seed = i * 7.31 + 0.5
     const rnd = () => hash((seed += 1.618)) - 0.5
     b.bodies = b.pieces.map((piece) => {
       const body = new Body(piece.name, SHAPES[piece.name]).setFrom(piece.p, piece.q)
-      body.v.set((push.vx ?? 0) * (0.65 + rnd() * 0.3) + rnd() * 2, 2.5 + speed * 0.12 + rnd() * 2, (push.vz ?? 0) * (0.65 + rnd() * 0.3) + rnd() * 2)
-      body.w.set(rnd() * 9, rnd() * 6, rnd() * 9)
+      body.v.set((push.vx ?? 0) * (0.65 + rnd() * 0.3) * kick + rnd() * 2, (2.5 + speed * 0.12 + rnd() * 2) * kick, (push.vz ?? 0) * (0.65 + rnd() * 0.3) * kick + rnd() * 2)
+      body.w.set(rnd() * 9 * kick, rnd() * 6 * kick, rnd() * 9 * kick)
       return body
     })
     // The panel stops glowing once it is broken.
@@ -337,8 +341,8 @@ export function createAdBoards({ scene = null, low = false, load = typeof docume
       const body = new Body('splinter', SHAPES.splinter)
       body.p.set(mid.x + rnd() * 2.4, mid.y + rnd() * 1.2, mid.z + rnd() * 0.3)
       body.q.setFromEuler(new THREE.Euler(rnd() * 6, rnd() * 6, rnd() * 6))
-      body.v.set((push.vx ?? 0) * (0.5 + rnd() * 0.6) + rnd() * 6, 2 + rnd() * 6 + 3, (push.vz ?? 0) * (0.5 + rnd() * 0.6) + rnd() * 6)
-      body.w.set(rnd() * 30, rnd() * 30, rnd() * 30)
+      body.v.set((push.vx ?? 0) * (0.5 + rnd() * 0.6) * kick + rnd() * 6, (2 + rnd() * 6 + 3) * kick, (push.vz ?? 0) * (0.5 + rnd() * 0.6) * kick + rnd() * 6)
+      body.w.set(rnd() * 30 * kick, rnd() * 30 * kick, rnd() * 30 * kick)
       b.chips.push(slot)
       b.bodies.push(body)
     }
@@ -393,4 +397,25 @@ export function createAdBoards({ scene = null, low = false, load = typeof docume
       boards.clear()
     },
   }
+}
+
+// Faint breathing amber pulses on radar/map for remaining boards once 50% are found.
+export function drawBoardPings(g, { pings = [], scale = 1, time = 0, project = null } = {}) {
+  if (!g || !pings.length) return
+  const pulse = 0.5 + 0.5 * Math.sin(time * 3.6)
+  g.save()
+  for (const p of pings) {
+    const [px, py] = project ? project(p.x, p.z) : [p.x, p.z]
+    const r = (5.5 + 4.5 * pulse) / max(0.001, scale)
+    g.strokeStyle = `rgba(255, 194, 61, ${(0.28 + 0.42 * (1 - pulse)).toFixed(2)})`
+    g.lineWidth = 1.8 / max(0.001, scale)
+    g.beginPath()
+    g.arc(px, py, r, 0, 2 * PI)
+    g.stroke()
+    g.fillStyle = 'rgba(255, 194, 61, 0.85)'
+    g.beginPath()
+    g.arc(px, py, 2.2 / max(0.001, scale), 0, 2 * PI)
+    g.fill()
+  }
+  g.restore()
 }

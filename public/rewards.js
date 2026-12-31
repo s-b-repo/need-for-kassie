@@ -54,23 +54,57 @@ export const REWARDS = [
 export const rewardVehicles = REWARDS.map((r) => r.vehicle)
 const byVehicle = new Map(REWARDS.map((r) => [r.vehicle, r]))
 
+// Four prestige factory-edition unlock rewards earned across Taxi, Drag, Ladder & KSS Task Force.
+export const PRESTIGE_REWARDS = [
+  {
+    id: 'taxi-legend', vehicle: 0, name: 'Vaya 16 Gold Edition', edition: 'Taxi Line Legend',
+    how: 'Reach Taxi Line Legend (2 000 passengers carried)',
+    perk: '+10% taxi fares & gold trim',
+    need: (s) => [Math.min(5, count(s.taxiStep)), 5],
+  },
+  {
+    id: 'drag-king', vehicle: 11, name: 'Bhubesi SS Strip King', edition: 'Drag Strip King',
+    how: 'Win the Drag Strip Championship',
+    perk: 'Faster nitrous spool & strip crown',
+    need: (s) => [Math.min(1, count(s.dragKing)), 1],
+  },
+  {
+    id: 'ladder-one', vehicle: 12, name: 'Ingwe X1 Apex Edition', edition: 'Street Ladder #1',
+    how: 'Claim #1 on the Street Ladder',
+    perk: 'Apex factory trim & #1 street crown',
+    need: (s) => [Math.min(1, count(s.ladderOne)), 1],
+  },
+  {
+    id: 'kss-liaison', vehicle: 4, name: 'KSS Task Force Interceptor', edition: 'KSS Task Force Liaison',
+    how: 'Reach KSS Rank 5 and finish Task Force Ndlovu Op',
+    perk: 'Exclusive KSS interceptor livery & liaison pass',
+    need: (s) => [Math.min(1, count(s.ndlovuOp)), 1],
+  },
+]
+const byPrestige = new Map(PRESTIGE_REWARDS.map((r) => [r.id, r]))
+
 function memory() {
   const m = new Map()
   return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) }
 }
 
 export function createRewards(storage = memory()) {
-  let won = []
-  // What the save holds now. The garage and the open world each keep one of these, so a car won in one
-  // must never be lost by the other saving an older list: every read merges the save in first.
+  let won = [], prestigeWon = []
+  // What the save holds now. Numeric entries are vehicle rewards (13..16); string entries are prestige IDs.
+  // Keeping both in KEY preserves profile save registration & backwards compatibility with existing saves.
   const load = () => {
     try {
       const saved = JSON.parse(storage.getItem(KEY) ?? '[]')
-      if (Array.isArray(saved)) for (const v of saved) if (byVehicle.has(v) && !won.includes(v)) won.push(v)
+      if (Array.isArray(saved)) {
+        for (const v of saved) {
+          if (typeof v === 'number' && byVehicle.has(v) && !won.includes(v)) won.push(v)
+          else if (typeof v === 'string' && byPrestige.has(v) && !prestigeWon.includes(v)) prestigeWon.push(v)
+        }
+      }
     } catch {}
   }
   load()
-  const save = () => { try { storage.setItem(KEY, JSON.stringify(won)) } catch {} }
+  const save = () => { try { storage.setItem(KEY, JSON.stringify([...won, ...prestigeWon])) } catch {} }
   const met = (r, state) => {
     const [have, want] = r.need(state ?? {})
     return have >= want
@@ -78,7 +112,9 @@ export function createRewards(storage = memory()) {
 
   return {
     get won() { load(); return [...won] },
+    get prestigeWon() { load(); return [...prestigeWon] },
     owned: (vehicle) => { if (!byVehicle.has(vehicle)) return true; load(); return won.includes(vehicle) },
+    hasPrestige: (id) => { load(); return prestigeWon.includes(id) },
     check(state = {}) {
       load()
       const news = []
@@ -90,10 +126,26 @@ export function createRewards(storage = memory()) {
       if (news.length) save()
       return news
     },
+    checkPrestige(state = {}) {
+      load()
+      const news = []
+      for (const r of PRESTIGE_REWARDS)
+        if (!prestigeWon.includes(r.id) && met(r, state)) {
+          prestigeWon.push(r.id)
+          news.push({ type: 'prestige', id: r.id, vehicle: r.vehicle, name: r.name, edition: r.edition, perk: r.perk, how: r.how })
+        }
+      if (news.length) save()
+      return news
+    },
     status: (state = {}) => (load(), REWARDS).map((r) => {
       const [have, want] = r.need(state)
       return { id: r.id, vehicle: r.vehicle, name: r.name, how: r.how, have, want, won: won.includes(r.vehicle) }
     }),
+    prestigeStatus: (state = {}) => (load(), PRESTIGE_REWARDS).map((r) => {
+      const [have, want] = r.need(state)
+      return { id: r.id, vehicle: r.vehicle, name: r.name, edition: r.edition, perk: r.perk, how: r.how, have, want, won: prestigeWon.includes(r.id) }
+    }),
+    allStatus(state = {}) { return { vehicles: this.status(state), prestige: this.prestigeStatus(state) } },
     label(vehicle, state) {
       const r = byVehicle.get(vehicle)
       if (!r) return null
@@ -101,6 +153,14 @@ export function createRewards(storage = memory()) {
       if (won.includes(vehicle) || !state) return `Won by: ${r.how}`
       const [have, want] = r.need(state)
       return `Won by: ${r.how} (${have}/${want})`
+    },
+    prestigeLabel(id, state) {
+      const r = byPrestige.get(id)
+      if (!r) return null
+      load()
+      if (prestigeWon.includes(id) || !state) return `Prestige: ${r.how}`
+      const [have, want] = r.need(state)
+      return `Prestige: ${r.how} (${have}/${want})`
     },
   }
 }

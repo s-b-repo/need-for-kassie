@@ -64,7 +64,38 @@ export const CUPS = [
     perk: { id: 'heat', text: 'Somebody owes you a favour: with police heat on, KSS starts one star lower.' },
   },
 ]
-export const cupOf = (id) => CUPS.find((c) => c.id === id) ?? null
+
+// Three additional specialty cup series (preserving all 5 classic CUPS untouched).
+export const SPECIAL_CUPS = [
+  {
+    id: 'spin-cup', name: 'Kasi Spin Cup', town: true, rivals: 4, classes: ['D', 'C', 'B', 'A'], also: [11, 13, 17, 19],
+    rivalVehicles: [17, 11, 19, 1], fee: 2000, prize: 26000, specialty: 'spin',
+    line: 'Three tyre-smoking street rounds celebrating Kasi spinning culture across Soweto and Jozi.',
+    rounds: [['soweto-rush', 'race'], ['hillbrow', 'rush'], ['jozi-gold', 'dark']],
+    perk: { id: 'spin-cup', text: 'Spin show crowd tips and drift zone rewards pay 20% more.' },
+  },
+  {
+    id: 'drag-series', name: 'Gauteng Drag Series', town: true, rivals: 4, classes: ['C', 'B', 'A', 'S'],
+    fee: 3500, prize: 42000, specialty: 'drag',
+    line: 'Flat-out straight-line sprints down Gauteng’s widest boulevards: launch hard or get gapped.',
+    rounds: [['pimville', 'race'], ['sandton', 'race'], ['centurion', 'rush']],
+    perk: { id: 'drag-series', text: 'Every street sprint and drag strip purse pays 10% more.' },
+  },
+  {
+    id: 'bakkie-rally', name: 'Highveld Bakkie Rally', town: true, rivals: 4, classes: null,
+    vehicles: [3, 16, 18, 19], rivalVehicles: [3, 19, 18], fee: 1800, prize: 32000, specialty: 'bakkie',
+    line: 'Four bruising rounds for bakkies and heavy SUVs — including a fragile loaded run through Soweto.',
+    rounds: [['centurion', 'race'], ['jacaranda-run', 'rush'], ['soweto-rush', 'load'], ['pimville', 'race']],
+    perk: { id: 'bakkie-rally', text: 'Heavy utility chassis perk: 20% discount on cup workshop pit stops.' },
+  },
+]
+export const ALL_CUPS = [...CUPS, ...SPECIAL_CUPS]
+export const cupOf = (id) => ALL_CUPS.find((c) => c.id === id) ?? null
+export const canEnterCup = (build, cup, baseEnters = null) => {
+  if (!cup || !build) return false
+  if (Array.isArray(cup.vehicles) && !cup.vehicles.includes(build.vehicle)) return false
+  return baseEnters ? baseEnters(build, cup) : fits(build, cup.classes)
+}
 export const prizeOf = (cup, season, place) => Math.round((cup.prize * SEASONS[season].pay * (SHARES[place - 1] ?? 0)) / 10) * 10
 export const METALS = [null, 'gold', 'silver', 'bronze'] // by place
 
@@ -89,7 +120,13 @@ export function drawField(cup, seed, level) {
   const out = [], step = cup.classes?.includes('D') ? -0.1 : 0.1
   for (let k = 0; out.length < cup.rivals && k < 80; k++) {
     for (const r of rivals(6, mix(seed, k) & 0xffffff, { level: clamp(level + floor(k / 8) * step, 0, 1) })) {
-      if (out.length < cup.rivals && fits(r.build, cup.classes) && !out.some((o) => names(o).some((n) => names(r).includes(n)))) out.push(r)
+      let cand = r
+      if (Array.isArray(cup.rivalVehicles) && cup.rivalVehicles.length) {
+        const v = cup.rivalVehicles[(out.length + k) % cup.rivalVehicles.length]
+        const build = whole({ ...r.build, vehicle: v })
+        if (valid(build)) cand = { ...r, body: v, build }
+      }
+      if (out.length < cup.rivals && fits(cand.build, cup.classes) && !out.some((o) => names(o).some((n) => names(cand).includes(n)))) out.push(cand)
     }
   }
   return out
@@ -168,10 +205,10 @@ function memory() {
 }
 
 export function createCups(storage = memory(), { now = () => Date.now() } = {}) {
-  const runs = {}, held = Object.fromEntries(CUPS.map((c) => [c.id, SEASONS.map(() => null)]))
+  const runs = {}, held = Object.fromEntries(ALL_CUPS.map((c) => [c.id, SEASONS.map(() => null)]))
   try {
     const s = plain(JSON.parse(storage.getItem(CUPS_KEY) ?? 'null'))
-    for (const c of CUPS) {
+    for (const c of ALL_CUPS) {
       const run = plain(s.runs)[c.id], list = plain(s.trophies)[c.id]
       if (run) { const r = cleanRun(c, run); if (r) runs[c.id] = r }
       if (Array.isArray(list)) held[c.id] = SEASONS.map((_, i) => (list[i] ? cleanTrophy(list[i]) : null))
@@ -196,7 +233,7 @@ export function createCups(storage = memory(), { now = () => Date.now() } = {}) 
       return runs[id]
     },
     run: (id) => runs[id] ?? null,
-    get running() { return CUPS.filter((c) => runs[c.id]).map((c) => c.id) },
+    get running() { return ALL_CUPS.filter((c) => runs[c.id]).map((c) => c.id) },
     next(id) {
       const run = runs[id], cup = cupOf(id)
       if (!run) return null
@@ -243,7 +280,7 @@ export function createCups(storage = memory(), { now = () => Date.now() } = {}) 
     },
     leave(id) { if (runs[id]) { delete runs[id]; save() } },
     trophies: (id) => held[id] ?? [],
-    perk: (name) => CUPS.some((c) => c.perk.id === name && held[c.id].some((t) => t?.place === 1)),
+    perk: (name) => ALL_CUPS.some((c) => c.perk.id === name && held[c.id].some((t) => t?.place === 1)),
   }
   return cups
 }

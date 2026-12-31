@@ -792,9 +792,43 @@ export function createKssJobs(h, { side, light, props, heard, extra = () => 0, a
     for (const a of actors.list.slice()) if (a.fixed) a.remove()
   }
 
+  async function startWarning(network = 'ghost') {
+    const netId = network === 'ledger' ? 'ledger' : 'ghost'
+    const to = den(netId, 900, 3200), at = to && await doorstep(to)
+    if (!at || h.job) { if (!at) h.say('No open front to warn near here', 4); return false }
+    if (!await open([[to.name, at.x, at.z]])) { h.say('No clear route to that front', 4); return false }
+    clear()
+    const limit = max(45, (to.d * 1.15) / 18)
+    const pay = round(((side.tipPay?.() ?? 5000) * 1.35) / 10) * 10
+    work = { id: 'kss-warn', plan: { front: null, over() {} }, against: netId }
+    h.begin(
+      { id: 'kss-warn', name: 'Rush warning · ' + (h.NET[netId]?.name ?? netId), kind: 'run', police: false, warn: netId, pace: 18, from: 'crews', head: 'Front warned' },
+      {
+        stops: [[to.name, at.x, at.z]], limit, pay,
+        text: 'Beat Sergeant Nkosi’s raid team to ' + to.label + ' and warn them to clear the room.',
+        run(dt, job) {
+          const go = stop(job, at, 16)
+          if (go.here) {
+            const r = side.tip?.(h.played, { network: netId, rush: true })
+            const netObj = nets.list.find((n) => n.id === netId)
+            if (netObj) netObj.standing = min(100, (netObj.standing ?? 0) + (r?.standingGain ?? 12))
+            if (r?.event === 'sting') heard('seen')
+            h.say('Front warned ahead of Nkosi  ·  standing +12', 5, { level: 'story' })
+            h.end(true)
+            return null
+          }
+          return { text: 'Warn ' + to.name, meta: way(go, 'flash lights at the door'), left: clock(job), progress: go.done }
+        },
+      },
+    )
+    h.say('Race ahead of Nkosi to warn ' + to.label + ' before the raid hits!', 6)
+    return true
+  }
+
   return {
     get busy() { return !!work },
     get work() { return work },
+    startWarning,
     async start(id) {
       const def = DUTY[id], make = JOBS[id]
       if (!def || !make) return false

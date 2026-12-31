@@ -21,6 +21,7 @@ export const WORK = {
   diesel: { id: 'grid-diesel', name: 'Diesel for the dancefloor', pay: 2800, per: 350, drums: 5, near: 900, far: 7000, spare: 45, rest: 24 },
   guard: { id: 'grid-guard', name: 'Night watch', pay: 6000, hold: 180, reach: 110, near: 250, far: 7000, rest: 12, waves: [[10, 1], [58, 1], [104, 2]], health: 2, cut: 40 },
   strip: { id: 'grid-strip', name: 'Copper harvest', pay: 9000, stars: 3, work: 30, pieces: 5, near: 250, far: 7000, rest: 24, away: 2600, reach: 26 },
+  inverter: { id: 'grid-inverter', name: 'Inverter rush', pay: 4600, per: 420, cells: 4, near: 600, far: 7500, spare: 55, timer: 165, rest: 18, fragile: 0.035 },
 }
 
 export function substations(json) {
@@ -52,7 +53,34 @@ export function nearest(list, x, z, { from = 0, to = Infinity, ok = () => true }
 }
 
 export const dieselPay = (km) => round((WORK.diesel.pay + WORK.diesel.per * max(0, km)) / 10) * 10
+export const inverterPay = (km) => round((WORK.inverter.pay + WORK.inverter.per * max(0, km)) / 10) * 10
 export const secondsLeft = (outage, now) => max(0, (outage?.to ?? now) - now) * HOUR
+
+// Extract mapped hospital & clinic POIs from manifest.pois ([name, kind, x, y] with z = -y).
+export function clinicsFrom(pois = []) {
+  const out = []
+  for (const p of pois ?? []) {
+    if (!Array.isArray(p) || p[1] !== 'hospital') continue
+    const x = Number(p[2]), z = -Number(p[3])
+    if (!Number.isFinite(x) || !Number.isFinite(z)) continue
+    out.push({ id: round(x / 10) + ',' + round(z / 10), name: p[0] || 'Community clinic', kind: 'hospital', x, z })
+  }
+  return out
+}
+
+// Fragile lithium inverter battery pack for emergency clinic/hospital rush runs.
+export function createBatteryPack(cells = WORK.inverter.cells, fragile = WORK.inverter.fragile) {
+  let left = cells
+  return {
+    get left() { return left },
+    get share() { return left / cells },
+    bump(damage) {
+      if (!(damage > fragile) || left < 1) return false
+      left--
+      return true
+    },
+  }
+}
 
 export function createDrums(n = WORK.diesel.drums) {
   let left = n

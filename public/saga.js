@@ -779,6 +779,14 @@ export const court = {
       { value: 'refused', label: 'Take your chances upstairs', hint: 'A fine and a suspended sentence. The street stays yours.', scene: 'court-refused' },
     ],
   },
+  // Secondary Act-II Probation Entry for clean Ch.1 winners after Homecoming.
+  probationDeal: {
+    prompt: 'Captain Mokoena offers a clean-record probation secondment to the KSS Kestrels.',
+    options: [
+      { value: 'taken', label: 'Accept KSS Probation', hint: 'Opens the Blue Side without a criminal charge on your name.', scene: 'probation-taken' },
+      { value: 'refused', label: 'Stay independent', hint: 'Keep the workshop and the streets free of badges.', scene: 'probation-refused' },
+    ],
+  },
   // The card story.js shows after the last scene.
   result: {
     deal: 'The charges are withdrawn. The KSS expects Sbu in Marshalltown on Monday at six.',
@@ -786,8 +794,11 @@ export const court = {
     fine: 'Fined R3,000, three months suspended. The rank race goes on without the KSS knowing his name. Yet.',
     again: 'Fined R6,000. The magistrate knows his name now.',
     blue: 'The lieutenant makes it go away. Once.',
+    probation: 'Clean-record KSS probation active. Captain Mokoena expects Sbu in Marshalltown.',
+    independent: 'Sbu keeps his hands on the spanners and stays independent.',
   },
 }
+export const PROBATION_AFTER = 'homecoming'
 
 const LT = 'Lieutenant Thandi Mokoena', CPT = 'Captain Thandi Mokoena'
 export const scenes = {
@@ -989,6 +1000,52 @@ export const scenes = {
       ['Sbu', 'I never liked your sweets, Mama.'],
     ],
   },
+  // Act-II clean-record probation entry (for players who beat Ch.1 cleanly without going to court).
+  'probation-offer': {
+    set: 'cell', title: { title: 'KSS Central, Marshalltown', sub: 'After the Maseko Cup' }, cast: { [CPT]: 'officer' },
+    lines: [
+      [CPT, 'You beat every car on the grid and still stopped at my roadblock on purpose.'],
+      ['Sbu', 'You said win it clean, Captain.'],
+      [CPT, 'Which is why your file is empty. I need a driver on probation for the Kestrels, no charges hanging over him.'],
+      ['Sbu', 'You are offering me a badge after a year of chasing me?'],
+      [CPT, 'I am offering you five probation drives. Say yes and Marshalltown opens its gate.'],
+    ],
+  },
+  'probation-taken': {
+    set: 'cell', title: { title: 'KSS Central, Marshalltown', sub: 'Probation signed' }, cast: { [CPT]: 'officer-up' },
+    lines: [
+      ['Sbu', 'Five drives. No dirty work, and my aunt’s workshop stays out of it.'],
+      [CPT, 'Agreed. Monday morning, Marshalltown. Welcome to the blue side, Maseko.'],
+      ['Sbu', 'Don’t tell Bra Zakes.'],
+    ],
+  },
+  'probation-refused': {
+    set: 'cell', title: { title: 'KSS Central, Marshalltown', sub: 'No badge' }, cast: { [CPT]: 'officer' },
+    lines: [
+      ['Sbu', 'I fix cars, Captain. I don’t wear a badge.'],
+      [CPT, 'Fair enough. Keep it clean out there, Maseko. The door stays open if you change your mind.'],
+      ['Sbu', 'See you at the next Maseko Cup.'],
+    ],
+  },
+}
+
+export function allEndings() {
+  const out = []
+  for (const koos of ['spared', 'left'])
+    for (const trust of ['kss', 'street']) out.push({ flags: { koos, trust }, ending: ending({ koos, trust }) })
+  return out
+}
+// Secondary Act-II Probation Entry into KSS Blue Side for clean Ch.1 winners after Homecoming.
+export function probationOffer({ progress = 0, joined = false, ended = false, cases = 0 } = {}) {
+  const need = chapters.findIndex((c) => c.id === PROBATION_AFTER) + 1
+  if (progress < need || joined || ended || cases > 0) return null
+  return { scene: 'probation-offer', deal: court.probationDeal }
+}
+export function probationOutcome(value) {
+  const o = court.probationDeal.options.find((x) => x.value === value)
+  if (!o) return null
+  const join = value === 'taken'
+  return { scene: o.scene, join, result: join ? court.result.probation : court.result.independent }
 }
 
 // What a bust means. chapter: the chapter's id; busted; stars and top as above; world: the host can play a

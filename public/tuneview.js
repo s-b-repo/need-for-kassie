@@ -1,11 +1,11 @@
 // How a car's figures are shown, the same in the garage (game.js), at a workshop (workshop.js), at the dealer and before a
 // race: the badge with the class, before and after for every figure, and the drawing of the pull. It makes markup out of
 // numbers and names of our own only; nothing a player typed goes through here.
-import { measure, compare, curve, limited, FROM, CLASSES } from './bench.js'
+import { measure, compare, curve, dynoPull, limited, FROM, CLASSES } from './bench.js'
 import { driveOf } from './model.js'
-import { KINDS } from './tunes.js'
+import { KINDS, SLIDERS, cleanSliders, isDefaultSliders } from './tunes.js'
 
-const { max, ceil } = Math
+const { max, min, ceil, round } = Math
 export const badge = (letter, more = '') => `<b class="klass k${letter}${more}" title="Class ${letter}">${letter}</b>`
 
 // One line on how a car drives, for the dealer: what you would say to a friend who wants to buy it.
@@ -58,15 +58,106 @@ export function figures(from, to = from) {
 }
 export const hint = (build) => (limited(build) ? 'Off the line the tyres are the limit, not the engine. More engine helps from about 80 km/h up; Grip tyres help at once.' : '')
 
-// The pull against the speed: the car as it was in grey, as it is now in yellow.
-export function graph(from, to = from) {
-  const W = 420, H = 150, L = 6, B = 20, T = 8, a = curve(from), b = curve(to), same = a === b
+// The pull against the speed: the car as it was in grey (ghost overlay), as it is now in yellow.
+// Optional sweep (0..1) draws an animated live dyno pull cursor & filled sweep region.
+export function graph(from, to = from, opts = null) {
+  const W = 420, H = 150, L = 6, B = 20, T = 8, a = curve(from), b = curve(to), same = a === b && !opts?.ghost
   const fast = ceil(max(a.at(-1)[0], b.at(-1)[0]) / 50) * 50, strong = max(...a.map((p) => p[1]), ...b.map((p) => p[1])) * 1.08
   const X = (v) => L + (v / fast) * (W - 2 * L), Y = (p) => T + (1 - p / strong) * (H - T - B)
   const path = (list) => list.map(([v, p], i) => (i ? 'L' : 'M') + X(v).toFixed(1) + ' ' + Y(p).toFixed(1)).join('')
   let grid = ''
   for (let v = 50; v < fast; v += 50) grid += `<path class="grid" d="M${X(v).toFixed(1)} ${T}V${H - B}"/><text x="${X(v).toFixed(1)}" y="${H - 6}" text-anchor="middle">${v}</text>`
-  return `<svg class="tv-graph" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pull against speed, up to ${b.at(-1)[0]} km/h"><path class="grid" d="M${L} ${H - B}H${W - L}"/>${grid}<text x="${W - L}" y="${H - 6}" text-anchor="end">km/h</text>${same ? '' : `<path class="was" d="${path(a)}"/>`}<path class="now" d="${path(b)}"/><text x="${L + 4}" y="${T + 9}">Pull</text></svg>`
+  let needle = ''
+  if (opts && Number.isFinite(opts.sweep) && opts.sweep >= 0) {
+    const sw = max(0, min(1, opts.sweep))
+    const maxKmh = b.at(-1)[0], curKmh = Number.isFinite(opts.kmh) ? min(maxKmh, max(0, opts.kmh)) : sw * maxKmh
+    const idx = b.findIndex((p) => p[0] >= curKmh)
+    const pt = idx > 0 ? b[idx] : b[0]
+    const curPull = Number.isFinite(opts.pull) ? opts.pull : pt[1]
+    const nx = X(curKmh).toFixed(1), ny = Y(curPull).toFixed(1)
+    needle = `<line class="dyno-needle" x1="${nx}" y1="${T}" x2="${nx}" y2="${H - B}" stroke="#ffb62e" stroke-width="1.5" stroke-dasharray="3 2"/>` +
+      `<circle class="dyno-dot" cx="${nx}" cy="${ny}" r="4.2" fill="#ffb62e" stroke="#0b1220" stroke-width="1.5"/>`
+  }
+  const ghostPath = same ? '' : `<path class="was" d="${path(a)}"/>`
+  return `<svg class="tv-graph" viewBox="0 0 ${W} ${H}" role="img" aria-label="Pull against speed, up to ${b.at(-1)[0]} km/h"><path class="grid" d="M${L} ${H - B}H${W - L}"/>${grid}<text x="${W - L}" y="${H - 6}" text-anchor="end">km/h</text>${ghostPath}<path class="now" d="${path(b)}"/>${needle}<text x="${L + 4}" y="${T + 9}">Pull</text></svg>`
+}
+
+// Six fine-tuning slider rows (tunes.js SLIDERS) for workshop & garage panels.
+export function sliderRows(sliders, baseSliders = null) {
+  const cur = cleanSliders(sliders), base = cleanSliders(baseSliders)
+  const resetDisabled = isDefaultSliders(cur) ? ' disabled' : ''
+  return `<div class="tv-sliders">` +
+    SLIDERS.map((s) => {
+      const val = cur[s.id], diff = baseSliders && val !== base[s.id]
+      const sign = s.min < 0 && val > 0 ? '+' : ''
+      return `<label class="tv-slider${diff ? ' changed' : ''}">` +
+        `<span><b>${s.label}</b><small>${s.low} ↔ ${s.high}</small></span>` +
+        `<input type="range" data-slider="${s.id}" min="${s.min}" max="${s.max}" step="${s.step}" value="${val}" aria-label="${s.label}">` +
+        `<output>${sign}${val}${s.unit}</output>` +
+      `</label>`
+    }).join('') +
+    `<button type="button" class="tv-slider-reset" data-slider-reset="1"${resetDisabled}>Reset fine-tuning</button>` +
+    `</div>`
+}
+
+// Pure, DOM-free animated Dyno Pull controller: sweeps through dynoPull() gear telemetry in ~2.8s.
+export function createDynoRunner(build, beforeBuild = build, { duration = 2.8 } = {}) {
+  const pullData = dynoPull(build)
+  const beforeData = beforeBuild === build ? pullData : dynoPull(beforeBuild)
+  const dur = max(0.4, Number(duration) || 2.8)
+  let active = false, elapsed = 0, done = false
+  const sampleAt = (p) => {
+    const list = pullData.samples
+    if (!list.length) return { t: 0, kmh: 0, rpm: 0.12, gear: 1, pull: 0, power: 0, spool: 0 }
+    const idx = min(list.length - 1, max(0, Math.floor(p * (list.length - 1))))
+    return list[idx]
+  }
+  return {
+    pullData,
+    beforeData,
+    start() { active = true; elapsed = 0; done = false; return this.snapshot() },
+    stop() { active = false; return this.snapshot() },
+    step(dt) {
+      if (!active) return this.snapshot()
+      elapsed += max(0, min(0.25, Number(dt) || 0))
+      if (elapsed >= dur) { elapsed = dur; active = false; done = true }
+      return this.snapshot()
+    },
+    snapshot() {
+      const progress = active || done ? min(1, elapsed / dur) : 0
+      const sample = sampleAt(progress)
+      return {
+        active,
+        done,
+        progress,
+        sample,
+        kmh: sample.kmh,
+        rpm: sample.rpm,
+        gear: sample.gear,
+        pull: sample.pull,
+        power: sample.power,
+        spool: sample.spool,
+        peakPower: pullData.peakPower,
+        beforePeakPower: beforeData.peakPower,
+        powerDelta: round((pullData.peakPower.value - beforeData.peakPower.value) * 10) / 10,
+        heatRisk: pullData.heatRisk,
+      }
+    },
+  }
+}
+
+// Interactive Dyno Pull readout + ghost-overlay curve markup.
+export function dynoPanel(from, to = from, snap = null) {
+  const active = !!snap?.active, done = !!snap?.done
+  const opts = snap && (active || done) ? { sweep: snap.progress, kmh: snap.kmh, pull: snap.pull, ghost: from !== to } : null
+  const peak = snap?.peakPower ?? dynoPull(to).peakPower
+  const delta = snap ? snap.powerDelta : 0
+  const deltaText = delta ? ` (${delta > 0 ? '+' : ''}${delta.toFixed(1)} kW)` : ''
+  const readout = snap && (active || done)
+    ? `<div class="tv-dyno-readout"><span>Gear <b>${snap.gear}</b></span><span><b>${round(snap.kmh)}</b> km/h</span><span><b>${round(snap.rpm * 100)}%</b> RPM</span><span><b>${snap.power.toFixed(0)}</b> kW</span></div>`
+    : `<div class="tv-dyno-readout"><span>Peak <b>${peak.value.toFixed(0)} kW</b>${deltaText} @ ${peak.kmh} km/h</span><span>${from !== to ? 'Grey: before  ·  Gold: after' : 'Ready on rollers'}</span></div>`
+  return `<div class="tv-dyno">${graph(from, to, opts)}${readout}` +
+    `<button type="button" class="tv-dyno-btn" data-dyno="1">${active ? 'Pulling on dyno…' : done ? 'Run Dyno Pull again' : 'Dyno Pull'}</button></div>`
 }
 
 // The three places for a set-up or a look (tunes.js), as buttons: data-fit puts one on, data-keep writes the car as it

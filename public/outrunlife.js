@@ -9,7 +9,11 @@
 //   outrun.began(job) / outrun.landed() / outrun.dispose()
 //   outrun.active / outrun.near / outrun.streak / outrun.chainLeft
 
-import { createOutrun, pickRunner, stakeForOutrun, CHALLENGE_RANGE, HOOT_RANGE, WIN_GAP } from './outrun.js'
+import {
+  createOutrun, pickRunner, stakeForOutrun, classIdxOf, tauntFor,
+  outrunBlacklist, recordOutrunDefeat, hasMidnightCrown, midnightPurseMult, isNightHour,
+  MIDNIGHT_BOSS, MIDNIGHT_CROWN_BONUS, CHALLENGE_RANGE, HOOT_RANGE, WIN_GAP,
+} from './outrun.js'
 import { goesOn } from './wayahead.js'
 import { at as lineAt, join, raceLanes } from './freeway.js'
 
@@ -38,21 +42,72 @@ export function createOutrunLife(h) {
   let streak = 0
   let seq = 0
 
+  // ---- live +/-250m Gap Meter & Rival Radio Taunt HUD (created only when host provides root + el) ----
+  let hud = null
+  function ensureHud() {
+    if (hud || !h.root || !h.el) return hud
+    const box = h.el('div', 'rw-outrun-hud')
+    box.id = 'rw-outrun-hud'
+    box.hidden = true
+    box.style.cssText = 'position:fixed;top:66px;left:50%;transform:translateX(-50%);min-width:290px;max-width:420px;padding:8px 12px;border-radius:10px;background:rgba(8,14,24,0.88);border:1px solid rgba(245,158,11,0.45);color:#f1f5f9;font:600 12px/1.35 system-ui,sans-serif;pointer-events:none;z-index:26'
+    const top = h.el('div', 'outrun-top')
+    top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px'
+    const title = h.el('strong', 'outrun-title')
+    const pot = h.el('span', 'outrun-pot')
+    pot.style.cssText = 'color:#facc15;font-weight:700'
+    top.append(title, pot)
+    const track = h.el('div', 'outrun-bar')
+    track.style.cssText = 'position:relative;height:10px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden'
+    const center = h.el('i', 'outrun-mid')
+    center.style.cssText = 'position:absolute;left:50%;top:0;bottom:0;width:2px;background:rgba(255,255,255,0.65);transform:translateX(-50%)'
+    const fill = h.el('b', 'outrun-fill')
+    fill.style.cssText = 'position:absolute;top:0;bottom:0;left:50%;width:0;background:#22c55e;transition:width 0.08s linear,left 0.08s linear'
+    track.append(fill, center)
+    const meta = h.el('div', 'outrun-meta')
+    meta.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-top:4px;font-size:11px;opacity:0.9'
+    const gapText = h.el('span', 'outrun-gap')
+    const route = h.el('span', 'outrun-route')
+    meta.append(gapText, route)
+    const radio = h.el('div', 'outrun-radio')
+    radio.style.cssText = 'margin-top:5px;padding-top:4px;border-top:1px solid rgba(255,255,255,0.12);font-size:11px;font-style:italic;color:#fcd34d'
+    box.append(top, track, meta, radio)
+    h.root.append(box)
+    hud = { box, title, pot, fill, gapText, route, radio }
+    return hud
+  }
+  function hideHud() {
+    if (hud) hud.box.hidden = true
+  }
+  function drawHud(d) {
+    const ui = ensureHud()
+    if (!ui) return
+    if (!d) { ui.box.hidden = true; return }
+    const snap = d.hud
+    ui.box.hidden = false
+    ui.title.textContent = (snap.isBoss ? 'BOSS OUTRUN · ' : 'OUTRUN · ') + d.runner.name
+    ui.pot.textContent = 'R' + snap.pot + (snap.heatBonus ? ' · HEAT ×1.75' : '')
+    const pct = clamp(abs(snap.progress) * 50, 0, 50)
+    if (snap.progress >= 0) {
+      ui.fill.style.left = '50%'
+      ui.fill.style.width = pct.toFixed(1) + '%'
+      ui.fill.style.background = snap.isBoss ? '#facc15' : '#22c55e'
+    } else {
+      ui.fill.style.left = (50 - pct).toFixed(1) + '%'
+      ui.fill.style.width = pct.toFixed(1) + '%'
+      ui.fill.style.background = '#ef4444'
+    }
+    const sign = snap.gap >= 0 ? '+' : '−'
+    ui.gapText.textContent = `${sign}${abs(snap.gap)} m / ±${snap.winGap} m`
+    ui.route.textContent = snap.routeCall
+    ui.radio.textContent = snap.taunt?.line ? `📻 ${snap.taunt.speaker}: “${snap.taunt.line}”` : ''
+  }
+
   const mainRoads = (e) => e.kind <= 3 && !(e.flags & F.tunnel)
   const anyRoads = (e) => e.kind < 8 && !(e.flags & F.tunnel)
 
   function playerClass() {
-    try {
-      const top = h.spec && h.build ? h.spec(h.build)?.top : 0
-      if (!top) return 1
-      if (top < 42) return 0
-      if (top < 50) return 1
-      if (top < 58) return 2
-      if (top < 67) return 3
-      return 4
-    } catch {
-      return 1
-    }
+    if (h.build) return classIdxOf(h.build)
+    return 1
   }
 
   function ladderDuelActive() {
@@ -76,6 +131,7 @@ export function createOutrunLife(h) {
       active = null
       h.goal?.(null)
     }
+    hideHud()
     chainOffer = null
     for (const r of runners.slice()) removeRunner(r)
     spawnWait = SPAWN_FIRST
@@ -124,7 +180,9 @@ export function createOutrunLife(h) {
     }
     if (!chosen) return false
 
-    const runner = forcedRunner ?? pickRunner(playerClass(), rng, runners.map((r) => r.runner.id))
+    const bl = outrunBlacklist(h.deeds)
+    const canSpawnBoss = bl.bossAvailable && !bl.bossDefeated && isNightHour(h.hour ?? 22) && !runners.some((r) => r.runner.boss) && rng() < 0.35
+    const runner = forcedRunner ?? (canSpawnBoss ? MIDNIGHT_BOSS : pickRunner(playerClass(), rng, runners.map((r) => r.runner.id), { deeds: h.deeds }))
     const speed = clamp((car.speed ?? 0) * 0.8 + 10, CRUISE_MIN, CRUISE_MAX)
     const id = 'outrun:' + runner.id + ':' + ++seq
     const entry = {
@@ -161,6 +219,15 @@ export function createOutrunLife(h) {
     a.follow(line, { s: chosen.s, off: chosen.off, pace: 0.82, corner: 0.82, passes: true })
     entry.a = a
     runners.push(entry)
+    return entry
+  }
+
+  function spawnBoss() {
+    if (!outrunBlacklist(h.deeds).bossAvailable) return null
+    const existing = runners.find((r) => r.runner.boss && !r.gone)
+    if (existing) return existing
+    const entry = spawnRunner(MIDNIGHT_BOSS)
+    if (entry) h.say?.(`MIDNIGHT BOSS: ${MIDNIGHT_BOSS.name} is cruising ahead — flash brights (F) for the Crown showdown!`, 5)
     return entry
   }
 
@@ -242,11 +309,13 @@ export function createOutrunLife(h) {
     if (!entry || active || h.online?.active || ladderDuelActive()) return false
     if (h.quiet && !h.quiet()) return false
 
-    const stake = stakeForOutrun(playerClass(), nextStreak, h.wallet?.cash ?? Infinity)
+    const isBoss = Boolean(entry.runner?.boss)
+    const stake = stakeForOutrun(playerClass(), nextStreak, h.wallet?.cash ?? Infinity, { boss: isBoss })
     const c = entry.a.car
     const ahead = (car.x - c.x) * sin(car.h ?? 0) - (car.z - c.z) * cos(car.h ?? 0)
     const initialLeader = ahead > 6 ? 'player' : 'rival'
-    const duel = createOutrun({ stake, streak: nextStreak, runner: entry.runner, initialLeader })
+    const crownBonus = midnightPurseMult(h.deeds, h.hour ?? 22) > 1
+    const duel = createOutrun({ stake, streak: nextStreak, runner: entry.runner, initialLeader, isBoss, crownBonus, rng })
 
     entry.state = 'duel'
     entry.hazardLeft = 1.1
@@ -257,24 +326,31 @@ export function createOutrunLife(h) {
     active = { duel, entry, stake, lastLeader: duel.leader }
     applyLeaderAI(entry, duel.leader)
 
-    const prefix = nextStreak > 0 ? 'DOUBLE-OR-NOTHING ×' + (nextStreak + 1) + '! ' : 'OUTRUN! '
-    h.showCallout?.(prefix + entry.runner.name.toUpperCase() + ' — R' + stake, '#f59e0b')
+    if (isBoss && (h.chase?.heat ?? 0) < (entry.runner.heatStart ?? 2)) {
+      h.raiseChase?.(entry.runner.heatStart ?? 2)
+    }
+
+    const prefix = isBoss ? 'BOSS OUTRUN! ' : nextStreak > 0 ? 'DOUBLE-OR-NOTHING ×' + (nextStreak + 1) + '! ' : 'OUTRUN! '
+    h.showCallout?.(prefix + entry.runner.name.toUpperCase() + ' — R' + duel.pot, isBoss ? '#ffd700' : '#f59e0b')
     h.playToneFX?.('race_go')
-    h.say?.(entry.runner.name + ': You flashed — now hold the road! First to ' + WIN_GAP + 'm takes R' + stake + '.', 4)
+    const startLine = duel.taunt?.line || tauntFor(entry.runner, 'start', rng)
+    h.say?.(entry.runner.name + ': ' + startLine + ' First to ' + duel.winGap + 'm takes R' + duel.pot + '.', 4.5)
     updateGoal()
     return true
   }
 
   function updateGoal() {
-    if (!active) return
+    if (!active) { hideHud(); return }
     const d = active.duel
     const leadLabel = d.leader === 'player' ? 'YOU LEAD +' : d.runner.name + ' LEADS -'
     const heatTag = d.heatBonus ? ' · HEAT ×1.75' : ''
+    const crownTag = d.crownBonus ? ' · CROWN +15%' : ''
     h.goal?.({
-      title: 'OUTRUN · ' + d.runner.name,
-      sub: leadLabel + round(abs(d.gap)) + 'm / ' + d.winGap + 'm · R' + d.pot + heatTag,
+      title: (d.isBoss ? 'BOSS OUTRUN · ' : 'OUTRUN · ') + d.runner.name,
+      sub: leadLabel + round(abs(d.gap)) + 'm / ' + d.winGap + 'm · R' + d.pot + heatTag + crownTag,
       progress: (d.progress + 1) * 0.5,
     })
+    drawHud(d)
   }
 
   function finishDuel(ev) {
@@ -282,6 +358,7 @@ export function createOutrunLife(h) {
     const { duel, entry, stake } = active
     active = null
     h.goal?.(null)
+    hideHud()
 
     if (ev.type === 'won') {
       if (h.pay) h.pay(ev.cash, 'outrun')
@@ -290,16 +367,28 @@ export function createOutrunLife(h) {
       h.deeds?.add?.('outrun-won', 1)
       if (ev.heatBonus) h.deeds?.add?.('outrun-heat-won', 1)
       h.deeds?.top?.('outrun-streak', streak)
+      const blRes = recordOutrunDefeat(h.deeds, duel.runner)
       h.guild?.progressGoal?.('duels', 1)
-      chainOffer = { runner: duel.runner, entry, streak, left: duel.chainLeft }
+      chainOffer = duel.isBoss ? null : { runner: duel.runner, entry, streak, left: duel.chainLeft }
       entry.state = 'cool'
-      h.showCallout?.(ev.callout + ' +R' + ev.cash + ' — FLASH F FOR DOUBLE-OR-NOTHING!', '#22c55e')
-      h.playToneFX?.('race_win')
+      if (ev.taunt) h.say?.(duel.runner.name + ': “' + ev.taunt + '”', 4)
+      if (blRes.newlyCrowned) {
+        h.showCallout?.('MIDNIGHT CROWN UNLOCKED! +15% NIGHT PURSES · BOSS OUTRUN READY!', '#ffd700')
+        h.playToneFX?.('streak')
+      } else if (duel.isBoss) {
+        h.showCallout?.('MIDNIGHT BOSS DEFEATED! +R' + ev.cash, '#ffd700')
+        h.playToneFX?.('streak')
+      } else {
+        const tag = blRes.firstDefeat ? ` (${blRes.defeated}/${blRes.total} Blacklist)` : ''
+        h.showCallout?.(ev.callout + ' +R' + ev.cash + tag + ' — FLASH F FOR DOUBLE-OR-NOTHING!', '#22c55e')
+        h.playToneFX?.('race_win')
+      }
     } else if (ev.type === 'lost') {
       if (h.charge) h.charge(stake, 'outrun')
       streak = 0
       chainOffer = null
       entry.state = 'cool'
+      if (ev.taunt) h.say?.(duel.runner.name + ': “' + ev.taunt + '”', 4)
       h.showCallout?.(ev.callout, '#ef4444')
       h.playToneFX?.('race_lose')
     } else {
@@ -350,6 +439,7 @@ export function createOutrunLife(h) {
       if (entry.gone || !entry.a?.car) {
         active = null
         h.goal?.(null)
+        hideHud()
         return
       }
 
@@ -370,6 +460,8 @@ export function createOutrunLife(h) {
         } else if (ev.type === 'heat-upgrade') {
           h.showCallout?.(ev.callout, '#ef4444')
           h.playToneFX?.('siren_alert')
+        } else if (ev.type === 'taunt') {
+          h.say?.(`📻 ${ev.speaker}: “${ev.line}”`, 3.5, { key: 'outrun-radio' })
         } else if (ev.type === 'won' || ev.type === 'lost' || ev.type === 'draw') {
           finishDuel(ev)
           return
@@ -416,22 +508,91 @@ export function createOutrunLife(h) {
         x: r.a.car.x,
         z: r.a.car.z,
         colour: r.runner.colour,
-        kind: active?.entry === r ? 'outrun-rival' : 'outrun',
+        kind: active?.entry === r ? 'outrun-rival' : r.runner.boss ? 'outrun-boss' : 'outrun',
         label: r.runner.name,
       })
     }
     return out
   }
 
+  // Apply Midnight Crown (+15%) to night race purses once all 8 midnight runners are beaten.
+  function ending({ job, won } = {}) {
+    if (!won || !job || !(job.pay > 0)) return
+    if (!(job.racers || job.race || job.kind === 'dash')) return
+    if (!hasMidnightCrown(h.deeds) || !isNightHour(h.hour ?? 12)) return
+    job.pay = floor((job.pay * MIDNIGHT_CROWN_BONUS) / 10) * 10
+    ;(job.rows ??= []).push(['Midnight Crown', '+15 %'])
+  }
+
+  function papers() {
+    if (!h.el) return []
+    return [{
+      tab: 'Outrun',
+      at: 22,
+      body() {
+        const bl = outrunBlacklist(h.deeds)
+        const chips = h.el('div', 'rw-status')
+        if (h.chip) {
+          chips.append(
+            h.chip('Blacklist', `${bl.defeated} of ${bl.total}`),
+            h.chip('Midnight Crown', bl.crown ? 'Active (+15% night)' : 'Beat all 8'),
+            h.chip('Best streak', String(h.deeds?.best?.('outrun-streak') ?? 0)),
+            h.chip('Boss Outrun', bl.bossDefeated ? 'Beaten' : bl.bossAvailable ? 'Ready' : 'Locked'),
+          )
+        }
+        const list = h.el('div', 'rw-ladder')
+        for (const r of bl.list) {
+          const row = h.el('div', 'rw-rung' + (r.defeated ? ' beaten' : ''))
+          const dot = h.el('i')
+          dot.style.background = r.colour
+          const carLabel = h.FLEET?.[r.vehicle]?.name ?? ''
+          row.append(
+            h.el('b', '', r.defeated ? '✓' : '○'),
+            dot,
+            h.el('strong', '', r.name),
+            h.el('span', '', r.defeated ? `Beaten ×${r.wins}` : `Class ${r.klass}`),
+            h.el('small', '', [r.crew, carLabel, `Class ${r.klass}`].filter(Boolean).join('  ·  ')),
+          )
+          list.append(row)
+        }
+        const bossRow = h.el('div', 'rw-rung' + (bl.bossDefeated ? ' beaten' : bl.bossAvailable ? ' next' : ''))
+        const bdot = h.el('i')
+        bdot.style.background = bl.boss.colour
+        bossRow.append(
+          h.el('b', '', bl.bossDefeated ? '★' : bl.bossAvailable ? '!' : '🔒'),
+          bdot,
+          h.el('strong', '', 'BOSS · ' + bl.boss.name),
+          h.el('span', '', bl.bossDefeated ? `Beaten ×${bl.bossWins}` : bl.bossAvailable ? 'Available at night' : 'Beat all 8 first'),
+          h.el('small', '', `${bl.boss.crew}  ·  ${h.FLEET?.[bl.boss.build.vehicle]?.name ?? 'Igoli Hyper'}  ·  ±${bl.boss.winGap} m, double stakes`),
+        )
+        list.append(bossRow)
+        const parts = [
+          h.el('p', '', 'Flash brights (F) or hoot (H) behind any roaming runner for an instant rolling-start battle. Beat all 8 runners on the Outrun Blacklist to unlock the Midnight Crown (+15% night race & outrun purses) and the Boss Outrun.'),
+          chips,
+          list,
+        ]
+        if (bl.bossAvailable && h.button) {
+          parts.push(h.button('Call out ' + bl.boss.name, () => { h.closePanel?.(); spawnBoss() }, 'rw-main'))
+        }
+        return parts
+      },
+    }]
+  }
+
   return {
     frame,
     heard,
     marks,
+    ending,
+    papers,
     began: () => dropAll(),
     landed: () => dropAll(),
-    dispose: () => dropAll(),
+    dispose: () => { dropAll(); hud?.box?.remove?.(); hud = null },
     nearestRunner,
     spawnRunner,
+    spawnBoss,
+    blacklist: () => outrunBlacklist(h.deeds),
+    get crown() { return hasMidnightCrown(h.deeds) },
     get active() { return active ? active.duel : null },
     get near() { return nearestRunner(CHALLENGE_RANGE) },
     get streak() { return streak },

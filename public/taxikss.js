@@ -8,7 +8,7 @@
 //   kss.begin()          a trip starts: is there one today, and where     kss.expect(at)   there is one, at that place of it
 //   kss.frame(dt, v)     while somebody rides                             kss.text()       { text, tone, bar } for the strip, or null
 //   kss.clear(), kss.dispose()
-import { CHECKED, SEATS, PERMIT, REACH, headcount } from './taxi.js'
+import { CHECKED, SEATS, PERMIT, REACH, KSS_BRIBE, headcount } from './taxi.js'
 import { createMarshal } from './marshals.js'
 
 const { hypot, cos, sin, min, round } = Math
@@ -32,22 +32,79 @@ export function createHeadCount(h, { taxi, load, road, beside, tell, off, km }) 
   }
   function clear() {
     c = null
+    h.prompts?.close?.('taxi-kss-stop')
     if (officer) officer.visible = false
     unit?.remove()
     unit = null
   }
-  // He has seen enough: the paper, and those without a seat get out.
+  // Collect vehicle roadworthiness state from carwear.js / wear parts if available.
+  function wearOf() {
+    const p = h.wear?.parts
+    if (!p) return null
+    return { wheels: p.wheels, engine: p.engine, suspension: p.suspension, windows: p.windows, lights: p.lights, tyres: p.tyres, brakes: p.brakes, pads: p.pads }
+  }
+  const hasBlueBadge = () => !!(h.features?.get?.('kss')?.side?.joined)
+  // He has seen enough: the paper, roadworthiness, and those without a seat get out.
   function counted(l) {
-    const t = l.trip, n = t.taken(), r = headcount({ taken: n, permit: taxi.permitLeft(h.played) > 0, warned: taxi.warned })
+    const t = l.trip, n = t.taken(), r = headcount({ taken: n, permit: taxi.permitLeft(h.played) > 0, warned: taxi.warned, wear: wearOf() })
     c.state = 'done'
+    h.prompts?.close?.('taxi-kss-stop')
     if (r.fine) h.fine(r.fine, 'KSS head count')
     if (r.over) { off(t.unload().map((x) => x.type)); tell('over', { n, must: true, name: 'KSS officer' }) }
+    else if (r.defects?.length) tell('roadworthy', { n, must: true, name: 'KSS officer' })
     else if (r.paper || r.warning) tell(r.warning ? 'warning' : 'permit', { must: true, name: 'KSS officer' })
     else tell('count', { n, must: true, name: 'KSS officer' })
     if (r.warning) taxi.warn()
-    const why = [r.over ? n + ' people on ' + SEATS + ' seats' : '', r.paper ? 'no permit' : ''].filter(Boolean).join(', ')
+    const why = [r.over ? n + ' people on ' + SEATS + ' seats' : '', r.paper ? 'no permit' : '', ...(r.defects ?? [])].filter(Boolean).join(', ')
     if (r.fine) { h.stage.play('scrape', 0.2, 1.6); h.say('Fined ' + money(r.fine) + '  ·  ' + why + (r.paper ? '. A permit is ' + money(PERMIT.price) + ': J, Taxi' : ''), 7, { level: 'story' }) }
     else if (r.warning) h.say('No permit: the first time is a warning. One costs ' + money(PERMIT.price) + ' for ' + PERMIT.minutes / 60 + ' hours of driving: J, Taxi', 8, { level: 'story' })
+  }
+  function askStop(l) {
+    if (!h.prompts?.ask || h.prompts.asking || c.asked) return
+    const t = l.trip, preview = headcount({ taken: t.taken(), permit: taxi.permitLeft(h.played) > 0, warned: taxi.warned, wear: wearOf() })
+    const blue = hasBlueBadge()
+    if (!preview.fine && !preview.warning && !blue) return
+    c.asked = true
+    const opts = [
+      { label: 'Let him inspect', note: preview.fine ? 'Fine ' + money(preview.fine) : 'Clean check', side: 'heart', fn: () => { if (c && c.state === 'counting') counted(l) } },
+      {
+        label: 'Cooldrink money', note: money(KSS_BRIBE.price), side: 'chaos',
+        can: () => (h.wallet?.cash ?? 0) >= KSS_BRIBE.price,
+        fn: () => {
+          if (!c || c.state === 'done') return
+          if (!h.charge?.(KSS_BRIBE.price, 'KSS roadside cooldrink', 'fines')) return counted(l)
+          if (random() < KSS_BRIBE.risk) {
+            c.state = 'done'
+            h.seenDoing?.(1)
+            h.raiseChase?.(2, 3)
+            h.say('Wrong officer for a cooldrink! KSS calls it in', 5, { level: 'alarm' })
+          } else {
+            c.state = 'done'
+            h.stage.play('cash', 0.4, 1)
+            tell('bribe', { must: true, name: 'KSS officer' })
+            h.say('Cooldrink accepted. No fine, nobody unloaded', 4)
+          }
+        },
+      },
+    ]
+    if (blue) {
+      opts.push({
+        label: 'Wave Blue-Side badge', note: 'Captain Mokoena’s desk', side: 'hustle',
+        fn: () => {
+          if (!c || c.state === 'done') return
+          c.state = 'done'
+          tell('badge', { must: true, name: 'KSS officer' })
+          h.say('Blue-side pass cleared you straight through', 4)
+        },
+      })
+    }
+    const issues = [preview.over ? preview.over + ' extra aboard' : '', preview.paper ? 'no permit' : '', ...(preview.defects ?? [])].filter(Boolean).join(', ')
+    h.prompts.ask({
+      id: 'taxi-kss-stop', who: 'KSS officer', colour: '#4f9dff', seconds: 8, wait: 1,
+      text: issues ? 'Step out, driver. I see ' + issues + '.' : 'Licence, permit and tyres, driver.',
+      options: opts,
+      pass: () => { if (c && c.state === 'counting') counted(l) },
+    })
   }
 
   return {
@@ -93,14 +150,14 @@ export function createHeadCount(h, { taxi, load, road, beside, tell, off, km }) 
           off(out.map((x) => x.type))
           h.say(out.length + (out.length === 1 ? ' gets' : ' get') + ' out and walk' + (out.length === 1 ? 's' : '') + ' past KSS  ·  ' + money(was - t.fares) + ' back', 4)
         }
-        if (v < 0.8 && d < REACH) { c.state = 'counting'; c.t = 0 }
+        if (v < 0.8 && d < REACH) { c.state = 'counting'; c.t = 0; askStop(l) }
         else if (to < -34) {
           c.state = 'done'
           if (c.near < 32) { h.seenDoing(1); h.raiseChase(1, 2); h.say('You drove past a KSS head count', 4) }
         }
       } else if (c.state === 'counting') {
-        if (v > 1.6) c.state = 'up'
-        else if ((c.t += dt) >= COUNT) counted(l)
+        if (v > 1.6) { c.state = 'up'; h.prompts?.close?.('taxi-kss-stop') }
+        else if (!h.prompts?.asking && (c.t += dt) >= COUNT) counted(l)
       } else if (d > 170) clear()
     },
     text() {

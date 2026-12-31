@@ -146,3 +146,28 @@ export function createClimate(storage, { now = () => 0, date = () => new Date(),
   }
   return { day, at, next, forecast, get seed() { return seed } }
 }
+
+// Concise road-hazard badge for #rw-clock / HUD pill, prioritising active acute hazards.
+export function hazardBadge(state, berg = null, { ice = false, mist = 0, wetness = 0 } = {}) {
+  if (!state) return berg?.warning || ''
+  if (state.hail > 0.1) return 'HAIL'
+  if (ice || state.ice > 0.5) return 'BLACK ICE'
+  if (state.flood > 0.35) return 'FLOOD'
+  if (state.oil > 0.45 && (wetness > 0.15 || state.kind === 'rain' || state.kind === 'storm')) return 'OIL'
+  if (berg?.smoke > 0.3) return 'VELD SMOKE'
+  if (berg?.devil > 0.35) return 'DUST DEVIL'
+  if (berg?.dust > 0.28) return 'BERG WIND'
+  if (mist > 0.35) return 'MIST'
+  if (state.brew > 0.15 && state.kind !== 'storm') return 'STORM BREWING'
+  if (state.kind === 'storm') return 'STORM'
+  if (state.kind === 'snow') return 'SNOW'
+  return ''
+}
+
+// Compact ambient temperature + active weather/hazard tag for #rw-clock (e.g. '28°C · OIL', '11°C · HAIL').
+export function formatClockTag(state, berg = null, opts = {}) {
+  const deg = Number.isFinite(state?.degrees) ? Math.round(state.degrees) + '°C' : ''
+  const badge = hazardBadge(state, berg, opts)
+  const label = badge || state?.kind || 'clear'
+  return deg ? `${deg} · ${label}` : label
+}

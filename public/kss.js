@@ -1,8 +1,9 @@
 // Driving for the KSS in the open city: the court that a big chase can end in, the work on the job board, the light on
 // the dash, and what the captain gets to hear about his other work. The rules are in blueside.js and bluework.js, the ten
 // jobs on the street in kssjobs.js. It is the story's own blueside: a deal taken there holds here, and the other way round.
-import { blueside, BLUE, SUSPICION, WARN, STING, DOOR, TIPS, courtDoor } from './blueside.js'
-import { DUTY, LIGHT, TEXTS, URGENT, REST, shelf, urgent, payFor, crooked, target, createLight, courtScenes, takenScene, refusedScene, promotionScene, offerText, minutes } from './bluework.js'
+import { blueside, BLUE, SUSPICION, WARN, STING, DOOR, TIPS, TIP_NETWORKS, KESTREL_LOANER, courtDoor } from './blueside.js'
+import { DUTY, LIGHT, TEXTS, URGENT, REST, TIP_CHOICES, shelf, urgent, payFor, crooked, target, createLight, createPatrol, courtScenes, takenScene, refusedScene, promotionScene, offerText, minutes } from './bluework.js'
+import { dossierPromptOptions, resolveDossierChoice } from './bluelights.js'
 import { sceneFor, crossing, CAPTAIN_FROM } from './streetscenes.js'
 import { paths as CREWS } from './crime.js'
 import { acts } from './saga.js'
@@ -21,8 +22,8 @@ const doubts = (n) => (n >= WARN ? 'The captain is watching you' : n >= 30 ? 'Th
 export function createKssLife(h) {
   if (h.mission) return null
   const side = blueside, { car, chase, docket, money, tools, escort, crime, nets, el } = h
-  const light = createLight(), props = createKssProps(h)
-  let perks = side.perks(), held = false, lit = false
+  const light = createLight(), patrol = createPatrol({ random: h.random }), props = createKssProps(h)
+  let perks = side.perks(), held = false, lit = false, loaned = false
   // A boss who was caught is with his lawyer for a while, and The Ledger counts before it moves another bag.
   const away = (network) => side.resting('boss:' + network, h.played) > 0
   const restOf = (id) => (id === 'kss-boss' ? min(...nets.list.map((n) => side.resting('boss:' + n.id, h.played))) : REST[id] ? side.resting(id, h.played) : 0)
@@ -145,14 +146,61 @@ export function createKssLife(h) {
     h.sayNow('The deal is off! ' + STING.stars + ' stars' + (paid ? ', and ' + money(paid) + ' gone' : '') + '. Drive!', 6)
     text(TEXTS.sting)
   }
-  function sellTip() {
-    const r = side.tip(h.played)
+  function sellTip(network = 'ledger', { rush = false } = {}) {
+    if (rush) {
+      if (side.tipIn(h.played) > 0) return h.say('No raid worth selling yet', 3)
+      h.closePanel()
+      street.startWarning?.(network)
+      return
+    }
+    const r = side.tip(h.played, { network })
     h.closePanel()
     if (!r.ok) return h.say(r.why, 3)
     h.pay(r.pay, 'A tip-off sold', 'crews')
+    const netObj = r.target && nets.list.find((n) => n.id === r.target.id)
+    if (netObj) netObj.standing = min(100, (netObj.standing ?? 0) + (r.standingGain ?? 8))
     if (r.event === 'sting') return sting()
-    h.say('Somewhere a room is being emptied  ·  +' + money(r.pay) + '  ·  KSS suspicion ' + r.suspicion + ' of 100', 6, { level: 'story' })
+    const who = r.target?.name ?? 'The network'
+    h.say(who + ' warned  ·  +' + money(r.pay) + '  ·  standing +' + (r.standingGain ?? 8) + '  ·  KSS suspicion ' + r.suspicion + ' of 100', 6, { level: 'story' })
     if (r.event === 'warning') h.playScene(sceneFor('blue-crime'), sceneOptions())
+  }
+  function loanKestrel() {
+    if (!side.loanerAvailable()) return h.say('Kestrel loaner unlocks at Rank 5 (' + BLUE.ranks[5].title + ')', 3)
+    if (h.job || chase.heat > 0) return h.say('Finish what you are doing first', 3)
+    if (loaned) {
+      loaned = false
+      h.lend?.(null)
+      h.say('KSS Ghost Kestrel returned to Marshalltown yard', 4)
+      return true
+    }
+    if (!h.lend) return false
+    loaned = true
+    h.lend({ ...(h.stock ?? {}), ...KESTREL_LOANER.build })
+    h.closePanel()
+    h.say('Signed out: ' + KESTREL_LOANER.name + '. Unmarked intercept tune ready', 5, { level: 'story' })
+    return true
+  }
+  function stepPatrol(dt) {
+    if (!side.joined || h.job || chase.heat > 0) {
+      if (patrol.target) patrol.clear()
+      return
+    }
+    const ev = patrol.step(dt, { active: lit, car, traffic: h.traffic, crimes: h.crimes, rate: side.rate() })
+    if (!ev) return
+    if (ev.event === 'flagged') {
+      h.say('KSS Patrol  ·  ' + ev.target.title + ' ahead. Pull them over with your blue light', 5, { key: 'patrol' })
+    } else if (ev.event === 'intercepted') {
+      const done = side.patrolDone(ev.kind, { played: h.played })
+      if (!done.ok) return
+      h.pay(done.pay, 'KSS patrol  ·  ' + ev.title, 'duty')
+      const pr = h.features?.get?.('precincts')
+      const here = pr?.here ?? pr?.precincts?.at?.(car.x, car.z)
+      if (here && pr?.precincts?.cool) pr.precincts.cool(here.id, done.heatCool)
+      h.showCallout?.('KSS Intercept', ev.title + '  ·  +' + money(done.pay), 'blue', 3.2)
+      h.say(ev.title + ' dealt with  ·  +' + money(done.pay) + '  ·  precinct heat −' + done.heatCool + '  ·  suspicion ' + done.suspicion + ' of 100', 5, { key: 'patrol' })
+    } else if (ev.event === 'lost') {
+      h.say('Patrol target lost', 2.5, { key: 'patrol' })
+    }
   }
 
   // ---- work for the captain ------------------------------------------------------------------------------------
@@ -306,10 +354,50 @@ export function createKssLife(h) {
       if (!side.knows('monday')) h.playScene(sceneFor('blue-first'), sceneOptions({ done: (shown) => { if (shown) side.once('monday') } }))
     } else if (side.back(h.played)?.open && side.once('back-' + side.ends)) { welcomed = true; text(TEXTS.back) }
   }
+  function dossierChoice(o, sell) {
+    if (!h.prompts?.ask) return false
+    const opts = dossierPromptOptions({ amount: o.amount, title: o.title, tier: o.tier, joined: side.joined })
+    let settled = false
+    const finish = (choiceId) => {
+      if (settled) return
+      settled = true
+      const res = resolveDossierChoice(choiceId, { amount: o.amount, title: o.title, tier: o.tier, joined: side.joined })
+      if (!res.ok) return sell()
+      if (res.cash > 0) h.pay(res.cash, res.label, res.source)
+      if (res.repGain > 0) h.fame?.note?.('hot-job', { heat: res.tier === 'state' ? 6 : 4 })
+      if (res.courtImmunity > 0) h.features?.get?.('court')?.court?.grantImmunity?.(res.courtImmunity)
+      if (res.suspicion < 0 && side.joined) side.suspect('dossier', { played: h.played })
+      if (res.precinctCool > 0) {
+        const pr = h.features?.get?.('precincts')
+        const here = pr?.here ?? pr?.precincts?.at?.(car.x, car.z)
+        if (here) pr?.precincts?.cool?.(here.id, res.precinctCool)
+      }
+      return res.line
+    }
+    return h.prompts.ask({
+      id: 'vip-dossier-3way',
+      who: 'Stolen VIP Dossier',
+      colour: '#ffcf3a',
+      urgent: true,
+      seconds: 22,
+      text: (o.title || 'Sealed dossier') + '. Choose your buyer:',
+      pass: () => finish('press'),
+      options: opts.map((opt) => ({
+        label: opt.label,
+        note: opt.note,
+        side: opt.side,
+        can: () => opt.can,
+        fn: () => finish(opt.id),
+      })),
+    })
+  }
+
   return {
-    side, sceneOptions, light, street, hold, caught, toggle, take, heardOf,
+    side, sceneOptions, light, patrol, street, hold, caught, toggle, take, heardOf, sellTip, loanKestrel,
+    dossier: dossierChoice,
     frame(dt) {
       lamps(dt)
+      stepPatrol(dt)
       street.frame(dt)
       side.cool(dt)
       for (let i = soon.length - 1; i >= 0; i--) if ((soon[i].t -= dt) <= 0) soon.splice(i, 1)[0].fn()
@@ -356,7 +444,11 @@ export function createKssLife(h) {
       if (perks.scanner) out.push({ group: 'Services', rows: [setting('KSS radio', side.radio ? 'on' : 'off', () => side.listen(!side.radio))] })
       return out
     },
-    marks: () => street.marks(),
+    marks: () => {
+      const m = street.marks()
+      if (patrol.target) m.push({ x: patrol.target.x, z: patrol.target.z, colour: BLUE_COLOUR, r: 5.5, edge: true, map: false })
+      return m
+    },
     papers: () => [{ tab: 'KSS', part: 'The KSS', at: 35, body: page }],
     save: () => side.keep(),
     dispose() {
@@ -423,15 +515,37 @@ export function createKssLife(h) {
       ]))
       return b
     })
-    const wait = side.tipIn(h.played), tip = button('', sellTip), over = s.suspicion + SUSPICION.tip >= 100
-    tip.disabled = wait > 0
-    tip.dataset.key = 'P'
-    tip.append(el('strong', '', 'Sell a tip-off   ·   ' + money(side.tipPay())), el('small', '', wait > 0 ? 'No raid worth selling for another ' + minutes(wait) + ' of driving.' : 'Phone the people a raid is meant for. They empty the room and pay you for the warning.'),
-      tags([['risk', 'Suspicion +' + SUSPICION.tip], over && ['risk', 'It ends the deal']]))
+    const wait = side.tipIn(h.played), over = s.suspicion + SUSPICION.tip >= 100
+    const tipRows = []
+    const rushBtn = button('', () => sellTip('ghost', { rush: true }))
+    rushBtn.disabled = wait > 0 || !!why() || !!h.job
+    rushBtn.append(
+      el('strong', '', 'Rush-ahead warning   ·   +' + Math.round(TIPS.rushBonus * 100) + '% bonus'),
+      el('small', '', wait > 0 ? 'No raid moving for another ' + minutes(wait) + ' of driving.' : 'Race ahead of Sergeant Nkosi to warn Ghost Plates in person (+12 standing, bigger payout).'),
+      tags([['pay', money(Math.round((side.tipPay() * (1 + TIPS.rushBonus)) / 10) * 10)], ['risk', 'Suspicion +' + SUSPICION.tip]]),
+    )
+    tipRows.push(rushBtn)
+    for (const c of TIP_CHOICES) {
+      const tip = button('', () => sellTip(c.id))
+      tip.disabled = wait > 0
+      if (c.id === 'ledger') tip.dataset.key = 'P'
+      tip.append(
+        el('strong', '', 'Sell a tip-off: ' + c.name + '   ·   ' + money(side.tipPay())),
+        el('small', '', wait > 0 ? 'No raid worth selling for another ' + minutes(wait) + ' of driving.' : c.desc),
+        tags([['pay', c.name + ' +8'], ['risk', 'Suspicion +' + SUSPICION.tip], over && ['risk', 'It ends the deal']]),
+      )
+      tipRows.push(tip)
+    }
+    const headerRows = [card(s), ...(why() ? [el('p', '', why() + '.')] : [])]
+    if (side.loanerAvailable()) {
+      const kb = button('', loanKestrel)
+      kb.append(el('strong', '', loaned ? 'Return KSS Kestrel loaner' : 'Sign out ' + KESTREL_LOANER.name), el('small', '', loaned ? 'Return the unmarked interceptor and switch back to your own car.' : 'Rank 5 Task Force Liaison perk: unmarked interceptor with pursuit tune.'))
+      headerRows.push(kb)
+    }
     return [
-      { ...at, title: 'The blue side', rows: [card(s), ...(why() ? [el('p', '', why() + '.')] : [])] },
+      { ...at, title: 'The blue side', rows: headerRows },
       { ...at, title: 'Work', rows },
-      { ...at, title: 'The other side of the table', rows: [tip] },
+      { ...at, title: 'The other side of the table', rows: tipRows },
     ]
   }
   function page() {
@@ -445,7 +559,8 @@ export function createKssLife(h) {
         line('Docket', '×' + p.docket, 'The captain makes calls: an offence puts that much of its points on your docket.'),
         line('KSS radio', p.scanner ? (side.radio ? 'On' : 'Off') : 'From ' + BLUE.ranks[1].title, 'What they say to each other, in your car. Switch it in the menu, under Services.', p.scanner),
         line('Patrols', p.chase > 1 ? '×' + p.chase : 'From ' + BLUE.ranks[1].title, 'They know the car, and wait that much longer before they mind something small.', p.chase > 1),
-        line('Dash light', s.rank >= LIGHT_RANK ? '[' : 'From ' + BLUE.ranks[LIGHT_RANK].title, LIGHT.on + ' seconds in which everybody in front of you pulls over, then ' + LIGHT.wait + ' to charge. Off duty it costs you with the nearest network.', s.rank >= LIGHT_RANK))
+        line('Dash light', s.rank >= LIGHT_RANK ? '[' : 'From ' + BLUE.ranks[LIGHT_RANK].title, LIGHT.on + ' seconds in which everybody in front of you pulls over and nearby speeders, stolen cars or crimes flag as On-Duty Patrol intercepts (' + s.patrols + ' completed).', s.rank >= LIGHT_RANK),
+        line('Kestrel loaner', s.kestrelLoaner ? 'Available' : 'From ' + BLUE.ranks[5].title, 'Sign out an unmarked KSS Ghost interceptor from the KSS board.', s.kestrelLoaner))
     } else if (s.ended) out.push(...wayBack())
     else out.push(
       el('p', '', 'You do not work for the KSS. Somebody in Marshalltown keeps a chair free for a driver, though, and she finds hers in court.'),

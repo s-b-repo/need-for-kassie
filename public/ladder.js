@@ -43,6 +43,8 @@ export const LADDER_KEY = 'need-for-kassie:rivals:1'
 export const YOU = 'you', LAST = 17, PLACES = 3, ANGRY = 3, FRIEND = -3, TOLD = 12
 export const CALL_EVERY = 25 * 60, CALL_STANDS = 30 * 60 // seconds played between two calls, and that one stands
 export const SLIPS = 3, LOGBOOK = 250000 // duels won before somebody puts the car itself up, and the dearest that is ever put up
+export const HIGH_SLIP_RANK = 3, HIGH_SLIP_STREAK = 3 // Rank #3+ with 3-win street streak unlocks High-Stakes Pink Slips past R250k
+export const DEFENCE_DAYS = 30 // monthly challenger cycle once #1 on the Street Ladder
 
 const { min, max, round, floor, abs } = Math
 const clamp = (v, a, b) => min(b, max(a, v))
@@ -352,9 +354,72 @@ const mixed = (seed) => {
   }
 }
 
+// High-stakes monthly #1 Title Defence Gauntlet challengers (outside elites stepping up once you hold #1).
+export const GAUNTLET_CHALLENGERS = [
+  {
+    id: 'nathi-coast', first: 'Nathi', nick: 'Coastline', crew: null, from: 'Durban', home: 'western-bypass', colour: '#38bdf8',
+    stake: 90000, bonusPurse: 45000, skill: 0.98, nerves: 0.5,
+    car: { vehicle: 12, paint: 4, glow: 5, graphics: 6, coat: 3, stance: 1, kit: 3, exhaust: 4, wing: 4, engine: 2, tyres: 1, stage: 3, turbo: 2, brakes: 2 },
+    traits: { corner: 0.9, brake: 0.88, boost: 0.95, block: 0.65, nerve: 0.85, start: 0.92, wet: 0.8, night: 0.8 },
+    line: 'drove up the N3 overnight to test Joburg’s number one',
+    says: { dare: 'Ninety thousand on the Bypass. Show Durban why you hold the crown', win: 'The coast still runs faster than the Highveld', lose: 'Respect. The number one plate stays in Jozi' },
+  },
+  {
+    id: 'annelize-pass', first: 'Annelize', nick: 'Pass Runner', crew: null, from: 'Franschhoek', home: 'sandton', colour: '#f472b6',
+    stake: 110000, bonusPurse: 55000, skill: 0.99, nerves: 0.45,
+    car: { vehicle: 4, paint: 1, glow: 2, graphics: 8, coat: 1, stance: 1, kit: 3, exhaust: 4, wing: 4, engine: 2, tyres: 1, stage: 3, turbo: 2, brakes: 2 },
+    traits: { corner: 1, brake: 0.95, boost: 0.9, block: 0.55, nerve: 0.8, start: 0.9, wet: 0.9, night: 0.75 },
+    line: 'carves city corners like a mountain pass',
+    says: { dare: 'A hundred and ten thousand round Sandton. Let us see your braking points', win: 'Cleanest corners in the country — mine', lose: 'You held every apex. Well defended' },
+  },
+  {
+    id: 'bheki-redshift', first: 'Bheki', nick: 'Redshift', crew: null, from: 'Vereeniging', home: 'pimville', colour: '#fb923c',
+    stake: 130000, bonusPurse: 65000, skill: 0.99, nerves: 0.5,
+    car: { vehicle: 11, paint: 0, glow: 1, graphics: 5, coat: 7, stance: 1, kit: 3, exhaust: 4, wing: 3, engine: 2, tyres: 1, stage: 3, turbo: 2, brakes: 2 },
+    traits: { corner: 0.85, brake: 0.9, boost: 1, block: 0.75, nerve: 0.9, start: 0.95, wet: 0.75, night: 0.85 },
+    line: 'brings twin-turbo V8 thunder straight out of the Vaal',
+    says: { dare: 'One hundred and thirty thousand down Chris Hani Road. Keep the bottle open', win: 'Vaal horsepower takes the belt', lose: 'Hectic run! Number one is earned, not borrowed' },
+  },
+  {
+    id: 'rohan-volt', first: 'Rohan', nick: 'Volt', crew: null, from: 'Umhlanga', home: 'western-bypass', colour: '#facc15',
+    stake: 180000, bonusPurse: 90000, skill: 1, nerves: 0.4,
+    car: { vehicle: 20, paint: 3, glow: 10, graphics: 6, coat: 4, stance: 1, kit: 3, exhaust: 4, wing: 4, engine: 2, tyres: 1, stage: 3, turbo: 2, brakes: 2 },
+    traits: { corner: 0.95, brake: 0.95, boost: 1, block: 0.7, nerve: 0.92, start: 1, wet: 0.85, night: 0.9 },
+    line: 'built an electric hyper-GT specifically to dethrone number one',
+    says: { dare: 'One eighty thousand, full Bypass. Zero lag, zero mercy', win: 'The future just lapped the crown', lose: 'Unreal pace. Gauteng’s crown is untouchable' },
+  },
+]
+
+// Crew Relay / Turf Meets for the 5 ladder crews, each granting a permanent respect perk.
+export const CREW_MEETS = [
+  {
+    id: 'kasi-torque', crew: 'Kasi Torque', name: 'Soweto Torque Relay', home: 'soweto-rush', stake: 4000, purse: 14000,
+    perk: { id: 'torque-respect', name: 'Rank Respect', text: 'City sprint purses pay 8% more' },
+  },
+  {
+    id: 'dust-devils', crew: 'Dust Devils', name: 'West Rand Dust Meet', home: 'centurion', stake: 6000, purse: 19000,
+    perk: { id: 'dust-respect', name: 'Gravel Tough', text: '20% less impact damage during street races' },
+  },
+  {
+    id: 'reef-runners', crew: 'Reef Runners', name: 'Reef Apex Relay', home: 'jozi-gold', stake: 8000, purse: 24000,
+    perk: { id: 'reef-respect', name: 'Clean Apex', text: '+10% bonus on clean-run race purses' },
+  },
+  {
+    id: 'highveld-static', crew: 'Highveld Static', name: 'Sandton Static Relay', home: 'sandton', stake: 12000, purse: 32000,
+    perk: { id: 'static-respect', name: 'Highveld Boost', text: '+10% purse on freeway races' },
+  },
+  {
+    id: 'night-toll', crew: 'Night Toll', name: 'Pretoria Midnight Turf Meet', home: 'church-square', stake: 15000, purse: 40000, night: true,
+    perk: { id: 'toll-respect', name: 'Tollgate Pass', text: '+10% night duel & grudge stake payouts' },
+  },
+]
+export const CREW_PERKS = Object.fromEntries(CREW_MEETS.map((m) => [m.perk.id, m.perk]))
+
 // The nearer the top, the more has been done to the engine (upgrades.js stages).
 const workOf = (rank) => (rank > 9 ? 0 : rank > 5 ? 1 : rank > 2 ? 2 : 3)
 export const buildOf = (p, town = true) => whole({ ...stock, armour: 0, stage: workOf(p.rank), ...p.car, ...(town || !(p.car.engine > 0) ? {} : { engine: 2 }) })
+// Upgraded Captain rematch build for #1 Title Defence Gauntlet.
+export const rematchBuildOf = (p, town = true) => whole({ ...stock, armour: 0, ...p.car, stage: 3, turbo: 2, brakes: 2, tyres: 1, engine: town ? 1 : 2 })
 
 // How one of them drives today: the traits against the hour, the rain and the dark. A grudge shuts the doors and a
 // friend leaves them open.
@@ -369,9 +434,14 @@ export function drivesAs(p, { town = true, night = 0, wet = 0, dark = false, gru
   }
 }
 
-const fresh = () => ({ order: [...TOP_DOWN, YOU], rec: {}, street: {}, form: '', beaten: {}, open: null, held: null, best: LAST, told: [], called: 0 })
+const fresh = () => ({
+  order: [...TOP_DOWN, YOU], rec: {}, street: {}, form: '', beaten: {}, open: null, held: null, best: LAST, told: [], called: 0,
+  defences: { count: 0, streak: 0, bestStreak: 0, lastDay: -999, rematched: {} },
+  turf: {},
+})
 const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {})
 const whole0 = (v, most = 9999) => (Number.isFinite(+v) ? clamp(round(+v), 0, most) : 0)
+const meetById = new Map(CREW_MEETS.map((m) => [m.id, m]))
 function read(storage) {
   const s = fresh()
   let o = null
@@ -391,6 +461,20 @@ function read(storage) {
   if (byId.has(held.id) && whole0(held.stake, 1e6)) s.held = { id: held.id, stake: whole0(held.stake, 1e6) }
   s.told = (Array.isArray(o.told) ? o.told : []).filter((t) => typeof t?.text === 'string').slice(0, TOLD).map((t) => ({ day: whole0(t.day, 1e6), text: t.text.slice(0, 160) }))
   s.called = Number.isFinite(o.called) ? o.called : 0
+  const def = plain(o.defences)
+  s.defences = {
+    count: whole0(def.count, 1e5),
+    streak: whole0(def.streak, 1e5),
+    bestStreak: whole0(def.bestStreak, 1e5),
+    lastDay: Number.isFinite(+def.lastDay) ? round(+def.lastDay) : -999,
+    rematched: {},
+  }
+  for (const p of captains) if (whole0(plain(def.rematched)[p.id], 1e4)) s.defences.rematched[p.id] = whole0(def.rematched[p.id], 1e4)
+  for (const [cid, t] of Object.entries(plain(o.turf))) {
+    if (!meetById.has(cid)) continue
+    const obj = plain(t)
+    s.turf[cid] = { respect: clamp(whole0(obj.respect, 100), 0, 100), relaysWon: whole0(obj.relaysWon, 1e4), perk: Boolean(obj.perk) || whole0(obj.respect, 100) >= 100 || whole0(obj.relaysWon, 1e4) >= 2 }
+  }
   return s
 }
 
@@ -439,11 +523,118 @@ export function createLadder(storage, { day = () => 0, played = () => 0, random 
     stake: (id) => byId.get(id)?.stake ?? 0,
     street(id) { const [won, lost] = s.street[id] ?? [0, 0]; return { won, lost } },
     get form() { return [...s.form].map((c) => c === '1') },
+    get highSlipReady() { return at() + 1 <= HIGH_SLIP_RANK && s.form === '1'.repeat(HIGH_SLIP_STREAK) },
     slip(id, owns = () => false) {
       const [won, , done] = s.street[id] ?? [0, 0, 0], v = byId.get(id)?.car.vehicle
       if (v === undefined || won < SLIPS || done) return null
-      const price = prices[v] ?? 0, stake = price ? clamp(floor(price / 1000) * 500, 1500, 60000) : 10000
+      const price = prices[v] ?? 0
+      // High-Stakes Pink Slips past R250k unlock once Rank #3+ with an active 3-win street streak (+ higher cash ante).
+      if (price > LOGBOOK && ladder.highSlipReady) {
+        const highStake = clamp(floor((price * 0.25) / 500) * 500, 75000, 200000)
+        return { stake: highStake, vehicle: !owns(v) ? v : null, highStakes: true }
+      }
+      const stake = price ? clamp(floor(price / 1000) * 500, 1500, 60000) : 10000
       return { stake, vehicle: price > 0 && price <= LOGBOOK && !owns(v) ? v : null }
+    },
+    // ---- #1 Title Defence Gauntlet (monthly challengers + upgraded Captain rematches) ----
+    get defences() { return { ...s.defences, rematched: { ...s.defences.rematched } } },
+    defenceDue(today = day()) {
+      return at() === 0 && (s.defences.count === 0 || today - s.defences.lastDay >= DEFENCE_DAYS)
+    },
+    challenger(how = {}) {
+      if (at() !== 0) return null
+      const defenceNo = s.defences.count + 1
+      const useCaptain = defenceNo % 2 === 1
+      if (useCaptain) {
+        // Rotate through the 6 Captains with upgraded Stage-3 builds & doubled stakes
+        const cap = captains[(floor(defenceNo / 2)) % captains.length]
+        const build = rematchBuildOf(cap, how.town ?? true)
+        const habits = drivesAs(cap, { ...how, grudge: 2 })
+        const stake = cap.stake * 2
+        const bonusPurse = round(cap.stake * 0.6)
+        const rival = {
+          id: cap.id, name: nameOf(cap) + ' (Rematch)', crew: cap.crew ?? 'No crew', body: build.vehicle, build,
+          rank: s.order.indexOf(cap.id) + 1, skill: min(1, cap.skill + 0.08), habits, nerves: max(0.4, cap.nerves * 0.7),
+          line: cap.line, quote: cap.again?.dare ?? cap.says.dare, colour: cap.colour ?? colourOf({ crew: cap.crew }),
+          mood: 'angry', from: cap.from, react: 0.12 + 0.45 * (1 - habits.start), rematch: true,
+        }
+        return { id: cap.id, person: cap, rival, stake, bonusPurse, home: cap.home, isCaptainRematch: true, defenceNo }
+      }
+      const g = GAUNTLET_CHALLENGERS[(floor(defenceNo / 2) - 1) % GAUNTLET_CHALLENGERS.length]
+      const build = whole({ ...stock, armour: 0, ...g.car })
+      const habits = drivesAs(g, { ...how, grudge: 1 })
+      const rival = {
+        id: g.id, name: nameOf(g), crew: 'Challenger', body: build.vehicle, build, rank: 0, skill: g.skill,
+        habits, nerves: g.nerves, line: g.line, quote: g.says.dare, colour: g.colour, mood: null, from: g.from,
+        react: 0.1 + 0.4 * (1 - habits.start), gauntlet: true,
+      }
+      return { id: g.id, person: g, rival, stake: g.stake, bonusPurse: g.bonusPurse, home: g.home, isCaptainRematch: false, defenceNo }
+    },
+    defend(challengerId, won, { wrecked = false, close = false, clean = true } = {}) {
+      const cap = captains.find((c) => c.id === challengerId) ?? null
+      const ext = GAUNTLET_CHALLENGERS.find((g) => g.id === challengerId) ?? null
+      const who = cap ?? ext
+      const bonusPurse = won ? (cap ? round(cap.stake * 0.6) : (ext?.bonusPurse ?? 40000)) : 0
+      s.defences.lastDay = day()
+      let lostCrown = false
+      if (won) {
+        s.defences.count++
+        s.defences.streak++
+        s.defences.bestStreak = max(s.defences.bestStreak, s.defences.streak)
+        if (cap) s.defences.rematched[cap.id] = (s.defences.rematched[cap.id] ?? 0) + 1
+        tell('Title defence #' + s.defences.count + ' won against ' + (who?.first ?? challengerId))
+      } else {
+        s.defences.streak = 0
+        if (cap && at() === 0 && s.order[1] === cap.id) {
+          to(1)
+          lostCrown = true
+          tell(cap.first + ' reclaimed #1 in a rematch')
+        } else {
+          tell('Title defence lost to ' + (who?.first ?? challengerId))
+        }
+      }
+      if (cap) moodAfter({ id: cap.id, beaten: won, wrecked, close, clean })
+      save()
+      return { defended: won, count: s.defences.count, streak: s.defences.streak, bestStreak: s.defences.bestStreak, bonusPurse, lostCrown, rank: at() + 1 }
+    },
+    // ---- Crew Relay / Turf Meets (5 ladder crews granting respect perks) ----
+    turfStatus() {
+      return CREW_MEETS.map((m) => {
+        const t = s.turf[m.id] ?? { respect: 0, relaysWon: 0, perk: false }
+        const members = PEOPLE.filter((p) => p.crew === m.crew)
+        return { ...m, respect: t.respect, relaysWon: t.relaysWon, perkUnlocked: t.perk, members }
+      })
+    },
+    crewMeet(crewId, how = {}) {
+      const m = meetById.get(crewId)
+      if (!m) return null
+      const t = s.turf[m.id] ?? { respect: 0, relaysWon: 0, perk: false }
+      const members = PEOPLE.filter((p) => p.crew === m.crew)
+      return {
+        ...m,
+        respect: t.respect,
+        relaysWon: t.relaysWon,
+        perkUnlocked: t.perk,
+        field: members.map((p) => ladder.rival(p.id, how)),
+      }
+    },
+    recordTurfMeet(crewId, won, { legsWon = 0 } = {}) {
+      const m = meetById.get(crewId)
+      if (!m) return null
+      const t = (s.turf[m.id] ??= { respect: 0, relaysWon: 0, perk: false })
+      const hadPerk = t.perk
+      const gain = won ? 50 : min(25, max(0, round(legsWon)) * 10)
+      t.respect = clamp(t.respect + gain, 0, 100)
+      if (won) t.relaysWon++
+      if (t.respect >= 100 || t.relaysWon >= 2) t.perk = true
+      const newlyUnlocked = !hadPerk && t.perk
+      if (newlyUnlocked) tell(m.crew + ' respect earned: ' + m.perk.text.toLowerCase())
+      else if (won) tell('Won ' + m.name + ' (' + t.respect + '/100 respect)')
+      save()
+      return { crewId: m.id, crew: m.crew, respect: t.respect, relaysWon: t.relaysWon, perkUnlocked: t.perk, newlyUnlocked, perk: m.perk, purse: won ? m.purse : 0 }
+    },
+    crewPerk(perkId) {
+      return CREW_MEETS.some((m) => m.perk.id === perkId && Boolean(s.turf[m.id]?.perk))
     },
     // The second time round they put it another way.
     say(id, kind) {

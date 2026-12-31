@@ -37,8 +37,30 @@ export function isShedding(stage, hour) {
   return info.slots.some((slot) => inSlot(hour, slot))
 }
 
-export function gridStatus(mode = 'auto', hour = 12, { day = 0, forced = false } = {}) {
+let liveGrid = null
+export function bindGrid(grid) { liveGrid = grid ?? null }
+export const activeGrid = () => liveGrid
+
+export function gridStatus(mode = 'auto', hour = 12, { day = 0, forced = false, grid = null, x = null, z = null, block = null } = {}) {
   if (forced) return { stage: 6, dark: true, bonus: LOAD_SHEDDING[6].bonus, label: 'Stage 6 · Outage' }
+  const g = grid ?? liveGrid
+  if (g && typeof g.off === 'function') {
+    const b = Number.isInteger(block) ? block : Number.isFinite(x) && Number.isFinite(z) && typeof g.blockAt === 'function' ? g.blockAt(x, z) : 0
+    const stage = g.stage ?? 0
+    const dark = !!g.off(b)
+    const real = typeof g.real === 'function' ? !!g.real(b) : dark
+    const info = LOAD_SHEDDING[stage] ?? LOAD_SHEDDING[0]
+    const outage = typeof g.outage === 'function' ? g.outage(b) : null
+    return {
+      stage,
+      dark,
+      real,
+      block: b,
+      outage,
+      bonus: dark && real ? info.bonus : 1,
+      label: dark ? `${info.label} · Block ${b + 1} · Lights out` : stage > 0 ? `${info.label} · Block ${b + 1} · On` : 'Grid OK',
+    }
+  }
   const stage = shedStageAt(mode, hour, day)
   const dark = stage > 0 && isShedding(stage, hour)
   const info = LOAD_SHEDDING[stage] ?? LOAD_SHEDDING[0]

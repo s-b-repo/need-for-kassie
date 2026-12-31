@@ -40,12 +40,12 @@ export function createDragRun(h) {
   let q = null, shown = null, engine = null
   const grip = () => h.weather?.grip ?? 1
 
-  function set({ kind, line, s0, length, foe, a, off, bottle, title = '' }) {
+  function set({ kind, line, s0, length, foe, a, off, bottle, title = '', stripKing = false, tyreHeat = 0 }) {
     const r = new Racer({ name: foe.first }, line, locate(line, a.car.x, a.car.z).s, off, a.tune, { pace: 1.3, corner: 1, nerve: kind === 'robot' ? 0.55 : 0, random: h.random })
-    const run = () => createRun({ length, wet: h.wet })
+    const run = (mine = false) => createRun({ length, wet: h.wet, stripKing: mine && stripKing, tyreHeat: mine ? tyreHeat : 0 })
     q = {
-      kind, line, s0, length, foe, a, r, off, bottle, title, me: run(), him: run(), at: locate(line, car.x, car.z), from: r.s, phase: 'offer', green: -99, hint: '', level: false,
-      lost: null, away: 0, home: 0, settle: 0, top: 0, used: false, note: '', flash: '', until: 0, tank: car.tank,
+      kind, line, s0, length, foe, a, r, off, bottle, title, me: run(true), him: run(false), at: locate(line, car.x, car.z), from: r.s, phase: 'offer', green: -99, hint: '', level: false,
+      lost: null, away: 0, home: 0, settle: 0, top: 0, used: false, note: '', flash: '', until: 0, tank: car.tank, burnoutBox: false,
     }
     a.mode = 'drive'
     a.think = drives
@@ -114,8 +114,12 @@ export function createDragRun(h) {
     q.at = locate(q.line, car.x, car.z, q.at.s)
     if (q.phase === 'over') return
     // Before he has agreed the car is his own, but the engine may turn against the handbrake.
+    // During 'set' on the strip, holding W+S (gas + brake) engages the Pre-Stage Burnout Box to warm tyres 0-100%.
     const offer = q.phase === 'offer', along = car.vx * sin(q.at.h) - car.vz * cos(q.at.h)
-    for (const x of me.step(dt, { green: q.phase === 'tree' ? q.green : -99, s: q.at.s - q.s0, speed: max(0, along), gas: car.gas ?? 0, hand: offer || car.handbrake, rpm: car.rpm, gear: car.gear })) {
+    const warming = q.kind === 'strip' && q.phase === 'set' && me.state === 'line' && (car.gas ?? 0) > 0.5 && (car.brake ?? 0) > 0.5
+    q.burnoutBox = warming
+    if (q.kind === 'strip' && me.state === 'line') me.burnout(dt, warming)
+    for (const x of me.step(dt, { green: q.phase === 'tree' ? q.green : -99, s: q.at.s - q.s0, speed: max(0, along), gas: car.gas ?? 0, hand: offer || warming || car.handbrake, rpm: car.rpm, gear: car.gear })) {
       if (x.type === 'foul' || x.type === 'late') q.lost ??= x.type
       else if (x.type === 'away') {
         tell(START[x.start] + (x.react > 0 ? '  ·  ' + x.react.toFixed(2) + ' s' : ''))
@@ -130,16 +134,22 @@ export function createDragRun(h) {
         q.flash = 'late'
       }
     }
-    const line = me.state === 'line', held = line && car.handbrake
+    const line = me.state === 'line', held = line && (car.handbrake || warming)
     car.cut = offer && !held ? 0 : me.cut
     car.box = me.box
     if (held) {
       car.rpm = me.revs
-      if (me.revs > me.window[1] + 0.05) car.slip = max(car.slip, 0.6) // the tyres sing: too much
+      if (warming) car.slip = max(car.slip, 0.94)
+      else if (me.revs > me.window[1] + 0.05) car.slip = max(car.slip, 0.6) // the tyres sing: too much
     }
     if (me.start === 'spin' && me.time < 0.5) car.slip = max(car.slip, 0.9)
     if (q.bottle === 'shut' && !offer) car.tank = 0
-    else if (car.fire && !line) q.used = true
+    else {
+      if (me.stripKing && !line && !car.fire && (car.tank ?? 0) < 1) {
+        car.tank = min(1, (car.tank ?? 0) + dt * 0.045 * (me.boostSpool - 1))
+      }
+      if (car.fire && !line) q.used = true
+    }
     q.top = max(q.top, car.speed)
   }
   function key(e) {
@@ -196,7 +206,11 @@ export function createDragRun(h) {
   const put = (e, v) => { if (e.textContent !== v) e.textContent = v }
   function says() {
     const { me } = q
-    if (me.state === 'line') return q.hint
+    if (me.state === 'line') {
+      if (q.burnoutBox) return 'Burnout box · Tyres ' + round(me.tyreHeat * 100) + '% (window wider)'
+      if (me.tyreHeat > 0.04) return q.hint + '  ·  Tyres ' + round(me.tyreHeat * 100) + '%'
+      return q.hint
+    }
     if (me.slip) return seconds(me.slip.time) + ' for ' + round(q.length) + ' m'
     if (h.now < q.until) return q.note
     const gap = round(q.at.s - q.s0 - (q.r.s - q.from)), left = max(0, round((q.length - (q.at.s - q.s0)) / 10) * 10)
@@ -215,7 +229,7 @@ export function createDragRun(h) {
     const lit = q.green >= 0 ? 'green' : q.amber ? 'amber' : 'red'
     if (lit !== light) { light = lit; lamps.className = 'lamps ' + lit }
     // On the line the needle is the engine against the handbrake, after it the gear he is in.
-    const line = q.me.state === 'line', w = line ? q.me.window : SHIFT, at = min(1, line ? q.me.revs : car.rpm ?? 0), s = w[0].toFixed(2) + w[1].toFixed(2)
+    const line = q.me.state === 'line', w = line ? q.me.window : q.me.shiftWindow, at = min(1, line ? q.me.revs : car.rpm ?? 0), s = w[0].toFixed(2) + w[1].toFixed(2)
     if (s !== span) { span = s; zone.style.left = w[0] * 100 + '%'; zone.style.width = (w[1] - w[0]) * 100 + '%' }
     needle.style.left = at * 100 + '%'
     revs.classList.toggle('in', at >= w[0] && at <= w[1])

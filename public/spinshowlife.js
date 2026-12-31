@@ -2,9 +2,12 @@
 // Reacts to tight donuts / h.spinning, rev-pops, and offline car dances; gathers a safe 6-14 walker
 // spectator ring, plays procedural Web Audio crowd cheers/whistles, awards rolling tips, and escalates
 // KSS noise heat past Tier 3.
-import { SPIN_PITCHES, createSpinShow, nearestPitch, ringSpots } from './spinshow.js'
+import {
+  SPIN_PITCHES, createSpinShow, createSpinOff, nearestPitch, ringSpots,
+  pitchRecords, recordPitchScore, isSpinKingAll, SPINOFF_TURN,
+} from './spinshow.js'
 
-const { abs, floor, hypot, max, min, PI } = Math
+const { abs, floor, hypot, max, min, round, PI } = Math
 const ACT = { film: 4, dance: 5, point: 6 }
 const PITCH_COLOUR = '#ff6b9d'
 const FIGURES = ['youth', 'baddie', 'locs', 'man', 'curvy', 'hoodie', 'strong', 'braids', 'woman', 'heavy']
@@ -70,6 +73,73 @@ export function createSpinShowLife(h) {
   let prevH = car.h ?? 0
   let revHeld = 0
   let lastCoopCount = 0
+  let spinoff = null // active Head-to-Head AI Spin-Off instance
+
+  function applyRearTyreWear(n) {
+    h.onTyreWear?.({ delta: n.delta, total: n.total, wheels: [2, 3], hot: n.hot, critical: n.critical })
+    const wheels = h.wear?.parts?.wheels
+    if (Array.isArray(wheels) && wheels.length >= 4) {
+      const add = n.delta * 0.28
+      wheels[2] = min(0.95, (wheels[2] ?? 0) + add)
+      wheels[3] = min(0.95, (wheels[3] ?? 0) + add)
+    }
+    if (n.critical) say('Rear tyres shredded from spinning! Visit a workshop soon', 4, { level: 'alarm', key: 'spin-tyres' })
+    else if (n.hot) say('Rear rubber cooking hot — watch your tyre tread!', 3.2, { key: 'spin-tyres' })
+  }
+
+  function startSpinOff(pitchId = null, { stake = 1500, turnSec = SPINOFF_TURN, rounds = 1 } = {}) {
+    if (spinoff || h.online?.active || h.job || h.mission) return null
+    const target = pitchId
+      ? pitches.find((p) => p.id === pitchId) ?? SPIN_PITCHES.find((p) => p.id === pitchId)
+      : nearestPitch(pitches, car.x, car.z, 60) ?? SPIN_PITCHES[0]
+    if (!target) return null
+    if (stake > 0 && h.charge && !h.charge(stake, `Spin-Off stake · ${target.name}`, 'stakes')) {
+      say(`Need ${money(stake)} for the Spin-Off stake`, 3)
+      return null
+    }
+    show.reset()
+    spinoff = createSpinOff({ pitch: target, rival: target.king, stake, turnSec, rounds, random: h.random })
+    buildRing({ x: car.x, z: car.z }, 12)
+    playCrowdFx(h.audio, h.sound?.(), 'vuvuzela')
+    h.showCallout?.(`SPIN-OFF vs ${target.king.name.toUpperCase()}`, `${target.name} · ${money(stake)} each · ${turnSec}s turns`, 'gold', 3)
+    say(`Head-to-Head Spin-Off! Alternating ${turnSec}s turns judged on Angle, Smoke & Variety.`, 4.5, { key: 'spinoff' })
+    return spinoff
+  }
+
+  function handleSpinOff(news) {
+    for (const n of news) {
+      if (n.type === 'turn-start') {
+        if (n.who === 'player') {
+          h.showCallout?.('YOUR TURN TO SPIN!', `${n.left}s — Angle · Smoke · Variety`, 'mint', 2.4)
+        } else {
+          h.showCallout?.(`${spinoff?.state.rival.name.toUpperCase()}’S TURN`, `Watch the judges score their ${n.left}s run`, 'gold', 2.4)
+        }
+      } else if (n.type === 'turn-end') {
+        const who = n.who === 'player' ? 'Your' : spinoff?.state.rival.name + '’s'
+        say(`${who} turn scored ${n.score} pts (Angle ${n.breakdown.angle} · Smoke ${n.breakdown.smoke} · Variety ${n.breakdown.variety})`, 3.5, { key: 'spinoff' })
+      } else if (n.type === 'spinoff-done') {
+        ring = []; ringKey = ''; ringSize = 0
+        spinoff = null
+        h.goal?.(null)
+        if (n.cash > 0) h.pay?.(n.cash, `Spin-Off · ${n.pitch.name}`, 'stunts')
+        if (n.won) {
+          h.deeds?.add?.('spinoff-won', 1)
+          const rec = recordPitchScore(h.deeds, n.pitch.id, n.playerScore)
+          playCrowdFx(h.audio, h.sound?.(), 'vuvuzela')
+          h.showCallout?.(
+            rec.newlyCrowned ? `NEW SPIN KING · ${n.pitch.suburb.toUpperCase()}!` : 'SPIN-OFF WON!',
+            `${n.playerScore} vs ${n.rivalScore} · +${money(n.cash)}`,
+            'gold',
+            3.6,
+          )
+        } else if (n.tie) {
+          h.showCallout?.('SPIN-OFF DRAW', `${n.playerScore} all · stake returned`, 'mint', 2.8)
+        } else {
+          h.showCallout?.(n.reason === 'spectator-dq' ? 'SPIN-OFF DISQUALIFIED!' : 'SPIN-OFF LOST', `${n.playerScore} vs ${n.rivalScore}`, 'fire', 3.0)
+        }
+      }
+    }
+  }
 
   function buildRing(anchor, count) {
     if (!anchor || count <= 0) { ring = []; ringKey = ''; ringSize = 0; return }
@@ -111,6 +181,17 @@ export function createSpinShowLife(h) {
       } else if (n.type === 'donut') {
         if (n.flick) say('SWITCHBACK SPIN! Crowd goes wild', 2.2, { key: 'spinshow' })
         else if (n.spins >= 2) say(`GUSHESHE SPIN ×${n.spins}`, 2, { key: 'spinshow' })
+      } else if (n.type === 'callout-start') {
+        shoutFromRing(n.label)
+        playCrowdFx(h.audio, h.sound?.(), 'tier')
+        h.showCallout?.(`CROWD CALL-OUT · ${n.label}`, `${n.left}s · +${money(n.cash)} & ×${n.mult} tips`, 'gold', 2.4)
+      } else if (n.type === 'callout-done') {
+        playCrowdFx(h.audio, h.sound?.(), 'vuvuzela')
+        h.showCallout?.(`CALL-OUT NAILED! ${n.label}`, `+${money(n.cash)} · tips ×${n.mult}`, 'mint', 2.6)
+      } else if (n.type === 'callout-fail') {
+        say(`Crowd call-out missed: ${n.label}`, 2.5, { key: 'spinshow' })
+      } else if (n.type === 'tyre-wear') {
+        applyRearTyreWear(n)
       } else if (n.type === 'cheer') {
         shoutFromRing(n.line)
         if (n.flash) h.cue?.('photo')
@@ -125,14 +206,27 @@ export function createSpinShowLife(h) {
         ring = []; ringKey = ''; ringSize = 0
         const coop = h.online?.active ? h.features?.get?.('mpsocial')?.spinBonus?.(car.x, car.z) : null
         const mult = coop?.count > 0 ? coop.mult : 1
-        const finalCash = Math.round(n.cash * mult)
+        let finalCash = round(n.cash * mult)
+        const cupBonus = h.features?.get?.('races')?.cups?.perk?.('spin-cup') ? 1.2 : 1
+        finalCash = round(finalCash * cupBonus)
         const meetLabel = coop?.count > 0 ? ` · Co-op Spin Meet ×${coop.count + 1}` : ''
+        let crownNote = ''
+        if (n.pitch?.id) {
+          const rec = recordPitchScore(h.deeds, n.pitch.id, n.score ?? n.hype)
+          if (rec.newlyCrowned) {
+            finalCash += 750
+            crownNote = ` · NEW SPIN KING (+${money(750)})`
+            playCrowdFx(h.audio, h.sound?.(), 'vuvuzela')
+          } else if (rec.isRecord) {
+            crownNote = ` · Pitch record ${rec.best}`
+          }
+        }
         h.pay?.(finalCash, `Spin showoff · ${n.title}${meetLabel}`, 'stunts')
         h.deeds?.add('spin-showoff')
         h.deeds?.top('spin-best', n.hype)
         h.showCallout?.(
           coop?.count > 0 ? `SPIN MEET ×${coop.count + 1} BANKED!` : 'CROWD TIPS BANKED',
-          `${n.title} · +${money(finalCash)}`,
+          `${n.title} · +${money(finalCash)}${crownNote}`,
           coop?.count > 0 ? 'gold' : 'mint',
           2.6,
         )
@@ -176,10 +270,29 @@ export function createSpinShowLife(h) {
   return {
     show,
     pitches,
-    get active() { return show.state.active },
+    startSpinOff,
+    records: () => pitchRecords(h.deeds),
+    get spinKingAll() { return isSpinKingAll(h.deeds) },
+    get spinoff() { return spinoff ? spinoff.state : null },
+    get active() { return show.state.active || Boolean(spinoff && !spinoff.state.done) },
     get state() { return show.state },
     frame(dt) {
-      const news = show.frame(dt, ctxNow(dt))
+      const ctx = ctxNow(dt)
+      if (spinoff && !spinoff.state.done) {
+        if (ctx.busy) { spinoff.cancel(); spinoff = null; ring = []; ringKey = ''; ringSize = 0; h.goal?.(null); return }
+        const evs = spinoff.frame(dt, ctx)
+        if (evs.length) handleSpinOff(evs)
+        if (spinoff && !spinoff.state.done) {
+          const st = spinoff.state
+          h.goal?.({
+            title: `SPIN-OFF · ${st.phase === 'player' ? 'YOUR TURN' : st.rival.name.toUpperCase()} (${Math.ceil(st.left)}s)`,
+            sub: `You ${st.player.total} (A:${st.player.angle} S:${st.player.smoke} V:${st.player.variety}) vs ${st.rival.name} ${st.ai.total}`,
+            progress: 1 - st.left / SPINOFF_TURN,
+          })
+        }
+        return
+      }
+      const news = show.frame(dt, ctx)
       if (news.length) handle(news)
       if (h.online?.active && show.state.active) {
         const social = h.features?.get?.('mpsocial')
@@ -200,11 +313,12 @@ export function createSpinShowLife(h) {
       if (!show.state.active && ring.length) { ring = []; ringKey = ''; ringSize = 0 }
     },
     heard(name) {
-      if (name === 'knocked' && show.state.active) {
-        handle(show.hitSpectator())
-        return
+      if (name === 'knocked') {
+        if (spinoff && !spinoff.state.done) { handleSpinOff(spinoff.hitSpectator()); return }
+        if (show.state.active) { handle(show.hitSpectator()); return }
       }
       if (name === 'revpop' || name === 'car-dance' || name === 'hoot') {
+        if (spinoff && !spinoff.state.done) { spinoff.poke(name); return }
         handle(show.poke(name, ctxNow(0)))
       }
     },
@@ -221,7 +335,41 @@ export function createSpinShowLife(h) {
         .sort((a, b) => a.d - b.d)
         .slice(0, 4)
     },
-    landed() { show.reset(); ring = []; ringKey = ''; ringSize = 0 },
-    dispose() { show.reset(); ring = []; ringKey = ''; ringSize = 0 },
+    papers() {
+      if (!h.el) return []
+      return [{
+        tab: 'Spin pitches',
+        at: 23,
+        body() {
+          const list = pitchRecords(h.deeds)
+          const crowns = list.filter((r) => r.crowned).length
+          const box = h.el('div', 'rw-ladder')
+          for (const r of list) {
+            const row = h.el('div', 'rw-rung' + (r.crowned ? ' beaten' : ''))
+            const dot = h.el('i')
+            dot.style.background = r.crowned ? '#22c55e' : PITCH_COLOUR
+            row.append(
+              h.el('b', '', r.crowned ? '★' : '★'.repeat(r.stars) + '☆'.repeat(3 - r.stars)),
+              dot,
+              h.el('strong', '', r.name),
+              h.el('span', '', r.best ? `Best ${r.best} / King ${r.king.target}` : `King ${r.king.target}`),
+              h.el('small', '', `${r.suburb}  ·  Spin King: ${r.king.name} (${r.king.style})`),
+            )
+            box.append(row)
+          }
+          const near = nearestPitch(pitches, car.x, car.z, 65)
+          const out = [
+            h.el('p', '', `Spin King Pitch Records across all ${list.length} Gauteng spin pitches (${crowns} of ${list.length} crowns held). Perform Tier 2+ shows for timed Crowd Call-Out Challenges, or challenge a pitch’s Spin King to an alternating 30s Head-to-Head Spin-Off.`),
+            box,
+          ]
+          if (near && h.button && !spinoff) {
+            out.push(h.button(`Start Spin-Off vs ${near.king.name} (${money(1500)})`, () => { h.closePanel?.(); startSpinOff(near.id) }, 'rw-main'))
+          }
+          return out
+        },
+      }]
+    },
+    landed() { show.reset(); spinoff?.cancel?.(); spinoff = null; ring = []; ringKey = ''; ringSize = 0; h.goal?.(null) },
+    dispose() { show.reset(); spinoff?.cancel?.(); spinoff = null; ring = []; ringKey = ''; ringSize = 0; h.goal?.(null) },
   }
 }

@@ -37,60 +37,110 @@ export const HOLDUP_LINES = {
   grab: ['sbu-holdup-grab-1', 'sbu-holdup-grab-2'], done: ['sbu-holdup-done-1', 'sbu-holdup-done-2'], lost: ['sbu-holdup-lost-1'],
 }
 export const BOX_TIME = 3, GRAB_TIME = 6, GRAB_RANGE = 12, LOSE_RANGE = 400
+export const DYE_FENCE_FEE = 0.25, DYE_WASH_TIME = 120, ALARM_JAM_SECONDS = 20
 const CARGO = ['bale', 'crate', 'phones', 'cats', 'smokes', 'cable']
 
-export function createHoldup(kind, { random = Math.random, network = null } = {}) {
-  if (kind !== 'crew' && kind !== 'cash') throw new Error('no such hold-up: ' + kind)
-  const vehicles = kind === 'cash'
+// Dye-pack cash laundering: clean stained convoy bills at an owned Empire front (100% kept)
+// or offload them quickly through a street fence (-25% fencing cut).
+export function settleDyeCash(amount, method = 'fence', { hasFront = false } = {}) {
+  const gross = Math.max(0, Math.round(+amount || 0))
+  if (!gross) return { ok: false, reason: 'empty', gross: 0, fee: 0, net: 0, washSeconds: 0 }
+  if (method === 'front') {
+    if (!hasFront) return { ok: false, reason: 'no-front', gross, fee: 0, net: 0, washSeconds: 0 }
+    return { ok: true, method: 'front', gross, fee: 0, net: gross, washSeconds: DYE_WASH_TIME }
+  }
+  const fee = Math.round(gross * DYE_FENCE_FEE)
+  return { ok: true, method: 'fence', gross, fee, net: gross - fee, washSeconds: 0 }
+}
+
+export function createHoldup(kind, { random = Math.random, network = null, alarmDelay = 0, dyePack = null } = {}) {
+  if (kind !== 'crew' && kind !== 'cash' && kind !== 'convoy') throw new Error('no such hold-up: ' + kind)
+  const vehicles = kind === 'convoy'
+    ? [
+        { id: 'van', role: 'van', kind: 'van', armour: 0.92, tyres: 'tough', armed: false, length: 6.4, width: 2.25 },
+        { id: 'lead', role: 'escort', kind: 'escort', armour: 0.45, tyres: 'normal', armed: true, rate: 1.7, length: 4.9, width: 1.92 },
+        { id: 'tail', role: 'escort', kind: 'escort', armour: 0.45, tyres: 'normal', armed: true, rate: 1.7, length: 4.9, width: 1.92 },
+      ]
+    : kind === 'cash'
     ? [
         { id: 'van', role: 'van', kind: 'van', armour: 0.9, tyres: 'tough', armed: false, length: 6.2, width: 2.2 },
         { id: 'escort', role: 'escort', kind: 'escort', armour: 0.3, tyres: 'normal', armed: true, rate: 1.6, length: 4.8, width: 1.9 },
       ]
     : [{ id: 'runner', role: 'runner', kind: 'hunter', armour: 0, tyres: 'normal', armed: true, rate: 1.1, length: 4.6, width: 1.8 }]
   const main = vehicles[0].id
+  const escortIds = vehicles.filter((v) => v.role === 'escort').map((v) => v.id)
   const disabled = new Set()
-  let stage = 'tail', boxed = 0, grab = 0, alarm = false, take = null
-  const heat = kind === 'cash' ? 5 : 3
+  const stained = dyePack !== null ? !!dyePack : kind === 'convoy'
+  let stage = 'tail', boxed = 0, grab = 0, alarm = false, take = null, delayLeft = Math.max(0, +alarmDelay || 0), laundered = false
+  const heat = kind === 'convoy' ? 6 : kind === 'cash' ? 5 : 3
   // The van's tyres are tough rather than solid: gunplay.js reads 'solid' as no flats, so the host gives the
   // van extra tyre hits by feeding it only every third tyre hit (see `tough`).
   let toughHits = 0
   const news = []
   const done = () => {
-    take = kind === 'cash'
-      ? { cash: 40000 + Math.round(random() * 16) * 5000, items: [] }
-      : { cash: 0, items: [{ id: CARGO[Math.floor(random() * CARGO.length)], n: 1 + Math.floor(random() * 3) }] }
+    const rawCash = kind === 'convoy'
+      ? 120000 + Math.round(random() * 16) * 5000
+      : kind === 'cash'
+      ? 40000 + Math.round(random() * 16) * 5000
+      : 0
+    take = kind === 'crew'
+      ? { cash: 0, items: [{ id: CARGO[Math.floor(random() * CARGO.length)], n: 1 + Math.floor(random() * 3) }], dyePack: false }
+      : { cash: rawCash, items: [], dyePack: stained, dirtyCash: stained ? rawCash : 0 }
     stage = 'done'
-    news.push({ type: 'holdup-done', take, network })
+    news.push({ type: 'holdup-done', take, network, dyePack: stained })
   }
   return {
     kind, vehicles, network,
     get stage() { return stage },
     get take() { return take },
     get heat() { return heat },
+    get dyePack() { return stained },
+    get alarmDelayed() { return !alarm && delayLeft > 0 },
+    get alarmDelay() { return delayLeft },
+    jamAlarm(seconds = ALARM_JAM_SECONDS) {
+      if (alarm) return false
+      delayLeft = Math.max(delayLeft, Math.max(0, +seconds || 0))
+      return delayLeft > 0
+    },
+    launder(method = 'fence', opts = {}) {
+      if (!take?.dyePack || laundered) return { ok: false, reason: laundered ? 'laundered' : 'clean' }
+      const res = settleDyeCash(take.dirtyCash || take.cash, method, opts)
+      if (res.ok) laundered = true
+      return res
+    },
     isDisabled: (id) => disabled.has(id),
     // A cash van's tyre hit only counts every third time (tough tyres). Ask before passing one to gunplay.
     tough(id) { return id === 'van' && ++toughHits % 3 !== 0 },
     note(gunNews = []) {
       for (const n of gunNews) if (n.type === 'disabled' && vehicles.some((v) => v.id === n.id)) disabled.add(n.id)
     },
-    frame(dt, { car, targets = {} } = {}) {
+    frame(dt, { car, targets = {}, jammed = 0 } = {}) {
       news.length = 0
       if (stage === 'done' || stage === 'lost') return []
-      if (kind === 'cash' && !alarm) { alarm = true; news.push({ type: 'holdup-alarm', heat }) }
+      if (!alarm && jammed > 0 && delayLeft <= 0) delayLeft = jammed
+      if ((kind === 'cash' || kind === 'convoy') && !alarm) {
+        if (delayLeft > 0) {
+          delayLeft = Math.max(0, delayLeft - Math.max(0, +dt || 0))
+          if (delayLeft === 0) { alarm = true; news.push({ type: 'holdup-alarm', heat }) }
+        } else {
+          alarm = true
+          news.push({ type: 'holdup-alarm', heat })
+        }
+      }
       const t = targets[main]
       if (!t || !car) return news.splice(0)
       const d = Math.hypot(t.x - car.x, t.z - car.z)
       if (stage === 'tail') {
         if (d > LOSE_RANGE) { stage = 'lost'; news.push({ type: 'holdup-lost' }); return news.splice(0) }
-        // The van needs its escort out of the way first.
-        const escortOut = kind !== 'cash' || disabled.has('escort')
+        // The van needs its escort(s) out of the way first.
+        const escortOut = escortIds.every((id) => disabled.has(id))
         const still = Math.abs(t.speed ?? 0) < 0.5 && d < 15
         boxed = still && escortOut ? boxed + dt : 0
         if ((disabled.has(main) && escortOut) || boxed >= BOX_TIME) { stage = 'stopped'; news.push({ type: 'holdup-stopped' }) }
       } else if (stage === 'stopped') {
         if (d < GRAB_RANGE && Math.abs(car.speed ?? 0) < 1) {
           stage = 'grab'; grab = GRAB_TIME
-          if (!alarm) { alarm = true; news.push({ type: 'holdup-alarm', heat }) }
+          if (!alarm && delayLeft <= 0) { alarm = true; news.push({ type: 'holdup-alarm', heat }) }
         }
       } else if (stage === 'grab') {
         if (d >= GRAB_RANGE || Math.abs(car.speed ?? 0) >= 1) { stage = 'stopped' }

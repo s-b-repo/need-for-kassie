@@ -568,6 +568,18 @@ export function createMoments({ scene, city, ground, random = Math.random, walke
         boost(mult = 2) { best.bonus = max(best.bonus ?? 1, +mult || 1) },
       }
     },
+    // Nearest live #freewill duet scene for actioncues.js & impulse.js (Press . to join in).
+    nearFreewill(from = car, reach = NEAR) {
+      if (!from) return null
+      let best = null, bd = reach
+      for (const m of live) {
+        if (!m.def.free || actors(m).length === 0) continue
+        const d = hypot(m.x - from.x, m.z - from.z)
+        if (d < bd) { bd = d; best = m }
+      }
+      if (!best) return null
+      return { id: best.id, free: best.def.free, title: best.def.title, x: best.x, z: best.z, d: bd }
+    },
     clear() { while (live.length) strike(live[0]); spots.length = 0; wait = 6; barWait = 3 },
     dispose() {
       while (live.length) strike(live[0])

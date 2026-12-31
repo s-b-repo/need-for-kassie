@@ -44,6 +44,16 @@ export const POINTS = {
   'close-pass': 60, thread: 160, scrape: 25, 'red-light': 90, 'camera-flash': 70, pothole: 15,
   escaped: 400, 'rammed-unit': 250, 'rammed-block': 500, 'vip-obstructed': 200, 'vip-rammed': 300,
   takedown: 600, board: 150, zone: 250, slingshot: 180, overtake: 80,
+  // stuntdrive.js tricks & Outrun bonuses
+  burnout: 140, launch: 220, donut: 260, 'donut-switch': 240, 'donut-crowd': 420,
+  jturn: 360, switchback: 210, touchdown: 340,
+  'outrun-win': 450, 'outrun-streak': 300, 'outrun-gap': 180,
+}
+const STUNT_CAPTIONS = {
+  burnout: 'LINE-LOCK SMOKE!', launch: 'PERFECT LAUNCH CONTROL!', donut: 'KASI DONUT!',
+  'donut-switch': 'SPIN SWITCHBACK!', 'donut-crowd': 'GUSHESHE CROWD PLEASER!',
+  jturn: 'ROCKFORD J-TURN!', switchback: 'SWITCHBACK CHAIN!', touchdown: 'TOUCHDOWN DRIFT!',
+  'outrun-win': 'OUTRUN WINNER!', 'outrun-streak': 'DOUBLE OR NOTHING!', 'outrun-gap': 'LEFT THEM IN THE MIRROR!',
 }
 export const STYLE_POINTS = 1000, STYLE_MOST = 25
 export const styleOf = (points) => Math.min(STYLE_MOST, Math.floor(Math.max(0, points || 0) / STYLE_POINTS))
@@ -52,13 +62,13 @@ export const RATE = { drift: 80, oncoming: 45, speed: 30 }
 const DRIFT_SPEED = 11, DRIFT_SLIP = 0.26, ONCOMING_SPEED = 14, FAST = 50 // m/s; rad
 const REPEAT = [1, 0.75, 0.5, 0.35]
 const KEY = 'need-for-kassie:hustle:1'
-const TOTALS = ['potholes', 'cameras', 'convoy', 'threads', 'driftMetres', 'airSeconds', 'oncomingMetres', 'crashes', 'gifts', 'bribes', 'suspended', 'takedowns', 'boards', 'threeStarZones', 'sauces']
+const TOTALS = ['potholes', 'cameras', 'convoy', 'threads', 'driftMetres', 'airSeconds', 'oncomingMetres', 'crashes', 'gifts', 'bribes', 'suspended', 'takedowns', 'boards', 'threeStarZones', 'sauces', 'stunts', 'donuts', 'outruns']
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)) } }
 const freshRun = () => ({
   topKmh: 0, metres: 0, crashes: 0, potholes: 0, cameras: 0, fines: 0, finesUnpaid: 0, threads: 0, closePasses: 0,
   peakStars: 0, escapes: 0, busted: false, convoy: 0, rammed: 0, bestHustle: 0, airSeconds: 0, driftMetres: 0,
-  oncomingMetres: 0, knocked: 0, cleanMetres: 0, banked: 0, cash: 0, duty: 0,
+  oncomingMetres: 0, knocked: 0, cleanMetres: 0, banked: 0, cash: 0, duty: 0, stunts: 0, donuts: 0, outruns: 0,
 })
 
 export function createHustle(storage = memory(), { rating = 'strong', rng = Math.random } = {}) {
@@ -74,7 +84,7 @@ export function createHustle(storage = memory(), { rating = 'strong', rng = Math
 
   const save = () => { sinceSave = 0; try { storage.setItem(KEY, JSON.stringify(life)) } catch {} }
   const mult = () => Math.min(MAX_MULT, 1 + 0.5 * Math.floor(chain / 2))
-  const say = (kind) => caption(kind, { rng, rating: typeof rating === 'function' ? rating() : rating })
+  const say = (kind) => caption(kind, { rng, rating: typeof rating === 'function' ? rating() : rating }) || STUNT_CAPTIONS[kind] || ''
 
   function add(kind, base, out) {
     const repeats = recent.filter((k) => k === kind).length
@@ -107,7 +117,9 @@ export function createHustle(storage = memory(), { rating = 'strong', rng = Math
     run.banked += total
     const cash = pays ? Math.round(total * CASH) : 0
     run.cash += cash
-    out.push({ type: 'bank', total, cash, title: tierOf(total).title, best })
+    const repBonus = total >= 2000 ? Math.min(12, Math.floor(total / 1500)) : 0
+    const masteryBonus = total >= 2000 ? Math.min(80, Math.floor(total / 200)) : 0
+    out.push({ type: 'bank', total, cash, title: tierOf(total).title, best, ...(repBonus ? { repBonus, masteryBonus } : {}) })
     close()
     honours(out)
     save()
@@ -175,6 +187,23 @@ export function createHustle(storage = memory(), { rating = 'strong', rng = Math
         if (+detail.threeStars >= 0) t.threeStarZones = Math.max(t.threeStarZones, +detail.threeStars)
         break
       case 'slingshot': case 'overtake': add(kind, POINTS[kind], out); break
+      // stuntdrive.js tricks
+      case 'burnout': case 'launch': case 'jturn': case 'switchback': case 'touchdown':
+        run.stunts++; t.stunts++
+        add(kind, POINTS[kind] * Math.max(1, Math.min(3, +detail.chain || 1)), out)
+        break
+      case 'donut': case 'donut-switch': case 'donut-crowd':
+        run.stunts++; t.stunts++; run.donuts++; t.donuts++
+        add(kind, POINTS[kind] + Math.min(300, Math.max(0, (+detail.spins || 1) - 1) * 60), out)
+        break
+      // Outrun bonuses
+      case 'outrun-win':
+        run.outruns++; t.outruns++
+        add(kind, POINTS[kind] * Math.max(1, Math.min(4, +detail.streak || 1)), out)
+        break
+      case 'outrun-streak': case 'outrun-gap':
+        add(kind, POINTS[kind], out)
+        break
       case 'kss-job': run.duty++; break // a job for the KSS: the paper wonders who it was
       case 'gift': t.gifts++; break
       case 'sauce': t.sauces = Math.max(t.sauces, +detail.n || 0); break // how many keepers' sauces he has tasted

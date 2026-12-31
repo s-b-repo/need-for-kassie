@@ -3,10 +3,12 @@
 // smooth camera angle presets, and Studio / Jozi Night / Wet Sheen lighting moods.
 // Zero DOM or Three.js dependencies so Node tests can verify every curve and state transition.
 
-import { vehicles } from './model.js'
+import { vehicles, factory } from './model.js'
 import { isElectricVehicle } from './engineAudio.js'
+import { measure, compare, curve } from './bench.js'
+import { badge, about } from './tuneview.js'
 
-const { max, min, sin, exp, PI } = Math
+const { max, min, sin, exp, ceil, round, abs, PI } = Math
 const clamp = (x, a, b) => max(a, min(b, x))
 const finite = (x, fb = 0) => (Number.isFinite(x) ? x : fb)
 const wrap = (a) => a - 2 * PI * Math.round(a / (2 * PI))
@@ -15,6 +17,7 @@ export const HERO_ANGLE = PI - 0.62
 export const IDLE_RPM = 0.13
 export const REV_LIMIT = 0.98
 export const IDLE_LINGER = 6.5 // seconds engine stays gently audible after revving before fading quiet
+export const WASH_DURATION = 1.8 // seconds for the animated showroom Wash & Detail scrub preview
 
 export const CAMERA_PRESETS = [
   { id: 'hero', label: 'Hero 3/4', angle: HERO_ANGLE, elev: 0.34, dist: 1.72, lookY: 0.36, fov: 24 },
@@ -61,6 +64,98 @@ export function lerpCameraPose(cur, target, dt) {
   }
 }
 
+// Convert a carwear.js wear snapshot into live showroom grime & vertex-dent preview inputs.
+export function wearToPreview(wearState, { grime = null } = {}) {
+  if (!wearState || typeof wearState !== 'object') return { dirt: clamp(finite(grime, 0), 0, 1), dents: null }
+  const dmg = clamp(finite(wearState.damage, 0), 0, 1)
+  const eng = clamp(finite(wearState.engine, 0), 0, 1)
+  const tank = clamp(finite(wearState.tank, 0), 0, 1)
+  const left = clamp(finite(wearState.doors?.left, 0), 0, 1)
+  const right = clamp(finite(wearState.doors?.right, 0), 0, 1)
+  const front = clamp(max(eng * 0.72, dmg * 0.55), 0, 1)
+  const rear = clamp(max(tank * 0.68, dmg * 0.35), 0, 1)
+  const hasDents = front > 0.04 || rear > 0.04 || left > 0.04 || right > 0.04
+  const autoDirt = clamp(dmg * 0.5 + (1 - clamp(finite(wearState.tread, 1), 0, 1)) * 0.35 + (1 - clamp(finite(wearState.oil, 1), 0, 1)) * 0.2, 0, 0.92)
+  return {
+    dirt: grime !== null && Number.isFinite(+grime) ? clamp(+grime, 0, 1) : round(autoDirt * 100) / 100,
+    dents: hasDents ? { front, rear, left, right, at: { front: 0.15, rear: -0.1, left: 0.1, right: -0.1 } } : null,
+  }
+}
+
+// Side-by-side car / build comparison data using bench.js real-physics measurements.
+export function compareBuilds(buildA, buildB, { labelA = null, labelB = null } = {}) {
+  const a = buildA && typeof buildA === 'object' ? buildA : factory[0]
+  const b = buildB && typeof buildB === 'object' ? buildB : factory[1]
+  const ma = measure(a), mb = measure(b)
+  const diff = compare(a, b)
+  const norms = { top: 340, t100: 8, t402: 14, grip: 2.4, stop: 55, exit: 160 }
+  const lowerBetter = new Set(['t100', 't402', 'stop'])
+  const rows = diff.map((r) => {
+    const va = ma[r.id], vb = mb[r.id], scale = norms[r.id] || 100
+    const aBar = clamp(lowerBetter.has(r.id) ? 1 - va / (scale * 1.15) : va / scale, 0.08, 1)
+    const bBar = clamp(lowerBetter.has(r.id) ? 1 - vb / (scale * 1.15) : vb / scale, 0.08, 1)
+    const winner = r.better > 0 ? 'b' : r.better < 0 ? 'a' : 'tie'
+    return { id: r.id, label: r.label, aText: r.was, bText: r.now, aRaw: va, bRaw: vb, aBar: round(aBar * 100), bBar: round(bBar * 100), winner, delta: round((vb - va) * 100) / 100 }
+  })
+  const nameA = labelA ?? vehicles[a.vehicle]?.name ?? 'Car A'
+  const nameB = labelB ?? vehicles[b.vehicle]?.name ?? 'Car B'
+  const indexDelta = mb.index - ma.index
+  return {
+    a: { vehicle: a.vehicle, name: nameA, letter: ma.letter, index: ma.index, drive: about(a.vehicle).drive, measure: ma, curve: curve(a) },
+    b: { vehicle: b.vehicle, name: nameB, letter: mb.letter, index: mb.index, drive: about(b.vehicle).drive, measure: mb, curve: curve(b) },
+    rows,
+    indexDelta,
+    winner: indexDelta > 0 ? 'b' : indexDelta < 0 ? 'a' : 'tie',
+  }
+}
+
+// Safe markup for side-by-side car comparison (stat bars + dual overlaid torque/pull curves).
+export function compareMarkup(buildA, buildB, opts = {}) {
+  const c = compareBuilds(buildA, buildB, opts)
+  const W = 420, H = 136, L = 6, B = 20, T = 8
+  const ca = c.a.curve, cb = c.b.curve
+  const fast = ceil(max(ca.at(-1)[0], cb.at(-1)[0]) / 50) * 50
+  const strong = max(...ca.map((p) => p[1]), ...cb.map((p) => p[1])) * 1.08
+  const X = (v) => L + (v / fast) * (W - 2 * L), Y = (p) => T + (1 - p / strong) * (H - T - B)
+  const path = (list) => list.map(([v, p], i) => (i ? 'L' : 'M') + X(v).toFixed(1) + ' ' + Y(p).toFixed(1)).join('')
+  const svg = `<svg class="tv-graph sr-cmp-graph" viewBox="0 0 ${W} ${H}" role="img" aria-label="Comparison curve">` +
+    `<path class="grid" d="M${L} ${H - B}H${W - L}"/>` +
+    `<path class="was" d="${path(ca)}"/><path class="now" d="${path(cb)}"/>` +
+    `<text x="${L + 4}" y="${T + 9}">Pull</text><text x="${W - L}" y="${H - 6}" text-anchor="end">km/h</text></svg>`
+  const head = `<div class="sr-cmp-head">` +
+    `<div class="sr-cmp-col a">${badge(c.a.letter)}<strong>${c.a.name}</strong><small>${c.a.index} PI · ${c.a.drive}</small></div>` +
+    `<span class="sr-cmp-vs">VS</span>` +
+    `<div class="sr-cmp-col b">${badge(c.b.letter)}<strong>${c.b.name}</strong><small>${c.b.index} PI · ${c.b.drive}</small></div></div>`
+  const rows = c.rows.map((r) =>
+    `<div class="sr-cmp-row">` +
+    `<span class="val a${r.winner === 'a' ? ' win' : ''}">${r.aText}</span>` +
+    `<div class="bars"><i class="a" style="width:${r.aBar}%"></i><small>${r.label}</small><i class="b" style="width:${r.bBar}%"></i></div>` +
+    `<span class="val b${r.winner === 'b' ? ' win' : ''}">${r.bText}</span></div>`).join('')
+  return `<div class="sr-compare">${head}<div class="sr-cmp-rows">${rows}</div>${svg}</div>`
+}
+
+// Safe markup for daily Used Forecourt Specials and Trade-In quotes in the dealer modal.
+export function usedLotMarkup(specials = [], { owns = () => false, money = (n) => 'R' + n } = {}) {
+  if (!Array.isArray(specials) || !specials.length) return ''
+  return `<div class="sr-used-lot"><h4>Used Forecourt Specials</h4>` +
+    specials.map((sp) => {
+      const name = vehicles[sp.vehicle]?.name ?? ('Car ' + sp.vehicle)
+      const owned = owns(sp.vehicle)
+      const cond = Math.round((1 - (sp.wear?.damage ?? 0)) * 100)
+      return `<div class="sr-used-card" data-used="${sp.vehicle}">` +
+        `<div><strong>${name}</strong><small>${sp.discountPct}% off · Body ${cond}% · Oil ${Math.round((sp.wear?.oil ?? 1) * 100)}%</small><p>${sp.note}</p></div>` +
+        `<div class="sr-used-price"><s>${money(sp.retail)}</s><b>${money(sp.price)}</b>` +
+        `<button type="button" data-buy-used="${sp.vehicle}"${owned ? ' disabled' : ''}>${owned ? 'Owned' : 'Inspect / Buy'}</button></div></div>`
+    }).join('') + `</div>`
+}
+
+export function tradeInMarkup(car, value, { money = (n) => 'R' + n } = {}) {
+  const name = vehicles[car]?.name ?? ('Car ' + car)
+  if (!(value > 0)) return `<div class="sr-tradein"><span>${name} cannot be traded in.</span></div>`
+  return `<div class="sr-tradein" data-tradein="${car}"><span>Trade-in / Sell <strong>${name}</strong></span><b>${money(value)}</b>` +
+    `<button type="button" data-sell-car="${car}">Sell for ${money(value)}</button></div>`
+}
+
 export function createShowroom({ build = null } = {}) {
   let vehicle = 0
   let stage = 0
@@ -93,9 +188,18 @@ export function createShowroom({ build = null } = {}) {
   let tabDim = false
   let lightIdx = 0
 
+  let curBuild = build ? { ...build } : { ...factory[0] }
+  let compareTarget = null
+  let dirt = 0
+  let dents = null
+  let washLeft = 0
+  let washStartDirt = 0
+  let detailShine = 0
+
   function setBuild(b) {
     const v = Number.isInteger(b?.vehicle) ? b.vehicle : 0
     const changed = v !== vehicle
+    curBuild = b ? { ...b } : { ...factory[v] }
     vehicle = v
     stage = clamp(Number(b?.stage) || 0, 0, 3)
     turbo = clamp(Number(b?.turbo) || 0, 0, 2)
@@ -114,9 +218,38 @@ export function createShowroom({ build = null } = {}) {
       rockVel = 0
       awakeLeft = 0
       prevGas = 0
+      washLeft = 0
+      detailShine = 0
     }
   }
   if (build) setBuild(build)
+
+  function setCondition({ dirt: d = undefined, dents: dn = undefined, wear = null } = {}) {
+    if (wear) {
+      const p = wearToPreview(wear, { grime: d })
+      dirt = p.dirt
+      dents = dn !== undefined ? dn : p.dents
+    } else {
+      if (d !== undefined) dirt = clamp(finite(d, 0), 0, 1)
+      if (dn !== undefined) dents = dn ? { ...dn, at: dn.at ? { ...dn.at } : { front: 0, rear: 0, left: 0, right: 0 } } : null
+    }
+    washLeft = 0
+    return { dirt, dents }
+  }
+
+  function washAndDetail() {
+    washStartDirt = dirt
+    washLeft = WASH_DURATION
+    detailShine = 0.25
+    return { washing: true, duration: WASH_DURATION, startDirt: washStartDirt }
+  }
+
+  function setCompare(otherBuild) {
+    compareTarget = otherBuild && typeof otherBuild === 'object' ? { ...otherBuild } : null
+    return compareTarget ? compareBuilds(curBuild, compareTarget) : null
+  }
+  function clearCompare() { compareTarget = null }
+  function compareData() { return compareTarget ? compareBuilds(curBuild, compareTarget) : null }
 
   function effectiveMood() {
     if (moodPinned) return SHOWROOM_MOODS[moodIdx]
@@ -224,6 +357,17 @@ export function createShowroom({ build = null } = {}) {
     bovCd = max(0, bovCd - t)
     honkFlash = max(0, honkFlash - t)
     brightsFlash = max(0, brightsFlash - t)
+
+    let washDone = false
+    if (washLeft > 0) {
+      washLeft = max(0, washLeft - t)
+      const p = 1 - washLeft / WASH_DURATION
+      dirt = round(washStartDirt * max(0, 1 - p) * 1000) / 1000
+      detailShine = round((0.25 + 0.75 * p) * 1000) / 1000
+      if (washLeft <= 0) { dirt = 0; detailShine = 1; washDone = true }
+    } else if (detailShine > 0) {
+      detailShine = max(0, detailShine - t * 0.12)
+    }
 
     if (blipLeft > 0) blipLeft = max(0, blipLeft - t)
     const activeThrottle = revHeld || blipLeft > 0
@@ -343,6 +487,13 @@ export function createShowroom({ build = null } = {}) {
       mood,
       camera,
       lightMode: lm,
+      dirt,
+      dents,
+      washing: washLeft > 0,
+      washProgress: washLeft > 0 ? round((1 - washLeft / WASH_DURATION) * 100) / 100 : (washDone ? 1 : 0),
+      washDone,
+      detailShine,
+      comparing: !!compareTarget,
       time,
     }
   }
@@ -359,6 +510,11 @@ export function createShowroom({ build = null } = {}) {
     setTabDim,
     setLights,
     cycleLights,
+    setCondition,
+    washAndDetail,
+    setCompare,
+    clearCompare,
+    compareData,
     silence,
     step,
     get revving() { return revHeld || blipLeft > 0 },
@@ -368,5 +524,10 @@ export function createShowroom({ build = null } = {}) {
     get mood() { return effectiveMood() },
     get lightMode() { return LIGHT_MODES[lightIdx] },
     get electric() { return electric },
+    get dirt() { return dirt },
+    get dents() { return dents },
+    get washing() { return washLeft > 0 },
+    get comparing() { return !!compareTarget },
+    get compareBuild() { return compareTarget ? { ...compareTarget } : null },
   }
 }

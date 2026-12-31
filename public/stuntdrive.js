@@ -77,6 +77,40 @@ export function createStuntDrive() {
 
   let spinningState = { active: false, spins: 0, intensity: 0, burnout: false, x: 0, z: 0, dir: 0 }
 
+  function gaugeSnapshot() {
+    const visible = mode === 'burnout' || surgeLeft > 0
+    const inZone = mode === 'burnout' && burnRpm >= LAUNCH_ZONE[0] && burnRpm <= LAUNCH_ZONE[1]
+    const status = surgeLeft > 0
+      ? 'launched'
+      : mode !== 'burnout'
+        ? 'idle'
+        : inZone
+          ? 'perfect'
+          : burnRpm > LAUNCH_ZONE[1]
+            ? 'overrev'
+            : 'low'
+    const label = status === 'launched'
+      ? 'LAUNCH CONTROL!'
+      : status === 'perfect'
+        ? 'GREEN ZONE — RELEASE BRAKE!'
+        : status === 'overrev'
+          ? 'OVER-REV — WHEELSPIN!'
+          : status === 'low'
+            ? 'BUILDING REVS...'
+            : ''
+    return {
+      visible,
+      rpm: clamp(burnRpm, 0, 1),
+      zone: LAUNCH_ZONE,
+      inZone,
+      status,
+      label,
+      armed: launchArmed,
+      tyreHeat: mode === 'burnout' ? clamp(burnTime / 2.2, 0, 1) : 0,
+      surge: surgeLeft > 0 ? clamp(surgeLeft / LAUNCH_SURGE_SEC, 0, 1) : 0,
+    }
+  }
+
   function reset() {
     mode = 'idle'
     burnRpm = 0
@@ -153,6 +187,7 @@ export function createStuntDrive() {
         wheelspin: 0,
         events,
         spinning: { ...spinningState },
+        launchGauge: gaugeSnapshot(),
       }
     }
 
@@ -463,6 +498,7 @@ export function createStuntDrive() {
       wheelspin,
       events,
       spinning: { ...spinningState },
+      launchGauge: gaugeSnapshot(),
     }
   }
 
@@ -472,6 +508,7 @@ export function createStuntDrive() {
     reset,
     get spinning() { return { ...spinningState } },
     get launchZone() { return LAUNCH_ZONE },
+    get launchGauge() { return gaugeSnapshot() },
     get state() {
       return {
         mode,
@@ -481,7 +518,60 @@ export function createStuntDrive() {
         spins,
         switchChain,
         spinning: { ...spinningState },
+        launchGauge: gaugeSnapshot(),
       }
     },
+  }
+}
+
+// Optional freeroam Launch Control Rev Gauge HUD overlay (pure DOM only when explicitly instantiated).
+export function createLaunchGaugeUI({ root, el = null, doc = globalThis.document } = {}) {
+  const mk = el ?? ((tag, cls = '', text = '') => {
+    const n = doc.createElement(tag)
+    if (cls) n.className = cls
+    if (text) n.textContent = text
+    return n
+  })
+  const box = mk('div', 'rw-launch-gauge')
+  box.id = 'rw-launch-gauge'
+  box.hidden = true
+  box.style.cssText = 'position:fixed;bottom:92px;left:50%;transform:translateX(-50%);width:240px;padding:8px 12px;border-radius:10px;background:rgba(8,14,24,0.86);border:1px solid rgba(56,189,248,0.45);color:#f8fafc;font:700 11px/1.3 system-ui,sans-serif;pointer-events:none;z-index:25'
+  const head = mk('div', 'lg-head')
+  head.style.cssText = 'display:flex;justify-content:space-between;margin-bottom:4px'
+  const title = mk('span', 'lg-title', 'LAUNCH CONTROL')
+  const heat = mk('span', 'lg-heat', '')
+  head.append(title, heat)
+  const bar = mk('div', 'lg-bar')
+  bar.style.cssText = 'position:relative;height:12px;border-radius:999px;background:rgba(255,255,255,0.12);overflow:hidden'
+  const zone = mk('b', 'lg-zone')
+  zone.style.cssText = `position:absolute;top:0;bottom:0;left:${LAUNCH_ZONE[0] * 100}%;width:${(LAUNCH_ZONE[1] - LAUNCH_ZONE[0]) * 100}%;background:rgba(34,197,94,0.5)`
+  const needle = mk('u', 'lg-needle')
+  needle.style.cssText = 'position:absolute;top:0;bottom:0;left:0%;width:4px;background:#fff;transform:translateX(-50%)'
+  bar.append(zone, needle)
+  const label = mk('div', 'lg-label', '')
+  label.style.cssText = 'margin-top:4px;text-align:center;font-size:11px;color:#94a3b8'
+  box.append(head, bar, label)
+  root?.append?.(box)
+
+  function update(gauge) {
+    if (!gauge || !gauge.visible) {
+      box.hidden = true
+      return
+    }
+    box.hidden = false
+    const z = gauge.zone ?? LAUNCH_ZONE
+    zone.style.left = z[0] * 100 + '%'
+    zone.style.width = (z[1] - z[0]) * 100 + '%'
+    needle.style.left = clamp(gauge.rpm ?? 0, 0, 1) * 100 + '%'
+    heat.textContent = gauge.tyreHeat > 0.02 ? `TYRES ${round(gauge.tyreHeat * 100)}%` : ''
+    label.textContent = gauge.label ?? ''
+    label.style.color = gauge.status === 'perfect' || gauge.status === 'launched' ? '#4ade80' : gauge.status === 'overrev' ? '#f87171' : '#cbd5e1'
+    box.dataset.status = gauge.status ?? 'idle'
+  }
+
+  return {
+    node: box,
+    update,
+    dispose() { box.remove?.() },
   }
 }

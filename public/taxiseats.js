@@ -18,7 +18,15 @@ const HAIR = [0x17120f, 0x1d1512, 0x241a14, 0x0f0d0c, 0x6d6862]
 const HATS = [0xc0392b, 0x2f5fa8, 0xe0a526, 0x2f7a4b, 0xf2efe6, 0xd9691e]
 const DOEK = [0xb23a6b, 0xe0a526, 0x2f7a6b, 0x7a3fa0, 0xd9482b]
 // How some of them are dressed; whoever is not here wears what there is.
-const WEARS = { choir: { cloth: [0xf2efe6, 0x5b2d82], hat: [0xf2efe6] }, gogo: { hat: DOEK }, trader: { hat: DOEK }, late: { cloth: [0xe8e6e0, 0xbcd0e6] }, uncle: { hat: [0x5a4632, 0x3b3f46] } }
+const WEARS = {
+  choir: { cloth: [0xf2efe6, 0x5b2d82, 0x243b6b], hat: [0xf2efe6, 0xe8d9ff] },
+  gogo: { cloth: [0x6b3a7a, 0x2f6b5a, 0x8a3a4a], hat: DOEK },
+  trader: { cloth: [0xc96a2a, 0xd9b23a, 0x2f7a6b], hat: DOEK },
+  late: { cloth: [0xe8e6e0, 0xbcd0e6, 0x2b3a55] },
+  student: { cloth: [0x1f365c, 0x2a5a42, 0x6b2232], hat: [0x17120f, 0x241a14] },
+  sleeper: { cloth: [0x4a5568, 0x3b4252, 0x6b5b4a], slouch: 0.22 },
+  uncle: { cloth: [0x6e5a42, 0x4d5259], hat: [0x5a4632, 0x3b3f46] },
+}
 
 export function placesIn({ front, benches }) {
   const back = [...benches].reverse()
@@ -39,7 +47,7 @@ export function createSeats(h) {
   const looks = new Map(), taken = new Array(MOST).fill(null), shown = [], colour = new THREE.Color(), at = new THREE.Object3D()
   at.rotation.order = 'YXZ'
   const pick = (list) => list[floor(random() * list.length) % list.length]
-  const look = (type) => { const w = WEARS[type] ?? {}; return { cloth: pick(w.cloth ?? CLOTH), skin: pick(SKIN), hair: w.hat ? pick(w.hat) : random() < 0.28 ? pick(HATS) : pick(HAIR), size: 0.93 + 0.13 * random(), turn: 0.5 * (random() - 0.5), soft: 0.75 + 0.5 * random(), beat: 6 * random() } }
+  const look = (type) => { const w = WEARS[type] ?? {}; return { cloth: pick(w.cloth ?? CLOTH), skin: pick(SKIN), hair: w.hat ? pick(w.hat) : random() < 0.28 ? pick(HATS) : pick(HAIR), size: 0.93 + 0.13 * random(), turn: 0.5 * (random() - 0.5), soft: 0.75 + 0.5 * random(), beat: 6 * random(), slouch: w.slouch ?? 0, type } }
   const driver = { cloth: 0x2f4a7a, skin: 0x6b4630, hair: 0xd9b23a, size: 1, turn: 0, soft: 0.5, beat: 0 }
   let on = null, places = [], count = 0, lastV = 0, lastH = 0, roll = 0, nod = 0, time = 0
 
@@ -82,7 +90,7 @@ export function createSeats(h) {
       const bump = low ? 0 : 0.014 * min(1, v / 9)
       shown.forEach((p, i) => {
         at.position.set(p.x, cabin.y, p.z)
-        at.rotation.set(nod * p.soft + bump * sin(time * 7 + p.beat), p.turn, roll * p.soft + bump * sin(time * 5.3 + 2 * p.beat))
+        at.rotation.set(nod * p.soft + bump * sin(time * 7 + p.beat) + (p.slouch ?? 0) * 0.45, p.turn, roll * p.soft + bump * sin(time * 5.3 + 2 * p.beat) + (p.slouch ?? 0))
         at.scale.setScalar(p.size)
         at.updateMatrix()
         bodies.setMatrixAt(i, at.matrix)

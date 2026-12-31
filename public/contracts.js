@@ -13,6 +13,13 @@ export const MOST = 2.5 // and no rate above this, whatever adds up
 export const SHARE = { every: 1200, first: 2000 } // of what the crew earns, every twenty minutes of play; doubled by each star
 export const CLOSED = 3600 // the other crew does not want to see him for so long after he signs
 export const JEALOUS = { stars: 3, from: 18, to: 23, every: 3600 } // the other crew's people come round, once an evening
+export const PREP_SPEEDUP = { cost: 5000, cut: 900 } // pay to shave 15 min off the 30-min REST timer
+
+// Part-0 approach choice: quiet reduces heat and pays 10% less; loud raises heat and pays 25% more.
+export const APPROACHES = {
+  quiet: { id: 'quiet', name: 'Quiet approach', payMult: 0.9, heatMod: -1, text: 'Lower KSS heat and lighter escorts, ten per cent less pay.' },
+  loud: { id: 'loud', name: 'Loud approach', payMult: 1.25, heatMod: 1, text: 'Heavier KSS heat and aggressive escorts, twenty-five per cent more pay.' },
+}
 
 export const PLANS = {
   syndicate: {
@@ -34,6 +41,121 @@ export const PLANS = {
     ],
   },
 }
+
+// 3 rotating 3-part Contract Archetypes per crew (archetype 0 is the original PLANS entry).
+export const ARCHETYPES = {
+  syndicate: [
+    { id: 'order', ...PLANS.syndicate },
+    {
+      id: 'showroom', name: 'Showroom switch', from: 'Doc', network: 'ghost', other: 'ledger',
+      says: 'A Sandton showroom holds a twin to our client’s wrecked coupé. Swap them before Monday’s audit and nobody blinks.',
+      steps: [
+        { id: 'lift', name: 'Lift the showroom twin', text: 'The twin sits outside the dealer in {place}. Pop the door, bring it to Tiny’s bay, and lose the tracker car.', plan: 'Lift the showroom car and lose the tracker before rolling into the bay.' },
+        { id: 'swap', name: 'Clone the logbook & VIN', text: 'The forged logbook waits in {from}. Bring it to the yard cleanly without dragging KSS to the door.', plan: 'Collect the cloned papers and deliver them to Tiny while clean.' },
+        { id: 'border', name: 'Deliver the clean switch', text: 'Run the switched coupé across to {place} before the morning handover. No dents on the panels.', plan: 'Long delivery run. Over 30% damage knocks a fifth off the purse.' },
+      ],
+    },
+    {
+      id: 'harbour', name: 'Harbour container run', from: 'Doc', network: 'ghost', other: 'ledger',
+      says: 'A sealed container leaves City Deep rail siding at dawn. Fill it with one exotic and clean customs stamps.',
+      steps: [
+        { id: 'lift', name: 'Pull the export car', text: 'It is parked outside a club in {place}. Open it quietly, shake the tracker, and tuck it in the bay.', plan: 'Steal the export target and beat the tracker back to the yard.' },
+        { id: 'swap', name: 'Fetch customs seals', text: 'A bent clerk left the container seals in {from}. Fetch them before the shift ends.', plan: 'Pick up the customs seals and bring them back without blue lights.' },
+        { id: 'border', name: 'Beat the container lock', text: 'Drive the car straight to the loading crane in {place}. KSS watches the freight gates.', plan: 'High-heat sprint to the container depot. Keep damage under 30%.' },
+      ],
+    },
+  ],
+  inkabi: [
+    { id: 'two-men', ...PLANS.inkabi },
+    {
+      id: 'vault', name: 'Vault skim', from: 'The Bookkeeper', network: 'ledger', other: 'ghost',
+      says: 'A private counting house moves off-book cash every Thursday. Tail the courier, break the escort, and drop the bags.',
+      steps: [
+        { id: 'find', name: 'Tail the courier', text: 'The scout sedan leaves {place}. Stay on its tail for a minute so we know the handover street.', plan: 'Keep 20 to 60 metres behind without spooking the courier.' },
+        { id: 'remove', name: 'Break the escort car', text: 'Take the escort bakkie off the road before it reaches the drop. KSS responds fast.', plan: 'Ram the heavy escort to a halt and lose the responding units.' },
+        { id: 'home', name: 'Run the skim bags', text: 'Collect the two bags in {from} and drop them at the counting room in {place}.', plan: 'Outrun rival hunters and arrive with damage under 30%.' },
+      ],
+    },
+    {
+      id: 'blackout-extract', name: 'Blackout safehouse extraction', from: 'The Bookkeeper', network: 'ledger', other: 'ghost',
+      says: 'When the grid drops, our witness moves. Mark the watch car, clear the street, and get him across town.',
+      steps: [
+        { id: 'find', name: 'Mark the watch car', text: 'An unmarked watch car circles {place}. Shadow it for a minute to log its blind spot.', plan: 'Shadow the watch car cleanly without blowing cover.' },
+        { id: 'remove', name: 'Clear the street block', text: 'Put the watch car out of commission before the blackout window closes.', plan: 'Disable the watch car and shake off KSS pursuit.' },
+        { id: 'home', name: 'Extract the guest', text: 'Pick up our guest in {from} and drive him straight to the safehouse in {place}.', plan: 'Escort him through hostile cars with under 30% damage.' },
+      ],
+    },
+  ],
+}
+export function planFor(path, done = 0) {
+  const list = ARCHETYPES[path]
+  if (!list?.length) return PLANS[path] ?? null
+  const idx = ((Math.floor(Math.max(0, done || 0)) % list.length) + list.length) % list.length
+  return list[idx]
+}
+
+// Parallel 3-Part KSS Task Force Ndlovu Operation unlocked at Blue-Side Rank 4–5.
+export const NDLOVU_OP = {
+  id: 'ndlovu-op',
+  name: 'Task Force Ndlovu Operation',
+  from: 'Colonel Dlamini',
+  minRank: 4,
+  pay: 180000,
+  reward: { id: 'kss-liaison', name: 'KSS Task Force Interceptor Livery', coat: 8 },
+  says: 'Colonel Dlamini and Captain Mokoena need a clean driver for a three-part joint operation against the copper syndicate.',
+  steps: [
+    { id: 'recon', name: 'Recon the staging yard', text: 'Shadow the syndicate scout car out of {place} for a minute so Ndlovu can log the warehouse.', plan: 'Tail the scout car cleanly from 20 to 60 metres without alerting them.' },
+    { id: 'interdict', name: 'Interdict the convoy', text: 'Intercept the lead copper bakkie before it reaches the highway. Put it off the road.', plan: 'Ram the heavily loaded convoy lead to a halt.' },
+    { id: 'raid', name: 'Raid the warehouse', text: 'Lead Captain Mokoena’s Kestrels to the syndicate warehouse in {place} before they torch the ledgers.', plan: 'High-speed blitz to the warehouse gate against hostile blockers.' },
+  ],
+}
+
+export function createNdlovuOp(saved = null) {
+  const s = saved && typeof saved === 'object' ? { ...saved } : {}
+  let active = !!s.active, step = Number.isInteger(s.step) ? Math.max(0, Math.min(2, s.step)) : 0
+  let approach = APPROACHES[s.approach] ? s.approach : 'quiet'
+  let done = Number.isInteger(s.done) && s.done > 0 ? s.done : 0
+  let until = Number.isFinite(s.until) && s.until > 0 ? s.until : 0
+  return {
+    get active() { return active },
+    get step() { return step },
+    get approach() { return approach },
+    get done() { return done },
+    get until() { return until },
+    get currentStep() { return active ? NDLOVU_OP.steps[step] : null },
+    canStart(blueRank) { return !active && (blueRank ?? 0) >= NDLOVU_OP.minRank },
+    start(blueRank, app = 'quiet', played = 0) {
+      if (!this.canStart(blueRank)) return false
+      active = true; step = 0; approach = APPROACHES[app] ? app : 'quiet'; until = played
+      return true
+    },
+    speedUp(played = 0, cut = PREP_SPEEDUP.cut) {
+      if (!active) return 0
+      until = speedUpWait(until, played, cut)
+      return Math.max(0, until - played)
+    },
+    completeStep(played = 0) {
+      if (!active || played < until) return null
+      if (step < NDLOVU_OP.steps.length - 1) {
+        step++
+        until = played + REST
+        return { finished: false, step, until }
+      }
+      active = false; step = 0; done++
+      const mult = APPROACHES[approach]?.payMult ?? 1
+      const pay = Math.round((NDLOVU_OP.pay * mult) / 100) * 100
+      return { finished: true, pay, done, reward: NDLOVU_OP.reward }
+    },
+    failStep(played = 0) {
+      if (!active) return false
+      until = played + AGAIN
+      return true
+    },
+    snapshot() { return { active, step, approach, done, until } },
+  }
+}
+
+export const speedUpWait = (until, played, cut = PREP_SPEEDUP.cut) => Math.max(played, until - Math.max(0, cut))
 // The last job, at five stars, once. What it gives is a paint nobody sells (model.js coat, crime.js finale).
 export const FINALES = {
   syndicate: { name: 'The last truck north', coat: 8, pay: 250000, text: 'Everything Ghost Plates owns goes over the line tonight, and you drive in front. The whole of KSS has been told.', heat: 5,
@@ -60,5 +182,6 @@ export const starsFor = (done) => Math.min(STARS, Math.floor(Math.max(0, done) /
 export const shareOf = (done) => (done > 0 ? SHARE.first * 2 ** starsFor(done) : 0)
 export const payFor = (stars, notes = {}) => {
   const base = PAY[0] + ((PAY[1] - PAY[0]) * Math.min(STARS, stars)) / STARS
-  return Math.round((base * (notes.bent ? 1 - BENT.cut : 1) * (1 - LATE * (notes.missed ?? 0))) / 100) * 100
+  const appMult = notes?.approach && APPROACHES[notes.approach] ? APPROACHES[notes.approach].payMult : 1
+  return Math.round((base * appMult * (notes.bent ? 1 - BENT.cut : 1) * (1 - LATE * (notes.missed ?? 0))) / 100) * 100
 }

@@ -11,7 +11,7 @@ export function createLessonsLife(h) {
   const { el, car, money } = h
   const keysPage = (tutor) => () => {
     const out = [], grid = el('div', 'rw-keys')
-    if (tutor?.on) out.push(el('p', '', tutor.all ? 'Auntie Palesa has nothing left to teach you. She did not say it that nicely.' : 'Lessons done: ' + tutor.count + ' of ' + tutor.total + '. Each pays ' + money(PAY) + '. They come by themselves; to stop them: menu, Services, Lessons.'))
+    if (tutor?.on) out.push(el('p', '', (tutor.all ? 'Auntie Palesa has nothing left to teach you. She did not say it that nicely.' : 'Lessons done: ' + tutor.count + ' of ' + tutor.total + '. Each pays ' + money(PAY) + '. They come by themselves; to stop them: menu, Services, Lessons.') + (tutor.stage2Count ? ' Stage-2 mid-game lessons: ' + tutor.stage2Count + ' of ' + tutor.stage2Total + '.' : '')))
     for (const g of keyGroups()) {
       const box = el('div')
       box.append(el('h3', '', g.name))
@@ -43,6 +43,13 @@ export function createLessonsLife(h) {
   }
   function state() {
     const part = (id) => h.features.get(id), taxi = part('taxi'), kss = part('kss')?.side, night = h.nightOut
+    const fleet = part('fleet'), spin = part('spinshow'), ws = part('workshop'), crime = h.crime
+    const dynoOpen = !!(ws && ((h.build?.stage ?? 0) > 0 || (h.build?.turbo ?? 0) > 0 || (h.build?.gears ?? 0) > 0))
+    const spinPitch = !!(spin?.near?.() ?? spin?.active)
+    const corkboardOpen = (h.cases?.inv?.file ?? 0) > 0
+    const tacticalOwned = !!(h.tactical?.owned?.length || h.tactical?.equipped)
+    const fleetOpen = !!(fleet?.open && !(fleet.fleet?.taxis?.length))
+    const contractsOpen = !!(crime && (crime.rank?.('syndicate') >= 5 || crime.rank?.('inkabi') >= 5) && !crime.contract)
     return {
       speed: car.speed, tank: car.tank, damage: h.wallet.cash >= h.fixCost() ? car.damage : 0, turning: press('KeyA', 'KeyD', 'ArrowLeft', 'ArrowRight'), stuck, idle, minutes: h.played / 60, heat: h.chase.heat, ...ahead(),
       asking: !!h.robots.asking && car.speed < 2, shop: car.speed < 3 && !!night?.marks.some((m) => hypot(m.x - car.x, m.z - car.z) < 26), scene: car.speed < 6 && h.moments.live.some((m) => !m.filmed && hypot(m.x - car.x, m.z - car.z) < 20),
@@ -50,6 +57,7 @@ export function createLessonsLife(h) {
       // On the way there: at the rank itself the marshal is already asking where to.
       queue: taxi && !taxi.load && h.build.vehicle === 0 ? waiting(taxi) : 0, tasks: part('goals')?.left ?? 0, owed: h.licence.owed(h.played).length, carrying: !!night?.inv?.list().length,
       racer: !!part('streetracers')?.near?.some((n) => n.state === 'company'), kss: !!kss?.joined && !kss.summary().jobs,
+      dynoOpen, spinPitch, corkboardOpen, tacticalOwned, fleetOpen, contractsOpen,
       busy: !!(h.job || h.bust || h.travelling || h.cutting || h.prompts.asking || h.will.call || h.will.active || h.free.active || h.ask || h.wreck || h.zones.state.active || h.nightOut?.open),
     }
   }

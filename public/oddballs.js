@@ -28,6 +28,58 @@ const FAR = 230
 export const ANYONE = ['man', 'strong', 'locs', 'heavy', 'hoodie', 'scrawny', 'youth', 'baddie', 'curvy', 'thick', 'lady', 'braids', 'woman', 'hoodgirl', 'elder', 'gogo']
 const CHILD = FIGURES.indexOf('child')
 
+// Five standout pavement oddballs with genuine stop / hoot / brights / E micro-interactions.
+export const ODDBALL_VERBS = {
+  psst: {
+    id: 'psst',
+    title: 'Mystery Boot Bargain',
+    trigger: 'use',
+    cost: 30,
+    reach: 16,
+    bargains: [
+      { kind: 'avos', label: 'Homegrown avos (4 for R30)', boost: 0.25, line: '“Fresh from Tzaneen, boss! Put them on the dash.”' },
+      { kind: 'vetkoek', label: 'Gogo’s warm vetkoek', boost: 0.2, sober: 0.3, line: '“Still hot! Tell nobody where you got these.”' },
+      { kind: 'tip', label: 'Shady KSS road tip', intel: true, line: '“Keep it quiet — KSS is sitting round the next corner.”' },
+    ],
+  },
+  'silver-statue': {
+    id: 'silver-statue',
+    title: 'Silver Statue Coin Drop',
+    trigger: 'use',
+    cost: 10,
+    hustle: 180,
+    reach: 16,
+    line: 'CLINK! The statue whirs to life with a crisp robotic salute!',
+  },
+  paparazzo: {
+    id: 'paparazzo',
+    title: 'Paparazzo Street Pose',
+    trigger: 'pose', // hoot / brights / revpop / use
+    fame: 25,
+    followers: 120,
+    reach: 20,
+    line: '“YES! That angle is front-page Jozi! Tagging you right now!”',
+  },
+  'taxi-hand': {
+    id: 'taxi-hand',
+    title: '400m Informal Kerb Lift',
+    trigger: 'use',
+    pay: 80,
+    liftDist: 400,
+    reach: 16,
+    line: '“Sharp, driver! Just 400 metres down this road — here is R80!”',
+  },
+  'door-tester': {
+    id: 'door-tester',
+    title: 'Scare Off Door-Tester',
+    trigger: 'scare', // hoot / brights
+    pay: 100,
+    reach: 26,
+    line: 'Car owner from the stoep: “Dankie, my bra! You saved my stereo — take R100!”',
+  },
+}
+export const INTERACTIVE_ODDBALLS = Object.keys(ODDBALL_VERBS)
+
 // A script yields what to do next:
 //   { walk: metres, v?, pace?, run?, act?, back? }   along the pavement, turning round at its end; v: metres from its edge
 //   { stay: seconds, act?, face?, until?, bend?, tilt? }   face: 'car' | 'road' | 'wall' | 'on' | { x, z }
@@ -295,7 +347,7 @@ function ironMesh() {
 }
 
 export function createOddballs({ scene = null, city, ground = () => 0, walkers, random = Math.random, layer = null, low = false }) {
-  const live = [], bubbles = [], bag = [], at = new THREE.Vector3()
+  const live = [], bubbles = [], bag = [], events = [], at = new THREE.Vector3()
   let wait = 5, car = { x: 0, z: 0, vx: 0, vz: 0, h: 0 }, parked = null, hour = 12
   const pick = (a) => a[floor(random() * a.length) % a.length]
   const fits = (e) => e && !e.dead && e.kind >= 3 && e.kind <= 7 && !e.lift && !(e.flags & (4 | 8 | 16 | 64)) && e.len > 40
@@ -490,7 +542,7 @@ export function createOddballs({ scene = null, city, ground = () => 0, walkers, 
         if (!el.hidden) el.style.transform = 'translate(' + (((at.x + 1) / 2) * w).toFixed(1) + 'px, ' + (((1 - at.y) / 2) * h).toFixed(1) + 'px) translate(-50%, -100%)'
       }
     },
-    // Returns how many heard it.
+    // Returns how many heard it (numeric return preserved; micro-interaction events queued in consumeEvents()).
     hoot(from = car) {
       let n = 0
       for (const o of [...live]) {
@@ -498,11 +550,130 @@ export function createOddballs({ scene = null, city, ground = () => 0, walkers, 
         if (hypot(p.x - from.x, p.z - from.z) > 28 || o.pause > 0 || p.state !== 'up') continue
         n++
         say(p, pick(def.hoot), '', def.bolt ? 'angry' : '')
+        if (o.id === 'door-tester' && !o.done) {
+          o.done = true
+          const v = ODDBALL_VERBS['door-tester']
+          events.push({ type: 'door-tester-scared', id: 'door-tester', pay: v.pay, line: v.line, x: p.x, z: p.z })
+        } else if (o.id === 'paparazzo' && !o.done && hypot(p.x - from.x, p.z - from.z) <= ODDBALL_VERBS.paparazzo.reach) {
+          o.done = true
+          const v = ODDBALL_VERBS.paparazzo
+          events.push({ type: 'paparazzo-pose', id: 'paparazzo', how: 'hoot', fame: v.fame, followers: v.followers, line: v.line, x: p.x, z: p.z })
+        }
         if (def.bolt) { retire(o, 4 + 2 * random()); continue }
         o.kept = { path: p.path, leg: p.leg, act: p.act, back: p.back }
-        o.pause = 2.6; stand(o); p.back = false; p.act = ACT.talk
+        o.pause = 2.6; stand(o); p.back = false; p.act = o.id === 'paparazzo' ? ACT.film : ACT.talk
       }
       return n
+    },
+    // High-beam flash or rev-pop triggers door-tester scare-off & paparazzo pose shots.
+    flash(from = car) {
+      if (!from) return []
+      const out = []
+      for (const o of [...live]) {
+        const { p } = o
+        if (p.state !== 'up' || o.done) continue
+        const d = hypot(p.x - from.x, p.z - from.z)
+        if (o.id === 'door-tester' && d <= ODDBALL_VERBS['door-tester'].reach) {
+          o.done = true
+          say(p, pick(o.def.hoot), '', 'angry')
+          const v = ODDBALL_VERBS['door-tester']
+          const ev = { type: 'door-tester-scared', id: 'door-tester', how: 'brights', pay: v.pay, line: v.line, x: p.x, z: p.z }
+          out.push(ev); events.push(ev)
+          retire(o, 5 + 2 * random())
+        } else if (o.id === 'paparazzo' && d <= ODDBALL_VERBS.paparazzo.reach) {
+          o.done = true
+          const v = ODDBALL_VERBS.paparazzo
+          say(p, v.line)
+          p.act = ACT.film; p.face = heading(p, from)
+          const ev = { type: 'paparazzo-pose', id: 'paparazzo', how: 'brights', fame: v.fame, followers: v.followers, line: v.line, x: p.x, z: p.z }
+          out.push(ev); events.push(ev)
+        }
+      }
+      return out
+    },
+    rev(from = car) {
+      if (!from) return []
+      const out = []
+      for (const o of live) {
+        const { p } = o
+        if (p.state !== 'up' || o.done) continue
+        const d = hypot(p.x - from.x, p.z - from.z)
+        if (o.id === 'paparazzo' && d <= ODDBALL_VERBS.paparazzo.reach) {
+          o.done = true
+          const v = ODDBALL_VERBS.paparazzo
+          say(p, v.line)
+          p.act = ACT.film; p.face = heading(p, from)
+          const ev = { type: 'paparazzo-pose', id: 'paparazzo', how: 'revpop', fame: v.fame, followers: v.followers, line: v.line, x: p.x, z: p.z }
+          out.push(ev); events.push(ev)
+        }
+      }
+      return out
+    },
+    consumeEvents() { return events.splice(0) },
+    // Generalized finder for any active oddball id (or array of ids).
+    near(idOrIds, from = car, reach = 20, { includeDone = false } = {}) {
+      if (!from) return null
+      const wanted = Array.isArray(idOrIds) ? idOrIds : idOrIds ? [idOrIds] : null
+      let best = null, bd = reach
+      for (const o of live) {
+        if (o.p.state !== 'up' || o.p.gone) continue
+        if (!includeDone && o.done) continue
+        if (wanted && !wanted.includes(o.id)) continue
+        const d = hypot(o.p.x - from.x, o.p.z - from.z)
+        if (d < bd) { bd = d; best = o }
+      }
+      if (!best) return null
+      return {
+        id: best.id, o: best, p: best.p, x: best.p.x, z: best.p.z, d: bd,
+        verb: ODDBALL_VERBS[best.id] ?? null,
+        say(text, mood = '') { say(best.p, text, '', mood) },
+      }
+    },
+    // Stop / E / G micro-interaction for the 5 standout oddballs (psst, silver-statue, paparazzo, taxi-hand, door-tester).
+    interact(from = car, how = 'use', { cash = Infinity } = {}) {
+      if (!from) return { ok: false, reason: 'none' }
+      const hit = this.near(INTERACTIVE_ODDBALLS, from, 22)
+      if (!hit) return { ok: false, reason: 'none' }
+      const { o, p } = hit
+      const v = ODDBALL_VERBS[o.id]
+      if (hit.d > v.reach) return { ok: false, reason: 'far' }
+      if (o.id === 'psst') {
+        if (cash < v.cost) return { ok: false, id: o.id, reason: `Need R${v.cost}` }
+        o.done = true
+        const b = pick(v.bargains)
+        say(p, b.line)
+        p.act = ACT.talk; p.face = heading(p, from)
+        return { ok: true, id: o.id, kind: b.kind, cost: v.cost, label: b.label, boost: b.boost ?? 0, sober: b.sober ?? 0, intel: !!b.intel, line: b.line }
+      }
+      if (o.id === 'silver-statue') {
+        if (cash < v.cost) return { ok: false, id: o.id, reason: `Need R${v.cost}` }
+        o.done = true
+        say(p, 'BEEP-BOOP! Thank you, patron of the arts!')
+        o.kept = { path: p.path, leg: p.leg, act: p.act, back: p.back }
+        o.pause = 4.2; stand(o); p.act = ACT.dance; p.face = heading(p, from)
+        return { ok: true, id: o.id, cost: v.cost, hustle: v.hustle, line: v.line }
+      }
+      if (o.id === 'paparazzo') {
+        o.done = true
+        say(p, v.line)
+        p.act = ACT.film; p.face = heading(p, from)
+        return { ok: true, id: o.id, how, fame: v.fame, followers: v.followers, line: v.line }
+      }
+      if (o.id === 'taxi-hand') {
+        o.done = true
+        say(p, v.line)
+        const dirH = Number.isFinite(from.h) ? from.h : 0
+        const drop = { x: from.x + sin(dirH) * v.liftDist, z: from.z - cos(dirH) * v.liftDist, dist: v.liftDist }
+        retire(o, 0)
+        return { ok: true, id: o.id, pay: v.pay, liftDist: v.liftDist, drop, line: v.line }
+      }
+      if (o.id === 'door-tester') {
+        o.done = true
+        say(p, pick(o.def.hoot), '', 'angry')
+        retire(o, 5 + 2 * random())
+        return { ok: true, id: o.id, pay: v.pay, line: v.line }
+      }
+      return { ok: false, reason: 'none' }
     },
     // Nearest active car-guard oddball within reach metres (streetvoicelife.js).
     nearGuard(from = car, reach = 24) {
@@ -519,7 +690,7 @@ export function createOddballs({ scene = null, city, ground = () => 0, walkers, 
         say(text, mood = '') { say(best.p, text, '', mood) },
       }
     },
-    clear() { while (live.length) retire(live[0]); while (bubbles.length) bubbles.pop().el?.remove(); wait = 5 },
+    clear() { while (live.length) retire(live[0]); while (bubbles.length) bubbles.pop().el?.remove(); events.length = 0; wait = 5 },
     dispose() { this.clear() },
   }
 }

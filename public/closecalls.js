@@ -26,6 +26,29 @@ export const STREAK = 4 // s between close calls that keeps a streak going
 export const SCRAPE = 3 // m/s: closing slower than this, side-on, is a scrape and not a crash
 export const BOOST = { 'close-pass': 0.08, thread: 0.16 }
 
+// Active Clean Daredevil race purse bonuses earned by chaining clean close calls & threads during races.
+export const DAREDEVIL_TIERS = [
+  { tier: 1, count: 3, name: 'Clean Daredevil', bonus: 0.08 },
+  { tier: 2, count: 6, name: 'Thread Artist', bonus: 0.15 },
+  { tier: 3, count: 10, name: 'Jozi Ghost', bonus: 0.25 },
+]
+
+export function daredevilBonus({ count = 0, threads = 0, maxStreak = 0, crashes = 0 } = {}) {
+  const effective = max(0, count) + max(0, threads) + (maxStreak >= 4 ? 1 : 0)
+  let best = { tier: 0, count: 0, name: '', bonus: 0 }
+  for (const t of DAREDEVIL_TIERS) if (effective >= t.count) best = t
+  const penalty = crashes >= 2 ? 0 : crashes === 1 ? 0.5 : 1
+  const bonus = Math.round(best.bonus * penalty * 1000) / 1000
+  return {
+    tier: bonus > 0 ? best.tier : 0,
+    name: bonus > 0 ? best.name : '',
+    bonus,
+    pct: Math.round(bonus * 100),
+    effective,
+    clean: crashes === 0,
+  }
+}
+
 const fwd = (h) => [sin(h), -cos(h)]
 const right = (h) => [cos(h), sin(h)]
 function extent(c, [ax, az]) {
@@ -67,6 +90,7 @@ export function scrape(a, b, hit) {
 export function createCloseCalls() {
   const passing = new Map() // id -> { least, side, touched, speed }
   let streak = 0, last = -Infinity, clock = 0, lastThread = -Infinity
+  let racing = false, raceCount = 0, raceThreads = 0, raceMaxStreak = 0, raceCrashes = 0
   const touched = new Set()
 
   function frame(car, others = [], dt = 0) {
@@ -110,11 +134,27 @@ export function createCloseCalls() {
   function call(name, detail) {
     streak = clock - last <= STREAK ? streak + 1 : 1
     last = clock
-    return { name, ...detail, streak, boost: min(0.3, BOOST[name] * (1 + 0.5 * (min(streak, 5) - 1))) }
+    if (racing) {
+      raceCount++
+      if (name === 'thread') raceThreads++
+      raceMaxStreak = max(raceMaxStreak, streak)
+    }
+    const ev = { name, ...detail, streak, boost: min(0.3, BOOST[name] * (1 + 0.5 * (min(streak, 5) - 1))) }
+    if (racing) ev.daredevil = daredevilBonus({ count: raceCount, threads: raceThreads, maxStreak: raceMaxStreak, crashes: raceCrashes })
+    return ev
   }
   return {
     frame,
     touched(id) { touched.add(id); const p = passing.get(id); if (p) p.touched = true },
+    beginRace() { racing = true; raceCount = 0; raceThreads = 0; raceMaxStreak = 0; raceCrashes = 0 },
+    crash() { if (racing) raceCrashes++ },
+    raceBonus() { return daredevilBonus({ count: raceCount, threads: raceThreads, maxStreak: raceMaxStreak, crashes: raceCrashes }) },
+    endRace() {
+      const res = daredevilBonus({ count: raceCount, threads: raceThreads, maxStreak: raceMaxStreak, crashes: raceCrashes })
+      racing = false
+      return res
+    },
+    get daredevil() { return daredevilBonus({ count: raceCount, threads: raceThreads, maxStreak: raceMaxStreak, crashes: raceCrashes }) },
     get streak() { return clock - last <= STREAK ? streak : 0 },
   }
 }

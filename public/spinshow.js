@@ -13,16 +13,96 @@ const { abs, cos, floor, hypot, max, min, PI, round, sin } = Math
 const TAU = 2 * PI
 
 export const SPIN_PITCHES = [
-  { id: 'soweto-vilakazi', name: 'Orlando West Spin Corner', suburb: 'Orlando West', at: [-26.2389, 27.9089], radius: 44 },
-  { id: 'newtown-square', name: 'Newtown Precinct Pitch', suburb: 'Newtown', at: [-26.2018, 28.0332], radius: 44 },
-  { id: 'alex-pan', name: 'Alex Pan-Africa Ring', suburb: 'Alexandra', at: [-26.1038, 28.0972], radius: 44 },
-  { id: 'tembisa-plaza', name: 'Tembisa Corner Pitch', suburb: 'Tembisa', at: [-25.9968, 28.2275], radius: 44 },
-  { id: 'vosloorus-lot', name: 'Vosloorus Sunday Lot', suburb: 'Vosloorus', at: [-26.3578, 28.2082], radius: 44 },
-  { id: 'pretoria-west', name: 'Pretoria West Showground', suburb: 'Pretoria West', at: [-25.7518, 28.1588], radius: 44 },
+  {
+    id: 'soweto-vilakazi', name: 'Orlando West Spin Corner', suburb: 'Orlando West', at: [-26.2389, 27.9089], radius: 44,
+    par: [110, 180, 250, 320],
+    king: { id: 'king-soweto', name: 'Bra Vuyo "Smoke Cloud"', vehicle: 17, target: 320, skill: 0.78, style: 'deep Gusheshe angle' },
+  },
+  {
+    id: 'newtown-square', name: 'Newtown Precinct Pitch', suburb: 'Newtown', at: [-26.2018, 28.0332], radius: 44,
+    par: [120, 195, 270, 345],
+    king: { id: 'king-newtown', name: 'Dudu "Switchblade"', vehicle: 13, target: 345, skill: 0.82, style: 'rapid switchback chains' },
+  },
+  {
+    id: 'alex-pan', name: 'Alex Pan-Africa Ring', suburb: 'Alexandra', at: [-26.1038, 28.0972], radius: 44,
+    par: [115, 190, 265, 340],
+    king: { id: 'king-alex', name: 'Mphoza "Rubber King"', vehicle: 17, target: 340, skill: 0.84, style: 'relentless tyre smoke' },
+  },
+  {
+    id: 'tembisa-plaza', name: 'Tembisa Corner Pitch', suburb: 'Tembisa', at: [-25.9968, 28.2275], radius: 44,
+    par: [125, 205, 285, 365],
+    king: { id: 'king-tembisa', name: 'Lefa "Backfire"', vehicle: 11, target: 365, skill: 0.86, style: 'flame pops & V8 thunder' },
+  },
+  {
+    id: 'vosloorus-lot', name: 'Vosloorus Sunday Lot', suburb: 'Vosloorus', at: [-26.3578, 28.2082], radius: 44,
+    par: [130, 215, 300, 385],
+    king: { id: 'king-vosloorus', name: 'Sindi "Tar Dancer"', vehicle: 13, target: 385, skill: 0.90, style: 'crowd call-out variety' },
+  },
+  {
+    id: 'pretoria-west', name: 'Pretoria West Showground', suburb: 'Pretoria West', at: [-25.7518, 28.1588], radius: 44,
+    par: [140, 230, 320, 410],
+    king: { id: 'king-pta', name: 'Oom Koosie "Diff Welded"', vehicle: 19, target: 410, skill: 0.93, style: 'full-lock bakkie spins' },
+  },
 ]
 
 // 13 = Shisa Spinner, 17 = Kasi Box 325 (model.js).
 export const SPINNER_VEHICLES = [13, 17]
+export const PITCH_RECORD_PREFIX = 'spin-pitch:'
+export const PITCH_KING_PREFIX = 'spin-king:'
+export const SPINOFF_TURN = 30 // seconds per alternating Spin-Off turn
+export const TYRE_WEAR_RATE = 0.045 // rear tyre wear per second of intense donut spinning
+export const TYRE_WEAR_STEP = 0.15 // notify host every 15% accumulated rear tyre burn
+
+// Timed Crowd Call-Out Challenges triggered during Tier 2+ shows
+export const CALLOUT_CHALLENGES = [
+  { id: 'donuts-3', label: 'HOLD 3x DONUTS!', kind: 'donut', goal: 3, time: 14, hype: 28, cash: 450, mult: 1.35 },
+  { id: 'switchback', label: 'SWITCHBACK CHAIN!', kind: 'flick', goal: 2, time: 13, hype: 32, cash: 520, mult: 1.4 },
+  { id: 'flame-pop', label: 'FLAME BACKFIRE!', kind: 'flame', goal: 2, time: 10, hype: 24, cash: 380, mult: 1.25 },
+  { id: 'car-bounce', label: 'BOUNCE THE SUSPENSION!', kind: 'dance', goal: 2, time: 11, hype: 26, cash: 400, mult: 1.3 },
+]
+
+export function pitchRecords(deeds) {
+  return SPIN_PITCHES.map((p) => {
+    const best = deeds?.best?.(PITCH_RECORD_PREFIX + p.id) ?? 0
+    const kingWins = deeds?.count?.(PITCH_KING_PREFIX + p.id) ?? 0
+    const crowned = best >= p.king.target || kingWins > 0
+    const stars = p.par.slice(0, 3).filter((t) => best >= t).length
+    return {
+      id: p.id,
+      name: p.name,
+      suburb: p.suburb,
+      par: p.par,
+      king: p.king,
+      best: best > 0 ? round(best) : null,
+      stars,
+      crowned,
+      kingWins,
+    }
+  })
+}
+
+export function recordPitchScore(deeds, pitchId, score) {
+  const pitch = SPIN_PITCHES.find((p) => p.id === pitchId)
+  if (!pitch || !(score > 0)) return { isRecord: false, newlyCrowned: false, kingBeaten: false, best: 0, pitch: pitch ?? null }
+  const cleanScore = round(score)
+  const prevBest = deeds?.best?.(PITCH_RECORD_PREFIX + pitchId) ?? 0
+  const wasCrowned = prevBest >= pitch.king.target || (deeds?.count?.(PITCH_KING_PREFIX + pitchId) ?? 0) > 0
+  deeds?.top?.(PITCH_RECORD_PREFIX + pitchId, cleanScore)
+  const kingBeaten = cleanScore >= pitch.king.target
+  if (kingBeaten) deeds?.add?.(PITCH_KING_PREFIX + pitchId, 1)
+  return {
+    isRecord: cleanScore > prevBest,
+    newlyCrowned: !wasCrowned && kingBeaten,
+    kingBeaten,
+    best: max(prevBest, cleanScore),
+    previous: prevBest > 0 ? prevBest : null,
+    pitch,
+  }
+}
+
+export function isSpinKingAll(deeds) {
+  return pitchRecords(deeds).every((r) => r.crowned)
+}
 
 export const SAFE_RING_MIN = 10.5
 export const SAFE_RING_MAX = 13.8
@@ -126,6 +206,7 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
   let hype = 0
   let tier = 0
   let spins = 0
+  let switchbacks = 0
   let accumYaw = 0
   let lastDir = 0
   let dirTimer = 0
@@ -141,6 +222,14 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
   let totalShows = 0
   let lastHoot = -99
   let clock = 0
+  // Timed Crowd Call-Out Challenge state (Tier 2+)
+  let callout = null // { def, have, left }
+  let calloutCd = 3.5
+  let calloutsWon = 0
+  let tipMult = 1
+  // Rear tyre wear accumulator during spinning
+  let tyreWear = 0
+  let tyreReported = 0
   const tricks = new Set()
 
   function resetShow() {
@@ -148,6 +237,7 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
     hype = 0
     tier = 0
     spins = 0
+    switchbacks = 0
     accumYaw = 0
     lastDir = 0
     dirTimer = 0
@@ -159,7 +249,63 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
     alerted = false
     anchor = null
     pitch = null
+    callout = null
+    calloutCd = 3.5
+    calloutsWon = 0
+    tipMult = 1
+    tyreWear = 0
+    tyreReported = 0
     tricks.clear()
+  }
+
+  function showScore() {
+    return round(hype + spins * 18 + switchbacks * 25 + calloutsWon * 45 + tricks.size * 15)
+  }
+
+  function startCallout(news) {
+    const def = CALLOUT_CHALLENGES[min(CALLOUT_CHALLENGES.length - 1, floor(random() * CALLOUT_CHALLENGES.length))]
+    callout = { def, have: 0, left: def.time }
+    news.push({
+      type: 'callout-start',
+      id: def.id,
+      label: def.label,
+      kind: def.kind,
+      goal: def.goal,
+      left: def.time,
+      cash: def.cash,
+      mult: def.mult,
+    })
+  }
+
+  function progressCallout(kind, ctx, news) {
+    if (!callout || callout.def.kind !== kind) return
+    callout.have++
+    if (callout.have >= callout.def.goal) {
+      const def = callout.def
+      callout = null
+      calloutCd = 7
+      calloutsWon++
+      tipMult = min(2.2, tipMult * def.mult)
+      tips = min(MAX_TIPS, tips + def.cash)
+      applyHype(def.hype, ctx, news)
+      news.push({
+        type: 'callout-done',
+        id: def.id,
+        label: def.label,
+        cash: def.cash,
+        hype: def.hype,
+        mult: round(tipMult * 100) / 100,
+      })
+    } else {
+      news.push({
+        type: 'callout-progress',
+        id: callout.def.id,
+        label: callout.def.label,
+        have: callout.have,
+        goal: callout.def.goal,
+        left: round(callout.left * 10) / 10,
+      })
+    }
   }
 
   function multOf(ctx = {}) {
@@ -196,7 +342,19 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
 
   function bank(news) {
     const cash = tier >= 1 ? min(MAX_TIPS, max(250, round(tips / 10) * 10)) : 0
-    const summary = { type: 'bank', cash, hype: round(hype), tier, title: tierOf(hype).title, spins }
+    const summary = {
+      type: 'bank',
+      cash,
+      hype: round(hype),
+      score: showScore(),
+      tier,
+      title: tierOf(hype).title,
+      spins,
+      switchbacks,
+      calloutsWon,
+      tyreWear: round(tyreWear * 1000) / 1000,
+      pitch,
+    }
     if (cash > 0) totalShows++
     resetShow()
     if (cash > 0) news.push(summary)
@@ -209,10 +367,12 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
       return {
         active,
         hype: round(hype),
+        score: active ? showScore() : 0,
         tier,
         title: t.title,
         crowd: active ? max(tier >= 1 ? t.crowd : 4, t.crowd) : 0,
         spins,
+        switchbacks,
         tips: round(tips),
         noise: round(noise * 10) / 10,
         warned,
@@ -222,6 +382,10 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
         bestHype,
         totalShows,
         tricks: [...tricks],
+        callout: callout ? { id: callout.def.id, label: callout.def.label, kind: callout.def.kind, have: callout.have, goal: callout.def.goal, left: round(callout.left * 10) / 10 } : null,
+        calloutsWon,
+        tipMult: round(tipMult * 100) / 100,
+        tyreWear: round(tyreWear * 1000) / 1000,
       }
     },
 
@@ -231,11 +395,17 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
       if (kind === 'revpop') {
         tricks.add('flame')
         applyHype(active ? 11 : 12, ctx, news)
-        if (active) news.push({ type: 'cheer', line: pick(HYPE_LINES.flame), flash: true })
+        if (active) {
+          news.push({ type: 'cheer', line: pick(HYPE_LINES.flame), flash: true })
+          progressCallout('flame', ctx, news)
+        }
       } else if (kind === 'car-dance') {
         tricks.add('dance')
         applyHype(active ? 9 : 11, ctx, news)
-        if (active) news.push({ type: 'cheer', line: pick(HYPE_LINES.dance), flash: false })
+        if (active) {
+          news.push({ type: 'cheer', line: pick(HYPE_LINES.dance), flash: false })
+          progressCallout('dance', ctx, news)
+        }
       } else if (kind === 'hoot' && active && clock - lastHoot >= 3) {
         lastHoot = clock
         tricks.add('hoot')
@@ -276,12 +446,28 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
         tricks.add('donut')
         const intensity = extSpin ? max(0.8, min(1.8, Number(ctx.spinning.intensity) || 1.1)) : min(1.6, abs(yawRate) / 1.5)
         applyHype(16 * intensity * dt, ctx, news)
+        // Rear tyre rubber burn during extended donuts / line-lock burnouts
+        const wearDelta = TYRE_WEAR_RATE * intensity * dt
+        tyreWear = min(1, tyreWear + wearDelta)
+        if (tyreWear - tyreReported >= TYRE_WEAR_STEP) {
+          const stepDelta = round((tyreWear - tyreReported) * 1000) / 1000
+          tyreReported = tyreWear
+          news.push({
+            type: 'tyre-wear',
+            delta: stepDelta,
+            total: round(tyreWear * 1000) / 1000,
+            hot: tyreWear >= 0.6,
+            critical: tyreWear >= 0.9,
+          })
+        }
         const dir = yawRate >= 0 ? 1 : -1
         if (lastDir && dir !== lastDir && dirTimer > 0 && abs(yawRate) >= 1.3) {
           // Clean CW <-> CCW spin switchback!
           tricks.add('flick')
+          switchbacks++
           applyHype(14, ctx, news)
           news.push({ type: 'donut', spins, flick: true })
+          progressCallout('flick', ctx, news)
           dirTimer = 0
         }
         lastDir = dir
@@ -292,6 +478,7 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
           spins++
           applyHype(12, ctx, news)
           news.push({ type: 'donut', spins, flick: false })
+          progressCallout('donut', ctx, news)
         }
       } else if (revving) {
         tricks.add('rev')
@@ -305,10 +492,24 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
 
       if (!active) return news
 
-      // Rolling tips while a crowd is watching.
+      // Rolling tips while a crowd is watching (multiplied by won Crowd Call-Outs).
       const t = tierOf(hype)
       if (t.tier >= 1 && idle < 1.8) {
-        tips = min(MAX_TIPS, tips + t.tipRate * dt * (ctx.atPitch ? 1.25 : 1))
+        tips = min(MAX_TIPS, tips + t.tipRate * dt * (ctx.atPitch ? 1.25 : 1) * tipMult)
+      }
+
+      // Timed Crowd Call-Out Challenges during Tier 2+ shows.
+      if (callout) {
+        callout.left = max(0, callout.left - dt)
+        if (callout.left === 0) {
+          const failed = callout.def
+          callout = null
+          calloutCd = 8
+          news.push({ type: 'callout-fail', id: failed.id, label: failed.label })
+        }
+      } else if (t.tier >= 2 && idle < 1.5) {
+        calloutCd -= dt
+        if (calloutCd <= 0) startCallout(news)
       }
 
       // Periodic crowd cheers & camera flashes.
@@ -340,5 +541,193 @@ export function createSpinShow({ random = Math.random, rating = 'strong' } = {})
 
     ringSpots,
     reset: resetShow,
+  }
+}
+
+// ---- Head-to-Head AI Spin-Off Battle (alternating 30s turns judged on Angle, Smoke & Variety) ----
+export function createSpinOff({
+  pitch = SPIN_PITCHES[0],
+  rival = pitch?.king ?? SPIN_PITCHES[0].king,
+  stake = 1500,
+  turnSec = SPINOFF_TURN,
+  rounds = 1,
+  random = Math.random,
+} = {}) {
+  const totalTurns = max(1, floor(rounds)) * 2
+  let turnIndex = 0
+  let phase = 'player' // 'player' | 'rival' | 'done'
+  let left = turnSec
+  let started = false
+  let outcome = null
+
+  const player = { angle: 0, smoke: 0, variety: 0, tricks: new Set(), spins: 0, accumYaw: 0, lastDir: 0, dirTimer: 0 }
+  const ai = { angle: 0, smoke: 0, variety: 0, tricks: new Set(), spins: 0 }
+  const totalOf = (s) => round(s.angle + s.smoke + s.variety)
+  const snapOf = (s) => ({ angle: round(s.angle), smoke: round(s.smoke), variety: round(s.variety), total: totalOf(s), tricks: [...s.tricks], spins: s.spins })
+
+  // AI pace calibrated to pitch king skill so 30s yields a competitive realistic score
+  const skill = rival?.skill ?? 0.82
+  const aiRates = {
+    angle: (2.8 + skill * 2.4) * (0.9 + random() * 0.2),
+    smoke: (2.2 + skill * 2.1) * (0.9 + random() * 0.2),
+    varietyGoal: 4 + floor(skill * 2),
+  }
+
+  function finish(reason = 'judged', forceLoss = false) {
+    phase = 'done'
+    const pTot = totalOf(player), rTot = totalOf(ai)
+    const won = !forceLoss && pTot > rTot
+    const tie = !forceLoss && pTot === rTot
+    const cash = won ? stake * 2 : tie ? stake : 0
+    outcome = {
+      type: 'spinoff-done',
+      won,
+      tie,
+      reason,
+      stake,
+      cash,
+      playerScore: pTot,
+      rivalScore: rTot,
+      breakdown: { player: snapOf(player), rival: snapOf(ai) },
+      pitch,
+      rival,
+    }
+    return [outcome]
+  }
+
+  function advanceTurn(news) {
+    news.push({
+      type: 'turn-end',
+      who: phase,
+      turn: turnIndex + 1,
+      score: phase === 'player' ? totalOf(player) : totalOf(ai),
+      breakdown: phase === 'player' ? snapOf(player) : snapOf(ai),
+    })
+    turnIndex++
+    if (turnIndex >= totalTurns) {
+      news.push(...finish('judged', false))
+      return
+    }
+    phase = turnIndex % 2 === 0 ? 'player' : 'rival'
+    left = turnSec
+    news.push({ type: 'turn-start', who: phase, turn: turnIndex + 1, totalTurns, left })
+  }
+
+  function stepRival(dt) {
+    ai.angle += aiRates.angle * dt
+    ai.smoke += aiRates.smoke * dt
+    const aiTricks = ['donut', 'flick', 'flame', 'burnout', 'dance', 'hoot']
+    const want = min(aiRates.varietyGoal, 1 + floor(((turnSec - left) / max(1, turnSec)) * aiRates.varietyGoal))
+    for (let i = 0; i < want; i++) ai.tricks.add(aiTricks[i])
+    ai.variety = ai.tricks.size * 16
+    ai.spins = floor(ai.angle / 28)
+  }
+
+  return {
+    get state() {
+      return {
+        phase,
+        turn: turnIndex + 1,
+        totalTurns,
+        left: round(left * 10) / 10,
+        stake,
+        pitch,
+        rival,
+        player: snapOf(player),
+        ai: snapOf(ai),
+        done: phase === 'done',
+        outcome,
+      }
+    },
+
+    poke(kind) {
+      if (phase !== 'player') return []
+      if (kind === 'revpop') {
+        player.tricks.add('flame')
+        player.smoke += 14
+        player.variety = player.tricks.size * 18
+      } else if (kind === 'car-dance') {
+        player.tricks.add('dance')
+        player.angle += 8
+        player.variety = player.tricks.size * 18
+      } else if (kind === 'hoot') {
+        player.tricks.add('hoot')
+        player.variety = player.tricks.size * 18
+      }
+      return []
+    },
+
+    hitSpectator() {
+      if (phase === 'done') return []
+      return finish('spectator-dq', true)
+    },
+
+    skipRivalTurn() {
+      if (phase !== 'rival') return []
+      const rem = left
+      stepRival(rem)
+      left = 0
+      const news = []
+      advanceTurn(news)
+      return news
+    },
+
+    cancel() {
+      phase = 'done'
+    },
+
+    frame(dt, ctx = {}) {
+      const news = []
+      dt = max(0, min(0.25, Number(dt) || 0))
+      if (!dt || phase === 'done') return news
+      if (!started) {
+        started = true
+        news.push({ type: 'turn-start', who: phase, turn: 1, totalTurns, left })
+      }
+      left = max(0, left - dt)
+
+      if (phase === 'player') {
+        const speed = abs(Number(ctx.speed) || 0)
+        const yawRate = Number(ctx.yawRate) || 0
+        const slip = abs(Number(ctx.slip) || 0)
+        const extSpin = !!ctx.spinning?.active
+        const isBurnout = !!ctx.spinning?.burnout
+        const spinning = extSpin || (speed >= 2 && speed <= 18 && abs(yawRate) >= 1.1 && (slip >= 0.25 || !!ctx.handbrake))
+        const mult = SPINNER_VEHICLES.includes(ctx.vehicle) ? 1.15 : 1
+
+        if (player.dirTimer > 0) player.dirTimer = max(0, player.dirTimer - dt)
+        if (spinning) {
+          player.tricks.add(isBurnout ? 'burnout' : 'donut')
+          const intensity = extSpin ? max(0.8, min(1.8, Number(ctx.spinning.intensity) || 1.1)) : min(1.6, abs(yawRate) / 1.4)
+          // Angle score from yaw/slip; Smoke score from wheelspin intensity
+          player.angle += (isBurnout ? 1.2 : 4.2) * intensity * mult * dt
+          player.smoke += (isBurnout ? 5.2 : 3.6) * intensity * mult * dt
+
+          const dir = yawRate >= 0 ? 1 : -1
+          if (!isBurnout && player.lastDir && dir !== player.lastDir && player.dirTimer > 0 && abs(yawRate) >= 1.2) {
+            player.tricks.add('flick')
+            player.angle += 10 * mult
+            player.dirTimer = 0
+          }
+          if (!isBurnout) {
+            player.lastDir = dir
+            player.dirTimer = 3.5
+            player.accumYaw += max(abs(yawRate), extSpin ? 1.9 : 0) * dt
+            if (player.accumYaw >= TAU) {
+              player.accumYaw -= TAU
+              player.spins++
+              player.angle += 12 * mult
+              player.smoke += 6 * mult
+            }
+          }
+          player.variety = player.tricks.size * 18
+        }
+      } else if (phase === 'rival') {
+        stepRival(dt)
+      }
+
+      if (left <= 0) advanceTurn(news)
+      return news
+    },
   }
 }

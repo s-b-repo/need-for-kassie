@@ -10,7 +10,10 @@
 // The cups are run by cupday.js, which this makes: a round is a race like any other, with more riding on it.
 import { createRacebook, medalTimes, medalPay, wall, goals, IDEAL_TOP, MEDALS } from './racebook.js'
 import { DIFFICULTIES, difficulty, basePurse, raceTerms, racePay, payTable, gatePay, isOpen, bestOpen, levelFor, tough, nth } from './racepay.js'
-import { MODES, raceMode, createEliminator, raceOrder, glassLeft, stakes, wagerPay, WAGERS_A_DAY, raceOfTheDay } from './racemodes.js'
+import { MODES, raceMode, createEliminator, raceOrder, glassLeft, glassState, stakes, wagerPay, counterRaise, WAGERS_A_DAY, raceOfTheDay } from './racemodes.js'
+import { daredevilBonus } from './closecalls.js'
+import { outrunBlacklist } from './outrun.js'
+import { pitchRecords } from './spinshow.js'
 import { createRaceView, raceTime, split, lead, plural, listed, withA } from './raceview.js'
 import { allowed, allowedAt, stopsAt, profile, along, timeAt } from './raceline.js'
 import { createGhosts, createRecorder, distances, passedAt, LONGEST as GHOST_LONGEST } from './ghosts.js'
@@ -160,6 +163,8 @@ export function createRaceday(h) {
   const room = createRecordroom({
     book, ghosts, cups, view, money, carName: carOf, courses: () => sprints, freeways: () => routes, strips: () => h.zones.list,
     dash: () => drivable.map((vehicle) => ({ vehicle, time: dashRecord(vehicle, undefined, h.storage) })).filter((r) => r.time).sort((a, b) => a.time - b.time),
+    outrun: h.deeds ? () => h.features.get('outrun')?.blacklist?.() ?? outrunBlacklist(h.deeds) : null,
+    spin: h.deeds ? () => h.features.get('spinshow')?.records?.() ?? pitchRecords(h.deeds) : null,
     race: (c, town) => open(c, { city: town }), raceLabel: () => (h.job || h.mission ? '' : 'Race here'),
   })
   function records(tab) {
@@ -196,14 +201,27 @@ export function createRaceday(h) {
     return pick === 1 ? list : list.map((r) => ({ r, fast: indexOf(r.build) })).sort((p, q) => q.fast - p.fast).slice(0, n).map(({ r }) => r)
   }
   // What the winner of a cup has for good, as far as it is money.
-  const perks = (a) => [cups.perk(a.town ? 'town' : 'freeway') && [a.town ? 'Jacaranda Cup winner' : 'N1 Masters winner', 0.1], raceMode(a.mode).dark && cups.perk('dark') && ['Jozi Nights winner', 0.15]].filter(Boolean)
+  const perks = (a) => [
+    cups.perk(a.town ? 'town' : 'freeway') && [a.town ? 'Jacaranda Cup winner' : 'N1 Masters winner', 0.1],
+    a.town && cups.perk('drag-series') && ['Gauteng Drag Series winner', 0.1],
+    raceMode(a.mode).dark && cups.perk('dark') && ['Jozi Nights winner', 0.15],
+  ].filter(Boolean)
   const stars = () => (cups.perk('heat') ? 1 : 2)
+  function activeWager(a) {
+    const base = a.stake ?? stakes(h.wallet.cash)[0] ?? 0
+    const lvl = a.raiseLevel ?? 0
+    if (lvl > 0) return counterRaise(base, h.wallet.cash, { difficulty: a.difficulty, level: lvl })
+    return { level: 0, stake: base, extra: 0, back: wagerPay(base, a.difficulty), canRaise: false, rivalLine: '' }
+  }
   function termsOf(a) {
     const { purse, fee } = h.purseOf(a.route), mode = raceMode(a.mode)
     if (a.cup) return raceTerms({ purse, fee, difficulty: a.difficulty, streak: book.streak, again: book.wonToday(a.route.id, day()), mode, extra: perks(a) })
     if (a.ministers) return raceTerms({ purse, fee, again: book.wonToday('ministers', day()) })
     if (mode.id === 'attack') return raceTerms({ difficulty: a.difficulty, mode })
-    if (mode.id === 'wager') return raceTerms({ difficulty: a.difficulty, mode, stake: a.stake, back: wagerPay(a.stake, a.difficulty) })
+    if (mode.id === 'wager') {
+      const w = activeWager(a)
+      return raceTerms({ difficulty: a.difficulty, mode, stake: w.stake, back: w.back })
+    }
     return raceTerms({ purse, fee, difficulty: a.difficulty, heat: a.heat, streak: book.streak, again: book.wonToday(a.route.id, day()), mode, extra: perks(a), double: !!a.tonight && book.doubles(day(), h.played) })
   }
   async function open(route, { city: town = false, heat = null, ministers = false, mode = 'race', difficulty: want = null, tonight: t = null, cup = null } = {}) {
@@ -270,8 +288,9 @@ export function createRaceday(h) {
   function levels(a, terms) {
     const box = el('div', 'rc-levels'), wager = a.mode === 'wager'
     DIFFICULTIES.forEach((d, i) => {
-      const can = isOpen(d.id, a.wins), pays = wager ? wagerPay(a.stake, d.id) : racePay({ ...terms, difficulty: d.id }, 1, { field: rivalsOf(a) + 1 }).total
-      box.append(choice(String(i + 1), 'rc-level', a.difficulty === d.id, () => { a.difficulty = d.id }, card(d.name, can ? money(wager ? pays - a.stake : pays) + ' to win' : 'Win here on ' + DIFFICULTIES[i - 1].name + ' first'), !can))
+      const w = wager ? activeWager({ ...a, difficulty: d.id }) : null
+      const can = isOpen(d.id, a.wins), pays = wager ? w.back : racePay({ ...terms, difficulty: d.id }, 1, { field: rivalsOf(a) + 1 }).total
+      box.append(choice(String(i + 1), 'rc-level', a.difficulty === d.id, () => { a.difficulty = d.id }, card(d.name, can ? money(wager ? pays - w.stake : pays) + ' to win' : 'Win here on ' + DIFFICULTIES[i - 1].name + ' first'), !can))
     })
     return box
   }
@@ -322,8 +341,16 @@ export function createRaceday(h) {
     if (mode.id === 'wager') {
       const chips = el('div', 'rc-stakes')
       chips.append(el('span', '', 'You put up'))
-      for (const n of stakes(h.wallet.cash)) chips.append(choice('stake ' + n, 'rc-stake', a.stake === n, () => { a.stake = n }, [el('span', '', money(n))]))
+      for (const n of stakes(h.wallet.cash)) chips.append(choice('stake ' + n, 'rc-stake', a.stake === n, () => { a.stake = n; a.raiseLevel = 0 }, [el('span', '', money(n))]))
       box.append(chips)
+      const curLvl = a.raiseLevel ?? 0, nextLvl = (curLvl + 1) % 3
+      const nextR = counterRaise(a.stake ?? stakes(h.wallet.cash)[0] ?? 0, h.wallet.cash, { difficulty: a.difficulty, level: nextLvl })
+      const curR = activeWager(a)
+      if (nextLvl === 0 || nextR.canRaise) {
+        const label = nextLvl === 0 ? 'Drop counter-raise (back to ' + money(a.stake) + ')' : 'Counter-raise to ' + money(nextR.stake) + ' (+' + (nextLvl === 2 ? '20' : '10') + '% odds)'
+        box.append(choice('raise', 'rc-chip rc-raise', curLvl > 0, () => { a.raiseLevel = nextLvl }, [el('strong', '', label)]))
+      }
+      if (curR.rivalLine) box.append(el('p', 'rc-how', curR.rivalLine))
     }
     if (mode.id === 'attack') {
       const held = book.course(a.route.id)?.medal ?? 0, left = MEDALS.slice(held + 1).map((m, i) => m.name.toLowerCase() + ' ' + money(medalPay(held + 1 + i, a.like?.metres ?? a.route.metres)))
@@ -451,6 +478,8 @@ export function createRaceday(h) {
       job, town, id, mode, d, known: listOf(town).some((c) => c.id === id), stops: stopsAt(job.line, job.legs), speeds: allowed(job.line, h.env.grip ?? 1),
       vehicle: h.build.vehicle, ideal: idealTime(job.line, { top: IDEAL_TOP }), arrows: d.id === 'street' && !job.ministers,
       split: null, told: '', since: -99, text: 0, warned: 0, damage: car.damage, harm: 0,
+      glassJolt: 0, glassStage: 0,
+      closeCalls: { count: 0, threads: 0, maxStreak: 0, crashes: 0 },
       elim: mode.id === 'elim' ? createEliminator(['me', ...job.racers.keys()], job.stops.length) : null, passed: job.racers.map(() => 0), cuts: {}, verdict: null,
       seen: job.cup ? job.racers.map(() => []) : null, // when each of them came past every gate, for the points of a cup
     }
@@ -555,9 +584,24 @@ export function createRaceday(h) {
     if (!run || run.job !== h.job) return
     const job = run.job
     // Damage can be patched up on the way; what broke in the boot stays broken.
-    if (car.damage > run.damage) run.harm += car.damage - run.damage
+    if (car.damage > run.damage) {
+      const dh = car.damage - run.damage
+      run.harm += dh
+      if (dh >= 0.06) run.closeCalls.crashes++
+      if (run.mode.glass) run.glassJolt = min(1, run.glassJolt + dh * 4.5 + 0.25)
+    }
     run.damage = car.damage
-    if (run.mode.glass) job.glass = glassLeft(run.harm)
+    if (run.mode.glass) {
+      run.glassJolt = max(0, run.glassJolt - dt * 1.4)
+      const gs = glassState(run.harm, { jolt: run.glassJolt, speed: car.speed ?? 0 })
+      job.glass = gs.left
+      job.glassState = gs
+      if (gs.cracks > run.glassStage) {
+        run.glassStage = gs.cracks
+        warn()
+        if (gs.warning) h.say?.('Loaded run: ' + gs.warning + ' (' + gs.pct + '% left)', 2.5, { key: 'glass-warn' })
+      }
+    }
     if (run.arrows) marks.arrows(job.line, run.speeds, job.ps, car.speed)
     if (run.stops[job.step] - job.ps < CLOSE) h.beacon.visible = false
     if (run.ghost && shade) shadow(job)
@@ -577,7 +621,12 @@ export function createRaceday(h) {
       return show(ago < GATE_FOR ? run.told : 'Against ' + run.ghost.name.toLowerCase(), split(gap), lead(gap))
     }
     if (ago < SPLIT_FOR && (run.split !== null || ago < GATE_FOR)) return show(ago < GATE_FOR ? run.told : near(job), run.split === null ? '' : split(run.split), lead(run.split))
-    if (run.mode.glass) return show(near(job), 'Glass ' + round(job.glass * 100) + '%', job.glass < 0.5 ? 'bad' : '')
+    if (run.mode.glass) {
+      const gs = job.glassState ?? glassState(run.harm, { jolt: run.glassJolt, speed: car.speed ?? 0 })
+      const leftTxt = gs.warning || near(job) || gs.pips
+      const tone = gs.left < 0.5 ? 'bad' : gs.shake > 0.35 ? 'brake' : ''
+      return show(leftTxt, 'Glass ' + gs.pct + '% ' + gs.pips, tone)
+    }
     if (run.elim) {
       const next = run.elim.next, last = job.place === job.field
       return show(next ? 'Last car at gate ' + next + ' is out' : 'The finish decides', last && next ? 'You are last' : '', 'bad')
@@ -590,6 +639,16 @@ export function createRaceday(h) {
     if (!job.racers) return lap(job)
     if (!run || run.job !== job) return
     const splits = book.running?.splits ?? [], cut = run.elim && job.step < job.stops.length
+    // Active Clean Daredevil close-call race purse bonus (closecalls.js).
+    const dd = daredevilBonus(run.closeCalls)
+    if (dd.bonus > 0 && job.pay > 0 && !job.terms?.stake) {
+      const addPay = round((job.pay * dd.bonus) / 10) * 10
+      if (addPay > 0) {
+        job.pay += addPay
+        ;(job.sums ??= []).push([dd.name, addPay])
+        ;(job.rows ??= []).push([dd.name, '+' + dd.pct + '%'])
+      }
+    }
     run.order = standings(job)
     run.splits = cut ? splits.slice() : [...splits, job.time]
     run.due = job.pay
@@ -782,8 +841,17 @@ export function createRaceday(h) {
     return launch(now)
   }
 
+  function heard(name, detail = {}) {
+    if (!run || !h.job || run.job !== h.job) return
+    if (name === 'close-pass' || name === 'thread') {
+      run.closeCalls.count++
+      if (name === 'thread') run.closeCalls.threads++
+      run.closeCalls.maxStreak = max(run.closeCalls.maxStreak, detail?.streak ?? 1)
+    }
+  }
+
   return {
-    book, open, launch, board, tonight, began, gate, line, ended, frame,
+    book, open, launch, board, tonight, began, gate, line, ended, frame, heard,
     jobs: () => [{ tab: 'races', first: true, title: 'Race of the day and cups', rows: [tonightRow(), cupday.row(), recordsRow()] }],
     save: cupday.save, cups, cupday,
     offers, papers, records,

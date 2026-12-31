@@ -8,7 +8,7 @@
 //   life.tow()            the car he sits in goes to the pound without an arrest: its name, or ''
 //
 // A story drive and a race online keep the fine at the roadside.
-import { createCourt, COURTS, YARDS, PLEAS, POUND, WARRANT, MOVE, DATE, SPOT, nightAt } from './court.js'
+import { createCourt, COURTS, YARDS, PLEAS, POUND, WARRANT, MOVE, DATE, SPOT, MAX_CARDS, POUND_BRIBE_SHARE, POUND_TOW_FEE, LURE_SECONDS, TOW_VEHICLES, nightAt, availableCards, createParcelTracker, parcelRule } from './court.js'
 import { createDoors } from './lawdoors.js'
 import { cellLine, hearingScene, pick, PARCELS, EVENING, MORNING, MISSED } from './courtwords.js'
 import { fullName } from './kssfaces.js'
@@ -164,13 +164,53 @@ export function createCourtLife(h) {
   const here = (yard) => court.pound.filter((p) => p.yard === yard && !p.out && mine().some((b) => b.vehicle === p.vehicle))
   function window_(p) {
     const list = here(p.id), out = [el('p', '', 'A man with a stamp, a cat, and forty cars in the sun. “Name on the form, money on the counter, and check the tyres before you sign.”')]
-    list.forEach((c, i) => {
+    const isTow = TOW_VEHICLES.includes(h.build.vehicle)
+    let keyIdx = 1
+    list.forEach((c) => {
       const fee = court.fee(c.vehicle, now()), days = floor(max(0, now() - c.since) / 24)
-      out.push(choice(String(i + 1), carName(c.vehicle), (days ? days + (days === 1 ? ' day' : ' days') + ' in the yard' : 'Came in today') + '. You drive it out, and yours goes to the garage' + (h.wallet.cash < fee ? '. ' + money(fee - h.wallet.cash) + ' short' : ''), money(fee), h.wallet.cash >= fee, () => buyBack(c.vehicle, true)))
+      const bribeFee = max(1000, round((fee * POUND_BRIBE_SHARE) / 50) * 50)
+      out.push(choice(String(keyIdx++), 'Pay window: ' + carName(c.vehicle), (days ? days + (days === 1 ? ' day' : ' days') + ' in the yard' : 'Came in today') + '. Clean release' + (h.wallet.cash < fee ? '. ' + money(fee - h.wallet.cash) + ' short' : ''), money(fee), h.wallet.cash >= fee, () => buyBack(c.vehicle, true)))
+      out.push(choice(String(keyIdx++), 'Daytime guard bribe: ' + carName(c.vehicle), 'Slip the yard guard cash at the side gate. Adds IPID Watch sting risk.', money(bribeFee), h.wallet.cash >= bribeFee, () => bribeBack(c.vehicle)))
+      out.push(choice(String(keyIdx++), 'Tow-truck bluff: ' + carName(c.vehicle), isTow ? 'Your bakkie/rig looks the part (85% chance). R1 500 gate paperwork.' : 'Bluff transfer papers without a bakkie (55% chance). Failure brings 3 stars.', money(POUND_TOW_FEE), h.wallet.cash >= POUND_TOW_FEE, () => bluffBack(c.vehicle)))
     })
     out.push(button('Not today', h.closePanel))
     h.panel(p.name, out)
     h.board = 'pound'
+  }
+  function bribeBack(vehicle) {
+    const ipid = h.bent?.ipid ?? 0
+    const r = court.bribeRelease(vehicle, now(), { ipid, random: h.random })
+    h.closePanel()
+    if (r.outcome === 'sting') {
+      h.bent?.addIpid?.(r.ipidGain)
+      h.filed?.('sting')
+      h.raiseChase(r.stars, 5)
+      h.say('IPID undercover guard! “Keep your hands on the bonnet!”', 6, { level: 'alarm' })
+      return false
+    }
+    if (!r.ok || !h.charge(r.price, 'Guard bribe, KSS pound', 'bribes')) return false
+    h.bent?.addIpid?.(r.ipidGain)
+    if (!h.borrowed) h.changeCar(mine().find((b) => b.vehicle === vehicle))
+    h.cue('repair')
+    h.say('The guard unlocks the back gate and looks at his phone  ·  IPID Watch +' + r.ipidGain, 6)
+    return true
+  }
+  function bluffBack(vehicle) {
+    const r = court.towBluff(vehicle, { vehicleDriving: h.build.vehicle, random: h.random })
+    h.closePanel()
+    if (!r.ok) {
+      h.raiseChase(r.stars, 5)
+      h.filed?.('offence', { level: 2 })
+      h.say('“That stamp is from 2019!” The yard clerk hits the alarm', 5, { level: 'alarm' })
+      return false
+    }
+    h.charge(r.price, 'Tow bluff transfer slip', 'bribes')
+    if (!h.borrowed) h.changeCar(mine().find((b) => b.vehicle === vehicle))
+    h.deeds.add('pound-broken')
+    h.cue('repair')
+    h.showCallout('Bluffed out', carName(vehicle) + ' signed out on a fake tow slip', 'gold', 3.5)
+    h.say('The clerk stamps the transfer slip without looking up. Drive out slow', 6)
+    return true
   }
   function buyBack(vehicle, drive) {
     const fee = court.fee(vehicle, now())
@@ -182,9 +222,16 @@ export function createCourtLife(h) {
     h.say(drive ? 'Signed, stamped and paid. The cat is not included' : 'Paid. The ' + carName(vehicle) + ' stands in the garage', 5)
     return true
   }
-  // By night: two patrols round the block, a lock, and a pair of bolt cutters. The hand brake is the hand on the cutters.
-  let guards = [], cut = 0, cutting = null, making = false, known = 0
-  function clearGuards() { for (const g of guards) g.remove(); guards = []; making = false }
+  // By night: two patrols round the block, a lock, a guard-lure verb (hoot/flare), and bolt cutters.
+  let guards = [], cut = 0, cutting = null, making = false, known = 0, lureLeft = 0
+  function clearGuards() { for (const g of guards) g.remove(); guards = []; making = false; lureLeft = 0 }
+  function lureGuards() {
+    if (!guards.length || lureLeft > 0) return false
+    lureLeft = LURE_SECONDS
+    h.playToneFX?.('hoot')
+    h.say('Guard lure out! Patrols diverted for ' + LURE_SECONDS + ' s — cut the lock now', 4, { key: 'pound' })
+    return true
+  }
   async function post(p) {
     if (making || guards.length) return
     making = true
@@ -202,16 +249,19 @@ export function createCourtLife(h) {
       round_(from, to)
     }
   }
-  const sees = (g) => { const dx = car.x - g.car.x, dz = car.z - g.car.z, d = hypot(dx, dz); return d < SEES.near || (d < SEES.far && (dx * sin(g.car.h) - dz * cos(g.car.h)) / d > 1 - SEES.wide && !h.city.blocked(g.car.x, g.car.z, car.x, car.z)) }
+  const sees = (g) => { if (lureLeft > 0) return false; const dx = car.x - g.car.x, dz = car.z - g.car.z, d = hypot(dx, dz); return d < SEES.near || (d < SEES.far && (dx * sin(g.car.h) - dz * cos(g.car.h)) / d > 1 - SEES.wide && !h.city.blocked(g.car.x, g.car.z, car.x, car.z)) }
   function breakIn(p, dt) {
+    if (lureLeft > 0) lureLeft = max(0, lureLeft - dt)
     for (const g of guards) if (g.arrived && g.next) g.next()
     const held = here(p.id)[0], d = doors.near(p), able = !!held && !h.borrowed && d < 14 && !h.job && !h.bust && chase.heat <= 0
     if (!able) { if (cutting) { cutting = null; cut = 0; h.goal(null) } return }
-    if (known < 1 && car.speed < 1) { known = 1; h.say('Hold the hand brake to cut the lock. Let go when a patrol looks your way', 7, { level: 'story', key: 'pound' }) }
+    if (known < 1 && car.speed < 1) { known = 1; h.say('Hold the hand brake to cut the lock. Hoot (2) to lure the patrols away for 12 s', 7, { level: 'story', key: 'pound' }) }
+    if (h.horn && lureLeft <= 0) lureGuards()
     const work = h.hand && car.speed < 0.6, seen = guards.some(sees)
     if (work) cut += dt
     cutting = p
-    h.goal({ title: 'The pound', text: work ? 'Cutting the lock' : 'The ' + carName(held.vehicle) + ' stands behind this gate', meta: seen ? 'A patrol is looking. Sit still' : work ? 'Quietly' : 'Hold the hand brake to cut', progress: min(1, cut / CUT) })
+    const meta = lureLeft > 0 ? 'Patrols lured away (' + ceil(lureLeft) + ' s) · cut now!' : seen ? 'A patrol is looking. Sit still or hoot to lure' : work ? 'Quietly' : 'Hold hand brake to cut · Hoot to lure guards'
+    h.goal({ title: 'The pound', text: work ? 'Cutting the lock' : 'The ' + carName(held.vehicle) + ' stands behind this gate', meta, progress: min(1, cut / CUT) })
     if (work && seen) {
       cut = 0
       h.goal(null)
@@ -243,9 +293,28 @@ export function createCourtLife(h) {
   }
 
   // ---- the court ----------------------------------------------------------------------------------------------------
-  const facts = () => {
+  let pickedCards = []
+  const facts = (cards = pickedCards) => {
     const drink = h.nightOut?.blood?.level ?? 0
-    return { early: (court.case?.due ?? 0) - now(), docket: h.docket.level, shots: h.docket.shootings, damage: car.damage, blood: drink >= 2 ? 'drunk' : drink >= 1 ? 'tipsy' : 'sober', hero: h.crimes?.state?.rank ?? 0, cash: h.wallet.cash }
+    const kssSide = h.features.get('kss')?.side
+    const board = h.cases?.inv?.board ?? []
+    const emptyCorners = board.filter((b) => (b.pins ?? 0) === 0).length
+    const prosecutorContact = !!(h.fame?.owns?.('prosecutor') || h.bent?.hasProsecutor)
+    return {
+      early: (court.case?.due ?? 0) - now(),
+      docket: h.docket.level,
+      shots: h.docket.shootings,
+      damage: car.damage,
+      blood: drink >= 2 ? 'drunk' : drink >= 1 ? 'tipsy' : 'sober',
+      hero: h.crimes?.state?.rank ?? 0,
+      cash: h.wallet.cash,
+      blueJoined: !!kssSide?.joined,
+      blueRank: kssSide?.rank?.() ?? 0,
+      blueSuspicion: kssSide?.suspicion ?? 0,
+      emptyCorners,
+      prosecutorContact,
+      cards,
+    }
   }
   function atCourt(p) {
     const c = court.case, ph = court.phase(now())
@@ -272,28 +341,52 @@ export function createCourtLife(h) {
     m.setAttribute('aria-label', 'With the magistrate: ' + score + ' of 100')
     return m
   }
-  function plead(p) {
-    const c = court.case, w = court.weigh(facts())
+  function plead(p, resetCards = true) {
+    const c = court.case
     if (!c) return
+    if (resetCards) pickedCards = []
+    const f = facts(pickedCards), w = court.weigh(f), cards = availableCards(f)
+    const cardButtons = cards.map((card) => {
+      const on = pickedCards.includes(card.id)
+      const full = !on && pickedCards.length >= MAX_CARDS
+      const label = (on ? '✓ ' : '') + card.label + (card.bonus ? '  (+' + card.bonus + ')' : '')
+      const text = card.can ? card.desc : card.desc + ' ' + card.why
+      return choice('', label, text, on ? 'Playing' : card.cost ? money(card.cost) : 'Card', card.can && !full, () => {
+        if (on) pickedCards = pickedCards.filter((x) => x !== card.id)
+        else if (pickedCards.length < MAX_CARDS) pickedCards = [...pickedCards, card.id]
+        plead(p, false)
+      })
+    })
+    const pleaRows = PLEAS.map((o, i) => choice(String(i + 1), o.label, o.id === 'not' && !c.lawyer ? 'Nobody speaks for you, so it is one in four: +20 or −15' : o.id === 'not' ? 'With Mr Seabi beside you it is even money: +20 or −15' : o.text, '', true, () => hear(p, o.id)))
+    if (court.immunity > 0) {
+      pleaRows.unshift(choice('0', 'Invoke Minister Immunity (' + court.immunity + ')', 'A quiet call from the Minister’s office dismisses every count immediately.', 'Free', true, () => hear(p, 'immunity')))
+    }
     h.panel(p.name, [
-      el('p', '', 'Courtroom four smells of floor polish. This is what lies on the table before you open your mouth:'),
+      el('p', '', 'Courtroom four smells of floor polish. Play up to ' + MAX_CARDS + ' Defence Cards before you enter your plea:'),
       scale(w.score), rows(w.parts),
-      ...PLEAS.map((o, i) => choice(String(i + 1), o.label, o.id === 'not' && !c.lawyer ? 'Nobody speaks for you, so it is one in four: +20 or −15' : o.id === 'not' ? 'With Mr Seabi beside you it is even money: +20 or −15' : o.text, '', true, () => hear(p, o.id))),
+      el('h3', 'rw-sec', 'Defence Cards (' + pickedCards.length + ' of ' + MAX_CARDS + ')'),
+      ...cardButtons,
+      el('h3', 'rw-sec', 'Enter Plea'),
+      ...pleaRows,
       button('Wait outside', () => { doors.again(); h.closePanel() }),
     ])
     h.board = 'court'
   }
   function hear(p, plea) {
-    const c = court.case, f = facts()
+    const c = court.case, f = facts(pickedCards)
     if (!c) return
     const v = court.hear(f, plea, now())
+    if (v.effects?.bribeCost > 0) h.charge(v.effects.bribeCost, 'Bent prosecutor, magistrate’s court', 'bribes')
+    if (v.effects?.ipid > 0) h.bent?.addIpid?.(v.effects.ipid)
+    if (v.effects?.suspicion > 0) h.features.get('kss')?.heardOf?.('network')
+    pickedCards = []
     // Everything is settled before the scene: who turns the game off in the middle of it has still had his day.
     const paid = v.fine ? h.fine(v.fine, 'Fine, magistrate’s court') : 0, owed = v.fine ? h.owe(v.fine - paid, 'Fine, magistrate’s court') : 0
     const eased = v.id === 'dismissed' ? h.docket.ease(-v.docket) : null
     h.deeds.add('court-heard')
     h.deeds.add('court-' + v.id)
     h.closePanel()
-    const scene = hearingScene({ stars: c.stars, lawyer: c.lawyer, plea, verdict: v.id, court: p.name, rating: h.stage.rating, random: h.random })
+    const scene = hearingScene({ stars: c.stars, lawyer: c.lawyer, plea, verdict: v.id, court: p.name, rating: h.stage.rating, random: h.random, cards: v.cards ?? [], immunity: !!v.immunityUsed })
     const after = () => { h.passTime(1.5); verdict(p, v, { paid, owed, eased }) }
     if (!scene || !h.playScene(scene, { wait: 200, done: after })) after()
   }
@@ -314,8 +407,26 @@ export function createCourtLife(h) {
     h.closePanel()
     if (!to) return h.say('Nobody to bring it to from here. Try a busier area', 4)
     const what = PARCELS[(h.deeds.count('service-done') + 3 - court.service.left) % PARCELS.length], where = h.suburbAt(to.x, to.z)?.[0] ?? to.name, text = what.text.replace('{place}', where) // a suburb, for nobody reads library books at a taxi rank
-    h.begin({ id: 'service', kind: 'run', name: what.name, pace: 11, service: true }, { stops: [[where, to.x, to.z]], limit: 60 + (to.d * 1.5) / 11, pay: 0, text })
-    h.say(text, 7)
+    const tracker = createParcelTracker(what), rule = parcelRule(what)
+    const baseLimit = 60 + (to.d * 1.5) / 11
+    let lastKnocks = 0, lastWarn = -9
+    h.begin({ id: 'service', kind: 'run', name: what.name, pace: 11, service: true, rule: rule.id }, {
+      stops: [[where, to.x, to.z]],
+      limit: baseLimit * (rule.timeScale ?? 1),
+      pay: 0,
+      text,
+      run(dt, job) {
+        const knocksNow = job.talk?.knocks ?? 0, newKnocks = max(0, knocksNow - lastKnocks)
+        lastKnocks = knocksNow
+        const st = tracker.step(dt, { speed: abs(car.speed ?? 0), knocks: newKnocks })
+        if (st.failed) { h.end?.(false, st.reason); return null }
+        if (st.warn && h.now - lastWarn > 2) { lastWarn = h.now; h.say(st.meta, 2.2, { key: 'parcel-rule', level: 'alarm' }) }
+        const d = hypot(to.x - car.x, to.z - car.z)
+        if (d < 18 && abs(car.speed ?? 0) < 2) { h.end?.(true); return null }
+        return { text: what.name + ' → ' + where, meta: Math.round(d) + ' m  ·  ' + st.meta, left: max(0, job.limit - job.time), progress: max(0, min(1, 1 - d / max(1, to.d))) }
+      },
+    })
+    h.say(text + ' (' + rule.label + ')', 7)
   }
 
   // ---- once a second ------------------------------------------------------------------------------------------------
@@ -390,7 +501,7 @@ export function createCourtLife(h) {
   }
 
   return {
-    court, caught, leaving, when, booking, doors,
+    court, caught, leaving, when, booking, doors, lureGuards, bribeBack, bluffBack,
     left() { if (hot()) court.flee(max(1, ceil(chase.heat)), h.build.vehicle) },
     raid() { raided = true },
     // Stopped without a licence once too often: the car goes, and another one comes. False when it is his only one, not his,

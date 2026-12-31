@@ -37,7 +37,7 @@
 import * as THREE from './three.module.min.js'
 import { createGun, incoming, rayHit, rayPerson, partOf, RANGE, SCARE, TOUGH_HITS } from './gunplay.js'
 import { createGunFx, muzzleOf, endOf } from './gunfx.js'
-import { createHoldup, shooters } from './holdups.js'
+import { createHoldup, shooters, settleDyeCash } from './holdups.js'
 import { buildUnit } from './units3d.js'
 import { buildCar } from './cars3d.js'
 import { factory } from './model.js'
@@ -85,6 +85,7 @@ export function pathOf(points) {
 
 export function createGunwork({
   scene = null, root = null, storage, sparks = null, walkers = null, traffic = null, chase = null, hunters = null, cases = null, city = null,
+  hijack = null, tactical = null, empire = null,
   say = () => {}, cue = () => {}, raise = () => {}, offence = () => {}, filed = null, pay = () => {}, hurt = () => {},
   glass = () => 0, armour = () => 0, ground = () => 0, nearestRoad = () => null, route = async () => null,
   owns = () => false, enabled = () => true, extra = () => [], onShot = () => {}, pocket = () => {}, low = false, random = Math.random,
@@ -94,7 +95,8 @@ export function createGunwork({
   const gun = createGun({ storage, random })
   const fx = createGunFx(scene, { sparks, random })
   let aimU = 0.5, wait = 0, time = 0, car = null, ctxNow = {}, offerIn = OFFER[0] + random() * (OFFER[1] - OFFER[0]), offer = null
-  let job = null, convoy = null, hud = null, alive = true, pocketed = false
+  let job = null, convoy = null, hud = null, alive = true, pocketed = false, pendingDye = null
+  let hijackRef = hijack, tacticalRef = tactical
   // Targets hit, by id, with what they were then: traffic slots and walkers' places are reused by others,
   // whose wear must start clean (gun.forget).
   const marked = new Map()
@@ -229,14 +231,22 @@ export function createGunwork({
     // The heat a shot adds, then the floor it sets (raise() adds to the stars there are, so the floor last).
     if (res.heat > 0) raise(res.heat, 6)
     if (res.least > floor(chase?.heat ?? 0)) raise(res.least, res.least)
-    if (!res.least && !res.heat) offence(2, 220)
-    for (const n of res.news ?? []) news(n, list, muzzle)
+    if (!res.least && !res.heat) offence(2, res.suppressed ? 85 : 220)
+    // Gunfire scatters/aborts active carjacking attackers (hijack.js).
+    if (hijackRef && hijackRef.state && hijackRef.state !== 'none') {
+      const ab = hijackRef.onGunshot?.({ x: muzzle[0], z: muzzle[2], aim, hit: res.hit })
+      if (ab?.name === 'hijack-aborted') {
+        cue('hijack-aborted')
+        say('Your shots scattered the hijackers!', 4)
+      }
+    }
+    for (const n of res.news ?? []) news(n, list, muzzle, res)
     job?.note?.(res.news ?? [])
     if (hit) struck(hit, list, muzzle)
     return res
   }
-  function news(n, list, muzzle) {
-    if (n.type === 'shot') { walkers?.scare?.(n.x, n.z, SCARE); cue('shots-fired') }
+  function news(n, list, muzzle, res = null) {
+    if (n.type === 'shot') { walkers?.scare?.(n.x, n.z, res?.scareRadius ?? SCARE); cue('shots-fired') }
     else if (n.type === 'tyre') cue('gun-flat')
     else if (n.type === 'reload') cue('gun-reload')
     else if (n.type === 'bailed') { cue('gun-bailed'); say('The driver jumped out and ran', 3) }
@@ -292,7 +302,7 @@ export function createGunwork({
   }
   // Returns what happened: 'started', or why not. crew: { network, name, vehicle, take(items) }, a rival's runner
   // instead of the van (tradeLife.js): no escort, and what is in his boot goes to take().
-  async function startCash(crew = null) {
+  async function startCash(crew = null, { kind = null } = {}) {
     if (!car || convoy) return convoy ? 'under way' : 'no car'
     // Join a main road a few hundred metres ahead, and drive on a couple of kilometres from there.
     const fx0 = sin(car.h), fz0 = -cos(car.h)
@@ -308,8 +318,9 @@ export function createGunwork({
     if (!alive) return 'gone'
     if (convoy || !car) return 'under way'
     if (ctxNow.racing || ctxNow.story || ctxNow.bust) return 'not now'
-    job = crew ? createHoldup('crew', { random, network: crew.network }) : createHoldup('cash', { random })
-    // Every cash run's vehicles are 'van' and 'escort': the last run's wear is not this one's.
+    const holdupKind = crew ? 'crew' : (kind === 'convoy' ? 'convoy' : 'cash')
+    job = createHoldup(holdupKind, { random, network: crew?.network ?? null })
+    // Every cash/convoy run's vehicles are reset so the last run's wear is not this one's.
     for (const v of job.vehicles) gun.forget?.(v.id)
     const path = pathOf(leg.points)
     const vehicles = job.vehicles.map((v) => {
@@ -317,12 +328,13 @@ export function createGunwork({
         ? buildUnit('cashvan') ?? buildCar({ ...(factory[2] ?? {}), vehicle: 2 }, { detail: low ? 0 : 1, covert: '#1c4034' })
         : buildCar({ ...(factory[9] ?? {}), vehicle: 9, wing: 0, glow: 0 }, { detail: low ? 0 : 1, covert: '#1c4034' })
       scene?.add(mesh)
-      return { ...v, mesh, s: v.role === 'escort' ? 0 : ESCORT_GAP + 4, v: 0, x: 0, z: 0, h: 0, flats: 0, disabled: false }
+      const s0 = v.id === 'lead' ? ESCORT_GAP * 2 + 8 : v.role === 'escort' ? 0 : ESCORT_GAP + 4
+      return { ...v, mesh, s: s0, v: 0, x: 0, z: 0, h: 0, flats: 0, disabled: false }
     })
-    convoy = { crew, name: crew ? 'The runner' : 'The van', path, vehicles, alarm: false, over: false, engaged: false, away: 0 }
+    convoy = { crew, kind: holdupKind, name: crew ? 'The runner' : holdupKind === 'convoy' ? 'The armored convoy' : 'The van', path, vehicles, alarm: false, over: false, engaged: false, away: 0 }
     for (const v of vehicles) placeVehicle(v, 0)
     if (crew) { say(crew.name + '\'s runner is ahead of you, green on the map. Shoot his tyres, or get across his nose for three seconds', 7); return 'started' }
-    say('The Kluis van is on its round ahead of you, with its escort. Green on the map. Disable the escort first', 6)
+    say(holdupKind === 'convoy' ? 'Armored Kluis Convoy ahead (2 escorts + vault van). Disable both escorts first — dye-packed cash inside!' : 'The Kluis van is on its round ahead of you, with its escort. Green on the map. Disable the escort first', 6)
     if (file) file('hot-job')
     else cases?.note?.('hot-job')
     return 'started'
@@ -340,14 +352,18 @@ export function createGunwork({
     v.mesh.userData.update?.({ speed: v.v, steer: 0, lights: (ctxNow.night ?? 0) > 0.3, siren: v.role === 'van' && convoy.alarm && !convoy.over, hazard: v.disabled, time, dt })
   }
   function driveConvoy(dt) {
-    const van = convoy.vehicles.find((v) => v.role !== 'escort'), escort = convoy.vehicles.find((v) => v.role === 'escort')
+    const van = convoy.vehicles.find((v) => v.role !== 'escort')
     const fast = convoy.alarm ? ALARM_SPEED : VAN_SPEED
     for (const v of convoy.vehicles) {
       // Handed over (or robbed): the crew has walked away and nothing moves. Got away: it drives on.
       const parked = (job && job.stage !== 'tail') || convoy.how === 'done'
       let want = v.disabled || parked ? 0 : fast * (v.flats ? 0.6 : 1)
-      if (v === escort && van) want = v.s < van.s - ESCORT_GAP - 3 ? want * 1.15 : v.s > van.s - ESCORT_GAP + 2 ? want * 0.6 : want
-      if (v === escort && van?.disabled) want = min(want, v.s < van.s - 10 ? 4 : 0)
+      if (v.role === 'escort' && van) {
+        const targetGap = v.id === 'lead' ? ESCORT_GAP + 2 : -ESCORT_GAP
+        const wantS = van.s + targetGap
+        want = v.s < wantS - 3 ? want * 1.15 : v.s > wantS + 2 ? want * 0.6 : want
+        if (van.disabled) want = min(want, Math.abs(v.s - van.s) > 10 ? 4 : 0)
+      }
       // Boxed in: the player's car close across its nose.
       if (car) {
         const f = [sin(v.h), -cos(v.h)], dx = car.x - v.x, dz = car.z - v.z
@@ -386,7 +402,11 @@ export function createGunwork({
     const dVan = van ? hypot(van.x - car.x, van.z - car.z) : Infinity
     // The crew notices him when he closes in (or shoots): only then the alarm, and the rule that the van
     // is lost if he falls LOSE_RANGE behind. Until then it is just a van on its round.
-    if (!convoy.engaged && dVan < ENGAGE) convoy.engaged = true
+    if (!convoy.engaged && dVan < ENGAGE) {
+      convoy.engaged = true
+      const jamSec = tacticalRef?.alarmJamLeft ?? 0
+      if (jamSec > 0 && job?.jamAlarm?.(jamSec)) say('Jammer holding the Kluis van alarm · ' + Math.ceil(jamSec) + ' s head start!', 4)
+    }
     // A stopped or robbed van left far behind is called off, so the job ends and new offers come.
     if (job && job.stage !== 'tail' && !convoy.over) {
       convoy.away = dVan > LEFT ? convoy.away + dt : 0
@@ -396,7 +416,8 @@ export function createGunwork({
       const targetsNow = {}
       for (const v of convoy.vehicles) targetsNow[v.id] = { x: v.x, z: v.z, h: v.h, speed: v.v }
       for (const v of convoy.vehicles) if (v.disabled && !job.isDisabled?.(v.id)) job.note([{ type: 'disabled', id: v.id, kind: v.kind }])
-      for (const n of job.frame(dt, { car: { x: car.x, z: car.z, speed: hypot(car.vx ?? 0, car.vz ?? 0) }, targets: targetsNow })) {
+      const jamSec = tacticalRef?.alarmJamLeft ?? 0
+      for (const n of job.frame(dt, { car: { x: car.x, z: car.z, speed: hypot(car.vx ?? 0, car.vz ?? 0) }, targets: targetsNow, jammed: jamSec })) {
         if (n.type === 'holdup-alarm') {
           convoy.alarm = true
           cue('holdup-alarm')
@@ -411,10 +432,16 @@ export function createGunwork({
           say('Loading the cases  ·  ' + Math.ceil(n.left) + ' s', 1.2)
         } else if (n.type === 'holdup-done') {
           const cash = n.take?.cash ?? 0
-          if (cash) pay(cash, 'Kluis van')
           cue('holdup-done')
           if (crew) crew.take?.(n.take?.items ?? [])
-          else say('The cases are in the boot  ·  ' + money(cash) + '. Now get away', 6)
+          else if (n.take?.dyePack && cash > 0) {
+            pendingDye = { amount: cash, title: convoy.name }
+            const hasFront = !!(empire?.fronts?.some?.((f) => f.owned) || empire?.owned?.length)
+            say('Dye-packed cash grabbed (' + money(cash) + ')! ' + (hasFront ? 'Launder at an owned front for 100%, or fence now (−25%)' : 'No Empire front owned — fence it (−25% cut) or buy a front to wash 100%'), 7)
+          } else {
+            if (cash) pay(cash, 'Kluis van')
+            say('The cases are in the boot  ·  ' + money(cash) + '. Now get away', 6)
+          }
           finish('done')
         } else if (n.type === 'holdup-lost') {
           cue('holdup-lost')
@@ -452,11 +479,27 @@ export function createGunwork({
     offer() { if (gun.owned && !convoy && !offer) offerJob() },
     // Start the cash hold-up now, without the text: a Promise of 'started' or why not.
     start: () => startCash().catch((e) => 'failed: ' + e.message),
+    // Start the 3-vehicle Armored Convoy Escort Heist (dye-packed cash!).
+    startConvoy: () => startCash(null, { kind: 'convoy' }).catch((e) => 'failed: ' + e.message),
     // A rival's runner, the same way.
     runner: (crew) => startCash(crew).catch((e) => 'failed: ' + e.message),
+    setHijack(j) { hijackRef = j },
+    setTactical(t) { tacticalRef = t },
+    get pendingDye() { return pendingDye ? { ...pendingDye } : null },
+    launderDye(method = 'fence', { hasFront = false } = {}) {
+      if (!pendingDye) return { ok: false, reason: 'none' }
+      const frontOk = hasFront || !!(empire?.fronts?.some?.((f) => f.owned) || empire?.owned?.length)
+      const res = settleDyeCash(pendingDye.amount, method, { hasFront: frontOk })
+      if (!res.ok) return res
+      pendingDye = null
+      pay(res.net, res.method === 'front' ? 'Kluis convoy cash (laundered)' : 'Kluis convoy cash (fenced)')
+      say(res.method === 'front' ? 'Dye-pack cash cleaned at your front · +' + money(res.net) : 'Fenced stained cash · +' + money(res.net) + ' (−' + money(res.fee) + ' cut)', 5)
+      return res
+    },
     get busy() { return !!convoy || !!offer },
     trigger,
     buyAmmo(wallet) { return gun.buyAmmo(wallet) },
+    buyMod(id, wallet) { return gun.buyMod(id, wallet) },
     frame(dt, ctx = {}) {
       const step = clamp(+dt || 0, 0, 0.1)
       ctxNow = ctx
@@ -473,7 +516,9 @@ export function createGunwork({
       if (hud) {
         const show = gun.owned && !ctx.racing && !ctx.story && !ctx.bust
         hud.style.display = show ? '' : 'none'
-        if (show) hud.textContent = gun.reloading ? 'PISTOL  ·  RELOADING' : `PISTOL  ${gun.mag} / ${gun.ammo - gun.mag}`
+        const tags = [gun.mods.suppressor && 'SIL', gun.ammoType === 'ap' && 'AP'].filter(Boolean)
+        const tagTxt = tags.length ? ` [${tags.join('·')}]` : ''
+        if (show) hud.textContent = gun.reloading ? `PISTOL${tagTxt}  ·  RELOADING` : `PISTOL${tagTxt}  ${gun.mag} / ${gun.ammo - gun.mag}`
       }
       if (ring) {
         const show = !!car && allowed() && enabled() && !gun.reloading

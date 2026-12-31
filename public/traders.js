@@ -52,6 +52,15 @@ export const STANDS = {
   mielies: [['MIELIES', 'BRAAIED · R10', '#ffd21f', '#1f5a24']],
   wash: [['KASI CAR WASH', 'TAXI R80 · CAR R60', '#1a8fb3', '#ffffff']],
 }
+export const BAZAAR_SHOP_KINDS = Object.freeze(Object.keys(SHOPS))
+export const KERB_STAND_KINDS = Object.freeze(Object.keys(STANDS))
+export function bazaarAt(x, z, list = BAZAARS) {
+  for (const b of list) {
+    if (Number.isFinite(b.x) && Number.isFinite(b.z) && hypot(b.x - x, b.z - z) <= b.r) return b
+  }
+  return null
+}
+
 const BOARDS = [...Object.values(SHOPS), ...Object.values(STANDS)].flat()
 const COLS = 4, ROWS = Math.ceil(BOARDS.length / COLS)
 
@@ -403,6 +412,10 @@ export function createTraders({ scene, world, ground = () => 0 }) {
       if (!best) return null
       const meta = SHOPS[best.kind]?.[best.board] ?? [best.kind.toUpperCase(), '']
       return { ...best, d: bd, name: meta[0], sub: meta[1] }
+    },
+    bazaarName(x, z) {
+      const b = bazaarAt(x, z, bazaars)
+      return b ? b.id.charAt(0).toUpperCase() + b.id.slice(1) : ''
     },
     people(car, { night = 0, wet = 0 } = {}) {
       const near = []

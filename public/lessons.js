@@ -42,7 +42,17 @@ export const LESSONS = [
   { id: 'racer', key: 'hoot', first: true, extra: true, text: 'That is no taxi next to you. Hoot, and see what they do.', when: (s) => s.racer, done: ['street-duel-run', 'key:Digit2'] },
   { id: 'kss', key: 'trade', cap: 'J K', extra: true, text: 'So you drive for them now. There is work waiting, don’t be late.', when: (s) => s.kss, done: ['kss-job', 'kss-began'] },
 ]
+// Stage-2 contextual lessons: mid-game loops introduced only once unlocked (never block Stage-1 completion).
+export const STAGE2_LESSONS = [
+  { id: 'dyno', key: 'garage', cap: 'Dyno', stage: 2, text: 'You have tuned parts now. Run a Dyno Pull at a workshop to dial them in.', when: (s) => !!s.dynoOpen, done: ['dyno-pull', 'tune-saved'] },
+  { id: 'spin', key: 'handbrake', cap: 'Spin', stage: 2, text: 'Spin pitch ahead. Hold gas, brake and steer to throw proper Kasi donuts.', when: (s) => !!s.spinPitch, done: ['spin-donut', 'spin-show-done'] },
+  { id: 'corkboard', key: 'papers', cap: 'F10', stage: 2, text: 'KSS opened a file on you. Check the Investigation corkboard in Papers.', when: (s) => !!s.corkboardOpen, done: ['corkboard-open', 'key:F10'] },
+  { id: 'tactical', key: 'boot', cap: 'Tech', stage: 2, always: true, text: 'Tactical tech is fitted. Fire your Jammer, EMP or Flipper to shake heat.', when: (s) => !!s.tacticalOwned && s.heat > 0, done: ['tactical-used'] },
+  { id: 'fleet', key: 'papers', cap: 'F10', stage: 2, text: 'Route captain! Buy your own Vaya 16 and hire a driver under Papers, Taxi.', when: (s) => !!s.fleetOpen, done: ['fleet-taxi', 'driver-hired'] },
+  { id: 'contracts', key: 'jobs', cap: 'J', stage: 2, text: 'Top crew rank reached. Sign a three-part Crew Contract on the job board.', when: (s) => !!s.contractsOpen, done: ['contract-signed', 'key:KeyJ'] },
+]
 const byId = new Map(LESSONS.map((l) => [l.id, l]))
+const byStage2 = new Map(STAGE2_LESSONS.map((l) => [l.id, l]))
 const whole = (v) => (Number.isInteger(v) && v >= 0 ? v : 0)
 
 export function createLessons(storage, { played = 0 } = {}) {
@@ -51,16 +61,20 @@ export function createLessons(storage, { played = 0 } = {}) {
   const fresh = !raw || typeof raw !== 'object' || Array.isArray(raw)
   if (fresh) raw = {}
   const done = new Set((Array.isArray(raw.done) ? raw.done : []).filter((id) => byId.has(id))), shown = {}
+  const done2 = new Set((Array.isArray(raw.done2) ? raw.done2 : []).filter((id) => byStage2.has(id))), shown2 = {}
   for (const l of LESSONS) shown[l.id] = whole(raw.shown?.[l.id])
+  for (const l of STAGE2_LESSONS) shown2[l.id] = whole(raw.shown2?.[l.id])
   let on = fresh ? played < VETERAN : raw.on !== false, all = raw.all === true, now = null, t = 0, wait = 0
   const rest = {} // seconds until one that was left lying may come back
-  const save = () => { try { storage?.setItem(LESSONS_KEY, JSON.stringify({ v: 1, on, all, done: [...done], shown })) } catch {} }
+  const save = () => { try { storage?.setItem(LESSONS_KEY, JSON.stringify({ v: 1, on, all, done: [...done], shown, ...(done2.size ? { done2: [...done2] } : {}), ...(Object.values(shown2).some(Boolean) ? { shown2 } : {}) })) } catch {} }
   const put = (l) => { now = null; t = 0; wait = GAP; return { type: 'hide', lesson: l } }
   const needed = LESSONS.filter((l) => !l.extra)
   const tutor = {
     get now() { return now }, get on() { return on },
-    set on(v) { on = !!v; if (!on) now = null; else for (const l of LESSONS) { rest[l.id] = 0; shown[l.id] = 0 } save() },
-    done: (id) => done.has(id), get count() { return done.size }, total: LESSONS.length, get all() { return all },
+    set on(v) { on = !!v; if (!on) now = null; else { for (const l of LESSONS) { rest[l.id] = 0; shown[l.id] = 0 } for (const l of STAGE2_LESSONS) { rest[l.id] = 0; shown2[l.id] = 0 } } save() },
+    done: (id) => done.has(id) || done2.has(id), get count() { return done.size }, total: LESSONS.length, get all() { return all },
+    get stage2Count() { return done2.size }, stage2Total: STAGE2_LESSONS.length,
+    get stage2() { return STAGE2_LESSONS.map((l) => ({ id: l.id, text: l.text, done: done2.has(l.id) })) },
     frame(dt, s) {
       if (!on) return null
       for (const id in rest) if (rest[id] > 0) rest[id] -= dt
@@ -73,12 +87,22 @@ export function createLessons(storage, { played = 0 } = {}) {
       if (s.busy) return null
       const open = LESSONS.filter((l) => !done.has(l.id) && shown[l.id] < TIMES && !(rest[l.id] > 0) && (s.heat > 0) === !!l.always && l.when(s))
       const l = open.find((x) => x.first) ?? open[0]
-      if (!l) return null
-      now = l
+      if (l) {
+        now = l
+        t = 0
+        shown[l.id]++
+        save()
+        return { type: 'show', lesson: l }
+      }
+      // Stage-2 contextual lessons only fire once their mid-game unlock condition is true.
+      const open2 = STAGE2_LESSONS.filter((x) => !done2.has(x.id) && shown2[x.id] < TIMES && !(rest[x.id] > 0) && (s.heat > 0) === !!x.always && x.when(s))
+      const l2 = open2[0]
+      if (!l2) return null
+      now = l2
       t = 0
-      shown[l.id]++
+      shown2[l2.id]++
       save()
-      return { type: 'show', lesson: l }
+      return { type: 'show', lesson: l2 }
     },
     // Done is done, whether it was on the card or not; paid only when he was being taught.
     did(name) {
@@ -90,6 +114,11 @@ export function createLessons(storage, { played = 0 } = {}) {
         const last = !all && needed.every((x) => done.has(x.id))
         if (last) all = true
         out.push({ lesson: l, pay: PAY, all: last, card: now === l })
+        if (now === l) put(l)
+      }
+      for (const l of STAGE2_LESSONS) if (l.done.includes(name) && !done2.has(l.id) && (now === l || !name.startsWith('key:'))) {
+        done2.add(l.id)
+        out.push({ lesson: l, pay: PAY, all: false, stage2: true, card: now === l })
         if (now === l) put(l)
       }
       if (out.length) save()

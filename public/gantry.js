@@ -29,6 +29,8 @@ export const CLEAN = 1800 // seconds of driving
 export const LANE = { seconds: 6, fine: 500, rest: 90 }
 export const TEST = { price: 450, points: 6, bribe: 1500, sting: 0.15 }
 export const LETTER = 20 // hours between two letters
+export const ETAG = { price: 1500, initialCredit: 500, discount: 0.25, maxBalance: 10000 }
+export const CLONED_ETAG = { price: 18000, heatChance: 0.08 }
 
 export const LETTERS = [
   'Dear road user. Our records show a small amount outstanding: {owed}. We are sure it slipped your mind. The Gantry Office',
@@ -50,12 +52,18 @@ const whole = (v, hi) => floor(num(v, 0, hi))
 const dayIn = (k) => k * SCRAP.every + 6 + ((k * 7919 + 13) % 11)
 
 export function createGantry(storage, { random = Math.random } = {}) {
-  const s = { owed: 0, dodged: 0, letters: 0, wrote: 0, frozenUntil: 0, said: -1, stops: 0, clean: 0 }
+  const s = { owed: 0, dodged: 0, letters: 0, wrote: 0, frozenUntil: 0, said: -1, stops: 0, clean: 0, etag: false, etagBalance: 0, clonedEtag: false, clonedActive: false }
   try {
     const v = JSON.parse(storage?.getItem(TOLLS_KEY) ?? 'null')
-    if (v && typeof v === 'object' && !Array.isArray(v)) Object.assign(s, { owed: whole(v.owed, 1e8), dodged: whole(v.dodged, DODGES), letters: whole(v.letters, 1e4), wrote: num(v.wrote), frozenUntil: num(v.frozenUntil), said: Number.isInteger(v.said) ? max(-1, v.said) : -1, stops: whole(v.stops, NO_LICENCE.third), clean: num(v.clean, 0, CLEAN) })
+    if (v && typeof v === 'object' && !Array.isArray(v)) Object.assign(s, {
+      owed: whole(v.owed, 1e8), dodged: whole(v.dodged, DODGES), letters: whole(v.letters, 1e4),
+      wrote: num(v.wrote), frozenUntil: num(v.frozenUntil), said: Number.isInteger(v.said) ? max(-1, v.said) : -1,
+      stops: whole(v.stops, NO_LICENCE.third), clean: num(v.clean, 0, CLEAN),
+      etag: v.etag === true, etagBalance: whole(v.etagBalance, ETAG.maxBalance),
+      clonedEtag: v.clonedEtag === true, clonedActive: v.clonedEtag === true && v.clonedActive === true,
+    })
   } catch {}
-  let unsaved = 0, inLane = 0, rest = 0
+  let unsaved = 0, inLane = 0, rest = 0, spoofLeft = 0
   const save = () => { unsaved = 0; try { storage?.setItem(TOLLS_KEY, JSON.stringify(s)) } catch {} }
   const frozen = (hours) => (s.frozenUntil > hours && s.frozenUntil - hours <= SCRAP.hours ? s.frozenUntil - hours : 0)
   const office = {
@@ -64,8 +72,68 @@ export function createGantry(storage, { random = Math.random } = {}) {
     get waiting() { return s.dodged >= DODGES },
     get stops() { return s.stops },
     get cleanFor() { return s.clean },
+    get cleanProgress() { return { seconds: s.clean, total: CLEAN, pct: round((s.clean / CLEAN) * 100) } },
+    get etag() { return { owned: s.etag, balance: s.etagBalance, discount: ETAG.discount } },
+    get clonedEtag() { return { owned: s.clonedEtag, active: s.clonedEtag && s.clonedActive, spoofLeft } },
+    get spoofing() { return spoofLeft > 0 || (s.clonedEtag && s.clonedActive) },
     frozen,
-    fee: (fee, hours) => (frozen(hours) ? 0 : fee),
+    spoof(seconds = 10) { spoofLeft = max(spoofLeft, num(seconds, 0, 120)); return spoofLeft },
+    tickSpoof(dt) { if (spoofLeft > 0 && dt > 0) spoofLeft = max(0, spoofLeft - dt); return spoofLeft },
+    buyEtag(wallet) {
+      if (s.etag) return { ok: false, reason: 'owned' }
+      if (!wallet?.spend?.(ETAG.price, 'Prepaid e-Tag transponder')) return { ok: false, reason: 'cash', price: ETAG.price }
+      s.etag = true
+      s.etagBalance = min(ETAG.maxBalance, s.etagBalance + ETAG.initialCredit)
+      save()
+      return { ok: true, paid: ETAG.price, balance: s.etagBalance }
+    },
+    topUpEtag(amount, wallet) {
+      const add = whole(amount, ETAG.maxBalance)
+      if (!s.etag) return { ok: false, reason: 'unowned' }
+      if (!add || s.etagBalance >= ETAG.maxBalance) return { ok: false, reason: 'full' }
+      const room = min(add, ETAG.maxBalance - s.etagBalance)
+      if (!wallet?.spend?.(room, 'e-Tag top-up')) return { ok: false, reason: 'cash', price: room }
+      s.etagBalance += room
+      save()
+      return { ok: true, paid: room, balance: s.etagBalance }
+    },
+    buyClonedEtag(wallet) {
+      if (s.clonedEtag) return { ok: false, reason: 'owned' }
+      if (!wallet?.spend?.(CLONED_ETAG.price, 'Cloned e-Tag Jammer')) return { ok: false, reason: 'cash', price: CLONED_ETAG.price }
+      s.clonedEtag = true
+      s.clonedActive = true
+      save()
+      return { ok: true, paid: CLONED_ETAG.price }
+    },
+    toggleClonedEtag(on) {
+      if (!s.clonedEtag) return false
+      s.clonedActive = on === undefined ? !s.clonedActive : !!on
+      save()
+      return s.clonedActive
+    },
+    // Unified gantry pass resolution: scrapped > Flipper Mk3 spoof > Cloned e-Tag Jammer > Prepaid e-Tag > Standard.
+    pass(rawFee, hours, { random: rnd = random } = {}) {
+      if (frozen(hours)) return { fee: 0, deducted: 0, mode: 'scrapped', alerted: false }
+      if (spoofLeft > 0) return { fee: 0, deducted: 0, mode: 'spoofed', alerted: false }
+      if (s.clonedEtag && s.clonedActive) {
+        const alerted = rnd() < CLONED_ETAG.heatChance
+        return { fee: 0, deducted: 0, mode: 'cloned', alerted }
+      }
+      if (s.etag && s.etagBalance > 0) {
+        const disc = round(rawFee * (1 - ETAG.discount))
+        if (s.etagBalance >= disc) {
+          s.etagBalance -= disc
+          save()
+          return { fee: 0, deducted: disc, balance: s.etagBalance, mode: 'etag', alerted: false }
+        }
+      }
+      return { fee: rawFee, deducted: 0, mode: 'standard', alerted: false }
+    },
+    fee: (fee, hours) => {
+      if (frozen(hours) || spoofLeft > 0 || (s.clonedEtag && s.clonedActive)) return 0
+      if (s.etag) return round(fee * (1 - ETAG.discount))
+      return fee
+    },
     missed(fee, hours, dodged = false) {
       if (frozen(hours)) return { added: 0, owed: s.owed, wait: false }
       const added = round(fee * TIMES + STAMP)

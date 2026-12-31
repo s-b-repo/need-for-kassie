@@ -8,6 +8,8 @@
 // World axes: X east, Z south (north is -Z), Y up, 1 unit = 1 m. Heading 0 faces north, clockwise.
 import * as THREE from './three.module.min.js'
 import { streetPack } from './streetPack.js'
+import { CAUSE_PLACARDS, line as protestLine } from './protest.js'
+import { nextPrice, firstWednesday } from './fuel.js'
 
 const CLEAR = 1.2 // metres every figure keeps beyond a car's circle
 const EPS = 0.05
@@ -25,6 +27,49 @@ const trousers = [0x1c2433, 0x2b2b2e, 0x3a4658, 0x4a3b2c, 0x20303a, 0x55595f]
 const skins = [0x4a2f22, 0x6b4331, 0x8a5a3e, 0x3a251b, 0xa9744f, 0x5c3a2a]
 const drumPaint = [0x2b5d9b, 0x9a3b23, 0x2e6b46, 0x8d8f92, 0xc79a1f]
 const binPaint = [0x1f5a37, 0x23262b, 0x234a7a, 0x5a2f22]
+
+// Pressure-weighted protest spawn planner: links civil unrest timing and cause to Stage 4/6 outages,
+// player-triggered cable strips, petrol-hike Wednesdays, weekday rush hours, and heavy rain/hail.
+export function unrestPressure(ctx = {}) {
+  const { stage = 0, dark = false, cableCut = false, petrolHike: hikeIn = null, rushHour: rushIn = null, date = null, hour = null, rain = 0, hail = 0 } = ctx
+  let petrolHike = !!hikeIn
+  if (hikeIn === null && date instanceof Date) {
+    const fw = firstWednesday(date.getFullYear(), date.getMonth())
+    const np = nextPrice(date)
+    petrolHike = (date.getDate() === fw && !np.up) || (np.days <= 1 && np.up) || (date.getDay() === 3 && date.getDate() <= 7 && np.up)
+  }
+  let rushHour = !!rushIn
+  if (rushIn === null && date instanceof Date && Number.isFinite(hour)) {
+    const wd = date.getDay(), h = ((Math.floor(hour) % 24) + 24) % 24
+    rushHour = wd >= 1 && wd <= 5 && ((h >= 6 && h <= 8) || (h >= 16 && h <= 18))
+  }
+  let powerW = 0.25 + (stage >= 6 ? 1.5 : stage >= 4 ? 0.9 : stage >= 2 ? 0.35 : 0) + (dark ? 0.45 : 0) + (cableCut ? 2.4 : 0)
+  let petrolW = 0.2 + (petrolHike ? 1.65 : 0)
+  let serviceW = 0.65 + (rushHour ? 0.75 : 0)
+  let pressure = 1
+  if (stage >= 6) pressure *= 1.85
+  else if (stage >= 4) pressure *= 1.4
+  if (dark) pressure *= 1.25
+  if (cableCut) pressure *= 2.2
+  if (petrolHike) pressure *= 1.55
+  if (rushHour) pressure *= 1.25
+  const wetSuppress = hail > 0.15 ? 0.28 : rain > 0.6 ? 0.42 : rain > 0.2 ? 0.75 : 1
+  pressure *= wetSuppress
+  const interval = Math.max(28, Math.min(220, Math.round(115 / Math.max(0.25, pressure))))
+  const cause = cableCut ? 'power' : powerW >= petrolW && powerW >= serviceW ? 'power' : petrolW >= serviceW ? 'petrol' : 'service'
+  return { pressure, interval, cause, weights: { power: powerW, petrol: petrolW, service: serviceW }, wetSuppress }
+}
+
+export function pickUnrestCause(ctx = {}, random = Math.random) {
+  const p = unrestPressure(ctx)
+  if (ctx.cableCut) return 'power'
+  const { power, petrol, service } = p.weights
+  const sum = power + petrol + service
+  let r = random() * sum
+  if ((r -= power) < 0) return 'power'
+  if ((r -= petrol) < 0) return 'petrol'
+  return 'service'
+}
 
 function rng(seed) {
   let a = seed >>> 0 || 1
@@ -252,6 +297,7 @@ const particleVertex = `
 attribute vec3 aOrigin;
 attribute vec4 aSeed;
 uniform float uTime;
+uniform float uDamp;
 uniform vec3 uWind;
 varying vec2 vUv;
 varying float vAge;
@@ -267,20 +313,21 @@ void main() {
   vec3 c = aOrigin;
   float size;
   #ifdef SMOKE
-    float rise = 60.0 * pow(age, 0.85);
+    float rise = mix(60.0, 38.0, uDamp) * pow(age, 0.85);
     c.y += 0.3 + rise * (0.85 + 0.3 * h);
     c.xz += uWind.xz * t * 0.85 + vec2(sin(t * 0.5 + aSeed.x * 40.0), cos(t * 0.43 + aSeed.x * 23.0)) * (0.3 + 5.5 * age);
-    size = aSeed.z * mix(1.5, 11.0, pow(age, 0.75));
+    size = aSeed.z * mix(1.5, 11.0, pow(age, 0.75)) * (1.0 + 0.2 * uDamp);
   #else
+    float dampScale = mix(1.0, 0.3, uDamp);
     if (aSeed.w < 0.5) {
-      c.y += 0.15 + age * (1.5 + 1.6 * h) * aSeed.z;
+      c.y += 0.15 + age * (1.5 + 1.6 * h) * aSeed.z * dampScale;
       c.xz += uWind.xz * t * 0.5 + vec2(sin(uTime * 7.0 + aSeed.x * 40.0), cos(uTime * 6.1 + aSeed.x * 31.0)) * 0.16 * age
         + (vec2(hash(aSeed.x * 3.1), hash(aSeed.x * 5.3)) - 0.5) * 0.75 * aSeed.z;
-      size = aSeed.z * mix(1.05, 0.3, age) * (0.85 + 0.25 * sin(uTime * 17.0 + aSeed.x * 50.0));
+      size = aSeed.z * dampScale * mix(1.05, 0.3, age) * (0.85 + 0.25 * sin(uTime * 17.0 + aSeed.x * 50.0));
     } else {
-      c.y += 0.6 + t * (1.6 + 1.5 * h);
+      c.y += 0.6 + t * (1.6 + 1.5 * h) * dampScale;
       c.xz += uWind.xz * t + vec2(sin(t * 2.3 + aSeed.x * 60.0), cos(t * 1.9 + aSeed.x * 47.0)) * (0.25 + 0.5 * t);
-      size = 0.07 + 0.05 * h;
+      size = (0.07 + 0.05 * h) * dampScale;
     }
   #endif
   float turn = aSeed.x * 37.0 + t * (h - 0.5) * 0.9;
@@ -296,6 +343,7 @@ void main() {
 }`
 const flameFragment = `
 uniform float uNight;
+uniform float uDamp;
 varying vec2 vUv;
 varying float vAge;
 varying float vSeed;
@@ -310,9 +358,9 @@ void main() {
     a = a * a * lick * (1.0 - vAge * vAge) * smoothstep(0.0, 0.08, vAge);
     col = mix(vec3(1.0, 0.86, 0.48), vec3(1.0, 0.36, 0.06), smoothstep(0.05, 0.5, vAge));
     col = mix(col, vec3(0.7, 0.08, 0.02), smoothstep(0.55, 1.0, vAge));
-    a *= 0.9 + 0.5 * uNight;
+    a *= (0.9 + 0.5 * uNight) * mix(1.0, 0.35, uDamp);
   } else {
-    a = smoothstep(0.0, 0.6, a) * (1.0 - vAge) * (0.6 + 0.4 * sin(vAge * 60.0 + vSeed * 90.0));
+    a = smoothstep(0.0, 0.6, a) * (1.0 - vAge) * (0.6 + 0.4 * sin(vAge * 60.0 + vSeed * 90.0)) * mix(1.0, 0.15, uDamp);
     col = vec3(1.0, 0.55, 0.15);
   }
   gl_FragColor = vec4(col * 1.25, a);
@@ -321,6 +369,7 @@ void main() {
 }`
 const smokeFragment = `
 uniform float uNight;
+uniform float uDamp;
 varying vec2 vUv;
 varying float vAge;
 varying float vSeed;
@@ -332,7 +381,10 @@ void main() {
   float a = smoothstep(1.0, 0.2 + 0.3 * puff, d);
   a *= smoothstep(0.0, 0.02, vAge) * (1.0 - smoothstep(0.6, 1.0, vAge)) * mix(0.95, 0.5, vAge);
   vec3 col = mix(vec3(0.016, 0.015, 0.016), vec3(0.15, 0.145, 0.15), smoothstep(0.1, 1.0, vAge)) * (1.0 - 0.8 * uNight);
-  col += vec3(1.0, 0.33, 0.06) * (1.0 - smoothstep(0.0, 0.09, vAge)) * (0.3 + 0.5 * uNight) * (1.0 - d);
+  // Heavy rain or hail turns black tyre smoke into lighter grey-white steam.
+  vec3 steam = vec3(0.56, 0.58, 0.61) * (1.0 - 0.68 * uNight);
+  col = mix(col, steam, uDamp * 0.68);
+  col += vec3(1.0, 0.33, 0.06) * (1.0 - smoothstep(0.0, 0.09, vAge)) * (0.3 + 0.5 * uNight) * (1.0 - d) * (1.0 - 0.7 * uDamp);
   gl_FragColor = vec4(col, a);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -346,6 +398,7 @@ const sway = `
 export function createUnrest({ scene, lightPower = 260, lightRange = 46 } = {}) {
   const time = { value: 0 },
     night = { value: 0 },
+    damp = { value: 0 },
     wind = { value: new THREE.Vector3() }
   const geo = {
     figure: figureGeometry(),
@@ -389,7 +442,7 @@ export function createUnrest({ scene, lightPower = 260, lightRange = 46 } = {}) 
     figure: new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }),
     placard: new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true, map: board, side: THREE.DoubleSide }),
     flame: new THREE.ShaderMaterial({
-      uniforms: { uTime: time, uNight: night, uWind: wind },
+      uniforms: { uTime: time, uNight: night, uDamp: damp, uWind: wind },
       vertexShader: particleVertex,
       fragmentShader: flameFragment,
       transparent: true,
@@ -398,7 +451,7 @@ export function createUnrest({ scene, lightPower = 260, lightRange = 46 } = {}) 
     }),
     smoke: new THREE.ShaderMaterial({
       defines: { SMOKE: 1 },
-      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: time, uNight: night, uWind: wind },
+      uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: time, uNight: night, uDamp: damp, uWind: wind },
       vertexShader: particleVertex,
       fragmentShader: smokeFragment,
       transparent: true,
@@ -479,7 +532,7 @@ attribute vec2 aCell;`,
     mesh.setMatrixAt(i, m4)
   }
 
-  function spawn({ x = 0, z = 0, heading = 0, width = 8, seed = 1, y = 0 } = {}) {
+  function spawn({ x = 0, z = 0, heading = 0, width = 8, seed = 1, y = 0, cause = null } = {}) {
     const id = nextZone++
     const rand = rng(Math.imul(seed | 0, 2654435761) ^ 0x9e3779b9)
     const pick = (list) => list[Math.floor(rand() * list.length)]
@@ -494,6 +547,7 @@ attribute vec2 aCell;`,
     const yaw = -heading // local +X runs across the road
     const radius = Math.max(18, W / 2 + 14)
     const zone = { id, x, y, z, radius, heading, gap: null, crowd: 0 }
+    if (cause) zone.cause = cause
     const group = new THREE.Group()
     group.name = 'unrest-' + id
     const sphere = new THREE.Sphere(new THREE.Vector3(x, y + 2, z), radius + 90)
@@ -742,9 +796,11 @@ attribute vec2 aCell;`,
     const placardGeo = geo.placard.clone()
     const hold = new Float32Array(holders.length * 4),
       cell = new Float32Array(holders.length * 2)
+    const causeCells = cause && CAUSE_PLACARDS[cause] ? CAUSE_PLACARDS[cause] : null
     holders.forEach((f, i) => {
       hold.set(anim.subarray(f * 4, f * 4 + 4), i * 4)
-      const c = Math.floor(rand() * 8)
+      const raw = Math.floor(rand() * 8)
+      const c = causeCells ? causeCells[raw % causeCells.length] : raw
       cell.set([(c % 4) * 0.25, Math.floor(c / 4) * 0.5], i * 2)
     })
     placardGeo.setAttribute('aAnim', new THREE.InstancedBufferAttribute(hold, 4))
@@ -815,7 +871,7 @@ attribute vec2 aCell;`,
     // The two largest fires, far apart, carry the lights.
     const lit = [...fires].sort((a, b) => b.size - a.size)
     const spots = lit.length > 1 ? [lit[0], lit.slice(1).sort((a, b) => Math.hypot(b.x - lit[0].x, b.z - lit[0].z) - Math.hypot(a.x - lit[0].x, a.z - lit[0].z))[0]] : lit
-    store.set(id, { zone, group, y, mine, crowd, pose, fate, fires, spots, figures, bodies, placards, decals, marks, meshes: { tyres, barrierMesh, rockMesh, brickMesh, drumMesh, binMesh, smoke, flames }, own: [figureGeo, ...bodies.map((b) => b.mesh.geometry), placardGeo, smoke.geometry, flames.geometry] })
+    store.set(id, { zone, group, y, W, fx, fz, rx, rz, gapAt, mine, crowd, pose, fate, fires, spots, figures, bodies, placards, decals, marks, solidarity: 0, solidarityUsed: false, hostile: false, busted: false, disperse: 0, meshes: { tyres, barrierMesh, rockMesh, brickMesh, drumMesh, binMesh, smoke, flames }, own: [figureGeo, ...bodies.map((b) => b.mesh.geometry), placardGeo, smoke.geometry, flames.geometry] })
     syncLights()
     return id
   }
@@ -947,6 +1003,7 @@ attribute vec2 aCell;`,
     c.anim.array[i * 4 + 2] = 0
     c.anim.needsUpdate = true
     stillPlacard(s, i, 0)
+    if (by === 0) s.hostile = true
     hits.push({ kind: 'hit', zone: s.zone.id, figure: i, by, x: c.x[i], y: s.y, z: c.z[i], vx: car.vx, vz: car.vz, speed, stays: speed >= STAY })
   }
 
@@ -1110,8 +1167,31 @@ attribute vec2 aCell;`,
           dvz *= 7 / v
         }
       } else {
-        const hx = c.hx[i] - px,
-          hz = c.hz[i] - pz,
+        // Compute home target (shifted outward toward kerbs during Solidarity Hoot parting or heavy rain/hail dispersal).
+        let tx = c.hx[i], tz = c.hz[i]
+        if (s.solidarity > 0 || s.disperse > 0.01) {
+          const dx0 = tx - s.zone.x, dz0 = tz - s.zone.z
+          const v0 = dx0 * s.rx + dz0 * s.rz
+          if (s.solidarity > 0) {
+            const dv = v0 - s.gapAt
+            if (Math.abs(dv) < 3.6) {
+              const push = (3.6 - Math.abs(dv)) * (dv >= 0 ? 1 : -1)
+              tx += s.rx * push
+              tz += s.rz * push
+            }
+          }
+          if (s.disperse > 0.01) {
+            const side = v0 >= 0 ? 1 : -1
+            const outV = side * (s.W * 0.5 + 3.2) - v0
+            if (outV * side > 0) {
+              const shift = outV * s.disperse
+              tx += s.rx * shift
+              tz += s.rz * shift
+            }
+          }
+        }
+        const hx = tx - px,
+          hz = tz - pz,
           d = Math.hypot(hx, hz)
         if (d > 0.015) {
           const pace = Math.min(1.5, d * 2.2) / d
@@ -1236,14 +1316,29 @@ attribute vec2 aCell;`,
   }
 
   const candidates = []
-  function update(dt, { cars = [], night: dark = 0, wind: w, focus } = {}) {
+  function update(dt, { cars = [], night: dark = 0, wind: w, focus, rain = 0, hail = 0 } = {}) {
     dt = Math.max(0, Math.min(dt || 0, 0.1))
     time.value += dt
     night.value = Math.max(0, Math.min(1, dark))
+    damp.value = Math.max(0, Math.min(1, (Number(rain) || 0) * 0.8 + (Number(hail) || 0) * 1.2))
     if (w) wind.value.set(w.x || 0, 0, w.z || 0)
+    const heavyWet = rain > 0.6 || hail > 0.2
     candidates.length = 0
     for (const s of store.values()) {
       const zone = s.zone
+      if (s.solidarity > 0) {
+        s.solidarity = Math.max(0, s.solidarity - dt)
+        s.crowd.settled = false
+      }
+      if (heavyWet) {
+        const prev = s.disperse
+        s.disperse = Math.min(1, s.disperse + dt * (hail > 0.2 ? 0.08 : 0.04))
+        if (s.disperse !== prev) s.crowd.settled = false
+        if (s.disperse >= 1) zone.dispersed = true
+      } else if (s.disperse > 0) {
+        s.disperse = Math.max(0, s.disperse - dt * 0.06)
+        s.crowd.settled = false
+      }
       const far = focus ? Math.hypot(focus.x - zone.x, focus.z - zone.z) : 0
       const m = s.meshes
       for (const b of s.bodies) b.mesh.visible = far < 380
@@ -1261,6 +1356,7 @@ attribute vec2 aCell;`,
     // Fire lights: nearest fires to the camera win. All pooled lights switch together so the
     // renderer sees a constant light count.
     const on = night.value > 0.02
+    const fireScale = 1 - 0.65 * damp.value
     candidates.sort((a, b) => a.d - b.d)
     lights.forEach((l, i) => {
       const c = candidates[i]
@@ -1272,9 +1368,71 @@ attribute vec2 aCell;`,
       }
       const t = time.value + i * 1.7
       l.position.set(c.f.x, c.y + 1.7, c.f.z)
-      l.intensity = lightPower * night.value * c.f.size * (0.8 + 0.14 * Math.sin(t * 13) + 0.1 * Math.sin(t * 29.3) + 0.06 * Math.sin(t * 47.1))
+      l.intensity = lightPower * fireScale * night.value * c.f.size * (0.8 + 0.14 * Math.sin(t * 13) + 0.1 * Math.sin(t * 29.3) + 0.06 * Math.sin(t * 47.1))
       l.userData.zone = c.zone
     })
+  }
+
+  // Double-hoot solidarity beside a peaceful line: protesters cheer and part the gap briefly.
+  function solidarityHoot(x, z, { random = Math.random } = {}) {
+    let best = null, bestD = Infinity
+    for (const s of store.values()) {
+      const d = Math.hypot(x - s.zone.x, z - s.zone.z)
+      if (d < s.zone.radius + 35 && d < bestD) { bestD = d; best = s }
+    }
+    if (!best || best.hostile || best.solidarityUsed) return null
+    best.solidarityUsed = true
+    best.solidarity = 14
+    best.crowd.settled = false
+    best.zone.friendly = true
+    if (best.zone.gap) best.zone.gap.width += 1.6
+    return {
+      ok: true,
+      zoneId: best.zone.id,
+      cause: best.zone.cause ?? 'service',
+      hustle: 250,
+      karma: 1,
+      line: protestLine('cheer', random),
+    }
+  }
+
+  // Fast charge straight through a barricade line: awards a BARRICADE BUST stunt callout, scatters
+  // nearby loose debris, and reports tyre heat / damage / KSS alert for the host to apply.
+  function checkBust(car) {
+    if (!car) return null
+    const vx = car.vx ?? 0, vz = car.vz ?? 0, speed = Math.hypot(vx, vz) || car.speed || 0
+    if (speed < 12) return null
+    for (const s of store.values()) {
+      if (s.busted) continue
+      const dx = car.x - s.zone.x, dz = car.z - s.zone.z
+      if (dx * dx + dz * dz > (s.zone.radius + 4) ** 2) continue
+      const u = dx * s.fx + dz * s.fz, v = dx * s.rx + dz * s.rz
+      if (Math.abs(u) < 2.4 && Math.abs(v) < s.W * 0.5 + 0.6) {
+        s.busted = s.zone.busted = true
+        let knocked = 0
+        for (const rec of s.mine) {
+          if (rec.o.fixed) continue
+          if (Math.hypot(rec.o.x - car.x, rec.o.z - car.z) < 3.4) {
+            if (hit(rec.o.id, vx * 1.1, vz * 1.1)) knocked++
+          }
+        }
+        return {
+          ok: true,
+          zoneId: s.zone.id,
+          callout: 'BARRICADE BUST!',
+          trick: 'barricade-bust',
+          hustle: 450,
+          tyreHeat: 0.35,
+          damage: 0.04,
+          sparks: true,
+          heatAlert: true,
+          knocked,
+          x: car.x,
+          z: car.z,
+        }
+      }
+    }
+    return null
   }
 
   function heat(x, z) {
@@ -1303,6 +1461,8 @@ attribute vec2 aCell;`,
     update,
     hit,
     heat,
+    solidarityHoot,
+    checkBust,
     dispose,
     obstacles,
     zones,

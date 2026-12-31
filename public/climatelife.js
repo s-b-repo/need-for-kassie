@@ -6,8 +6,9 @@
 // The K key and weather.set() win: a weather chosen by hand is left alone (h.skyHeld) and gets what belongs to it, a
 // storm its hail and its water. A story drive keeps the weather it was written with.
 import * as THREE from './three.module.min.js'
-import { createClimate, BREW } from './climate.js'
-import { declination, sun } from './rhythm.js'
+import { createClimate, BREW, hazardBadge, formatClockTag } from './climate.js'
+import { createBergwind } from './bergwind.js'
+import { declination, sun, calendarDay } from './rhythm.js'
 import { clock } from './grid.js'
 
 const { sin, cos, hypot, min, max, abs, floor, ceil, PI } = Math
@@ -48,10 +49,17 @@ export function createClimateLife(h) {
   const { weather, car, chase, mains, city, el } = h
   if (h.mission || !weather) return null
   const sky = createClimate(h.storage, { now: () => h.calendar.total, date: () => h.calendar.date, random: h.random })
-  const effect = h.env.sky = { grip: 1, gas: 1, sight: 1 } // what the weather adds to the road: world.js step() reads it
+  const berg = createBergwind({ seed: sky.seed, now: () => h.calendar.total, date: () => h.calendar.date, proj: h.proj })
+  const effect = h.env.sky = { grip: 1, gas: 1, sight: 1, crosswind: 0, dust: 0, smoke: 0, degrees: 20, hazard: '', clockTag: '' } // what the weather adds to the road: world.js step() reads it
   const pieces = h.low ? 8 : 26
   let planned = null, held = 0, kindWas = '', handStormId = 0, slow = 0, state = sky.at(h.calendar.total), today = -1
+  let bergNow = berg.at(h.calendar.total, { x: car.x, z: car.z, reuse: true })
+  let calMod = calendarDay(h.calendar.date, h.calendar.total % 24)
   let covered = false, harm = 0, storm = '', rattle = 0, told = {}, stall = 0, dryOut = 0, trip = 0, low = 0, lowAt = null, ice = false, sightSaid = 0
+  let dirtAccum = 0, dirtWait = 0
+  // Reusable flood-dip caution records registered into traffic.stops while dips are flooded (zero per-frame allocs).
+  const floodStops = Array.from({ length: 6 }, (_, i) => ({ id: 'climate-flood-' + i, x: 0, y: 0, z: 0, radius: 6, slow: 5.5, kind: 'flood' }))
+  let floodStopsOn = 0
 
   // Pools and umbrellas are made once and only moved about. A pool has a soft edge: its outer ring runs out to nothing.
   const pool = new THREE.RingGeometry(0.001, 1, 32, 6).rotateX(-PI / 2), at = pool.attributes.position, shade = new Float32Array(at.count * 4)
@@ -87,6 +95,35 @@ export function createClimateLife(h) {
     if (!queue.length) pools.sort((a, b) => hypot(a.x - car.x, a.z - car.z) - hypot(b.x - car.x, b.z - car.z))
   }
   const spread = (d) => min(13, d.wide * 0.8 + 3 + d.up * 1.5) * (0.45 + 0.55 * state.flood)
+  function syncFloodStops() {
+    const stops = h.traffic?.stops
+    if (!stops) return
+    const want = state.flood > 0.35 ? min(floodStops.length, pools.length) : 0
+    if (want === 0 && floodStopsOn === 0) return
+    // Remove stale flood entries first when count shrinks.
+    for (let i = stops.length - 1; i >= 0; i--) {
+      const id = stops[i]?.id
+      if (typeof id === 'string' && id.startsWith('climate-flood-')) stops.splice(i, 1)
+    }
+    for (let i = 0; i < want; i++) {
+      const d = pools[i], s = floodStops[i]
+      s.x = d.x; s.y = d.y; s.z = d.z; s.radius = spread(d) * 0.9
+      stops.push(s)
+    }
+    floodStopsOn = want
+  }
+  function shelterTrafficFromHail() {
+    const t = h.traffic
+    if (!t?.hold || !(state.hail > 0.15)) return
+    for (let i = 0; i < t.n; i++) {
+      if (t.state?.[i] || t.hold[i] > 1 || abs(t.x[i] - car.x) > 160 || abs(t.z[i] - car.z) > 160) continue
+      const ty = t.y?.[i] ?? 0
+      if (sheltered(city, h.barriers?.blocks, t.x[i], t.z[i], ty)) {
+        t.hold[i] = max(t.hold[i], 3.5)
+        if (t.v) t.v[i] = min(t.v[i], 2.5)
+      }
+    }
+  }
   function wade(dt) {
     let n = 0
     if (state.flood > 0.02) {
@@ -99,6 +136,7 @@ export function createClimateLife(h) {
       if (n) water.instanceMatrix.needsUpdate = true
     }
     water.count = n
+    syncFloodStops()
     dryOut = max(0, dryOut - dt)
     if (stall > 0) { stall = max(0, stall - dt); if (!stall) { dryOut = WATER.rest; h.say('She coughs, and she runs', 2.5) } }
     if (state.flood < 0.35 || car.air || car.deck > 1) return
@@ -159,7 +197,14 @@ export function createClimateLife(h) {
     const road = state.ice ? city.nearestRoad(car.x, car.z, 14, undefined, car.y) : null
     ice = !!road && (!!road.e.lift || !!(road.e.flags & h.F.bridge)) && road.d < road.e.width / 2 + 1
     chase.grounded = state.kind === 'storm'
-    weather.label = state.hail > 0.1 ? 'hail' : state.mist * low > 0.3 && state.kind !== 'rain' ? 'mist' : state.brew > 0 ? 'storm building' : ''
+    calMod = calendarDay(h.calendar.date, h.calendar.total % 24)
+    const badge = hazardBadge(state, bergNow, { ice, mist: state.mist * low, wetness: weather.wetness })
+    const tag = formatClockTag(state, bergNow, { ice, mist: state.mist * low, wetness: weather.wetness })
+    effect.degrees = state.degrees
+    effect.hazard = badge
+    effect.clockTag = tag
+    weather.label = tag
+    if (state.hail > 0.15) shelterTrafficFromHail()
     if (h.racing()) return
     if (state.brew > 0) {
       const next = sky.next(h.calendar.total, BREW, (s) => s.kind === 'storm')
@@ -169,6 +214,12 @@ export function createClimateLife(h) {
     if (state.oil > 0.5 && weather.wetness > 0.15) once('oil', 'First rain after a dry spell: the oil is up, and the road is like soap', 6, 600)
     if (ice) once('ice', 'Black ice on the bridge. Hands still, feet off', 4, 120)
     if (state.mist * low > 0.6) once('mist', 'Mist in the low ground. Nobody sees further than 120 m, the KSS neither', 6, 600)
+    if (bergNow.smoke > 0.32) once('veld-smoke', (bergNow.fireName || 'Veld fire smoke') + ' drifting across the highway. Watch your sightlines', 6, 360)
+    else if (bergNow.devil > 0.35) once('dust-devil', 'Dust devil crossing the tar! Hold the wheel straight', 4.5, 180)
+    else if (bergNow.dust > 0.35) once('bergwind', 'Highveld Bergwind blowing ochre dust off the dumps — watch crosswinds on the flyovers', 6, 420)
+    if (calMod.id === 'payday-friday') once('cal-payday', 'Payday Friday in Gauteng: heavier mall traffic, busy ranks, and +15% hustle & taxi tips', 6, 1800)
+    else if (calMod.id === 'heritage-day') once('cal-heritage', 'Heritage Day: braai smoke over the suburbs and calmer holiday roads', 6, 1800)
+    else if (calMod.id === 'coast-exodus') once('cal-exodus', 'December Coast Exodus: quiet suburbs, packed N1/N3 freeways south', 6, 1800)
     if (state.kind === 'storm' && chase.heat >= 4) once('air', 'No helicopter flies in this', 4, 300)
   }
 
@@ -192,25 +243,61 @@ export function createClimateLife(h) {
     return (now + ' ' + (r ? { storm: 'A storm from ', rain: 'Rain from ', snow: 'Snow, of all things, from ' }[r.kind] + clock(r.from) + ' to ' + clock(r.to) + (r.hail ? ', with hail around ' + clock(r.hail[0]) + '. Be under a roof by then.' : '.') : now ? '' : 'No rain in the next twelve hours.')).trim()
   }
   function page() {
-    const { rise, set } = sun(h.calendar.date), out = [el('h3', 'rw-sec', 'The next twelve hours'), strip(), el('p', '', words() + ' The sun is up from ' + clock(rise) + ' to ' + clock(set) + '.')]
+    const { rise, set } = sun(h.calendar.date)
+    const extra = [
+      bergNow.active ? (bergNow.fireName ? bergNow.fireName + ' active nearby.' : 'Bergwind dust gusts active.') : '',
+      calMod.name ? calMod.name + (calMod.tipBonus > 1 ? ' (+' + Math.round((calMod.tipBonus - 1) * 100) + '% tips).' : '.') : '',
+    ].filter(Boolean).join(' ')
+    const out = [el('h3', 'rw-sec', 'The next twelve hours'), strip(), el('p', '', words() + ' The sun is up from ' + clock(rise) + ' to ' + clock(set) + '.' + (extra ? ' ' + extra : ''))]
     if (h.skyHeld) out.push(el('p', '', 'You chose the weather yourself. In ' + ceil(h.skyHeld / 60) + ' min it goes back to this.'))
     return out
   }
 
   return {
-    sky, page,
+    sky, page, bergwind: berg,
+    clockTag: () => effect.clockTag || formatClockTag(state, bergNow, { ice, mist: state.mist * low, wetness: weather.wetness }),
+    get hazard() { return effect.hazard },
+    get calendarMods() { return calMod },
     get state() { return state },
     get covered() { return covered },
+    tune(what, value, detail) {
+      if (what === 'pay' && calMod.tipBonus > 1 && (detail?.kind === 'hustle' || detail?.kind === 'taxi')) {
+        return Math.round(value * calMod.tipBonus)
+      }
+      return value
+    },
     frame(dt) {
       if (!(dt > 0)) return
       look(dt)
       lie()
+      bergNow = berg.at(h.calendar.total, {
+        stormBrew: state.brew,
+        stormActive: state.kind === 'storm',
+        rain: weather.rain,
+        x: car.x,
+        z: car.z,
+        lift: car.deck ?? 0,
+        reuse: true,
+      })
       if ((slow -= dt) <= 0) { slow = 0.25; often() }
       // The city keeps the thick of it to the low places; a little hangs everywhere.
       weather.mist = state.mist * (0.12 + 0.88 * low)
       weather.brew = state.brew
       weather.haze = state.haze
       weather.hail = covered && state.hail ? state.hail * 0.55 : state.hail
+      weather.dust = bergNow.dust
+      weather.smoke = max(bergNow.smoke, calMod.braaiSmoke * 0.35)
+      weather.gustX = bergNow.windX
+      weather.gustZ = bergNow.windZ
+      if (bergNow.dirtRate > 0 && h.setCarDirty) {
+        dirtAccum += bergNow.dirtRate * dt
+        if ((dirtWait -= dt) <= 0 && dirtAccum >= 0.002) {
+          dirtWait = 1
+          const curDirt = h.mesh?.userData?.dirt?.() ?? 0
+          h.setCarDirty(min(1, curDirt + dirtAccum))
+          dirtAccum = 0
+        }
+      }
       if (trip > 0 && state.kind === 'storm' && (trip -= dt) <= 0 && h.controls.loadShed === 'auto' && !h.racing()) {
         const b = h.blockAt(car.x, car.z)
         trip = 0
@@ -223,6 +310,9 @@ export function createClimateLife(h) {
       effect.grip = (state.oil > 0 && weather.wetness > 0.15 ? 1 + (min(1, OILY / wet) - 1) * state.oil : 1) * (ice ? ICY : 1) * (1 - 0.35 * (weather.white ?? 0))
       effect.gas = stall > 0 ? 0 : 1
       effect.sight = min(1, max(120 / 220, weather.sight / 220))
+      effect.crosswind = covered ? 0 : bergNow.crosswind
+      effect.dust = bergNow.dust
+      effect.smoke = weather.smoke
     },
     // The water on the road near him, and where a roof is while that matters.
     marks() {
@@ -237,6 +327,11 @@ export function createClimateLife(h) {
     dispose() {
       h.env.sky = null
       chase.grounded = false
+      if (h.traffic?.stops) {
+        for (let i = h.traffic.stops.length - 1; i >= 0; i--) {
+          if (typeof h.traffic.stops[i]?.id === 'string' && h.traffic.stops[i].id.startsWith('climate-flood-')) h.traffic.stops.splice(i, 1)
+        }
+      }
       for (const mesh of [water, brollies]) { h.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose(); mesh.dispose() }
     },
   }

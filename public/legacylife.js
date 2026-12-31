@@ -64,7 +64,11 @@ export function createLegacyLife(h) {
   }
   function tune(what, value, detail) {
     if (what === 'fine') return fine(value, detail?.due)
-    if (what === 'repair') return has('lifts') ? max(value, combine(value, LEFT.repair)) : value
+    if (what === 'repair') {
+      const base = has('lifts') ? max(value, combine(value, LEFT.repair)) : value
+      const atHq = !!(detail?.atHq || (door?.set && hypot(car.x - door.x, car.z - door.z) < 25))
+      return atHq && legacy.hq.repairCut > 0 ? max(base, combine(base, legacy.hq.repairCut)) : base
+    }
     if (what === 'pay') return pay(value, detail)
     if (what === 'blackout') return has('lights') ? value + LEFT.blackout : value
     if (what === 'mend' && has('toolbox')) { told('toolbox'); return value * LEFT.mend }
@@ -73,6 +77,23 @@ export function createLegacyLife(h) {
     if (what === 'fee' && has('season')) return value * LEFT.fee
     if (what === 'front' && legacy.use('photos')) { told('photos'); return round((value * LEFT.photos) / 10) * 10 }
     if (what === 'wreck' && legacy.use('hook')) { told('hook'); return LEFT.wreck }
+  }
+  // Service all worn fleet taxis at Orlando East Maseko HQ for 50% off!
+  function serviceFleetAtHq() {
+    const fl = h.features?.get?.('fleet')?.fleet
+    if (!fl || !(legacy.hq.fleetServiceCut > 0)) return { count: 0, spent: 0 }
+    const wallet = { spend: (n, label) => h.charge?.(n, label, 'repairs') ?? false }
+    let count = 0, spent = 0
+    for (const t of fl.taxis) {
+      if (t.worn < 60) continue
+      const before = h.wallet?.cash ?? 0
+      if (fl.service(t.id, wallet, { cut: legacy.hq.fleetServiceCut })) {
+        count++
+        spent += max(0, before - (h.wallet?.cash ?? before))
+      }
+    }
+    if (count) h.say('Maseko HQ serviced ' + count + (count === 1 ? ' fleet taxi' : ' fleet taxis') + ' at 50% off', 5)
+    return { count, spent }
   }
 
   // ---- Maseko Motor Works -----------------------------------------------------------------------------------
@@ -269,19 +290,37 @@ export function createLegacyLife(h) {
     if (h.docket.drop() < was) { legacy.use('name'); told('name', 7); h.say('Docket: ' + title + ' → ' + h.docket.title, 5, { level: 'story' }) }
   }
 
-  // ---- the Maseko Cup ---------------------------------------------------------------------------------------
-  // Another course every week. The people are the ones he has beaten, and they have been practising.
+  // ---- the Maseko Cup & Maseko Racing School ----------------------------------------------------------------
+  // Another course every week. Defending-champion streaks bring rotating guest stars and bonus purses.
+  const weekNum = () => { const d = new Date(); return floor((floor(d.getTime() / 864e5 - d.getTimezoneOffset() / 1440) + 3) / 7) }
   const cup = {
-    get course() { const d = new Date(), week = floor((floor(d.getTime() / 864e5 - d.getTimezoneOffset() / 1440) + 3) / 7); return sprints[week % sprints.length] },
+    get course() { return sprints[weekNum() % sprints.length] },
     get open() { return legacy.ready('cup') },
+    get streak() { return legacy.cupStreak },
+    get guest() { return legacy.cupGuest(weekNum()) },
     start() {
-      const course = cup.course, level = min(1, max(0.35, h.fame.level / 5) + 0.15)
-      const field = [FIELD[0], ...(legacy.koos === 'spared' ? [FIELD[floor(h.random() * 2) + 1], KOOS] : FIELD.slice(1))]
+      const w = weekNum(), course = sprints[w % sprints.length], level = min(1, max(0.35, h.fame.level / 5) + 0.15 + min(0.15, legacy.cupStreak * 0.03))
+      const guest = legacy.cupGuest(w)
+      const second = guest ?? FIELD[floor(h.random() * 2) + 1]
+      const field = [FIELD[0], ...(legacy.koos === 'spared' ? [second, KOOS] : guest ? [guest, FIELD[2]] : FIELD.slice(1))]
       const stand = rivals(field.length, 7, { level })
+      const purse = LEFT.cup + legacy.cupBonus
       told('cup')
-      return h.freewayRace({ ...course, track: null, name: 'The Maseko Cup  ·  ' + course.name, purse: LEFT.cup, fee: 1500, text: course.text }, {
-        city: true, tough: { pace: 0.02, corner: 0.05, errors: 0.8 }, more: { masekoCup: true },
+      return h.freewayRace({ ...course, track: null, name: 'The Maseko Cup  ·  ' + course.name + (legacy.cupStreak ? '  (Defence ×' + legacy.cupStreak + ')' : ''), purse, fee: 1500, text: course.text + (guest ? ' Guest star: ' + guest.name + '.' : '') }, {
+        city: true, tough: { pace: 0.02 + min(0.06, legacy.cupStreak * 0.015), corner: 0.05, errors: max(0.45, 0.8 - legacy.cupStreak * 0.08) }, more: { masekoCup: true },
         field: field.map((f, i) => ({ ...stand[i], name: f.name, crew: 'The Maseko Cup', body: f.build.vehicle, build: { ...stand[i].build, ...f.build, engine: 2, tyres: 2, boost: max(1, stand[i].build.boost) } })),
+      })
+    },
+  }
+  const school = {
+    get trial() { return legacy.schoolTrial(weekNum()) },
+    get open() { return legacy.schoolReady() },
+    start() {
+      if (!school.open) return false
+      const t = school.trial, course = sprints[(weekNum() + 2) % sprints.length]
+      return h.freewayRace({ ...course, track: null, name: 'Maseko Racing School  ·  ' + t.name, purse: t.pay, fee: 0, text: t.text }, {
+        city: true, tough: { pace: 0.0, corner: 0.02, errors: 0.9 }, more: { masekoSchool: true },
+        field: [{ ...rivals(1, 5, { level: 0.45 })[0], name: t.apprentice, crew: 'Maseko Racing School', body: 1, build: { ...stock, vehicle: 1, paint: 1, engine: 1, tyres: 1 } }],
       })
     },
   }
@@ -305,7 +344,7 @@ export function createLegacyLife(h) {
   }
   const marks = []
   return {
-    rules: legacy, cup, tune, frame, tow,
+    rules: legacy, cup, school, serviceFleetAtHq, tune, frame, tow,
     heard(name, detail) {
       if (name === 'spikes-held' && armed && legacy.ready('tyres') && !chase.holds) { legacy.use('tyres'); told('tyres') }
       else if (name === 'recovery' && has('left') && !chase.taken) told('left')
@@ -319,7 +358,19 @@ export function createLegacyLife(h) {
     ended({ job, won, paid }) {
       tow?.ended(job)
       if (job.id === 'koos-tow' && won) told('spared')
-      if ((job.masekoCup || job.cup === true) && won && job.medal === 0 && paid) { legacy.use('cup'); h.cards.honour('The Maseko Cup', 'Yours for a week', 'gold') }
+      if (job.masekoCup || job.cup === true) {
+        if (won && job.medal === 0 && paid) {
+          legacy.use('cup')
+          const st = legacy.wonCup()
+          h.cards.honour('The Maseko Cup', st > 1 ? 'Defending champion ×' + st : 'Yours for a week', 'gold')
+        } else if (!won || (job.medal > 0 && paid)) {
+          legacy.lostCup()
+        }
+      }
+      if (job.masekoSchool && won && job.medal === 0) {
+        legacy.completeSchool(weekNum())
+        h.cards.honour('Maseko Racing School', 'Weekly mentor trial complete', 'mint')
+      }
       if (won && job.sprint && job.medal > 0 && job.course?.track != null && has('season')) told('season')
     },
     marks() {
@@ -340,12 +391,23 @@ export function createLegacyLife(h) {
     },
     jobs({ tags, button }) {
       if (!has('cup')) return null
-      const b = button('', () => cup.start()), c = cup.course
+      const rows = []
+      const b = button('', () => cup.start()), c = cup.course, guest = cup.guest
       b.disabled = !cup.open
       b.dataset.key = 'Y'
-      b.append(h.el('strong', '', 'The Maseko Cup   ·   ' + c.name), h.el('small', '', cup.open ? c.city + ', ' + (c.metres / 1000).toFixed(1) + ' km against Zee Dube, Fuse and the rest. Another course every week.' : 'Yours this week. The next one is on Monday, on another course.'),
-        tags([['pay', money(LEFT.cup)], ['', 'Race'], ['', 'Once a week']]))
-      return [{ tab: 'races', title: 'Your own race', rows: [b], first: true }]
+      b.append(h.el('strong', '', 'The Maseko Cup   ·   ' + c.name + (cup.streak ? '  ·  Streak ×' + cup.streak : '')),
+        h.el('small', '', cup.open ? c.city + ', ' + (c.metres / 1000).toFixed(1) + ' km against Zee Dube' + (guest ? ', ' + guest.name : ', Fuse') + ' and the rest. Another course every week.' : 'Yours this week. The next one is on Monday, on another course.'),
+        tags([['pay', money(LEFT.cup + legacy.cupBonus)], ['', 'Race'], ['', 'Once a week']]))
+      rows.push(b)
+      if (legacy.hq.school || has('lights')) {
+        const t = school.trial, sb = button('', () => school.start())
+        sb.disabled = !school.open
+        sb.append(h.el('strong', '', 'Maseko Racing School   ·   ' + t.name),
+          h.el('small', '', school.open ? t.text + ' Mentor: ' + t.apprentice + '.' : 'Completed for this week. New apprentice challenge on Monday.'),
+          tags([['pay', money(t.pay)], ['', 'Weekly trial']]))
+        rows.push(sb)
+      }
+      return [{ tab: 'races', title: 'Your own race', rows, first: true }]
     },
     papers: () => [{ tab: 'Story', at: 30, body: page }],
     dispose() {
@@ -367,9 +429,23 @@ export function createLegacyLife(h) {
     }
     if (!p.won) out.push(el('p', '', 'The story is in the garage, under Story mode. Every chapter you win leaves you something that works out here as well.'))
     if (shop) {
+      const hq = legacy.hq
       const b = button('', () => { h.setGps(shop.name, door.x, door.z); h.closePanel() }), d = hypot(door.x - car.x, door.z - car.z), { rand } = legacy.takings()
-      b.append(el('strong', '', shop.name), el('small', '', metres(d) + ' from here. ' + (rand ? money(rand) + ' waiting. ' : '') + (legacy.ready('lease') ? 'One free mend this time out. ' : 'The free mend is used for this time out. ') + 'Sat-nav there.'))
+      b.append(el('strong', '', shop.name + (hq.tier ? '  ·  ' + hq.name : '')), el('small', '', metres(d) + ' from here. ' + (rand ? money(rand) + ' waiting. ' : '') + (legacy.ready('lease') ? 'One free mend this time out. ' : 'The free mend is used for this time out. ') + (hq.fleetServiceCut ? '50% off fleet taxi servicing, at-cost tuning. ' : '') + 'Sat-nav there.'))
       out.push(b)
+      if (hq.canUpgrade && hq.nextTier) {
+        const ub = button('', () => {
+          const up = legacy.upgradeHq()
+          if (up) { h.showCallout(up.name, money(up.daily) + '/day takings  ·  50% off fleet servicing', 'gold', 4); h.features?.get?.('papers')?.open?.('Story') }
+        })
+        ub.append(el('strong', '', 'Upgrade HQ: ' + hq.nextTier.name), el('small', '', 'Scale daily takings to ' + money(hq.nextTier.daily) + '/day, unlock 50%-off fleet servicing, at-cost tuning & Maseko Racing School.'))
+        out.push(ub)
+      }
+      if (hq.fleetServiceCut > 0 && h.features?.get?.('fleet')?.fleet?.taxis?.some((t) => t.worn >= 60)) {
+        const fb = button('', () => { serviceFleetAtHq(); h.features?.get?.('papers')?.open?.('Story') })
+        fb.append(el('strong', '', 'Service fleet taxis at Maseko HQ (50% off)'), el('small', '', 'Reset wear on all worn fleet taxis at half price.'))
+        out.push(fb)
+      }
     }
     for (const c of p.choices.length ? [['What you chose', p.choices]] : []) { out.push(el('h3', 'rw-sec', c[0])); for (const g of c[1]) out.push(line(g, 'open')) }
     for (const a of p.acts.slice().reverse()) { out.push(el('h3', 'rw-sec', a.title)); for (const g of a.gifts) out.push(line(g, 'open')) }

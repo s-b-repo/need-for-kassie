@@ -9,8 +9,8 @@
 //   sign.row(row)                              his line on the job board
 //   sign.frame(dt)
 import { paints } from './model.js'
-import { ASSOCIATIONS } from './taxiassoc.js'
-import { BOARDS, FRONTS, SLOGANS, SOUND, COMFORT, PAINT, HAPPY, createDress } from './taxidress.js'
+import { ASSOCIATIONS, CHAIR } from './taxiassoc.js'
+import { BOARDS, FRONTS, SLOGANS, LEGEND_SLOGANS, GEAR, SOUND, COMFORT, PAINT, HAPPY, createDress } from './taxidress.js'
 
 const { floor, hypot, round } = Math
 // After ten at night a street of houses hears a big system: seconds until somebody phones, and until KSS writes it down.
@@ -25,7 +25,7 @@ export function createSignwriter(h, work) {
 
   // ---- on the taxi ------------------------------------------------------------------------------------------------
   let worn = null, words = '', lookIn = 0
-  const text = () => { const l = work.load(); return l?.kind === 'mediator' ? 'PEACE' : l?.party ? 'CHARTER' : dress.rear() }
+  const text = () => { const l = work.load(); return l?.kind === 'mediator' || l?.kind === 'mini-mediator' ? 'PEACE' : l?.party ? 'CHARTER' : dress.rear() }
   function wear() {
     const signs = work.driving() ? h.mesh?.userData.signs : null
     if (!signs) { worn = null; return }
@@ -47,9 +47,11 @@ export function createSignwriter(h, work) {
   function remark(tell) {
     if (dirt() > 0.6 && dress.seats < 1) return tell('dirty')
     const r = random()
-    if (r < 0.25 && dress.seats) tell('seats')
-    else if (r < 0.5 && dress.sound > 1 && h.radio) tell('loud')
-    else if (r < 0.7 && dress.slogan) tell('slogan', { to: dress.slogan })
+    if (r < 0.22 && dress.seats) tell('seats')
+    else if (r < 0.44 && dress.sound > 1 && h.radio) tell('loud')
+    else if (r < 0.6 && dress.rack) tell('rack')
+    else if (r < 0.74 && dress.bullbar) tell('bullbar')
+    else if (r < 0.88 && dress.slogan) tell('slogan', { to: dress.slogan })
   }
 
   // ---- at night ---------------------------------------------------------------------------------------------------
@@ -101,9 +103,10 @@ export function createSignwriter(h, work) {
     }
     add('In the back window', 'As long as it says where you go, two out of three hands at the kerb are yours. With another name it is every second one.', choice([FAST, ...BOARDS], () => dress.board ?? FAST, (name) => dress.setBoard(name === FAST ? null : name)))
     add('On the roof', 'For whoever sees you coming.', choice(FRONTS, () => dress.front, (name) => dress.setFront(name)))
+    const legendOpen = taxi.step >= 5 || (work.assocStanding?.() ?? 0) >= CHAIR
     const paint = button('', () => {
       if (!h.charge(PAINT, 'Signwriter: a slogan', 'people')) return
-      dress.paint(slogan)
+      dress.paint(slogan, { legend: legendOpen })
       taxi.save()
       h.stage.play('cash', 0.5, 1)
       show()
@@ -114,6 +117,29 @@ export function createSignwriter(h, work) {
       paint.textContent = done ? (slogan ? 'That is on it' : 'Choose one') : broke ? money(PAINT) + '  ·  Not enough money' : 'Paint it  ·  ' + money(PAINT)
     })
     add('A slogan', 'They get in with a smile: mood +' + HAPPY + ' from the start.', choice(SLOGANS, () => slogan, (name) => { slogan = name }), paint)
+    if (legendOpen) add('Legend slogans', 'Earned as a Line legend or Vice-chair: mood +' + (HAPPY + 2) + ' from the start.', choice(LEGEND_SLOGANS, () => slogan, (name) => { slogan = name }))
+    else add('Legend slogans', 'Reach Line legend (2 000 carried) or Vice-chair (90 standing) to unlock prestige slogans.')
+    // Functional Signwriter gear: Roof Rack & Heavy Bullbar.
+    const gearBtn = (g) => {
+      const b = button('', () => {
+        if (dress[g.id] || !h.charge(g.price, 'Signwriter: ' + g.name.toLowerCase(), 'people')) return
+        dress.fit(g.id)
+        taxi.save()
+        h.stage.play('cash', 0.5, 1)
+        h.thump?.(0.5)
+        show()
+      }), name = el('strong'), about = el('small'), facts = el('div')
+      b.append(name, about, facts)
+      update.push(() => {
+        const owned = !!dress[g.id], broke = !owned && h.wallet.cash < g.price
+        b.disabled = owned || broke
+        name.textContent = g.name
+        about.textContent = g.text
+        facts.replaceChildren(h.tags([owned ? ['', 'Fitted'] : ['pay', money(g.price)], broke && ['risk', 'Not enough money']].filter(Boolean)))
+      })
+      return b
+    }
+    body.push(el('h3', 'rw-sec', 'Functional gear'), gearBtn(GEAR.rack), gearBtn(GEAR.bullbar))
     // The two that are built in, a step at a time.
     const steps = (what, list, does) => {
       const b = button('', () => {

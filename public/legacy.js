@@ -76,7 +76,7 @@ export const GIFTS = [
   { id: 'cup', chapter: 'homecoming', reward: 'The Maseko Cup', once: 'week', says: `Your own race, once a week: ${R(LEFT.cup)} against people you know. It is on the job board, under Races.`, first: 'The first Maseko Cup with your name already on it' },
   { id: 'gogos', chapter: 'blackout', reward: 'The gogo network', says: `A gogo lets you know ${LEFT.warn} m before a speed trap or a corner where cars are taken.`, first: 'You brought them their medicine in the dark. The gogos have not forgotten' },
   { id: 'photos', chapter: 'witness', reward: 'Fuse’s photos', once: 'day', says: 'Fuse has pictures of everything: the first tip to KSS every day pays half as much again.', first: 'Fuse had a picture of that very door. KSS pays more for pictures' },
-  { id: 'name', chapter: 'ashes', reward: 'A clear name', once: 'ever', says: 'Once, when your docket says Person of interest or worse, it drops a whole level.', first: 'Your name was cleared once, and somebody still remembers: the docket drops a level' },
+  { id: 'name', chapter: 'ashes', reward: 'A clear name', once: 'week', says: 'Once a week, when your docket says Person of interest or worse, it drops a whole level.', first: 'Your name was cleared once, and somebody still remembers: the docket drops a level' },
   { id: 'lifts', chapter: 'benefit', reward: 'Four new lifts', says: `Repairs cost ${pc(LEFT.repair)} less.`, first: 'Four lifts, and a price for family' },
   { id: 'air', chapter: 'tow', reward: 'Proof on air', says: `They know your voice from the radio: a clip brings ${pc(LEFT.followers)} more followers.`, first: 'People know you from the radio. The followers come quicker' },
   { id: 'convoys', chapter: 'steel', reward: 'The convoy’s route', says: `A motorcade is on your map ${LEFT.convoy / 60} minutes before it comes by.`, first: 'You can read a convoy’s route now. There is one on the map' },
@@ -99,6 +99,26 @@ export const TONE = {
   fire: { id: 'fire', chose: 'You spoke with fire', says: 'The people behind the jobs give it back to you.', first: null },
 }
 const ACTS = [['Act I', 0, 8], ['Act II', 8, 16], ['Act III', 16, 24]]
+
+// Upgradeable Orlando East Maseko Motor Works HQ tiers, gated by Act progress.
+export const HQ_TIERS = [
+  { tier: 0, name: 'Maseko Motor Works', daily: LEFT.takings.rand, tuneCut: 0, repairCut: 0, fleetServiceCut: 0, school: false, need: 'shop' },
+  { tier: 1, name: 'Four-Lift Workshop HQ', daily: 4500, tuneCut: 0.35, repairCut: 0.5, fleetServiceCut: 0.5, school: true, need: 'lifts' },
+  { tier: 2, name: 'Maseko HQ & Racing School', daily: 8000, tuneCut: 0.5, repairCut: 0.6, fleetServiceCut: 0.5, school: true, need: 'lights' },
+]
+// Weekly Maseko Racing School trials mentoring young mechanics.
+export const SCHOOL_TRIALS = [
+  { id: 'orlando-brakes', name: 'Orlando Braking Line', apprentice: 'Tshepo (Apprentice)', text: 'Show the new bay hands how late you can brake into Orlando without locking up.', pay: 15000, targetSec: 95 },
+  { id: 'soweto-chicane', name: 'Soweto Towers Slalom', apprentice: 'Naledi (Apprentice)', text: 'Clean lines past the towers — zero scrapes so the crew sees how grip beats raw power.', pay: 18000, targetSec: 105 },
+  { id: 'jacaranda-apex', name: 'Jacaranda Apex Clinic', apprentice: 'Bongani (Apprentice)', text: 'Hold full speed through the sweeping bends while the apprentices time every split.', pay: 22000, targetSec: 115 },
+  { id: 'highveld-sprint', name: 'Highveld Graduation Run', apprentice: 'Kagiso (Apprentice)', text: 'Set the weekly benchmark lap for Maseko Racing School’s top mechanics.', pay: 25000, targetSec: 120 },
+]
+// Rotating guest stars for defending-champion Maseko Cup runs (streak >= 1).
+export const CUP_GUESTS = [
+  { id: 'ayesha', name: 'Ayesha', title: 'Street Ladder Legend', build: { vehicle: 12, paint: 4, coat: 2, tint: 2, glow: 5, wing: 2, rims: 3 } },
+  { id: 'mokoena', name: 'Off-duty Mokoena', title: 'KSS Kestrel Captain', build: { vehicle: 4, paint: 7, coat: 1, tint: 2, glow: 0, wing: 1, rims: 2 } },
+  { id: 'minister', name: 'Minister Without Brakes', title: 'Blue-Light Special', build: { vehicle: 18, paint: 0, coat: 4, tint: 2, glow: 2, wing: 0, rims: 3 } },
+]
 
 export function combine(...cuts) {
   let left = 1
@@ -139,12 +159,40 @@ export function createLegacy(storage, { today = () => new Date() } = {}) {
   const used = {}, told = new Set(Array.isArray(s.told) ? s.told.filter((id) => byId[id]) : [])
   for (const g of all) { const v = s.used?.[g.id]; if (g.once && ((g.once === 'ever' && v === true) || (typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v)))) used[g.id] = v }
   const outing = new Set(), chase = new Set()
-  const save = () => { try { storage?.setItem(LEGACY_KEY, JSON.stringify({ used, told: [...told] })) } catch {} }
   const has = (id) => (id === 'spared' || id === 'left' ? at.koos === id : id === 'kss' || id === 'street' ? at.trust === id : GIFTS.findIndex((g) => g.id === id) >= 0 && GIFTS.findIndex((g) => g.id === id) < at.won)
+  const maxHqTier = () => (has('lights') ? 2 : has('lifts') ? 1 : 0)
+  let hqTier = Number.isInteger(s.hqTier) ? Math.max(0, Math.min(maxHqTier(), s.hqTier)) : 0
+  let cupStreak = Number.isInteger(s.cupStreak) && s.cupStreak > 0 ? Math.min(999, s.cupStreak) : 0
+  let schoolWeek = typeof s.schoolWeek === 'string' && /^\d{4}-\d\d-\d\d$/.test(s.schoolWeek) ? s.schoolWeek : null
+  const save = () => { try { storage?.setItem(LEGACY_KEY, JSON.stringify({ used, told: [...told], ...(hqTier ? { hqTier } : {}), ...(cupStreak ? { cupStreak } : {}), ...(schoolWeek ? { schoolWeek } : {}) })) } catch {} }
   const mark = (once) => (once === 'week' ? weekOf(today()) : once === 'day' ? dayOf(today()) : true)
   const legacy = {
     ...at,
     has,
+    get hq() {
+      const m = maxHqTier(), cur = HQ_TIERS[hqTier] ?? HQ_TIERS[0]
+      return { ...cur, maxTier: m, canUpgrade: has('shop') && hqTier < m, nextTier: hqTier < m ? HQ_TIERS[hqTier + 1] : null }
+    },
+    upgradeHq() {
+      const m = maxHqTier()
+      if (!has('shop') || hqTier >= m) return null
+      hqTier++
+      save()
+      return HQ_TIERS[hqTier]
+    },
+    get cupStreak() { return cupStreak },
+    get cupBonus() { return Math.min(5, cupStreak) * 10000 },
+    cupGuest(week = 0) { return cupStreak >= 1 ? CUP_GUESTS[((Math.floor(week) % CUP_GUESTS.length) + CUP_GUESTS.length) % CUP_GUESTS.length] : null },
+    wonCup() { cupStreak = Math.min(999, cupStreak + 1); save(); return cupStreak },
+    lostCup() { if (!cupStreak) return 0; cupStreak = 0; save(); return 0 },
+    schoolReady() { return (hqTier >= 1 || has('lights')) && schoolWeek !== weekOf(today()) },
+    schoolTrial(week = 0) { return SCHOOL_TRIALS[((Math.floor(week) % SCHOOL_TRIALS.length) + SCHOOL_TRIALS.length) % SCHOOL_TRIALS.length] },
+    completeSchool(week = 0) {
+      if (!legacy.schoolReady()) return 0
+      schoolWeek = weekOf(today())
+      save()
+      return legacy.schoolTrial(week).pay
+    },
     ready(id) {
       const g = byId[id]
       if (!g || !has(id)) return false
@@ -168,12 +216,12 @@ export function createLegacy(storage, { today = () => new Date() } = {}) {
       save()
       return g.first
     },
-    // A day's takings the first time, then one for every day since the envelope was last fetched. A clock that was
-    // put back gives nothing and takes nothing.
+    // A day's takings the first time, then one for every day since the envelope was last fetched. Scales with HQ tier.
     takings() {
       if (!has('shop')) return { days: 0, rand: 0 }
+      const daily = (HQ_TIERS[hqTier] ?? HQ_TIERS[0]).daily
       const days = typeof used.shop === 'string' ? Math.max(0, Math.min(LEFT.takings.days, Math.round((noon(dayOf(today())) - noon(used.shop)) / 864e5))) : 1
-      return { days, rand: days * LEFT.takings.rand }
+      return { days, rand: days * daily }
     },
     collect() {
       const { rand } = legacy.takings()

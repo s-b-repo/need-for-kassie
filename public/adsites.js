@@ -54,7 +54,104 @@ export const GLOW = { roadside: [0, 0.3], shelter: [0.28, 1.05], wall: [0, 0], r
 export const CAP = { wide: 192, tall: 256, 'ads-foot': 96, 'ads-shaft': 96, 'ads-head1': 64, 'ads-head2': 48, 'ads-rankpost': 128, 'ads-rankframe': 64 }
 // The game's own adverts drawn upright (2:3), for the shelter panels and the walls.
 export const TALL = { cols: 8, rows: 2, w: 256, h: 384 }
+// Dynamic player billboard rules: STRICTLY on unsold house faces (paid.assign() === null).
+export const CAMPAIGN = Object.freeze({ cost: 15000, minSites: 5, maxSites: 15, yieldBonus: 0.15, riskBonus: 0.10, range: 2600 })
+export const TURF_TAG = Object.freeze({ reach: 35, standing: 3, warPoints: 1, kinds: Object.freeze(['wall', 'rank']) })
+export const WANTED_MIN_DOCKET = 4
+const DYN_COLS = 4, DYN_ROWS = 4, DYN_CELL_W = 512, DYN_CELL_H = 256
+const DYN_SLOTS = DYN_COLS * DYN_ROWS
 const REFRESH = 0.4, MOVED = 15
+
+const NET_THEME = {
+  ghost: { name: 'GHOST PLATES', sub: 'TURF HELD · DO NOT CROSS', bg: '#10354a', ink: '#e8f8ff', accent: '#6fd3ff' },
+  ledger: { name: 'THE LEDGER', sub: 'THIS BLOCK IS BOOKED', bg: '#451218', ink: '#fff0f0', accent: '#ff6464' },
+  copper: { name: 'COPPER KINGS', sub: 'CHROME RUNS THESE LINES', bg: '#45240b', ink: '#fff5e6', accent: '#f0913c' },
+  line: { name: 'THE LONG LINE', sub: 'OPEN ROAD · OUR CORRIDOR', bg: '#223812', ink: '#f2ffe8', accent: '#b6e05a' },
+  silk: { name: 'SILK PURSE', sub: 'SANDTON TO SOWETO', bg: '#2d1642', ink: '#f7ecff', accent: '#c88cff' },
+}
+
+export function chooseDynamicFace(face, state, { paidAssigned = false } = {}) {
+  // Paid sponsor & ad-network slots ALWAYS hold first priority and are never overridden.
+  if (paidAssigned || !face || !state) return null
+  const key = face.key, kind = face.kind ?? face.place
+  if (TURF_TAG.kinds.includes(kind) && state.tagged?.[key]) {
+    const netId = state.tagged[key]
+    const th = NET_THEME[netId] ?? { name: String(netId).toUpperCase(), sub: 'CLAIMED TURF', bg: '#1e2430', ink: '#ffffff', accent: '#ffce38' }
+    return { id: 'turf:' + netId, kind: 'turf', network: netId, title: th.name, subtitle: th.sub, bg: th.bg, ink: th.ink, accent: th.accent }
+  }
+  if (kind === 'roadside' && state.campaignSites?.[key]) {
+    const c = state.campaignSites[key]
+    return {
+      id: 'empire:' + c.frontId, kind: 'empire', frontId: c.frontId,
+      title: c.title ?? String(c.name ?? c.frontId).toUpperCase(),
+      subtitle: c.subtitle ?? ((c.suburb ? c.suburb.toUpperCase() + ' · ' : '') + 'OPEN 24 HOURS'),
+      bg: c.bg ?? '#122230', ink: c.ink ?? '#ffffff', accent: c.accent ?? '#ffce38',
+    }
+  }
+  if ((kind === 'wall' || kind === 'shelter') && Number(state.docket) >= WANTED_MIN_DOCKET && hashOf(key + ':want') % 3 === 0) {
+    const lvl = Math.floor(Number(state.docket))
+    return {
+      id: 'wanted:' + lvl, kind: 'wanted', level: lvl,
+      title: 'WANTED: SBU MASEKO',
+      subtitle: 'KSS DOCKET LEVEL ' + lvl + ' · REPORT TO NEAREST PRECINCT',
+      bg: '#f2e8cf', ink: '#181410', accent: '#c81e1e',
+    }
+  }
+  if ((kind === 'roadside' || kind === 'rank') && state.guild?.tag && hashOf(key + ':guild') % 5 === 0) {
+    const g = state.guild
+    return {
+      id: 'guild:' + g.tag + ':' + (g.motto ?? ''), kind: 'guild', tag: g.tag,
+      title: '[' + g.tag + '] ' + (g.name ?? 'CREW'),
+      subtitle: g.motto || 'GAUTENG STREET CREW',
+      bg: '#131720', ink: '#ffffff', accent: g.colour ?? '#ffce38',
+    }
+  }
+  return null
+}
+
+function dynCell(slot) {
+  const col = slot % DYN_COLS, row = floor(slot / DYN_COLS)
+  return [col / DYN_COLS, 1 - (row + 1) / DYN_ROWS, 1 / DYN_COLS, 1 / DYN_ROWS]
+}
+
+function createDynAtlas() {
+  if (typeof document === 'undefined') return null
+  const c = document.createElement('canvas')
+  c.width = DYN_CELL_W * DYN_COLS
+  c.height = DYN_CELL_H * DYN_ROWS
+  const g = c.getContext('2d')
+  if (!g) return null
+  const tex = new THREE.CanvasTexture(c)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.anisotropy = 4
+  const slots = new Map() // dyn.id -> slot index
+  const order = []
+  function draw(dyn) {
+    if (!dyn?.id) return [0, 0, 0, 0]
+    let slot = slots.get(dyn.id)
+    if (slot === undefined) {
+      if (order.length < DYN_SLOTS) { slot = order.length; order.push(dyn.id) }
+      else { const old = order.shift(); slot = slots.get(old); slots.delete(old); order.push(dyn.id) }
+      slots.set(dyn.id, slot)
+      const x = (slot % DYN_COLS) * DYN_CELL_W, y = floor(slot / DYN_COLS) * DYN_CELL_H
+      g.save()
+      g.beginPath(); g.rect(x, y, DYN_CELL_W, DYN_CELL_H); g.clip()
+      g.fillStyle = dyn.bg ?? '#18202a'; g.fillRect(x, y, DYN_CELL_W, DYN_CELL_H)
+      g.strokeStyle = dyn.accent ?? '#ffce38'; g.lineWidth = 8; g.strokeRect(x + 8, y + 8, DYN_CELL_W - 16, DYN_CELL_H - 16)
+      g.fillStyle = dyn.accent ?? '#ffce38'; g.fillRect(x + 24, y + 148, DYN_CELL_W - 48, 6)
+      g.textAlign = 'center'; g.textBaseline = 'middle'
+      g.fillStyle = dyn.ink ?? '#ffffff'
+      g.font = 'italic 900 56px Barlow, "Arial Narrow", Arial, sans-serif'
+      g.fillText(String(dyn.title ?? ''), x + DYN_CELL_W / 2, y + 88, DYN_CELL_W - 48)
+      g.font = '700 26px Barlow, "Arial Narrow", Arial, sans-serif'
+      g.fillText(String(dyn.subtitle ?? ''), x + DYN_CELL_W / 2, y + 196, DYN_CELL_W - 48)
+      g.restore()
+      tex.needsUpdate = true
+    }
+    return dynCell(slot)
+  }
+  return { texture: tex, draw, dispose: () => tex.dispose() }
+}
 
 const hashOf = (s) => {
   let h = 2166136261
@@ -263,6 +360,10 @@ export function createAdSites({ scene = null, low = false, barriers = null, grou
   const shown = new Map() // face key -> creative id shown there
   const counts = { faces: 0, roadside: 0, shelter: 0, wall: 0, rank: 0 }
   const ys = new Map() // site key -> ground under its pole or face
+  const dynAtlas = createDynAtlas()
+  if (dynAtlas) owned.push(dynAtlas)
+  const dynState = { campaigns: {}, campaignSites: {}, guild: null, docket: 0, tagged: {}, war: null }
+  const dynShown = new Map() // face key -> dynamic descriptor currently applied
   const range = (kind) => RANGE[kind] * (low ? LOW : 1)
 
   function file(list) {
@@ -273,6 +374,7 @@ export function createAdSites({ scene = null, low = false, barriers = null, grou
       if (!grid.has(k)) grid.set(k, [])
       grid.get(k).push(s)
     }
+    rebuildCampaignSites()
     since = REFRESH
     lastX = Infinity
   }
@@ -343,15 +445,26 @@ export function createAdSites({ scene = null, low = false, barriers = null, grou
       const cap = CAP[which]
       const g = quad.clone()
       const attr = (n) => new THREE.InstancedBufferAttribute(new Float32Array(cap * n), n).setUsage(THREE.DynamicDrawUsage)
-      const f = { cell: attr(4), paid: attr(4), glow: attr(2), wear: attr(2) }
+      const f = { cell: attr(4), paid: attr(4), dyn: attr(4), glow: attr(2), wear: attr(2) }
       g.setAttribute('aCell', f.cell)
       g.setAttribute('aPaid', f.paid)
+      g.setAttribute('aDyn', f.dyn)
       g.setAttribute('aGlow', f.glow)
       g.setAttribute('aWear', f.wear)
       owned.push(g)
       const mat = new THREE.MeshStandardMaterial({ map, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
       mat.onBeforeCompile = (s) => {
         s.uniforms.uNight = night
+        if (dynAtlas) {
+          s.uniforms.uDynMap = { value: dynAtlas.texture }
+          s.vertexShader = s.vertexShader
+            .replace('#include <common>', '#include <common>\nattribute vec4 aDyn;\nvarying vec4 vDyn;')
+            .replace('#include <uv_vertex>', '#include <uv_vertex>\nvDyn = aDyn;')
+          s.fragmentShader = s.fragmentShader
+            .replace('#include <common>', '#include <common>\nuniform sampler2D uDynMap;\nvarying vec4 vDyn;')
+            .replace('#include <map_fragment>', '#include <map_fragment>\nif (vDyn.z > 0.0) diffuseColor = texture2D(uDynMap, vDyn.xy + vFace * vDyn.zw);')
+        }
+        // Paid sponsors & ad networks ALWAYS run after dynamic player billboards so paid slots stay 100% first-priority.
         if (paid) paidShader(s, paid.texture)
         s.vertexShader = s.vertexShader
           .replace('#include <common>', '#include <common>\nattribute vec4 aCell;\nattribute vec2 aGlow;\nattribute vec2 aWear;\nvarying vec2 vFace;\nvarying vec2 vGlow;\nvarying vec2 vWear;')
@@ -374,7 +487,7 @@ export function createAdSites({ scene = null, low = false, barriers = null, grou
           ].join('\n'))
           .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * mix(vGlow.x, vGlow.y, uNight);')
       }
-      mat.customProgramCacheKey = () => 'kassie-adsite-face' + (paid ? '-paid' : '')
+      mat.customProgramCacheKey = () => 'kassie-adsite-face' + (dynAtlas ? '-dyn' : '') + (paid ? '-paid' : '')
       const mesh = new THREE.InstancedMesh(g, mat, cap)
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
       mesh.count = 0
@@ -447,10 +560,35 @@ export function createAdSites({ scene = null, low = false, barriers = null, grou
     list.sort((a, b) => a.d - b.d)
     return { list, pieces }
   }
+  function rebuildCampaignSites() {
+    const map = {}
+    const taken = new Set()
+    for (const [frontId, cfg] of Object.entries(dynState.campaigns)) {
+      if (!cfg?.active) continue
+      const limit = max(CAMPAIGN.minSites, min(CAMPAIGN.maxSites, floor(cfg.sites ?? 10)))
+      const cx = cfg.x ?? 0, cz = cfg.z ?? 0
+      const candidates = sites
+        .filter((s) => s.kind === 'roadside' && !taken.has(s.key) && hypot(s.x - cx, s.z - cz) <= (cfg.range ?? CAMPAIGN.range))
+        .sort((a, b) => hypot(a.x - cx, a.z - cz) - hypot(b.x - cx, b.z - cz))
+      let added = 0
+      for (const s of candidates) {
+        if (added >= limit) break
+        // Paid sponsor guardrail: never claim a monopole currently booked by a paid sponsor or ad network.
+        if ((paid?.assign(s.key, 'roadside', s.w / s.h) ?? null) !== null) continue
+        taken.add(s.key)
+        map[s.key] = { frontId, ...cfg }
+        if (s.sides === 2 && (paid?.assign(s.key + ':b', 'roadside', s.w / s.h) ?? null) === null) map[s.key + ':b'] = { frontId, ...cfg }
+        added++
+      }
+    }
+    dynState.campaignSites = map
+  }
+
   // Paint the faces into their meshes, and tell adslots which sponsor's advert is on which.
   function paint(list) {
     const fill = { wide: 0, tall: 0 }
     const now = new Set()
+    dynShown.clear()
     for (const f of list) {
       const which = f.place === 'shelter' || f.place === 'wall' ? 'tall' : 'wide'
       const m = faces[which]
@@ -466,8 +604,17 @@ export function createAdSites({ scene = null, low = false, barriers = null, grou
       const a = paid?.assign(f.key, f.place, f.w / f.h) ?? null
       m.paid.setXYZW(k, ...(a ? a.rect : [0, 0, 0, 0]))
       if (a) {
+        m.dyn.setXYZW(k, 0, 0, 0, 0)
         now.add(f.key)
         if (shown.get(f.key) !== a.id) { paid.show(f.key, f.place, cornersOf(f), f.normal, a.id); shown.set(f.key, a.id) }
+      } else {
+        const dyn = chooseDynamicFace(f, dynState, { paidAssigned: false })
+        if (dyn) {
+          dynShown.set(f.key, dyn)
+          m.dyn.setXYZW(k, ...(dynAtlas ? dynAtlas.draw(dyn) : [0, 0, 0, 0]))
+        } else {
+          m.dyn.setXYZW(k, 0, 0, 0, 0)
+        }
       }
     }
     for (const key of [...shown.keys()]) if (!now.has(key)) { paid?.hide(key); shown.delete(key) }
@@ -475,7 +622,7 @@ export function createAdSites({ scene = null, low = false, barriers = null, grou
       const m = faces[which]
       m.mesh.count = fill[which]
       m.mesh.instanceMatrix.needsUpdate = true
-      for (const a of [m.cell, m.paid, m.glow, m.wear]) a.needsUpdate = true
+      for (const a of [m.cell, m.paid, m.dyn, m.glow, m.wear]) a.needsUpdate = true
     }
     counts.faces = fill.wide + fill.tall
   }
@@ -505,12 +652,67 @@ export function createAdSites({ scene = null, low = false, barriers = null, grou
     for (const k of KINDS) counts[k] = list.filter((f) => f.kind === k).length
   }
   // A new period of a rotation or a new list of sponsors: repaint what stands.
-  const unpaid = paid?.changed?.(() => { signature = ''; since = REFRESH })
+  const unpaid = paid?.changed?.(() => { rebuildCampaignSites(); signature = ''; since = REFRESH })
+
+  function setContext(ctx = {}) {
+    if (ctx.campaigns && typeof ctx.campaigns === 'object') {
+      dynState.campaigns = { ...ctx.campaigns }
+      rebuildCampaignSites()
+    }
+    if ('guild' in ctx) dynState.guild = ctx.guild && ctx.guild.tag ? { tag: String(ctx.guild.tag).slice(0, 6), name: String(ctx.guild.name ?? ''), motto: String(ctx.guild.motto ?? ''), colour: ctx.guild.colour ?? '#ffce38' } : null
+    if ('docket' in ctx) dynState.docket = Number.isFinite(ctx.docket) ? max(0, floor(ctx.docket)) : 0
+    if ('war' in ctx) dynState.war = ctx.war ?? null
+    signature = ''
+    since = REFRESH
+  }
+  function setCampaign(frontId, cfg) {
+    if (!frontId) return []
+    if (!cfg || !cfg.active) delete dynState.campaigns[frontId]
+    else dynState.campaigns[frontId] = { active: true, ...cfg }
+    rebuildCampaignSites()
+    signature = ''
+    since = REFRESH
+    return campaignFaces(frontId)
+  }
+  function campaignFaces(frontId) {
+    return Object.entries(dynState.campaignSites).filter(([, c]) => c.frontId === frontId).map(([k]) => k)
+  }
+  function taggableNear(x, z, { war = dynState.war, reach = TURF_TAG.reach } = {}) {
+    if (!war?.pair?.length) return []
+    const out = []
+    for (const s of near(x, z, reach)) {
+      if (!TURF_TAG.kinds.includes(s.kind)) continue
+      const d = hypot(s.x - x, s.z - z)
+      if (d > reach) continue
+      if ((paid?.assign(s.key, s.kind, s.w / s.h) ?? null) !== null) continue
+      out.push({ key: s.key, kind: s.kind, x: s.x, z: s.z, d, tagged: dynState.tagged[s.key] ?? null })
+    }
+    return out.sort((a, b) => a.d - b.d)
+  }
+  function tagSite(key, networkId, { war = dynState.war, nets = null } = {}) {
+    const s = sites.find((q) => q.key === key)
+    if (!s || !TURF_TAG.kinds.includes(s.kind)) return { ok: false, reason: 'invalid-site' }
+    if ((paid?.assign(s.key, s.kind, s.w / s.h) ?? null) !== null) return { ok: false, reason: 'paid-slot' }
+    const activeWar = war ?? nets?.war
+    if (!activeWar?.pair?.includes(networkId)) return { ok: false, reason: 'not-at-war' }
+    if (dynState.tagged[s.key] === networkId) return { ok: false, reason: 'already-tagged' }
+    dynState.tagged[s.key] = networkId
+    const news = []
+    if (nets?.pushWar) news.push(...nets.pushWar(networkId, TURF_TAG.warPoints, { reason: 'turf-tag' }))
+    else if (nets?.help) news.push(...nets.help(networkId))
+    if (nets?.note) news.push(...nets.note('turf-tag', { network: networkId }))
+    signature = ''
+    since = REFRESH
+    return { ok: true, key: s.key, kind: s.kind, network: networkId, warPoints: TURF_TAG.warPoints, standing: TURF_TAG.standing, news }
+  }
 
   return {
     group, ready, poles, counts,
     get faces() { return drawn },
     get sites() { return sites },
+    get tags() { return { ...dynState.tagged } },
+    setContext, setCampaign, campaignFaces, taggableNear, tagSite,
+    dynamicFace: (key) => dynShown.get(key) ?? null,
     update(dt, { x = 0, z = 0, night: n = 0 } = {}) {
       if (gone) return
       night.value = n

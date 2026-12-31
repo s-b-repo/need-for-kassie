@@ -10,8 +10,11 @@
 //     drags.busy        he revs at a robot, races from one or stands at the strip: nobody comes to his window
 import {
   createTree, createDrags, elapsed, meeting, nextMeeting, bracket, purse, motorOnly, mood,
+  classBracket, classPurse, CLASS_BRACKETS, DISTANCES, distanceOf, distancesForSite,
+  sideBetOdds, resolveSideBet, SIDE_BET_STAKES, STRIP_KING_PERK,
   STRIP, STRANGERS, LENGTH, NIGHTLY, OPENS, CLOSES,
 } from './drag.js'
+import { letterOf } from './bench.js'
 import { createDragRun, margin, nearest, seconds } from './dragrun.js'
 import { goesOn } from './wayahead.js'
 import { at as lineAt, join, locate, raceLanes } from './freeway.js'
@@ -196,7 +199,8 @@ export function createDragStrip(h) {
   // ---- drag nights ------------------------------------------------------------------------------------------------
   // dressed: the place as he finds it, { m, s, b, cars }. night: his own evening in the bracket.
   const strips = {}
-  let dressed = null, night = null, built = [], lamps = [], told = 0, paid = 0
+  let dressed = null, night = null, built = [], lamps = [], told = 0, paid = 0, formatId = 'quarter'
+  const myClass = () => { try { return letterOf(h.build) } catch { return 'C' } }
   // A strip: at(m, off) is m metres past the line and off metres right of the middle; line, the same road for a racer.
   function strip(site) {
     if (strips[site.id]) return strips[site.id]
@@ -209,7 +213,7 @@ export function createDragStrip(h) {
       s.z = az - cos(s.h) * 30
     }
     s.at = (m, off = 0) => ({ x: s.x + sin(s.h) * m + cos(s.h) * off, z: s.z - cos(s.h) * m + sin(s.h) * off, h: s.h })
-    const a = s.at(-12), b = s.at(660)
+    const a = s.at(-12), b = s.at(site.id === 'simmonds' ? 660 : 1150)
     s.line = join([{ points: [a.x, a.z, b.x, b.z] }])
     return (strips[site.id] = s)
   }
@@ -237,49 +241,89 @@ export function createDragStrip(h) {
   function invite(m) {
     const b = bracket(drags.rung), wins = drags.wins(m.stamp)
     if (wins >= NIGHTLY) return say('Won three times tonight. They will not take your name again before the next meeting', 5)
+    const avail = distancesForSite(m.site.id)
+    if (!avail.some((d) => d.id === formatId)) formatId = 'quarter'
+    const dist = distanceOf(formatId), klass = myClass(), cb = classBracket(klass, dist.id), cPay = classPurse(klass, wins, dist.id)
+    const nextDist = avail[(avail.findIndex((d) => d.id === dist.id) + 1) % avail.length]
     h.prompts.ask({
       id: CARD, who: 'Drag night  ·  ' + m.site.name, colour: COLOUR, seconds: 20, wait: 3,
-      text: 'Four cars, two runs. First ' + full(b.first) + ', then whoever wins the other run.',
+      text: 'Four cars, two runs. First ' + full(b.first) + ', then whoever wins the other run. Or run your Class ' + klass + ' bracket (' + dist.name + ').',
       options: [
         { label: 'Put your name down', note: money(b.entry) + ', wins ' + money(purse(drags.rung, wins)), side: 'hustle', can: () => h.wallet.cash >= b.entry, fn: () => enter() },
+        { label: 'Class ' + klass + ' bracket (' + dist.short + ')', note: money(cb.entry) + ', wins ' + money(cPay), side: 'hustle', can: () => h.wallet.cash >= cb.entry, fn: () => enter({ mode: 'class', klass, distance: dist.id }) },
+        ...(avail.length > 1 ? [{ label: 'Distance: ' + dist.name + ' → ' + nextDist.name, side: 'duty', fn: () => { formatId = nextDist.id; invite(m) } }] : []),
         { label: 'Just looking', side: 'heart', fn: () => 'Stand back from the line, then' },
       ],
     })
   }
   // What goes wrong is told as text, for the card or a toast.
-  function enter() {
+  function enter(opts = {}) {
     const m = tonight()
     if (!m || h.job || h.travelling || !free()) return 'Not now'
+    const mode = opts?.mode === 'class' ? 'class' : 'classic'
+    const avail = distancesForSite(m.site.id)
+    const wantDist = opts?.distance && avail.some((d) => d.id === opts.distance) ? opts.distance : 'quarter'
+    const dist = distanceOf(mode === 'class' || opts?.distance ? wantDist : 'quarter')
+    const klass = mode === 'class' ? (opts.klass && CLASS_BRACKETS[opts.klass] ? opts.klass : myClass()) : null
     if (dressed?.m.stamp !== m.stamp || dressed.b.first !== bracket(drags.rung).first) { undress(); dress(m) }
-    const { b } = dressed, wins = drags.wins(m.stamp)
+    const wins = drags.wins(m.stamp)
     if (wins >= NIGHTLY) return 'You have won three times tonight'
-    if (!h.charge(b.entry, 'Drag night', 'stakes')) return 'You are ' + money(b.entry - h.wallet.cash) + ' short'
-    // The other run: nobody sees it, but it is run.
-    const go = (p) => { const c = { ...h.stock, ...p.car }; return { p, ...elapsed({ tune: h.street(h.spec(c)), body: h.bodies[c.vehicle], ...mood(p, h.random), bottle: !motorOnly(...b.others) }) } }
-    const [x, y] = b.others.map(go), x1 = x.total <= y.total
-    night = { m, b, stage: 0, foe: b.first, next: x1 ? x : y, beaten: x1 ? y : x, prize: purse(drags.rung, wins), warned: false }
+    const b = mode === 'class' ? classBracket(klass, dist.id) : bracket(drags.rung)
+    const entryFee = mode === 'class' ? b.entry : round((b.entry * dist.payMult) / 50) * 50
+    const cupBoost = h.features?.get?.('races')?.cups?.perk?.('drag-series') ? 1.1 : 1
+    const basePrize = mode === 'class' ? classPurse(klass, wins, dist.id) : round((purse(drags.rung, wins) * dist.payMult) / 50) * 50
+    const prize = cupBoost > 1 ? round((basePrize * cupBoost) / 50) * 50 : basePrize
+    if (!h.charge(entryFee, 'Drag night', 'stakes')) return 'You are ' + money(entryFee - h.wallet.cash) + ' short'
+    const bottleOpen = mode === 'class' ? b.bottle : !motorOnly(...b.others)
+    // Project the other semi-final and compute fair odds so the player can bet on or watch the heat between rounds.
+    const sim = (p, useMood = true) => {
+      const c = { ...h.stock, ...p.car }
+      const m0 = useMood ? mood(p, h.random) : { react: p.react, start: p.start }
+      return { p, ...elapsed({ tune: h.street(h.spec(c)), body: h.bodies[c.vehicle], ...m0, bottle: bottleOpen, length: dist.length }) }
+    }
+    const [estA, estB] = b.others.map((p) => sim(p, false))
+    const odds = sideBetOdds(estA.total, estB.total)
+    const [x, y] = b.others.map((p) => sim(p, true)), x1 = x.total <= y.total
+    night = {
+      m, b, mode, klass, distance: dist, length: dist.length, entryFee,
+      stage: 0, foe: b.first, next: x1 ? x : y, beaten: x1 ? y : x, prize, warned: false,
+      otherSemi: { contenders: [x, y], odds, winner: x1 ? x : y, loser: x1 ? y : x, watched: false, bet: null },
+    }
     h.clearUnrestStops()
     while (traffic.n) traffic.leave(--traffic.n)
     h.closePanel()
     h.deeds.add('drag-night')
-    h.begin({ id: 'drag-night', name: 'Drag night', kind: 'dash', pay: 0, text: 'Four cars, two runs, one winner.', run: card })
-    build(dressed.s)
+    h.begin({ id: 'drag-night', name: mode === 'class' ? 'Drag night · Class ' + klass : 'Drag night', kind: 'dash', pay: 0, text: 'Four cars, two runs, one winner.', run: card })
+    build(dressed.s, dist.length)
     lineUp()
     return null
   }
+  function placeSideBet(pickId, stake = SIDE_BET_STAKES[0]) {
+    if (!night?.otherSemi || night.otherSemi.bet) return null
+    const semi = night.otherSemi
+    const idx = semi.contenders.findIndex((c) => c.p.id === pickId)
+    if (idx < 0) return null
+    if (!(stake > 0) || !h.charge(stake, 'Drag side bet  ·  ' + semi.contenders[idx].p.first, 'stakes')) return null
+    const res = resolveSideBet({ pickId, stake, odds: semi.odds[idx], winnerId: semi.winner.p.id })
+    if (res.won && res.payout > 0) h.pay(res.payout, 'Drag side bet  ·  ' + semi.winner.p.first, 'races')
+    drags.recordSideBet(res)
+    semi.bet = { ...res, pick: semi.contenders[idx].p }
+    semi.watched = true
+    return semi.bet
+  }
   // The line, the robot over the road just past it (one mesh for each light, one of them shown), and the finish.
-  function build(s) {
+  function build(s, len = LENGTH) {
     // Its posts stand between the cars that wait and the people.
     const colours = [0xff2a1c, 0xffa200, 0x00d468], post = (s.park + s.stand) / 2, arm = [[post * 2 + 0.2, 0.18, 0.18, 0, 5.9, 0, 0x33404f]]
     for (const k of [-1, 1]) arm.push([0.2, 6, 0.2, k * post, 3, 0, 0x33404f], [0.62, 1.95, 0.24, k * s.side, 4.8, 0, 0x0a0f16])
     lamps = colours.map((_, lit) => h.boxes([...arm, ...[-1, 1].flatMap((k) => colours.map((c, i) => [0.44, 0.44, 0.08, k * s.side, 5.4 - 0.6 * i, 0.14, i === lit ? c : 0x1b2430]))], s.at(12), s.h))
-    built = [...lamps, h.boxes([[s.side * 4, 0.016, 0.3, 0, 0.114, 0, 0xf4f1e6]], s.at(2.7), s.h), h.stripGate(s.at(LENGTH), s.h)]
+    built = [...lamps, h.boxes([[s.side * 4, 0.016, 0.3, 0, 0.114, 0, 0xf4f1e6]], s.at(2.7), s.h), h.stripGate(s.at(len), s.h)]
     light(0)
   }
   const light = (k) => lamps.forEach((m, i) => { m.visible = i === k })
   // Both cars to the line.
   function lineUp() {
-    const { s, cars } = dressed, { foe } = night, mood1 = mood(foe, h.random)
+    const { s, cars } = dressed, { foe, mode, length, distance } = night, mood1 = mood(foe, h.random)
     park()
     const { damage } = car
     Object.assign(car, h.makeCar(0, 0, 0))
@@ -291,15 +335,19 @@ export function createDragStrip(h) {
     light(0)
     const { a } = cars.get(foe.id), first = !h.deeds.count(TOLD)
     put(a.car, there, { damage: 0 })
-    const q = runs.set({ kind: 'strip', line: s.line, s0: 12, length: LENGTH, foe: { ...mood1, first: foe.first }, a, off: s.side, bottle: motorOnly(foe) ? 'shut' : 'open', title: (night.stage ? 'The final  ·  ' : 'First run  ·  ') + full(foe) })
-    Object.assign(q, { phase: 'set', pause: first ? 5 : 1.5, tree: createTree({ random: h.random }), from: q.r.s, hint: 'Hold Space when you are ready' })
+    const bottle = mode === 'class' ? (night.b.bottle ? 'open' : 'shut') : (motorOnly(foe) ? 'shut' : 'open')
+    const distTag = distance && distance.id !== 'quarter' ? '  ·  ' + distance.short : ''
+    const q = runs.set({ kind: 'strip', line: s.line, s0: 12, length: length ?? LENGTH, foe: { ...mood1, first: foe.first }, a, off: s.side, bottle, stripKing: drags.stripKing, title: (night.stage ? 'The final  ·  ' : 'First run  ·  ') + full(foe) + distTag })
+    Object.assign(q, { phase: 'set', pause: first ? 5 : 1.5, burnGrace: 0, tree: createTree({ random: h.random }), from: q.r.s, hint: 'W+S to warm tyres, or hold Space when ready' })
     if (first) {
       h.deeds.add(TOLD)
-      say('Hold Space and W, needle in the green. When the robot goes green, let go of Space. The gears change by themselves, or press E while the needle is in the green: that is quicker', 10, { level: 'story' })
+      say('Hold W+S in the pre-stage burnout box to warm your tyres, then hold Space and W with the needle in the green. Let go of Space on green; press E in the green to shift quicker', 10, { level: 'story' })
     }
   }
   function stripStep(q, dt) {
     if (q.phase === 'set') {
+      // Pre-stage burnout box (W+S) holds staging for up to 6s while warming tyres 0-100%.
+      if (q.burnoutBox && q.burnGrace < 6) { q.burnGrace += dt; return }
       // The robot starts when he holds the car on the line; the crowd does not wait for ever.
       q.pause -= dt
       if (q.pause <= 0 && (car.handbrake || q.pause < -12)) { q.phase = 'tree'; q.hint = 'Needle in the green. Let go of Space on green' }
@@ -315,11 +363,22 @@ export function createDragStrip(h) {
   function card() {
     if (!night) return null
     const q = runs.now
-    return { text: (night.stage ? 'Final against ' : 'First run against ') + night.foe.first, meta: motorOnly(night.foe) ? 'Motor only, boost shut  ·  ' + money(night.prize) + ' to win' : 'Boost open  ·  ' + money(night.prize) + ' to win', progress: (night.stage + (q?.me.slip ? 1 : 0)) / 2 }
+    const shut = night.mode === 'class' ? !night.b.bottle : motorOnly(night.foe)
+    return { text: (night.stage ? 'Final against ' : 'First run against ') + night.foe.first, meta: (shut ? 'Motor only, boost shut' : 'Boost open') + '  ·  ' + night.distance.short + '  ·  ' + money(night.prize) + ' to win', progress: (night.stage + (q?.me.slip ? 1 : 0)) / 2 }
   }
   const word = (p, k) => { const t = p.says?.[k]; return t ? el('p', 'rw-quote', '“' + t + '”  ' + p.first) : '' }
+  function semiCard(semi) {
+    const [a, b] = semi.contenders, box = el('div', 'rw-slip')
+    const row = (l, v1, v2, lead = 0) => { const r = el('div', lead < 0 ? 'won' : lead > 0 ? 'lost' : ''); r.append(el('span', '', l), el('b', '', v1), el('b', '', v2)); box.append(r) }
+    row('Other semi-final', a.p.first, b.p.first)
+    row('Reaction', seconds(a.react), seconds(b.react), a.react - b.react)
+    row('Half', seconds(a.half), seconds(b.half), a.half - b.half)
+    row('Finish', seconds(a.total), seconds(b.total), a.total - b.total)
+    row('Trap speed', round(a.kmh) + ' km/h', round(b.kmh) + ' km/h', b.kmh - a.kmh)
+    return box
+  }
   function stripOver(q, v) {
-    const { foe, m, b, prize, stage } = night, site = m.site.id, name = h.FLEET[h.build.vehicle].name
+    const { foe, m, b, prize, stage, mode, klass, distance, entryFee } = night, site = m.site.id, name = h.FLEET[h.build.vehicle].name
     // The first start too early of an evening is forgiven.
     if (v.why === 'foul' && !night.warned) {
       night.warned = true
@@ -327,41 +386,66 @@ export function createDragStrip(h) {
       runs.clear()
       return lineUp()
     }
-    const best = drags.ran(site, h.build.vehicle, q.me.slip, v.won), was = drags.best(site, h.build.vehicle)
+    const isQuarter = !distance || distance.id === 'quarter'
+    const best = isQuarter ? drags.ran(site, h.build.vehicle, q.me.slip, v.won) : drags.ranFormat(distance.id, h.build.vehicle, q.me.slip, v.won)
+    const was = isQuarter ? drags.best(site, h.build.vehicle) : drags.bestFormat(distance.id, h.build.vehicle)
     const table = runs.slip(best ? 'Your best here with the ' + name : was ? 'Your best here with the ' + name + ': ' + seconds(was.time) : '')
-    const up = v.won && drags.beat(foe.id), quote = word(foe, v.won ? 'lose' : 'win')
-    if (q.me.slip) h.deeds.low('drag-time', q.me.slip.time)
+    const up = mode === 'classic' && v.won && drags.beat(foe.id), quote = word(foe, v.won ? 'lose' : 'win')
+    if (q.me.slip && isQuarter) h.deeds.low('drag-time', q.me.slip.time)
     if (best) h.cue('new-best')
     runs.clear()
     if (v.won && !stage) {
-      const { next, beaten } = night
+      const { next, beaten, otherSemi } = night
       const title = 'You beat ' + foe.first + ' ' + margin(v)
-      const note = full(next.p) + ' won the other run in ' + seconds(next.total) + ', ahead of ' + beaten.p.first + '. That is your final, for ' + money(prize) + '.'
+      const [cA, cB] = otherSemi.contenders
       const showFinal = () => {
         if (!night?.waitingFinal) return
-        h.panel(title, [quote, table, el('p', '', note),
+        const parts = [quote, table]
+        if (otherSemi.watched) {
+          parts.push(semiCard(otherSemi))
+          const betNote = otherSemi.bet
+            ? (otherSemi.bet.won ? 'Side bet won! +' + money(otherSemi.bet.profit) + ' on ' + otherSemi.bet.pick.first + ' (' + otherSemi.bet.odds + '×).' : 'Side bet lost (−' + money(otherSemi.bet.stake) + ' on ' + otherSemi.bet.pick.first + ').')
+            : full(next.p) + ' beat ' + beaten.p.first + ' in ' + seconds(next.total) + '.'
+          parts.push(el('p', '', betNote + ' Your final is against ' + full(next.p) + ' for ' + money(prize) + '.'))
+        } else {
+          parts.push(el('p', '', 'Other semi-final on the line: ' + full(cA.p) + ' (' + otherSemi.odds[0] + '×) vs ' + full(cB.p) + ' (' + otherSemi.odds[1] + '×). Back a runner with a side bet, watch the heat, or head straight to the final for ' + money(prize) + '.'))
+          const stake = SIDE_BET_STAKES.find((s) => s <= h.wallet.cash) ?? 0
+          if (stake > 0) {
+            parts.push(
+              h.button('Side bet ' + money(stake) + ' on ' + cA.p.first + ' (' + otherSemi.odds[0] + '×)', () => { placeSideBet(cA.p.id, stake); showFinal() }),
+              h.button('Side bet ' + money(stake) + ' on ' + cB.p.first + ' (' + otherSemi.odds[1] + '×)', () => { placeSideBet(cB.p.id, stake); showFinal() }),
+            )
+          }
+          parts.push(h.button('Watch other semi-final', () => { otherSemi.watched = true; showFinal() }))
+        }
+        parts.push(
           h.button('To the line, against ' + next.p.first, () => { if (!night) return; night.waitingFinal = null; h.closePanel(); Object.assign(night, { stage: 1, foe: next.p }); lineUp() }, 'rw-main'),
-          h.button('Leave the strip', () => { if (night) night.waitingFinal = null; leave(false, 'Left the strip'); h.closePanel() })])
+          h.button('Leave the strip', () => { if (night) night.waitingFinal = null; leave(false, 'Left the strip'); h.closePanel() }),
+        )
+        h.panel(title, parts)
       }
       night.waitingFinal = { title, show: showFinal }
       return showFinal()
     }
     // Second place gets its entry back.
-    if (!v.won && stage) h.pay(b.entry, 'Drag night  ·  second place', 'races')
+    if (!v.won && stage) h.pay(entryFee ?? b.entry, 'Drag night  ·  second place', 'races')
+    const wasKing = drags.stripKing
     if (v.won) {
       h.job.pay = prize
       drags.won(m.stamp)
+      if (mode === 'class' && klass) drags.wonClass(klass)
       h.deeds.add('drag-night-won')
       h.deeds.tell('drag-night', { name: foe.first })
     }
+    const newlyKing = v.won && !wasKing && drags.stripKing
     leave(v.won, v.why === 'line' ? foe.first + ' was quicker' : 'Out  ·  ' + margin(v))
     if (v.won) {
       h.playToneFX('streak')
-      h.showCallout(up && drags.top ? 'King of the strip' : 'Drag night won', '+' + money(paid) + '  ·  ' + rungs(), 'gold', 4)
+      h.showCallout(newlyKing || (up && drags.top) ? 'King of the strip' : mode === 'class' ? 'Class ' + klass + ' bracket won' : 'Drag night won', '+' + money(paid) + '  ·  ' + (newlyKing ? STRIP_KING_PERK.text : rungs()), 'gold', 4)
     }
     const left = NIGHTLY - drags.wins(m.stamp), next = bracket(drags.rung)
     h.panel(v.won ? (up && drags.top ? 'Nobody left to beat' : 'The night is yours') : stage ? 'Second tonight' : 'Out  ·  ' + margin(v), [quote, table,
-      el('p', '', (v.won ? money(paid) + ' for the winner. ' : stage ? 'Second place gets the ' + money(b.entry) + ' entry back. ' : '') + (drags.top ? 'Everybody on the strip is behind you.' : full(STRIP[drags.rung]) + ' is the next one above you.')),
+      el('p', '', (v.won ? money(paid) + ' for the winner. ' : stage ? 'Second place gets the ' + money(entryFee ?? b.entry) + ' entry back. ' : '') + (newlyKing ? 'Strip King unlocked: ' + STRIP_KING_PERK.text + ' ' : '') + (drags.top ? 'Everybody on the strip is behind you.' : full(STRIP[drags.rung]) + ' is the next one above you.')),
       left > 0 && h.button('Again  ·  ' + money(next.entry) + ' in, ' + money(purse(drags.rung, drags.wins(m.stamp))) + ' to win', () => { h.closePanel(); const t = enter(); if (t) say(t, 4) }, v.won ? '' : 'rw-main'),
       h.button('Back to the streets', h.closePanel, v.won || left <= 0 ? 'rw-main' : '')].filter(Boolean))
   }
@@ -402,7 +486,9 @@ export function createDragStrip(h) {
   }
 
   return {
-    pull, enter, drags,
+    pull, enter, placeSideBet, drags,
+    get format() { return formatId },
+    set format(id) { if (DISTANCES[id]) formatId = id },
     get race() { return runs.now },
     get meeting() { return tonight() },
     get night() { return night },
@@ -478,7 +564,12 @@ export function createDragStrip(h) {
         const r = drags.runs, q = drags.quickest, chips = el('div', 'rw-status'), list = el('div', 'rw-ladder'), n = tonight() ? null : nextMeeting(h.calendar.date, h.hour)
         chips.append(h.chip('Beaten', drags.rung + ' of ' + STRIP.length), h.chip('Runs won', r.won + ' of ' + (r.won + r.lost)), h.chip('Quickest', q ? seconds(q.time) : '—'), h.chip('With the', q ? h.FLEET[q.vehicle].name : '—'))
         list.append(...STRIP.map(rung).reverse())
-        return [el('p', '', 'Fridays in Simmonds Street, Saturdays on a long road out of town, from ' + OPENS + ':00 until ' + h.clockOf(CLOSES) + '. ' + (n ? 'Next: ' + n.site.name + ', ' + when(n) + '.' : 'It is on now.') + ' The board shows the way: J, then G.'), chips,
+        const clsRow = el('div', 'rw-status')
+        for (const k of Object.keys(CLASS_BRACKETS)) clsRow.append(h.chip('Class ' + k, drags.classWins(k) ? drags.classWins(k) + ' won' : '—'))
+        const sb = drags.sideBets
+        const kingLine = el('p', '', drags.stripKing ? 'Strip King perk active: ' + STRIP_KING_PERK.text : 'Beat all 8 rungs or win every Class D–S bracket to unlock Strip King (' + STRIP_KING_PERK.text + ').')
+        const betLine = el('p', '', 'Distance formats: 1/8 mile, 1/4 mile, and 1/2 mile (out-of-town strips). Pre-stage burnout (W+S) widens the green launch window. Side bets: ' + sb.won + ' won, ' + sb.lost + ' lost' + (sb.won + sb.lost ? ' (' + (sb.profit >= 0 ? '+' : '−') + money(abs(sb.profit)) + ')' : '') + '.')
+        return [el('p', '', 'Fridays in Simmonds Street, Saturdays on a long road out of town, from ' + OPENS + ':00 until ' + h.clockOf(CLOSES) + '. ' + (n ? 'Next: ' + n.site.name + ', ' + when(n) + '.' : 'It is on now.') + ' The board shows the way: J, then G.'), chips, kingLine, clsRow, betLine,
           el('p', '', 'Hold Space and W with the needle in the green, and let go of Space when the robot goes green. The gears change by themselves; press E in the green and it is quicker. The same start works at any red robot with two lanes: hold Space and W, and somebody may pull up.'), list]
       },
     }],

@@ -16,6 +16,7 @@
 // every car at once while the game loads.
 import { spec, whole } from './model.js'
 import { street, drive, makeCar } from './handling.js'
+import { sliderKey, cleanSliders } from './tunes.js'
 
 const { max, min, round, abs } = Math
 const DT = 1 / 120, KMH = 3.6
@@ -81,12 +82,25 @@ export const letterFor = (index) => CLASSES[FROM.findLastIndex((n) => index >= n
 
 // Only what changes the driving tells two builds apart: a livery is not driven again.
 const DRIVEN = ['vehicle', 'wing', 'engine', 'tyres', 'armour', 'casing', 'stage', 'turbo', 'gears', 'brakes', 'springs', 'weight', 'diff']
+const tuneOf = (b) => {
+  const sk = sliderKey(b?.sliders)
+  const ob = !!b?.overboost
+  const pk = typeof b?.perk === 'string' ? b.perk : ''
+  if (!sk && !ob && !pk) return null
+  return { sliders: cleanSliders(b?.sliders), overboost: ob, perk: pk }
+}
+const keyOf = (b) => {
+  const base = DRIVEN.map((k) => b[k] ?? 0).join()
+  const sk = sliderKey(b?.sliders), ob = b?.overboost ? 1 : 0, pk = typeof b?.perk === 'string' ? b.perk : ''
+  return sk || ob || pk ? `${base}|${sk}|${ob}|${pk}` : base
+}
+const streetFor = (b) => street(spec(b), tuneOf(b))
 const kept = new Map()
 export function measure(build) {
-  const b = whole(build), key = DRIVEN.map((k) => b[k] ?? 0).join()
+  const b = whole(build), key = keyOf(b)
   let m = kept.get(key)
   if (m) return m
-  const s = street(spec(b))
+  const s = streetFor(b)
   m = { top: flatOut(s), ...sprint(s), grip: pan(s) }
   m.index = scoreOf(m)
   m.letter = letterFor(m.index)
@@ -104,9 +118,9 @@ export const letterOf = (build) => measure(build).letter
 // The pull at every speed, from standing to flat out, as [km/h, m/s²]. The gaps of the gear changes are left out.
 const curves = new Map()
 export function curve(build) {
-  const b = whole(build), key = DRIVEN.map((k) => b[k] ?? 0).join()
+  const b = whole(build), key = keyOf(b)
   if (curves.has(key)) return curves.get(key)
-  const s = street(spec(b)), c = makeCar(0, 0, 0), out = []
+  const s = streetFor(b), c = makeCar(0, 0, 0), out = []
   let next = 4, last = 0
   for (let t = 0; t < 45 && next < 400; t += DT) {
     drive(c, FLAT, s, env, null)
@@ -118,6 +132,58 @@ export function curve(build) {
   if (curves.size > 60) curves.delete(curves.keys().next().value)
   curves.set(key, out)
   return out
+}
+
+// Interactive dyno pull simulation: runs the build from standing through every gear and records live
+// telemetry samples (speed, rpm, gear, pull m/s², power proxy kW, spool) for animated workshop dyno pulls.
+export function dynoPull(build, { maxSeconds = 18, stepSeconds = 0.12 } = {}) {
+  const b = whole(build), s = streetFor(b), c = makeCar(0, 0, 0)
+  const samples = []
+  let nextSample = 0, peakPower = { value: 0, kmh: 0, rpm: 0, gear: 1 }, peakPull = { value: 0, kmh: 0, gear: 1 }
+  let prevSpeed = 0, stallTime = 0
+  for (let t = 0; t <= maxSeconds; t += DT) {
+    drive(c, FLAT, s, env, null)
+    const kmh = c.speed * KMH
+    const pull = max(0, c.ax)
+    // Power proxy in approximate wheel-kW (assuming 1.25 t road-car reference mass: F*v / 1000 = 1.25 * a * v).
+    const power = round(1.25 * pull * c.speed * 10) / 10
+    if (c.shift < 0.22) {
+      if (power > peakPower.value) peakPower = { value: power, kmh: round(kmh), rpm: round(c.rpm * 100) / 100, gear: c.gear }
+      if (pull > peakPull.value) peakPull = { value: round(pull * 100) / 100, kmh: round(kmh), gear: c.gear }
+    }
+    if (t >= nextSample) {
+      samples.push({
+        t: round(t * 100) / 100,
+        kmh: round(kmh * 10) / 10,
+        rpm: round(c.rpm * 1000) / 1000,
+        gear: c.gear,
+        pull: round(pull * 100) / 100,
+        power,
+        spool: round(c.spool * 100) / 100,
+      })
+      nextSample += stepSeconds
+    }
+    if (t > 2 && abs(c.speed - prevSpeed) < 0.004) {
+      stallTime += DT
+      if (stallTime > 1.2) break
+    } else stallTime = 0
+    prevSpeed = c.speed
+  }
+  const m = measure(b)
+  const heatRisk = max(0, min(1, ((s.heatRate ?? 1) - 1) / 1.4))
+  return {
+    samples,
+    peakPower,
+    peakPull,
+    top: m.top,
+    t100: m.t100,
+    t402: m.t402,
+    trap: m.trap,
+    index: m.index,
+    letter: m.letter,
+    heatRisk: round(heatRisk * 100) / 100,
+    curve: curve(b),
+  }
 }
 
 const LINES = [
@@ -137,6 +203,6 @@ export function compare(a, b = a) {
   })
 }
 export function limited(build) {
-  const s = street(spec(whole(build)))
+  const s = streetFor(whole(build))
   return sprint({ ...s, acc: s.acc * 1.12 }).t100 > measure(build).t100 - 0.03
 }

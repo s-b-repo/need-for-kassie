@@ -63,6 +63,11 @@ export const GUN_LINES = {
 export const MAG = 15, CARRY = 90, BOX = 30, BOX_PRICE = 450, RELOAD = 1.8
 export const RANGE = 80 // metres a shot carries
 export const SCARE = 35 // metres: people this near a shot run
+export const WEAPON_MODS = {
+  suppressor: { id: 'suppressor', name: 'Suppressor', price: 8500, scareRadius: 12, callDelay: 12, desc: 'Cuts gunshot scare radius to 12 m and delays KSS patrol call-in.' },
+  extmag: { id: 'extmag', name: 'Extended Mag', price: 5500, mag: 24, carry: 120, desc: 'Expands magazine to 24 rounds and carry limit to 120.' },
+  ap: { id: 'ap', name: 'Tyre-Shredder / AP Rounds', price: 11000, armourCut: 0.6, solidHits: 4, toughHits: 3, normalHits: 1, desc: 'Armour-piercing rounds cut vehicle armour by 60% and shred solid Rhino & tough Kluis tyres.' },
+}
 // gunfx.js (Blender session) hit kinds, by the part a round hit. A miss: hit null, and gunfx.js endOf(from, aim).
 export const FX = { tyre: 'tyre', glass: 'glass', engine: 'metal', body: 'metal', person: 'person' }
 export const INCIDENT = 20 // seconds: shots closer together than this are one shooting on the docket
@@ -116,10 +121,29 @@ export function partOf({ u, v, L, W }) {
 }
 
 export function createGun({ storage = null, random = Math.random } = {}) {
-  let saved = { owned: false, ammo: 0 }
-  try { const v = JSON.parse(storage?.getItem(KEY) ?? 'null'); if (v) saved = { owned: !!v.owned, ammo: clamp(Math.floor(+v.ammo || 0), 0, CARRY) } } catch {}
+  const blankMods = () => ({ suppressor: false, extmag: false, ap: false })
+  let saved = { owned: false, ammo: 0, mods: blankMods(), ammoType: 'std' }
+  try {
+    const v = JSON.parse(storage?.getItem(KEY) ?? 'null')
+    if (v) {
+      const mods = {
+        suppressor: v.mods?.suppressor === true,
+        extmag: v.mods?.extmag === true,
+        ap: v.mods?.ap === true,
+      }
+      const maxC = mods.extmag ? WEAPON_MODS.extmag.carry : CARRY
+      saved = {
+        owned: !!v.owned,
+        ammo: clamp(Math.floor(+v.ammo || 0), 0, maxC),
+        mods,
+        ammoType: mods.ap && v.ammoType === 'ap' ? 'ap' : 'std',
+      }
+    }
+  } catch {}
+  const maxMag = () => (saved.mods.extmag ? WEAPON_MODS.extmag.mag : MAG)
+  const maxCarry = () => (saved.mods.extmag ? WEAPON_MODS.extmag.carry : CARRY)
   const save = () => { try { storage?.setItem(KEY, JSON.stringify(saved)) } catch {} }
-  let mag = min(MAG, saved.ammo), reloading = 0, spread = 0
+  let mag = min(maxMag(), saved.ammo), reloading = 0, spread = 0
   const wear = new Map(), downed = new Set(), unitsHit = new Set()
   let clock = 0, lastShot = -Infinity
   const stateOf = (id) => {
@@ -130,26 +154,56 @@ export function createGun({ storage = null, random = Math.random } = {}) {
     get owned() { return saved.owned },
     get ammo() { return saved.ammo },
     get mag() { return mag },
+    get maxMag() { return maxMag() },
+    get maxCarry() { return maxCarry() },
+    get mods() { return { ...saved.mods } },
+    get ammoType() { return saved.ammoType },
     get reloading() { return reloading > 0 },
-    give() { if (!saved.owned) { saved.owned = true; saved.ammo = max(saved.ammo, MAG * 2); mag = min(MAG, saved.ammo); save() } },
-    seize() { saved = { owned: false, ammo: 0 }; mag = 0; reloading = 0; save() },
+    setAmmoType(type) {
+      if (type === 'ap' && !saved.mods.ap) return false
+      saved.ammoType = type === 'ap' ? 'ap' : 'std'
+      save()
+      return true
+    },
+    buyMod(id, wallet) {
+      const m = WEAPON_MODS[id]
+      if (!m) return { ok: false, reason: 'unknown' }
+      if (!saved.owned) return { ok: false, reason: 'no-gun' }
+      if (saved.mods[id]) return { ok: false, reason: 'owned' }
+      if (!wallet?.spend?.(m.price, 'Weapon mod: ' + m.name)) return { ok: false, reason: 'cash', price: m.price }
+      saved.mods[id] = true
+      if (id === 'ap') saved.ammoType = 'ap'
+      if (id === 'extmag') mag = min(maxMag(), saved.ammo)
+      save()
+      return { ok: true, mod: m, paid: m.price }
+    },
+    grantMod(id) {
+      if (!WEAPON_MODS[id]) return false
+      saved.mods[id] = true
+      if (id === 'ap') saved.ammoType = 'ap'
+      if (id === 'extmag') mag = min(maxMag(), saved.ammo)
+      save()
+      return true
+    },
+    give() { if (!saved.owned) { saved.owned = true; saved.ammo = max(saved.ammo, MAG * 2); mag = min(maxMag(), saved.ammo); save() } },
+    seize() { saved = { owned: false, ammo: 0, mods: blankMods(), ammoType: 'std' }; mag = 0; reloading = 0; save() },
     buyAmmo(wallet) {
       if (!saved.owned) return { ok: false, cost: 0, reason: 'No gun to load' }
-      if (saved.ammo >= CARRY) return { ok: false, cost: 0, reason: 'You carry enough' }
+      if (saved.ammo >= maxCarry()) return { ok: false, cost: 0, reason: 'You carry enough' }
       if (!wallet || wallet.cash < BOX_PRICE || !wallet.spend(BOX_PRICE, 'Rounds')) return { ok: false, cost: BOX_PRICE, reason: 'Not enough cash' }
-      saved.ammo = min(CARRY, saved.ammo + BOX); save()
-      if (!mag) mag = min(MAG, saved.ammo)
+      saved.ammo = min(maxCarry(), saved.ammo + BOX); save()
+      if (!mag) mag = min(maxMag(), saved.ammo)
       return { ok: true, cost: BOX_PRICE }
     },
     frame(dt) {
       dt = max(0, +dt || 0)
       clock += dt
       spread = max(0, spread - dt * 2.5)
-      if (reloading > 0 && (reloading -= dt) <= 0) { reloading = 0; mag = min(MAG, saved.ammo); return [{ type: 'reload' }] }
+      if (reloading > 0 && (reloading -= dt) <= 0) { reloading = 0; mag = min(maxMag(), saved.ammo); return [{ type: 'reload' }] }
       return []
     },
     reload() {
-      if (reloading || mag >= min(MAG, saved.ammo) || !saved.ammo) return false
+      if (reloading || mag >= min(maxMag(), saved.ammo) || !saved.ammo) return false
       reloading = RELOAD
       return true
     },
@@ -159,6 +213,11 @@ export function createGun({ storage = null, random = Math.random } = {}) {
       if (reloading) return { shot: false, reason: 'reloading' }
       if (!mag) { if (saved.ammo) reloading = RELOAD; return { shot: false, reason: 'empty', news: [{ type: 'empty' }] } }
       mag--; saved.ammo--; save()
+      const suppressed = !!saved.mods.suppressor
+      const apOn = !!saved.mods.ap && saved.ammoType === 'ap'
+      const scareRadius = suppressed ? WEAPON_MODS.suppressor.scareRadius : SCARE
+      const callDelay = suppressed ? WEAPON_MODS.suppressor.callDelay : 0
+      const meta = { suppressed, scareRadius, callDelay, ammoType: apOn ? 'ap' : 'std' }
       // A shot from a moving car is wild; quick shots climb.
       const cone = (1.2 + min(4, abs(speed) / 8) + spread * 2.2) * PI / 180
       spread = min(3, spread + 0.8)
@@ -174,39 +233,55 @@ export function createGun({ storage = null, random = Math.random } = {}) {
       const charges = []
       if (clock - lastShot > INCIDENT) { charges.push('shooting'); unitsHit.clear() }
       lastShot = clock
-      if (!best) return { shot: true, aimed, hit: null, heat: 0, least: 0, charges, news }
+      if (!best) return { shot: true, aimed, hit: null, heat: 0, least: 0, charges, news, ...meta }
       const { t, r } = best
       // Where the round landed, for gunfx.js shot({ from, to, hit }).
       const at = { x: Math.round((x + sin(a) * r.d) * 100) / 100, z: Math.round((z - cos(a) * r.d) * 100) / 100 }
       if (t.person) {
-        if (downed.has(t.id)) return { shot: true, aimed, hit: null, heat: 0, least: 0, charges, news }
+        if (downed.has(t.id)) return { shot: true, aimed, hit: null, heat: 0, least: 0, charges, news, ...meta }
         downed.add(t.id)
         news.push({ type: 'down', id: t.id, unit: !!t.unit })
         charges.push(t.unit ? 'shot-officer' : 'shot-person')
-        return { shot: true, aimed, hit: { id: t.id, kind: 'person', part: 'person', fx: 'person', at, down: true, d: Math.round(r.d) }, heat: 1, least: t.unit ? 3 : 2, charges, news }
+        return { shot: true, aimed, hit: { id: t.id, kind: 'person', part: 'person', fx: 'person', at, down: true, d: Math.round(r.d) }, heat: 1, least: t.unit ? 3 : 2, charges, news, ...meta }
       }
       if (t.unit && !unitsHit.has(t.id)) { unitsHit.add(t.id); charges.push('shot-unit') }
       const p = partOf(r)
-      const hit = { id: t.id, kind: t.kind, part: p.part, fx: FX[p.part], at, wheel: p.wheel ?? null, d: Math.round(r.d), flat: false, disabled: false, bailed: false }
+      const hit = { id: t.id, kind: t.kind, part: p.part, fx: FX[p.part], at, wheel: p.wheel ?? null, d: Math.round(r.d), flat: false, disabled: false, bailed: false, pierced: false }
       const heat = t.unit ? 1 : 0, least = t.unit ? 3 : 0
       // Another player's car: that player's game decides what the shot did (struck()).
-      if (t.player) { hit.remote = true; return { shot: true, aimed, hit, heat: 0, least: 0, charges, news } }
+      if (t.player) { hit.remote = true; return { shot: true, aimed, hit, heat: 0, least: 0, charges, news, ...meta } }
       const s = stateOf(t.id)
-      if (s.disabled) return { shot: true, aimed, hit, heat, least, charges, news }
-      const armour = clamp(+t.armour || 0, 0, 1)
+      if (s.disabled) return { shot: true, aimed, hit, heat, least, charges, news, ...meta }
+      const rawArmour = clamp(+t.armour || 0, 0, 1)
+      const armour = apOn ? rawArmour * (1 - WEAPON_MODS.ap.armourCut) : rawArmour
+      const needTyre = apOn
+        ? (t.tyres === 'solid' ? WEAPON_MODS.ap.solidHits : t.tyres === 'tough' ? WEAPON_MODS.ap.toughHits : WEAPON_MODS.ap.normalHits)
+        : (t.tyres === 'tough' ? TOUGH_HITS : TYRE_HITS)
       if (p.part === 'tyre') {
-        if (t.tyres !== 'solid' && ++s.tyres[p.wheel] === (t.tyres === 'tough' ? TOUGH_HITS : TYRE_HITS)) { hit.flat = true; news.push({ type: 'tyre', id: t.id, wheel: p.wheel }) }
+        const canPop = t.tyres !== 'solid' || apOn
+        if (canPop) {
+          if (apOn && (t.tyres === 'solid' || t.tyres === 'tough')) hit.pierced = true
+          if (++s.tyres[p.wheel] === needTyre) { hit.flat = true; news.push({ type: 'tyre', id: t.id, wheel: p.wheel }) }
+        }
       } else if (p.part === 'engine') {
-        if (rnd() >= armour) { s.engine++; news.push({ type: 'engine', id: t.id }) }
+        if (rnd() >= armour) {
+          s.engine++
+          if (apOn && rawArmour >= 0.5) hit.pierced = true
+          news.push({ type: 'engine', id: t.id })
+        }
       } else if (p.part === 'glass') {
-        if (rnd() >= armour) { s.glass++; news.push({ type: 'glass', id: t.id }) }
+        if (rnd() >= armour) {
+          s.glass++
+          if (apOn && rawArmour >= 0.5) hit.pierced = true
+          news.push({ type: 'glass', id: t.id })
+        }
       }
-      const flats = s.tyres.filter((n) => n >= (t.tyres === 'tough' ? TOUGH_HITS : TYRE_HITS)).length
+      const flats = s.tyres.filter((n) => n >= needTyre).length
       if (s.engine >= ENGINE_HITS || flats >= 2) {
         s.disabled = hit.disabled = hit.bailed = true
         news.push({ type: 'disabled', id: t.id, kind: t.kind }, { type: 'bailed', id: t.id })
       }
-      return { shot: true, aimed, hit, heat, least, charges, news }
+      return { shot: true, aimed, hit, heat, least, charges, news, ...meta }
     },
     state: (id) => (wear.has(id) ? structuredClone(wear.get(id)) : null),
     forget(id) { wear.delete(id); downed.delete(id) },

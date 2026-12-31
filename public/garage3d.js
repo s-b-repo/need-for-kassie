@@ -20,7 +20,7 @@ const TURN = 0.22 // radians a second while nobody holds it
 const REST = 2.5 // seconds after a drag before it turns again
 const HERO_ANGLE = Math.PI - 0.62
 
-import { CAMERA_PRESETS, SHOWROOM_MOODS, showroomMoodById, cameraPresetById, lerpCameraPose } from './showroom.js'
+import { CAMERA_PRESETS, SHOWROOM_MOODS, WASH_DURATION, showroomMoodById, cameraPresetById, lerpCameraPose, wearToPreview } from './showroom.js'
 
 function choice() {
   try {
@@ -193,6 +193,20 @@ export async function createTurntable(host, { force = choice() } = {}) {
     rockRoll: 0,
     rockPitch: 0,
     revving: false,
+    dirt: 0,
+    dents: null,
+    wearFx: null,
+    wearParts: null,
+    washing: false,
+    washLeft: 0,
+    washStartDirt: 0,
+    detailShine: 0,
+  }
+  function applyCondition() {
+    if (!car) return
+    car.userData.dirt?.(ctrl.dirt)
+    car.userData.dents?.(ctrl.dents)
+    if (ctrl.wearFx) car.userData.wear?.(ctrl.wearFx, ctrl.wearParts)
   }
   function applyCamera() {
     camera.position.set(0, reachNow * camCur.elev, reachNow * camCur.dist)
@@ -227,7 +241,7 @@ export async function createTurntable(host, { force = choice() } = {}) {
     frame = 0
     if (!visible()) return
     const dt = last ? Math.min(0.1, (ms - last) / 1000) : 0
-    const fast = ctrl.revving || ctrl.backfire > 0.02 || ctrl.brights || angleGoal !== null
+    const fast = ctrl.revving || ctrl.backfire > 0.02 || ctrl.brights || ctrl.washing || angleGoal !== null
     if (dt && dt < (fast ? 1 / 62 : 1 / 32)) {
       // Thirty frames a second are plenty at rest; step up to 60 fps during live rev/backfire/camera slews.
       frame = requestAnimationFrame(draw)
@@ -235,6 +249,16 @@ export async function createTurntable(host, { force = choice() } = {}) {
     }
     last = ms
     const timeSec = ms / 1000
+    if (ctrl.washLeft > 0) {
+      ctrl.washLeft = Math.max(0, ctrl.washLeft - dt)
+      const p = 1 - ctrl.washLeft / WASH_DURATION
+      ctrl.dirt = ctrl.washStartDirt * Math.max(0, 1 - p)
+      ctrl.detailShine = 0.25 + 0.75 * p
+      if (ctrl.washLeft <= 0) { ctrl.dirt = 0; ctrl.washing = false; ctrl.detailShine = 1 }
+      car?.userData.dirt?.(ctrl.dirt)
+    } else if (ctrl.detailShine > 0) {
+      ctrl.detailShine = Math.max(0, ctrl.detailShine - dt * 0.14)
+    }
     if (!drag) {
       if (angleGoal !== null) {
         const diff = angleGoal - angle - Math.PI * 2 * Math.round((angleGoal - angle) / (Math.PI * 2))
@@ -263,11 +287,12 @@ export async function createTurntable(host, { force = choice() } = {}) {
       moodCur[k] += (moodGoal[k] - moodCur[k]) * mk
     }
     const flashBoost = ctrl.brights ? 0.35 : 0
-    key.intensity = moodCur.key + flashBoost
+    const shineBoost = ctrl.detailShine * 0.22
+    key.intensity = moodCur.key + flashBoost + shineBoost * 0.6
     hemi.intensity = moodCur.hemi
-    rim.intensity = moodCur.rim
+    rim.intensity = moodCur.rim + shineBoost
     fill.intensity = moodCur.fill + flashBoost * 0.4
-    scene.environmentIntensity = moodCur.env
+    scene.environmentIntensity = moodCur.env + shineBoost * 0.5
     // Keep setCoat(1, 0) indoors (below 1.08 rain-bead threshold & night=0); only enable wet sheen in explicit 'wet' mood.
     if (moodGoal.wet) setCoat(1.38, moodCur.night)
     else setCoat(1, 0)
@@ -391,6 +416,7 @@ export async function createTurntable(host, { force = choice() } = {}) {
           glowHex = rawGlow && rawGlow !== 'off' ? rawGlow : null
           if (glowHex) glowPool.material.color.set(glowHex)
           setCoat(1, 0)
+          applyCondition()
         }
         const number = plate && !model ? plate.text + plate.prov : ''
         if (number && number !== shownPlate) { car.userData.plate?.(plate.text, plate.prov); shownPlate = number }
@@ -415,7 +441,35 @@ export async function createTurntable(host, { force = choice() } = {}) {
       rest = REST
       wake()
     },
-    // Live showroom car state from showroom.js (rev rock, exhaust flame, headlights/hazards, animated glowMode).
+    // Live showroom grime/dent condition preview from carwear.js or explicit { dirt, dents, wear }.
+    setCondition({ dirt, dents, wear = null } = {}) {
+      if (wear) {
+        const p = wearToPreview(wear, { grime: dirt })
+        ctrl.dirt = p.dirt
+        ctrl.dents = dents !== undefined ? dents : p.dents
+        ctrl.wearFx = { smoke: (wear.oil ?? 1) <= 0.22 ? 0.45 : 0, wobble: 0, sag: wear.suspension ?? 0, windows: wear.windows ?? { left: false, right: false } }
+        ctrl.wearParts = wear
+      } else {
+        if (dirt !== undefined) ctrl.dirt = Math.max(0, Math.min(1, Number(dirt) || 0))
+        if (dents !== undefined) ctrl.dents = dents
+        ctrl.wearFx = null
+        ctrl.wearParts = null
+      }
+      ctrl.washing = false
+      ctrl.washLeft = 0
+      applyCondition()
+      wake()
+    },
+    // Animated showroom "Wash & Detail" preview: scrubs dirt to 0 and polishes studio rim sheen.
+    washAndDetail() {
+      ctrl.washStartDirt = ctrl.dirt
+      ctrl.washLeft = WASH_DURATION
+      ctrl.washing = true
+      ctrl.detailShine = 0.25
+      wake()
+      return { washing: true, duration: WASH_DURATION }
+    },
+    // Live showroom car state from showroom.js (rev rock, exhaust flame, headlights/hazards, animated glowMode, grime/dents).
     setControls(next = {}) {
       if (next.glowMode !== undefined) ctrl.glowMode = next.glowMode
       if (next.lights !== undefined) ctrl.lights = !!next.lights
@@ -428,6 +482,15 @@ export async function createTurntable(host, { force = choice() } = {}) {
       if (next.rockRoll !== undefined) ctrl.rockRoll = Number(next.rockRoll) || 0
       if (next.rockPitch !== undefined) ctrl.rockPitch = Number(next.rockPitch) || 0
       if (next.revving !== undefined) ctrl.revving = !!next.revving
+      if (next.dirt !== undefined && ctrl.washLeft <= 0) {
+        const d = Math.max(0, Math.min(1, Number(next.dirt) || 0))
+        if (d !== ctrl.dirt) { ctrl.dirt = d; car?.userData.dirt?.(d) }
+      }
+      if (next.dents !== undefined && next.dents !== ctrl.dents) {
+        ctrl.dents = next.dents
+        car?.userData.dents?.(ctrl.dents)
+      }
+      if (next.detailShine !== undefined && ctrl.washLeft <= 0) ctrl.detailShine = Math.max(0, Math.min(1, Number(next.detailShine) || 0))
       wake()
     },
     get canvas() {

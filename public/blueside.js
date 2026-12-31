@@ -49,14 +49,29 @@ export const PROBATION = 5
 // What makes Mokoena wonder: work for a crew, a run for a network or a load, being seen at it by a patrol, a bag of
 // evidence that came up short, a raid sold. A KSS job well done makes up for some of it, and so does a minister's
 // dossier on her desk (handylife.js).
-export const SUSPICION = { crew: 12, network: 8, seen: 20, bag: 15, tip: 25, duty: -6, dossier: -25 }
+export const SUSPICION = { crew: 12, network: 8, seen: 20, bag: 15, tip: 25, duty: -6, dossier: -25, patrol: -4 }
 export const WARN = 60, CALM = 30, COOL = 75
 // The end of it: stars, and a fine that takes at most half of what he has.
 export const STING = { stars: 4, fine: 6000 }
 // A bust in free roam that ends in court: one this big, or a docket this thick, and not more often than this.
 export const DOOR = { peak: 5, docket: 3, busts: 5, refused: 5000 }
 // What a network pays to hear of a raid, by rank, and the played seconds between two that are worth something.
-export const TIPS = { pay: [5000, 9000, 15000, 22000, 30000, 40000], wait: 1200 }
+export const TIPS = { pay: [5000, 9000, 15000, 22000, 30000, 40000], wait: 1200, rushBonus: 0.35 }
+export const TIP_NETWORKS = {
+  ghost: { id: 'ghost', name: 'Ghost Plates', path: 'syndicate' },
+  ledger: { id: 'ledger', name: 'The Ledger', path: 'inkabi' },
+}
+export const PATROL_PAY = {
+  speeder: { pay: 900, heatCool: 8, suspicion: -4 },
+  stolen: { pay: 1800, heatCool: 12, suspicion: -5 },
+  crime: { pay: 1400, heatCool: 10, suspicion: -5 },
+}
+export const KESTREL_LOANER = {
+  vehicle: 7,
+  name: 'KSS Ghost (Kestrel loaner)',
+  rank: 5,
+  build: { vehicle: 7, paint: 7, engine: 2, tyres: 1, boost: 2, armour: 1, glass: 1, glow: 0 },
+}
 // The way back: played seconds before anybody picks up the phone, and what it costs. Dearer every time.
 export const BACK = { failed: { wait: 2700, price: 8000 }, sting: { wait: 5400, price: 25000 }, most: 100000 }
 export const courtDoor = ({ peak = 0, docket = 0, joined = false, ended = false, chapters = 0, busts = DOOR.busts } = {}) =>
@@ -71,7 +86,7 @@ export const BLUE = {
     { title: 'Pursuit driver', jobs: 5, rate: 1.3, bonus: 9000, offers: ['kss-runner', 'kss-blood'], issue: ['bluelight'], perks: { docket: 0.6, scanner: true, chase: 1.4 } },
     { title: 'Kestrel', jobs: 9, rate: 1.5, bonus: 22000, offers: ['kss-raid', 'kss-chop'], perks: { docket: 0.5, scanner: true, chase: 1.6 } },
     { title: 'Tactical driver', jobs: 14, rate: 1.75, bonus: 50000, offers: ['kss-boss', 'kss-ledger'], perks: { docket: 0.4, scanner: true, chase: 2 } },
-    { title: 'Task force liaison', jobs: 20, rate: 2, bonus: 120000, perks: { docket: 0.3, scanner: true, chase: 2.5 } },
+    { title: 'Task force liaison', jobs: 20, rate: 2, bonus: 120000, perks: { docket: 0.3, scanner: true, chase: 2.5, kestrelLoaner: true } },
   ],
 }
 // The jobs, in world.js JOBS form (kind 'run': reach {place} by the pace; 'stop': ram the car to a
@@ -109,7 +124,7 @@ export function createBlueSide(storage = memory()) {
   // seconds; told: what plays or is said once; busts: since the last hearing; refused: offers turned down.
   let suspicion = 0, warned = false, ends = 0, over = '', endedAt = 0, lastTip = -1, told = [], busts = DOOR.busts, refused = 0, radio = true
   // did: how often each job was done. rests: played seconds at which a boss is out again, or the next bag moves.
-  let did = {}, rests = {}
+  let did = {}, rests = {}, patrols = 0, lastTipTarget = ''
   try {
     const s = JSON.parse(storage.getItem(key) ?? 'null')
     joined = !!s?.joined
@@ -129,12 +144,14 @@ export function createBlueSide(storage = memory()) {
     if (Number.isInteger(s?.busts)) busts = whole(s.busts)
     refused = whole(s?.refused)
     radio = s?.radio !== false
+    patrols = whole(s?.patrols)
+    lastTipTarget = s?.lastTipTarget === 'ghost' || s?.lastTipTarget === 'ledger' ? s.lastTipTarget : ''
     for (const id of ids) if (whole(s?.did?.[id])) did[id] = whole(s.did[id])
     for (const [what, at] of Object.entries(s?.rests ?? {}).slice(0, 20)) if (seconds(at)) rests[what] = at
   } catch {}
   const save = () => {
     try {
-      storage.setItem(key, JSON.stringify({ joined, jobs, fails, ended, how, cases, last, suspicion: Math.round(suspicion * 10) / 10, warned, ends, over, endedAt, lastTip, told, busts, refused, radio, did, rests }))
+      storage.setItem(key, JSON.stringify({ joined, jobs, fails, ended, how, cases, last, suspicion: Math.round(suspicion * 10) / 10, warned, ends, over, endedAt, lastTip, told, busts, refused, radio, did, rests, patrols, lastTipTarget }))
     } catch {}
     side.onchange?.()
   }
@@ -239,12 +256,33 @@ export function createBlueSide(storage = memory()) {
     keep: save,
     tipPay: () => TIPS.pay[rank()],
     tipIn: (played = 0) => (lastTip < 0 || played < lastTip ? 0 : Math.max(0, lastTip + TIPS.wait - played)),
-    tip(played = 0) {
+    get lastTipTarget() { return lastTipTarget },
+    tip(played = 0, opts = null) {
       if (!side.joined) return { ok: false, why: 'You do not drive for KSS' }
       if (side.tipIn(played) > 0) return { ok: false, why: 'No raid worth selling yet' }
-      const pay = side.tipPay()
+      const basePay = side.tipPay()
+      const netId = typeof opts === 'string' ? opts : opts?.network ?? null
+      const rush = !!(typeof opts === 'object' && opts?.rush)
+      const target = netId ? (TIP_NETWORKS[netId] ?? TIP_NETWORKS.ghost) : null
+      const rushBonus = rush ? Math.round((basePay * TIPS.rushBonus) / 10) * 10 : 0
+      const pay = basePay + rushBonus
       lastTip = seconds(played)
-      return { ok: true, pay, ...side.suspect('tip', { played }) }
+      if (target) lastTipTarget = target.id
+      const res = side.suspect('tip', { played })
+      return { ok: true, pay, basePay, rushBonus, target, standingGain: target ? (rush ? 12 : 8) : 0, ...res }
+    },
+    get patrols() { return patrols },
+    loanerAvailable: () => side.joined && rank() >= KESTREL_LOANER.rank,
+    patrolDone(kind = 'speeder', { played = 0 } = {}) {
+      if (!side.joined) return { ok: false, why: 'You do not drive for KSS' }
+      const spec = PATROL_PAY[kind] ?? PATROL_PAY.speeder
+      patrols = Math.min(9999, patrols + 1)
+      const was = suspicion
+      suspicion = Math.max(0, suspicion + spec.suspicion)
+      if (suspicion < CALM) warned = false
+      save()
+      const pay = Math.round((spec.pay * side.rate()) / 10) * 10
+      return { ok: true, kind, patrols, pay, heatCool: spec.heatCool, suspicion: side.suspicion, delta: Math.round(suspicion - was), played }
     },
     get busts() { return busts },
     // court: this one ended before the magistrate, so the count starts again.
@@ -278,16 +316,16 @@ export function createBlueSide(storage = memory()) {
       save()
       return cases
     },
-    summary: () => ({ joined: side.joined, ended, how, cases, last, jobs, rank: rank(), title: side.title(), rate: side.rate(), next: next(), probation: side.joined && jobs < PROBATION ? { left: PROBATION - jobs, fails } : null, top: BLUE.ranks.length - 1, suspicion: side.suspicion, refused }),
+    summary: () => ({ joined: side.joined, ended, how, cases, last, jobs, rank: rank(), title: side.title(), rate: side.rate(), next: next(), probation: side.joined && jobs < PROBATION ? { left: PROBATION - jobs, fails } : null, top: BLUE.ranks.length - 1, suspicion: side.suspicion, refused, patrols, kestrelLoaner: side.loanerAvailable() }),
     reset() {
       joined = warned = ended = false
-      jobs = fails = cases = suspicion = ends = endedAt = refused = 0
+      jobs = fails = cases = suspicion = ends = endedAt = refused = patrols = 0
       busts = DOOR.busts
       lastTip = -1
       told = []
       did = {}
       rests = {}
-      how = last = over = ''
+      how = last = over = lastTipTarget = ''
       save()
     },
   }

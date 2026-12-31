@@ -2,10 +2,10 @@
 // over the counter, the risk on the way, and the texts about a rival's runner. The front of a network works once it has
 // been found (networks.js). Key 4 beside one, as at any shop.
 import { ITEMS } from './inventory.js'
-import { COUNTERS, STALLS, SHOPS, CLEAN, FRESH, REST, LOOKS, TIP, createTrade } from './trade.js'
+import { COUNTERS, STALLS, SHOPS, CLEAN, FRESH, REST, LOOKS, TIP, BULK_MIN, BULK_BONUS, SHORTAGE_MULT, createTrade } from './trade.js'
 import { metres } from './jobkit.js'
 
-const { hypot, max, min, sin, cos, PI, floor } = Math
+const { hypot, max, min, sin, cos, PI, floor, ceil } = Math
 const NEAR = 20
 const ARROW = { up: '▲', down: '▼', steady: '·' }
 
@@ -15,7 +15,7 @@ export function createTradeLife(h) {
   const trade = createTrade(h.storage, { day: () => floor(+h.calendar.date / 864e5) || 0, played: () => h.played, standing: (id) => h.nets.standing(id),
     perk: (id) => (net()?.fence() ?? 0) + (id === 'cable' ? net()?.scale() ?? 0 : 0), cost: () => net()?.atCost?.() ?? false })
   const inv = () => h.nightOut?.inv
-  let look = 0, here = null, stall = null, told = '', restored = false, wake = 0, loot = null, carry = 0, next = 120, cleanTill = 0, fed = 0
+  let look = 0, here = null, stall = null, told = '', restored = false, wake = 0, loot = null, carry = 0, next = 120, cleanTill = 0, fed = 0, lastSpikeBucket = -1
   const overflow = {}
   // Preserve trade cargo that could not fit into the current car's boot so switching to a smaller car never wipes it.
   function mergedCargo() {
@@ -30,6 +30,12 @@ export function createTradeLife(h) {
   }
 
   const fronts = () => h.nets.fronts.filter((f) => COUNTERS[f.network] && h.nets.known(f.id) && !h.nets.list.find((n) => n.id === f.network).fronts.find((x) => x.id === f.id).raided)
+  const currentShortage = () => {
+    const list = fronts().map((f) => ({ id: f.id, network: f.network, suburb: f.suburb, label: f.label, x: f.x, z: f.z, f }))
+    const spike = trade.shortage(list)
+    trade.setShortage(spike)
+    return spike
+  }
   const free = () => !h.job && !h.mission && !h.bust && !h.travelling && !h.netSquad && h.chase.heat <= 0
   const far = (p) => hypot(p.x - car.x, p.z - car.z)
   const cargo = () => (h.job ? [] : inv()?.cargo() ?? [])
@@ -37,37 +43,60 @@ export function createTradeLife(h) {
 
   // ---- a counter -------------------------------------------------------------------------------------------------------------
   function sell(id, place, n = 1) {
-    let got = 0, k = 0
-    for (; k < n && inv().count(id); k++) { got += trade.price(id, place); inv().remove(id, 1); trade.sold(id) }
-    if (!k) return 0
-    h.pay(got, 'Sold: ' + ITEMS[id].name, 'crews')
+    const spike = currentShortage()
+    const have = inv().count(id), qty = min(have, max(0, floor(n)))
+    if (!qty) return { total: 0, bonus: 0, isBulk: false, qty: 0 }
+    const q = trade.bulkQuote(id, place, qty, { shortage: spike })
+    inv().remove(id, qty)
+    for (let k = 0; k < qty; k++) trade.sold(id)
+    h.pay(q.total, (q.isBulk ? 'Bulk sold: ' : 'Sold: ') + ITEMS[id].name, 'crews')
+    h.deeds?.add('trade-flip', qty)
+    if (q.isBulk) {
+      h.deeds?.add('trade-bulk')
+      h.showCallout?.('BULK BOOT ORDER!', `+30% smuggler bonus · ${money(q.total)}`, 'gold', 2.8)
+    }
     keepBoot(true)
-    return got
+    return { ...q, qty }
   }
-  const told_ = (id) => 'today ' + ARROW[trade.trend(id)] + ' ' + { up: 'up', down: 'down', steady: 'steady' }[trade.trend(id)] + (trade.full(id) ? '. They have enough of these' : '')
+  const told_ = (id, place, spike) => {
+    const isSpike = spike && spike.id === id && spike.place?.id === place.id
+    return (isSpike ? `SHORTAGE SPIKE ${SHORTAGE_MULT}× (${ceil(spike.left / 60)}m left)! · ` : '') + 'today ' + ARROW[trade.trend(id)] + ' ' + { up: 'up', down: 'down', steady: 'steady' }[trade.trend(id)] + (trade.full(id) ? '. They have enough of these' : '')
+  }
   function row(title, text, list, fn, off) { const b = button('', fn); b.append(el('strong', '', title), el('small', '', text), tags(list)); b.disabled = !!off; return b }
   function counter(f, word = '') {
+    const spike = currentShortage()
     const c = COUNTERS[f.network], place = { id: f.id, network: f.network }, room = inv().space(h.build.vehicle), sells = el('div', 'rw-group'), buys = el('div', 'rw-group'), box = el('div', 'rw-settings')
     sells.append(el('h3', '', 'What they take'))
     for (const id of c.buys) {
-      const n = inv().count(id), p = trade.price(id, place)
-      sells.append(row(ITEMS[id].name, told_(id), [['pay', money(p) + ' each'], ['', n ? n + ' in the boot' : 'none in the boot']], () => { const got = sell(id, place); counter(f, got ? money(got) + '. ' + ITEMS[id].short + ' gone.' : '') }, !n))
-      if (n > 1) sells.append(button('Sell all ' + n, () => { const got = sell(id, place, n); counter(f, money(got) + ' for the lot.') }))
+      const n = inv().count(id), p = trade.price(id, place, { shortage: spike }), isSpike = spike && spike.id === id && spike.place?.id === place.id
+      sells.append(row(ITEMS[id].name + (isSpike ? '  ·  1.55× SPIKE' : ''), told_(id, place, spike), [['pay', money(p) + ' each'], ['', n ? n + ' in the boot' : 'none in the boot']], () => {
+        const res = sell(id, place, 1)
+        counter(f, res.total ? money(res.total) + '. ' + ITEMS[id].short + ' gone.' : '')
+      }, !n))
+      if (n > 1) {
+        const bq = trade.bulkQuote(id, place, n, { shortage: spike })
+        sells.append(button(bq.isBulk ? `Bulk deliver all ${n} (+${Math.round(BULK_BONUS * 100)}% → ${money(bq.total)})` : `Sell all ${n} (${money(bq.total)})`, () => {
+          const res = sell(id, place, n)
+          counter(f, money(res.total) + (res.isBulk ? ` for the bulk boot (+${money(res.bonus)} smuggler bonus!).` : ' for the lot.'))
+        }))
+      }
     }
     const stock = trade.stock(place)
     buys.append(el('h3', '', stock.length ? 'What they have too much of' : 'They only buy'))
-    if (!stock.length) buys.append(el('p', '', 'Bring what your runs, your contracts and other people\'s runners leave in the boot.'))
+    if (!stock.length) buys.append(el('p', '', f.network === 'silk' ? 'Reach Trusted standing (30+) with Silk Purse to unlock wholesale parcel & brick supply.' : 'Bring what your runs, your contracts and other people\'s runners leave in the boot.'))
     for (const id of stock) {
-      const p = trade.ask(id, place), best = trade.best(id, fronts().filter((x) => x.id !== f.id).map((x) => ({ id: x.id, network: x.network, f: x }))), fits = inv().fits(id, 1, h.build.vehicle) && inv().count(id) < ITEMS[id].stack
+      const p = trade.ask(id, place), best = trade.best(id, fronts().filter((x) => x.id !== f.id).map((x) => ({ id: x.id, network: x.network, f: x })), { shortage: spike }), fits = inv().fits(id, 1, h.build.vehicle) && inv().count(id) < ITEMS[id].stack
       buys.append(row(ITEMS[id].name, best ? 'Fetches ' + money(best.price) + ' at the ' + best.place.f.label : 'You have not found anybody who takes it. Drive past more fronts', [['risk', money(p)], ['', ITEMS[id].size + ' of ' + room.free + ' free']], () => {
         if (!h.charge(p, ITEMS[id].name, 'goods')) return counter(f, 'You do not have ' + money(p) + '.')
         if (!inv().add(id, 1, h.build.vehicle)) { h.pay(p, 'Taken back', 'crews'); return counter(f, 'No room.') }
         trade.bought(id); keepBoot(true); carry += p; loot ??= { x: car.x, z: car.z, t: 0, sure: false }
-        counter(f, 'In the boot. If KSS looks in there, it is ' + ITEMS[id].short.toLowerCase() + ' without papers.')
+        const totalOf = inv().count(id)
+        counter(f, 'In the boot.' + (totalOf >= BULK_MIN ? ` ${totalOf} units loaded — Bulk Boot +30% ready (higher KSS search stakes)!` : ' If KSS looks in there, it is ' + ITEMS[id].short.toLowerCase() + ' without papers.'))
       }, !fits || h.wallet.cash < p))
     }
     box.append(sells, buys)
-    h.panel(name(f), [el('p', '', word || c.says), el('p', '', h.NET[f.network].name + '  ·  ' + h.nets.title(f.network) + '. The better they know you, the better the price.'), box, button('Back to the car', h.closePanel, 'rw-main')])
+    const spikeLine = spike ? `Live shortage: ${ITEMS[spike.id].name} paying ${SHORTAGE_MULT}× at ${spike.place.label || spike.place.suburb} (${ceil(spike.left / 60)}m left).` : ''
+    h.panel(name(f), [el('p', '', word || c.says), ...(spikeLine ? [el('p', '', spikeLine)] : []), el('p', '', h.NET[f.network].name + '  ·  ' + h.nets.title(f.network) + '. Deliver 4+ of one cargo at once for +30% Bulk Boot bonus.'), box, button('Back to the car', h.closePanel, 'rw-main')])
     h.$('panel').dataset.menu = 'empire'
   }
 
@@ -103,7 +132,7 @@ export function createTradeLife(h) {
         for (const { id, n: k } of items) { all += k; got += inv().add(id, k, h.build.vehicle) }
         keepBoot(true)
         h.netNews(h.nets.note('runner-hit', { network: n.id }))
-        const id = items[0].id, best = trade.best(id, fronts().map((f) => ({ id: f.id, network: f.network, f })))
+        const id = items[0].id, best = trade.best(id, fronts().map((f) => ({ id: f.id, network: f.network, f })), { shortage: currentShortage() })
         say(ITEMS[id].name + ', ' + got + (got < all ? ' of ' + all + ': the boot is full' : '') + '  ·  ' + (best ? money(best.price) + ' each at the ' + best.place.f.label : 'find somebody who takes it'), 7)
       } }).then((r) => { if (r !== 'started') say('Two-Hats: "He turned off. Another time."', 4) }) }, { label: 'Not today.' }] })
   }
@@ -117,6 +146,11 @@ export function createTradeLife(h) {
       }
     }
     const quiet = free() && !h.racing()
+    const spike = currentShortage()
+    if (quiet && spike && spike.bucket !== lastSpikeBucket && fronts().length >= 2) {
+      lastSpikeBucket = spike.bucket
+      say(`Shortage whisper: ${ITEMS[spike.id].short} paying ${SHORTAGE_MULT}× at ${spike.place.suburb || spike.place.label} (15m)`, 5, { key: 'trade-spike' })
+    }
     here = quiet ? fronts().map((f) => ({ f, d: far(f) })).filter((o) => o.d < NEAR).sort((a, b) => a.d - b.d)[0]?.f ?? null : null
     stall = quiet && !here ? h.traders.near?.(car.x, car.z, 9, Object.keys(STALLS)) ?? null : null
     const at = here?.id ?? (stall && stall.kind + stall.x)
@@ -128,16 +162,21 @@ export function createTradeLife(h) {
       keepBoot(false)
       if (!inv().cargo().length) { loot = null; carry = 0 }
     }
-    // Goods bought at a back door are talked about: a patrol may want to look.
+    // Goods bought at a back door are talked about: a patrol may want to look. Bulk loads raise the stakes.
     if (loot && !loot.sure && quiet && hypot(car.x - loot.x, car.z - loot.z) > 900) {
       loot.sure = true
-      if (h.random() < min(0.45, carry / 60000 + 0.08)) { h.chase.raise(1, 1); say('Somebody saw the boot go down. A patrol wants a look: lose it', 5, { level: 'alarm' }) }
+      const hasBulk = inv().cargo().some((c) => c.n >= BULK_MIN)
+      if (h.random() < min(0.6, carry / 60000 + 0.08 + (hasBulk ? 0.15 : 0))) {
+        h.chase.raise(1, 1)
+        say(hasBulk ? 'Bulk boot spotted leaving the yard! Patrol wants a search: lose them' : 'Somebody saw the boot go down. A patrol wants a look: lose it', 5, { level: 'alarm' })
+      }
     }
     if (quiet && (next -= dt) <= 0) next = tip() ? TIP.every : 30
   }
 
   return {
     trade, fronts,
+    shortage: currentShortage,
     get washed() { return h.played < cleanTill ? FRESH : 0 },
     get figure() { return LOOKS[trade.look % LOOKS.length] },
     frame(dt) { if ((look += dt) >= 0.25) { slow(look); look = 0 } },
@@ -152,7 +191,7 @@ export function createTradeLife(h) {
       const place = { id, shop: kind }
       return (SHOPS[kind]?.ids ?? []).filter((x) => inv().count(x)).map((x) => ({
         label: 'Sell: ' + ITEMS[x].name + '  ×' + inv().count(x), note: ARROW[trade.trend(x)] + ' ' + money(trade.price(x, place)), about: 'Today ' + money(trade.price(x, place)) + ', ' + { up: 'up', down: 'down', steady: 'steady' }[trade.trend(x)] + (trade.full(x) ? '. They have enough of these.' : '.'),
-        pick() { const got = sell(x, place); again(got ? 'Sold: ' + ITEMS[x].name + ', ' + money(got) + '.' : 'No.') },
+        pick() { const res = sell(x, place, 1); again(res.total ? 'Sold: ' + ITEMS[x].name + ', ' + money(res.total) + '.' : 'No.') },
       }))
     },
     // The man at the hatch.
@@ -163,24 +202,36 @@ export function createTradeLife(h) {
       })
     },
     map(g, { X, Y }) {
-      const have = cargo()
-      if (!have.length) return
+      const have = cargo(), spike = currentShortage()
       const list = fronts().map((f) => ({ id: f.id, network: f.network, f }))
+      if (!have.length && !spike) return
       g.save()
       g.font = '700 12px Space, sans-serif'
       g.lineWidth = 4; g.strokeStyle = '#0a111b'; g.fillStyle = '#7dffb5'
       const at = new Map()
-      for (const { id } of have) { const b = trade.best(id, list); if (b) at.set(b.place.f, [...(at.get(b.place.f) ?? []), ITEMS[id].short + ' ' + money(b.price)]) }
+      for (const { id } of have) { const b = trade.best(id, list, { shortage: spike }); if (b) at.set(b.place.f, [...(at.get(b.place.f) ?? []), ITEMS[id].short + ' ' + money(b.price)]) }
       for (const [f, words] of at) { const x = X(f.x) + 9, y = Y(-f.z) - 9, text = words.join('  ·  '); g.strokeText(text, x, y); g.fillText(text, x, y) }
+      if (spike?.place?.f) {
+        g.fillStyle = '#ffd166'
+        const sf = spike.place.f, sx = X(sf.x) + 9, sy = Y(-sf.z) + 14
+        const txt = `1.55× ${ITEMS[spike.id].short}`
+        g.strokeText(txt, sx, sy); g.fillText(txt, sx, sy)
+      }
       g.restore()
     },
     papers: () => [{ tab: 'Trade', at: 52, body() {
+      const spike = currentShortage()
       const list = fronts().map((f) => ({ id: f.id, network: f.network, f })), out = [], have = Object.fromEntries((inv()?.cargo() ?? []).map((c) => [c.id, c.n]))
-      out.push(el('p', '', 'The networks\' fronts buy and sell at the back: drive past one to find it, stop beside it and press 4. Prices change with the day. What you bring too much of fetches less for a while.'))
+      out.push(el('p', '', 'The networks\' fronts buy and sell at the back: drive past one to find it, stop beside it and press 4. Prices change with the day, shortage spikes pay 1.55× for 15 minutes, and delivering 4+ units in one boot adds a +30% Bulk Boot bonus.'))
+      if (spike) {
+        const sr = el('div', 'rw-line open')
+        sr.append(el('span', '', `Shortage spike: ${ITEMS[spike.id].name}`), el('b', '', `${SHORTAGE_MULT}× · ${ceil(spike.left / 60)}m`), el('small', '', `${spike.place.label || spike.place.suburb}, ${metres(far(spike.place.f ?? spike.place))}`))
+        out.push(sr, button('Sat-nav to shortage spike', () => { h.closePanel(); const p = spike.place.f ?? spike.place; h.setGps(p.label || p.suburb, p.x, p.z) }))
+      }
       const ids = [...new Set(Object.values(COUNTERS).flatMap((c) => c.buys))].sort((a, b) => !!have[b] - !!have[a])
       for (const id of ids) {
-        const b = trade.best(id, list), r = el('div', 'rw-line')
-        r.append(el('span', '', ITEMS[id].name + (have[id] ? '  ·  ' + have[id] + ' in the boot' : '')), el('b', '', b ? money(b.price) + ' ' + ARROW[trade.trend(id)] : 'nobody yet'), el('small', '', b ? b.place.f.label + ', ' + metres(far(b.place.f)) + (trade.full(id) ? '. They have enough of these' : '') : 'You have found no front that takes it: ' + Object.entries(COUNTERS).filter(([, c]) => c.buys.includes(id)).map(([n]) => h.NET[n].name).join(' or ')))
+        const b = trade.best(id, list, { shortage: spike }), r = el('div', 'rw-line')
+        r.append(el('span', '', ITEMS[id].name + (have[id] ? '  ·  ' + have[id] + ' in the boot' + (have[id] >= BULK_MIN ? ' (Bulk +30%!)' : '') : '')), el('b', '', b ? money(b.price) + ' ' + ARROW[trade.trend(id)] : 'nobody yet'), el('small', '', b ? b.place.f.label + ', ' + metres(far(b.place.f)) + (trade.full(id) ? '. They have enough of these' : '') : 'You have found no front that takes it: ' + Object.entries(COUNTERS).filter(([, c]) => c.buys.includes(id)).map(([n]) => h.NET[n].name).join(' or ')))
         out.push(r)
         if (b && have[id]) out.push(button('Sat-nav there', () => { h.closePanel(); h.setGps(b.place.f.label, b.place.f.x, b.place.f.z) }))
       }

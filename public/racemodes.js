@@ -77,7 +77,29 @@ export function raceOrder(list, { time, len, early = false }) {
 
 // A third of the car's damage bar breaks the whole load.
 export const GLASS = 1 / 3
+export const GLASS_PANES = 12
 export const glassLeft = (harm) => clamp(1 - max(0, harm || 0) / GLASS, 0, 1)
+
+// Visual fragility & shake meter snapshot for Loaded run (raceday.js).
+export function glassState(harm, { jolt = 0, speed = 0 } = {}) {
+  const left = glassLeft(harm)
+  const panes = Math.round(left * GLASS_PANES)
+  const pct = Math.round(left * 100)
+  const shake = clamp((Number(jolt) || 0) + (left < 1 && speed > 30 ? (speed - 30) * 0.008 : 0), 0, 1)
+  const cracks = left <= 0 ? 4 : left < 0.25 ? 3 : left < 0.5 ? 2 : left < 0.8 ? 1 : 0
+  const status = cracks === 4 ? 'smashed' : cracks === 3 ? 'shattering' : cracks === 2 ? 'cracked' : shake > 0.35 ? 'rattling' : 'intact'
+  const warning = cracks === 4
+    ? 'LOAD SHATTERED'
+    : cracks === 3
+      ? 'LAST PANES!'
+      : cracks === 2
+        ? 'CRACKS SPREADING'
+        : shake > 0.35
+          ? 'GLASS RATTLING'
+          : ''
+  const pips = '▮'.repeat(panes) + '▯'.repeat(GLASS_PANES - panes)
+  return { left, pct, panes, total: GLASS_PANES, cracks, shake: Math.round(shake * 100) / 100, status, warning, pips }
+}
 
 // What two drivers put up. Never more than half of what is in the wallet, so a lost wager is a bad evening and not
 // the end of the road. A stronger rival gives better odds, and three wins in a game day is when people stop taking
@@ -85,8 +107,34 @@ export const glassLeft = (harm) => clamp(1 - max(0, harm || 0) / GLASS, 0, 1)
 export const STAKES = [500, 1000, 2500, 5000, 10000, 20000]
 export const ODDS = { street: 0.6, pro: 1, expert: 1.5, legend: 2 }
 export const WAGERS_A_DAY = 3
+export const RAISE_MULTS = [1, 1.5, 2]
 export const stakes = (cash) => STAKES.filter((n) => n <= (cash || 0) / 2)
-export const wagerPay = (stake, difficulty) => stake + Math.round((stake * (ODDS[difficulty] ?? 1)) / 10) * 10
+export const wagerPay = (stake, difficulty, { raiseLevel = 0 } = {}) => {
+  const bonus = raiseLevel >= 2 ? 0.2 : raiseLevel === 1 ? 0.1 : 0
+  return stake + Math.round((stake * ((ODDS[difficulty] ?? 1) + bonus)) / 10) * 10
+}
+// Counter-Raise in Wager mode: escalates stake 1.5x or 2x (capped at 75% of wallet) with rival trash-talk & better odds.
+export function counterRaise(baseStake, cash, { difficulty = 'pro', level = 1 } = {}) {
+  const step = clamp(floor(level), 0, RAISE_MULTS.length - 1)
+  const cap = floor(((cash || 0) * 0.75) / 100) * 100
+  const raw = Math.round((baseStake * RAISE_MULTS[step]) / 100) * 100
+  const stake = step === 0 ? baseStake : min(cap, raw)
+  const canRaise = step > 0 && stake > baseStake && stake <= (cash || 0)
+  const back = wagerPay(canRaise ? stake : baseStake, difficulty, { raiseLevel: canRaise ? step : 0 })
+  const lines = [
+    '',
+    '“That all? Put another ' + (stake - baseStake) + ' on the bonnet and let us race properly.”',
+    '“Double down then! Winner takes the whole boot — no crying at the finish.”',
+  ]
+  return {
+    level: canRaise ? step : 0,
+    stake: canRaise ? stake : baseStake,
+    extra: canRaise ? stake - baseStake : 0,
+    back,
+    canRaise,
+    rivalLine: canRaise ? lines[step] : '',
+  }
+}
 
 // ---- the race of the day ------------------------------------------------------------------------
 // Six a day, four hours of the game's clock each (ten minutes of play). The first win of a game day pays double.

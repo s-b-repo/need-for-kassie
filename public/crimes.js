@@ -44,6 +44,28 @@ export const HELP = 9, HELPING = 1.6 // metres from whoever was robbed, and seco
 export const LOST = 240 // metres at which it is left behind
 export const RANKS = [[0, 'Just driving past'], [3, 'Good Samaritan'], [10, 'Street guardian'], [25, 'One-car neighbourhood watch'], [60, 'The one skelms warn each other about']]
 export const rankOf = (n) => RANKS.filter(([at]) => n >= at).length - 1
+export const ROADSIDE_PATCH_CD = 180
+export const ROADSIDE_PATCH_HEAL = 0.35
+export const HERO_PERKS = [
+  { rank: 1, rankNumber: 2, id: 'roadsidePatch', title: 'Grateful Mechanic', desc: 'Free roadside patch (restores 35% body damage every 3 min).' },
+  { rank: 2, rankNumber: 3, id: 'dispatchAlerts', title: 'Neighbourhood Dispatch', desc: 'Live neighbourhood crime-watch alerts and armed getaway callouts.' },
+  { rank: 3, rankNumber: 4, id: 'courtWitness', title: 'Court Character Witness', desc: '+15 magistrate points via Hero Reference Letters in court.' },
+  { rank: 4, rankNumber: 5, id: 'shopDiscount', title: 'Kasi Protector', desc: '10% Kasi Protector discount at workshops, parts and crew stores.' },
+]
+export function heroPerks(stoppedOrRank = 0, { isRank = false } = {}) {
+  const rank = isRank ? max(0, min(RANKS.length - 1, floor(+stoppedOrRank || 0))) : rankOf(max(0, floor(+stoppedOrRank || 0)))
+  const unlocked = HERO_PERKS.filter((p) => rank >= p.rank)
+  return {
+    rank,
+    rankNumber: rank + 1,
+    title: RANKS[rank][1],
+    roadsidePatch: rank >= 1,
+    dispatchAlerts: rank >= 2,
+    courtWitness: rank >= 3 ? 15 : 0,
+    shopDiscount: rank >= 4 ? 0.1 : 0,
+    unlocked,
+  }
+}
 const ACT = { still: 0, phone: 1, talk: 2, fold: 3, film: 4, dance: 5, point: 6, shock: 7 }
 const ANY = ['man', 'worker', 'woman', 'lady', 'youth', 'locs', 'strong', 'heavy', 'scrawny', 'hoodie', 'braids']
 
@@ -99,6 +121,12 @@ export const CRIMES = {
     lines: { victim: ['That’s my TV! The match starts at three!', 'And they took the remote!', 'Voetsek with my flat screen!'], crook: ['I’m the repair man!', 'It’s going to a better home!', 'You weren’t even watching it!'] },
     lost: 'The television is gone', saved: 'The television is going home',
   },
+  getaway: {
+    title: 'Armed getaway', time: 14, car: true, flee: 'car', armed: true, pay: [2200, 3600],
+    cast: [['victim', 0.6, 0.5, 'crook1', 'shock', ANY], ['crook1', 0.4, -0.6, 'victim', 'point', ANY], ['crook2', 1.6, -3.1, 'car', 'point', ANY]],
+    lines: { victim: ['They took the shop cash box!', 'Watch out — they are armed!', 'Stop that car!'], crook: ['Floor it! Floor it!', 'Back off or we shoot!', 'Lose this hero!'] },
+    lost: 'The armed getaway crew escaped', saved: 'Armed getaway stopped',
+  },
 }
 const RUNS = ['The hooter! It’s the hooter! Run!', 'Leave it! LEAVE IT!', 'Too much noise! Go, go!', 'I told you today was a bad day!', 'My mother is going to hear about this!']
 const STAYS = ['Hoot somewhere else!', 'Mind your own business!', 'Drive on, hero!', 'You didn’t see anything!']
@@ -116,7 +144,7 @@ export const SPOKEN = {
 }
 
 export function createCrimes({ scene, city, ground, random = Math.random, walkers, bubbles, buildCar = null, looks = () => ({}), storage = null, say = () => {}, pay = () => {}, cue = () => {}, thing = loot } = {}) {
-  let wait = 25, car = null, stopped = 0, helped = 0, serial = 0
+  let wait = 25, car = null, stopped = 0, helped = 0, serial = 0, lastPatchAt = -Infinity, clock = 0
   const live = [], bag = [], marks = []
   // Who is who, over their heads: red for a crook, green for whoever needs help.
   const cone = new THREE.ConeGeometry(0.17, 0.34, 4).rotateX(PI), paint = { red: new THREE.MeshBasicMaterial({ color: 0xff3b30, toneMapped: false }), green: new THREE.MeshBasicMaterial({ color: 0x35d07f, toneMapped: false }) }
@@ -263,8 +291,18 @@ export function createCrimes({ scene, city, ground, random = Math.random, walker
   // The stolen car: along its street, on at every corner, faster than is wise.
   function drive(c, dt) {
     const r = c.ride
-    r.v = min(15, r.v + 3.2 * dt)
+    const topV = c.def.armed ? 20 : 15
+    const accel = c.def.armed ? 4.5 : 3.2
+    r.v = min(topV, r.v + accel * dt)
     r.s += r.dir * r.v * dt
+    if (c.def.armed && car && hypot(r.x - car.x, r.z - car.z) < 55) {
+      c.shotIn = (c.shotIn ?? 2.2) - dt
+      if (c.shotIn <= 0) {
+        c.shotIn = 2.6
+        cue('crime-shots', { x: r.x, z: r.z, id: c.id })
+        say('Warning shots from the getaway car! Ram them off the road', 3)
+      }
+    }
     if (r.s < 0 || r.s > r.e.len) {
       const node = city.nodes.get(r.s < 0 ? r.e.a : r.e.b), next = node?.edges.filter((q) => q !== r.e && !q.dead && q.kind <= 7 && !(q.flags & 4)) ?? []
       if (!next.length) { r.s = max(0, min(r.e.len, r.s)); r.dir *= -1; r.v = 2 }
@@ -327,14 +365,54 @@ export function createCrimes({ scene, city, ground, random = Math.random, walker
   const api = {
     live,
     get state() { const r = rankOf(stopped); return { stopped, helped, rank: r, title: RANKS[r][1], next: RANKS[r + 1]?.[0] ?? null } },
+    get perks() { return heroPerks(stopped) },
+    discount(price) {
+      const p = max(0, Number(price) || 0)
+      const rate = heroPerks(stopped).shopDiscount
+      return rate > 0 ? Math.round(p * (1 - rate)) : p
+    },
+    useRoadsidePatch(targetCar, nowSec = clock) {
+      if (!heroPerks(stopped).roadsidePatch) return { ok: false, reason: 'rank' }
+      if (!targetCar) return { ok: false, reason: 'car' }
+      const left = max(0, lastPatchAt + ROADSIDE_PATCH_CD - nowSec)
+      if (left > 0) return { ok: false, reason: 'cooldown', wait: Math.ceil(left) }
+      const before = max(0, min(1, +targetCar.damage || 0))
+      if (before <= 0.01) return { ok: false, reason: 'clean' }
+      targetCar.damage = max(0, Number((before - ROADSIDE_PATCH_HEAL).toFixed(3)))
+      lastPatchAt = nowSec
+      const healed = Number((before - targetCar.damage).toFixed(3))
+      say('Grateful mechanic patched your car at the kerb for free!', 4)
+      cue('repair')
+      return { ok: true, healed, damage: targetCar.damage }
+    },
+    dispatchAlert(fromCar = car) {
+      if (!heroPerks(stopped).dispatchAlerts) return { ok: false, reason: 'rank' }
+      if (live.length) {
+        const c = live[0]
+        return { ok: true, existing: true, id: c.id, title: c.def.title, x: c.x, z: c.z }
+      }
+      if (!fromCar) return { ok: false, reason: 'car' }
+      const a = (fromCar.h ?? 0) + (random() - 0.5) * 0.8, d = 95 + random() * 65
+      const pool = rankOf(stopped) >= 2 ? ['getaway', 'hijack', 'cable', 'mugging'] : ['hijack', 'mugging', 'wheels']
+      const c = setOut(pick(pool), fromCar.x + sin(a) * d, fromCar.z - cos(a) * d)
+      if (!c) return { ok: false, reason: 'no-spot' }
+      c.told = true
+      say('Neighbourhood Watch dispatch: ' + c.def.title + ' reported ahead!', 5)
+      cue('crime', { id: c.id, dispatch: true })
+      return { ok: true, existing: false, id: c.id, title: c.def.title, x: c.x, z: c.z, crime: c }
+    },
     // Going after them just now: what the police let pass.
     get after() { return live.some((c) => c.told && (c.phase !== 'over' || c.t < 4) && (c.ride?.moving ? hypot(c.ride.x - car.x, c.ride.z - car.z) < 120 : hypot(c.x - car.x, c.z - car.z) < 90)) },
     spawn(id, x = car?.x, z = car?.z) { return setOut(id, x, z) },
     frame(dt, ctx) {
       car = ctx.car
+      clock += max(0, +dt || 0)
       if (!ctx.busy && !live.length && (wait -= dt * (ctx.often ?? 1)) <= 0) {
         wait = 1.5
-        if (!bag.length) { const all = Object.keys(CRIMES); while (all.length) bag.push(all.splice(floor(random() * all.length) % all.length, 1)[0]) }
+        if (!bag.length) {
+          const all = Object.keys(CRIMES).filter((id) => id !== 'getaway' || rankOf(stopped) >= 2)
+          while (all.length) bag.push(all.splice(floor(random() * all.length) % all.length, 1)[0])
+        }
         const a = (car.h ?? 0) + (random() - 0.5) * 1.1, d = 85 + random() * 70
         const c = setOut(bag[0], car.x + sin(a) * d, car.z - cos(a) * d)
         if (c && hypot(c.x - car.x, c.z - car.z) < 45) { for (const p of [...c.crooks, c.victim]) vanish(p); c.crooks = []; c.victim = null; strike(c) } // not out of thin air

@@ -6,7 +6,8 @@
 // door one after the other for as long as the taxi stands there, a hoot brings one more, and driving off starts the
 // trip. At the kerb (key 1 on the job board) the few people who wait there get in and the way is chosen for them. On
 // the road they call their stops, pass money forward, put up a hand at the kerb, and say what they think of the driving.
-import { createTaxi, createTrip, cleanRanks, lineEnds, routesOf, signTo, flow, waiting, anybody, fareFor, charterOf, charterPay, TYPES, SIGNS, SEATS, MOST, ENOUGH, REACH, CHANGE, PERMIT, FINES, LADDER } from './taxi.js'
+import { createTaxi, createTrip, cleanRanks, lineEnds, routesOf, expressRoutes, expressFare, fuelSurcharge, signTo, flow, waiting, anybody, fareFor, charterOf, charterPay, charterRiderType, TYPES, SIGNS, SEATS, MOST, ENOUGH, REACH, CHANGE, PERMIT, FINES, LADDER } from './taxi.js'
+import { priceOn } from './fuel.js'
 import { planWay, onward, kerbAt, landing, land, ruler } from './taxiway.js'
 import { createTongue } from './taxitalk.js'
 import { createTaxiPeople } from './taxipeople.js'
@@ -34,7 +35,7 @@ const ON = 10 // metres past the middle of a rank that the taxi stands, clear of
 const ONCE = new Set(['song', 'radio', 'asleep', 'flying']) // said once a trip, or it is a nag
 const YELLOW = '#ffce38', MINT = '#31eac4'
 const wrap = (a) => a - 2 * PI * round(a / (2 * PI))
-const seatsOf = (type) => TYPES[type]?.seats ?? 1
+const baseSeatsOf = (type) => TYPES[type]?.seats ?? 1
 
 export function createTaxiWork(h) {
   const { car, city, chase, prompts, random, el, button, money } = h
@@ -42,9 +43,12 @@ export function createTaxiWork(h) {
   // The points of the pack itself, and of those added to it (world.js, places.json) only the taxi ranks: every line of
   // these was planned once over the real streets.
   const { places, mapped = h.manifest.pois } = h.manifest, pois = mapped.concat(h.manifest.pois.filter((p) => p[1] === 'rank' && !mapped.includes(p)))
-  const ranks = cleanRanks(pois, places), ends = lineEnds(ranks, pois, places), known = new Map(), kerbs = new Map(), left = new Map()
+  const ranks = cleanRanks(pois, places), ends = lineEnds(ranks, pois, places), expresses = expressRoutes(ranks), known = new Map(), kerbs = new Map(), left = new Map()
   const byId = new Map(ranks.map((r) => [r.id, r])), marshal = contacts.marshal
   const linesOf = (r) => { if (!known.has(r.id)) known.set(r.id, routesOf(r, ends)); return known.get(r.id) }
+  const expressFrom = (r) => (r ? expresses.filter((e) => e.from === r.id) : expresses)
+  const surcharge = () => { try { return fuelSurcharge(priceOn(h.calendar.date)) } catch { return 0 } }
+  const seatsOf = (type) => (type === 'trader' && writer?.dress?.rack ? 1 : baseSeatsOf(type))
   const far = (p) => hypot(p.x - car.x, p.z - car.z)
   const plan = (from, to) => feud.plan(from, to)
   const inTaxi = () => h.build.vehicle === TAXI
@@ -99,13 +103,18 @@ export function createTaxiWork(h) {
     const r = post.rank, n = queueAt(r), owner = feud.say(r)
     if (h.gps?.name === r.name) h.clearGps()
     if (feud.closed(r)) { hush = true; return feud.refused(r) }
+    const sur = surcharge(), fareMul = feud.fareAt(r)
+    const exp = taxi.long ? expressFrom(r) : []
     prompts.ask({
       id: 'taxi-line', who: marshal.name, colour: marshal.colour, seconds: 30, wait: 6,
-      text: r.name + (owner ? '  ·  ' + owner : '') + '. ' + n + (n === 1 ? ' person waits' : ' people wait') + '. Which line, driver?',
+      text: r.name + (owner ? '  ·  ' + owner : '') + '. ' + n + (n === 1 ? ' person waits' : ' people wait') + (sur ? '  ·  petrol hike +R' + sur : '') + '. Which line, driver?',
       options: linesOf(r).map((l) => ({
-        label: l.name, side: 'hustle', note: l.length === 'long' && !taxi.long ? 'For a ' + LADDER[1].name : round(roadOf(l) / 1000) + ' km  ·  ' + money(2 * round((fareFor(roadOf(l)) * feud.fare) / 2)),
+        label: l.name, side: 'hustle', note: l.length === 'long' && !taxi.long ? 'For a ' + LADDER[1].name : round(roadOf(l) / 1000) + ' km  ·  ' + money(2 * round((fareFor(roadOf(l), { surcharge: sur }) * fareMul) / 2)),
         can: () => l.length !== 'long' || taxi.long, fn: () => { take(l) },
-      })),
+      })).concat(exp.slice(0, 1).map((e) => ({
+        label: e.label, side: 'heart', note: round((e.straight * 1.35) / 1000) + ' km  ·  ' + money(round(expressFare(e.straight * 1.35, e.fareMult, sur) * fareMul)),
+        fn: () => { take(e) },
+      }))),
       pass: () => { hush = true; return 'Hoot when you want a load.' },
     })
     if (!painter && taxi.trips > 2 && writer.news(r)) { painter = true; h.say('A signwriter works at this rank: slogans, sound and seats  ·  J, Taxi', 7) }
@@ -160,12 +169,12 @@ export function createTaxiWork(h) {
     h.job.talk = talk
     return load
   }
-  // The load of a rank.
+  // The load of a rank (standard or Inter-City Express corridor).
   function take(l) {
     if (!post || !free() || !inTaxi() || feud.closed(post.rank)) return
-    begin({ kind: 'rank', phase: 'loading', rank: post.rank, kerb: post.kerb, line: l, stock: queueAt(post.rank), fresh: 0, gap: 0.6, hoots: 0 }, post.rank.name, 'Load for ' + l.name)
+    begin({ kind: l.express ? 'express' : 'rank', phase: 'loading', rank: post.rank, kerb: post.kerb, line: l, stock: queueAt(post.rank), fresh: 0, gap: 0.6, hoots: 0 }, post.rank.name, (l.express ? 'Express: ' : 'Load for ') + l.name)
     lay(load, [l.name, l.x, l.z]).then((ok) => { if (ok === false) lose('No way to ' + l.name + ' today') })
-    tell('call', byMarshal)
+    tell(l.express ? 'express' : 'call', byMarshal)
     feud.loading(load)
     if (!taxi.trips) h.say('Stand still while they get in  ·  hoot (2) for one more  ·  ' + SEATS + ' is full  ·  drive off when you like', 8, { level: 'story' })
   }
@@ -213,12 +222,12 @@ export function createTaxiWork(h) {
     const p = party()
     if (!p.open || !ready()) return
     const l = begin({ kind: 'charter', phase: 'riding', rank: null, party: p, line: { name: p.to, sign: p.sign, length: 'long', x: p.x, z: p.z, to: null } }, p.c.name, 'To ' + p.to)
-    if (car.speed < 1) for (let i = 0; i < (h.low ? 2 : 4); i++) people.fetch({ type: 'plain' }, { far: 3.5 })
+    if (car.speed < 1) for (let i = 0; i < (h.low ? 2 : 4); i++) people.fetch({ type: charterRiderType(p.c, i) }, { far: 3.5 })
     const ok = await lay(l, [p.to, p.x, p.z])
     if (ok === false) return lose('No street from here to ' + p.to)
     if (!ok || load !== l) return
     taxi.charter(h.day)
-    for (let i = 0; i < PARTY; i++) l.trip.board('plain')
+    for (let i = 0; i < PARTY; i++) l.trip.board(charterRiderType(p.c, i))
     l.trip.leave()
     h.say(p.c.name + ' to ' + p.to + '  ·  ' + p.c.rule, 8, { level: 'story' })
   }
@@ -245,8 +254,14 @@ export function createTaxiWork(h) {
     const found = end ? land(way, end) : way
     const route = onward(city, car, found), rule = ruler(route), again = !!l.trip
     if (!again) {
-      if (!l.party && l.kind !== 'mediator') writer.dress.drive(l.line.name)
-      l.trip = createTrip({ metres: rule.total, random, hour: h.hour, weekday: h.calendar.date.getDay(), kerb: l.kind === 'kerb', start: writer.mood(), boom: writer.dress.boom, rate: taxi.rate, helper: taxi.helper, times: feud.fare, cut: feud.cut(l.rank), fixed: l.party?.pay ?? 0 })
+      if (!l.party && l.kind !== 'mediator' && l.kind !== 'mini-mediator') writer.dress.drive(l.line.name)
+      const fareMult = feud.fareAt(l.rank) * (l.line.fareMult ?? 1)
+      l.trip = createTrip({
+        metres: rule.total, random, hour: h.hour, weekday: h.calendar.date.getDay(), kerb: l.kind === 'kerb',
+        start: writer.mood(), boom: writer.dress.boom, rate: taxi.rate, helper: taxi.helper,
+        times: fareMult, cut: feud.cut(l.rank), fixed: l.party?.pay ?? 0,
+        surcharge: surcharge(), roofRack: writer.dress.rack, bullbar: writer.dress.bullbar, stops: l.party?.c?.stops ?? 0,
+      })
       l.line.driven = round(rule.total)
       l.handAt = 180
     }
@@ -343,7 +358,7 @@ export function createTaxiWork(h) {
     const n = t.taken()
     if (n > SEATS) { tell('squeezed', { must: true }); h.say(n + ' people on ' + SEATS + ' seats  ·  more fares, less mood, and a fine if ' + 'KSS counts heads', 6) }
     else if (n < ENOUGH) tell('few', { ...byMarshal, n: t.aboard })
-    else { h.say(l.line.name + '  ·  ' + SIGNS[l.line.sign].name + ' at the kerb is one more for you', 5); writer.remark(tell) }
+    else { h.say(l.line.name + '  ·  ' + SIGNS[l.line.sign].name + ' at the kerb is one more for you', 5); if (surcharge() > 0 && random() < 0.5) tell('petrol'); else writer.remark(tell) }
     return riding(0)
   }
 
@@ -605,7 +620,7 @@ export function createTaxiWork(h) {
     const l = load, t = l.trip, types = t.riders.map((r) => r.type), was = taxi.rank, r = t.finish({ broken: !!l.broken }), { up, record } = taxi.done(r, l.kind === 'rank' ? l.line.id : null, { hired: !!l.party }), next = taxi.next, job = l.job, cut = feud.cut(l.rank)
     clear()
     people.off(types.slice(0, h.low ? 3 : 7))
-    job.beats.won = l.kind === 'mediator' ? ['The mediator', tongue.line('agreed').text] : [tongue.name('plain'), tongue.line(r.mood >= 45 ? 'end' : 'sour').text]
+    job.beats.won = l.kind === 'mediator' || l.kind === 'mini-mediator' ? ['The mediator', tongue.line('agreed').text] : [tongue.name('plain'), tongue.line(r.mood >= 45 ? 'end' : 'sour').text]
     job.pay = r.pay
     // What the sum is made of, top to bottom, and what cost him most on the way.
     const [worst, cost] = Object.entries(r.why).reduce((a, b) => (b[1] < a[1] ? b : a), ['', -3.5])
@@ -654,15 +669,18 @@ export function createTaxiWork(h) {
     taxi, ranks, nearest, km, guide, tell, tongue, people, view, kerbOf, lay, begin, lose, ready, road, free, driving: inTaxi, hush() { hush = true },
     load: () => load, here: () => (there() ? post.rank : null), taxiOf: (id) => writer.others(h.buildCar({ ...h.stock, vehicle: TAXI }, { detail: h.low ? 0 : 1 }), id),
   })
-  const writer = createSignwriter(h, { taxi, ranks, km, guide, driving: inTaxi, load: () => load, side: () => feud.assoc.side, here: () => (there() ? post.rank : null) })
+  const writer = createSignwriter(h, { taxi, ranks, km, guide, driving: inTaxi, load: () => load, side: () => feud.assoc.side, assocStanding: () => feud.assoc.standing, here: () => (there() ? post.rank : null) })
   const desk = createTaxiBoard(h, {
-    feud, writer, colour: colourOf,
+    feud, writer, colour: colourOf, surcharge, expressFrom, take,
     taxi, ranks, linesOf, queueAt, nearest, km, kerb, guide, party, charter, driving: inTaxi, rankOf: (id) => byId.get(id) ?? null, here: () => (there() ? post.rank : null),
     // The marshal asks again, as after a hoot.
     offer() { h.closePanel(); hush = false },
   })
   return {
-    taxi, ranks, linesOf, queueAt, kerb, charter, party, take, guide, view, inside, folk: people, talk, kss, feud, writer, people: feud.spots, jobs: desk.jobs, papers: desk.papers, map: desk.map,
+    taxi, ranks, linesOf, expressFrom, surcharge, queueAt, kerb, charter, party, take, guide, view, inside, folk: people, talk, kss, feud, writer, people: feud.spots, jobs: desk.jobs, papers: desk.papers, map: desk.map,
+    tune(what, value) {
+      if (what === 'repair' && inTaxi() && feud.repairCut() > 0) return max(value, feud.repairCut())
+    },
     get load() { return load }, get post() { return post },
     frame(dt) {
       const v = car.speed

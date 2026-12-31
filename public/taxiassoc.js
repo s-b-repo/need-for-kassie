@@ -41,11 +41,21 @@ export const BOXED = 25 // points that go with it once they have had their way
 export const MEETING = { price: 3000, to: 20, share: 0.3, trips: 10, more: 10 }
 export const STANDING = [[0, 'New face'], [15, 'Known at the rank'], [40, 'A seat at the table'], [90, 'Vice-chair']]
 export const KNOWN = 15, VOTE = 40, CHAIR = 90 // standing: more hoots a load, a vote a month, no levy
+export const CHAIR_UPGRADE = { at: 150, name: 'Chair', cutBonus: 1.05, extraHoots: 1 }
 export const RULES = {
   levy: { name: 'A lower levy', text: 'R10 a load and not R20', levy: 10 },
   late: { name: 'A late line', text: 'Their ranks load until midnight as they do at six', late: true },
   paint: { name: 'Paint for the ranks', text: 'A rank people like to stand at: a queue that fills a tenth faster', faster: 1.1 },
 }
+// Expanded monthly rules (bringing the full monthly ballot from 3 to 6 while keeping RULES intact).
+export const EXTRA_RULES = {
+  fuel: { name: 'Bulk fuel rebate', text: 'Twelve per cent off petrol at every forecourt this month', fuelCut: 0.12 },
+  workshop: { name: 'Association workshop deal', text: 'Fifteen per cent off repairs and fleet servicing for Vaya 16s', repairCut: 0.15 },
+  shield: { name: 'Fleet turf shield', text: 'Rivals leave your fleet drivers in peace all month', shield: true },
+}
+export const ALL_RULES = { ...RULES, ...EXTRA_RULES }
+// NPC Turf Flashpoints when two associations' grudge climbs over the threshold.
+export const FLASHPOINT = { threshold: 28, surge: 1.6, calm: 22, standing: 6, pay: 6500, seconds: 300, ranks: ['bree-street', 'noord', 'faraday', 'eastgate'] }
 // How they get on among themselves when nobody does anything about it.
 const GRUDGE = { 'crown|star': 34, 'crown|farm': 20, 'crown|reef': 22, 'crown|jacaranda': 14, 'farm|star': 28, 'reef|star': 10, 'farm|reef': 12, 'jacaranda|reef': 18, 'jacaranda|star': 6, 'farm|jacaranda': 8 }
 const pair = (a, b) => (a < b ? a + '|' + b : b + '|' + a)
@@ -113,10 +123,11 @@ export function createAssociations(part = {}, { changed = () => {} } = {}) {
   s.share = Object.fromEntries(Object.entries(bag(s.share)).filter(([k, v]) => IDS.includes(k) && v > 0).map(([k, v]) => [k, floor(num(v, 0, MEETING.trips))]))
   s.standing = floor(num(s.standing, 0, 1e4))
   s.at = num(s.at, 0, 1e9)
-  s.vote = s.vote && RULES[s.vote.rule] && Number.isInteger(s.vote.month) ? { rule: s.vote.rule, month: s.vote.month } : null
+  s.vote = s.vote && ALL_RULES[s.vote.rule] && Number.isInteger(s.vote.month) ? { rule: s.vote.rule, month: s.vote.month } : null
   s.met = floor(num(s.met, 0, 1e6))
   s.boxed = floor(num(s.boxed, 0, 1e6))
   s.over = day(s.over) // the last stay-away that was called off
+  s.flashOver = day(s.flashOver) // the last NPC turf flashpoint that was calmed
   s.drives = Array.isArray(s.drives) && Number.isInteger(s.drives[0]) ? [s.drives[0], floor(num(s.drives[1], 0, 9))] : [0, 0] // the day of a mediator's drive, and how often it was tried
 
   const base = (id) => (s.side ? GRUDGE[pair(s.side, id)] ?? 0 : 0)
@@ -142,6 +153,9 @@ export function createAssociations(part = {}, { changed = () => {} } = {}) {
   const assoc = {
     get side() { return s.side }, get standing() { return s.standing }, get met() { return s.met }, get boxed() { return s.boxed }, get over() { return s.over },
     get title() { return STANDING.reduce((t, [at, name]) => (s.standing >= at ? name : t), '') },
+    get isChair() { return !!s.side && s.standing >= CHAIR_UPGRADE.at },
+    get chairTitle() { return assoc.isChair ? CHAIR_UPGRADE.name : assoc.title },
+    get chairBonus() { return assoc.isChair ? CHAIR_UPGRADE.cutBonus : 1 },
     tension: value, quarrel, raise,
     // All of them but your own, the angriest first.
     list: () => IDS.filter((id) => id !== s.side).map((id) => ({ id, ...ASSOCIATIONS[id], tension: value(id), share: s.share[id] ?? 0 })).sort((a, b) => b.tension - a.tension),
@@ -212,10 +226,30 @@ export function createAssociations(part = {}, { changed = () => {} } = {}) {
     cut(rank) { const id = ownerOf(rank); return id && s.share[id] > 0 ? 1 - MEETING.share : 1 },
     shared(rank) { const id = ownerOf(rank); if (!id || !(s.share[id] > 0)) return 0; if (--s.share[id] <= 0) delete s.share[id]; changed(); return s.share[id] ?? 0 },
 
-    // ---- one vote a month ----
-    rule: (month) => (s.side && s.vote?.month === month ? { id: s.vote.rule, ...RULES[s.vote.rule] } : null),
+    // ---- one vote a month (all 6 rules) ----
+    rule: (month) => (s.side && s.vote?.month === month ? { id: s.vote.rule, ...ALL_RULES[s.vote.rule] } : null),
     mayVote: (month) => !!s.side && s.standing >= VOTE && s.vote?.month !== month,
-    vote(rule, month) { if (!RULES[rule] || !assoc.mayVote(month)) return false; s.vote = { rule, month }; changed(); return true },
+    vote(rule, month) { if (!ALL_RULES[rule] || !assoc.mayVote(month)) return false; s.vote = { rule, month }; changed(); return true },
+    fuelCut: (month) => assoc.rule(month)?.fuelCut ?? 0,
+    repairCut: (month) => assoc.rule(month)?.repairCut ?? 0,
+    shield: (month) => !!assoc.rule(month)?.shield,
+
+    // ---- NPC turf flashpoints ----
+    flashpoint(today = null) {
+      if (today !== null && s.flashOver === today) return null
+      const w = assoc.worst()
+      if (!w || w.n < FLASHPOINT.threshold) return null
+      const rankIds = FLASHPOINT.ranks.filter((id) => CLAIMED[id] === w.a || CLAIMED[id] === w.b)
+      return { a: w.a, b: w.b, tension: w.n, surge: FLASHPOINT.surge, rankIds: rankIds.length ? rankIds : FLASHPOINT.ranks.slice(0, 2) }
+    },
+    calmFlashpoint(today) {
+      const w = assoc.worst()
+      if (!w) return null
+      s.flashOver = today
+      s.pairs[pair(w.a, w.b)] = max(0, w.n - FLASHPOINT.calm)
+      changed()
+      return { a: w.a, b: w.b, title: assoc.earn(FLASHPOINT.standing) }
+    },
 
     // ---- the mediator ----
     // The two who are angriest with each other, your own side among them.

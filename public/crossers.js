@@ -30,6 +30,14 @@ export const REACH = 2500
 export const JUDGED = 27.8 // m/s: how fast they take a car to be coming, at most
 const MOST = 5 // people on a freeway at once
 const GAP = { hot: [7, 16], near: [40, 90] }, KERB = [18, 40]
+export const TROLLEY_RADIUS = 1.5 // soft slow-obstacle radius in traffic.stops
+export const TROLLEY_CLIP_DIST = 2.15 // metres from car centre that clips a trolley
+export const TROLLEY_OFFENCE = { stars: 1, fine: 180 }
+const RECYCLER_SHOUTS = [
+  '“YOH! Watch my trolley, boss — that is my whole day’s cans!”',
+  '“Eish! Easy on the kerb, driver! My load!”',
+  '“Haibo! You scattered all my cardboard!”',
+]
 
 export const freeway = (e) => e.kind === 0 && !e.lift && !(e.flags & (F.link | F.tunnel | F.bridge))
 const street = (e) => e.kind >= 3 && e.kind <= 6 && !e.lift && e.len > 60 && !(e.flags & (F.link | F.tunnel | F.bridge | F.unpaved | F.roundabout))
@@ -189,7 +197,7 @@ export function createCrossers({ scene, city, ground, walkers, random = Math.ran
       path.push({ x, z, pace: 0.8 })
     }
     const p = path.length > 3 && walkers.send(e, path, { figure: random() < 0.5 ? 'worker' : 'scrawny', top: [0xd9622b, 0x3e4a57, 0x6d6a58, 0x2b5c8a][Math.floor(random() * 4)], legs: 0x34383d })
-    if (p) pulling.push({ p, x: p.x, z: p.z, h: p.h })
+    if (p) pulling.push({ p, id: 'trolley:' + ++serial, x: p.x, z: p.z, h: p.h, vx: 0, vz: 0, spin: 0, tilt: 0, hit: false, stop: null })
     return !!p
   }
   function site(kind, x, z, reach) {
@@ -198,16 +206,26 @@ export function createCrossers({ scene, city, ground, walkers, random = Math.ran
     const s = max(0, hit.s)
     return kind === 'cross' ? cross(hit.e, s) : kind === 'walk' ? stroll(hit.e, s) : recycler(hit.e, min(s, hit.e.len * 0.4))
   }
-  function drawTrolleys() {
+  const tiltQ = new THREE.Quaternion(), rollAxis = new THREE.Vector3(0, 0, 1)
+  function drawTrolleys(dt = 0) {
     let n = 0
     for (const t of pulling) {
       const { p } = t
-      if (p.state === 'up') {
+      if (t.hit) {
+        // Knocked/scattered physics: slides, spins and tilts over to rest on the verge.
+        t.x += t.vx * dt
+        t.z += t.vz * dt
+        t.h += t.spin * dt
+        const drag = max(0, 1 - 2.6 * dt)
+        t.vx *= drag; t.vz *= drag; t.spin *= drag
+        t.tilt = min(1.25, t.tilt + 3.2 * dt)
+      } else if (p.state === 'up') {
         // Behind him, turning after him.
         const dx = p.x - t.x, dz = p.z - t.z, d = hypot(dx, dz)
         if (d > 1.62) { t.x = p.x - (dx / d) * 1.62; t.z = p.z - (dz / d) * 1.62; t.h = Math.atan2(dx, -dz) }
       }
       q.setFromAxisAngle(up, PI - t.h)
+      if (t.tilt > 0) { tiltQ.setFromAxisAngle(rollAxis, t.tilt); q.multiply(tiltQ) }
       trolley.setMatrixAt(n++, m.compose(v.set(t.x, ground(t.x, t.z), t.z), q, one))
     }
     if (n || trolley.count) trolley.instanceMatrix.needsUpdate = true
@@ -245,11 +263,55 @@ export function createCrossers({ scene, city, ground, walkers, random = Math.ran
         } else if (o.stop) { traffic.stops = traffic.stops.filter((s) => s !== o.stop); o.stop = null }
         if (o.p.gone || o.p.leg >= o.p.path.length) { if (o.stop) traffic.stops = traffic.stops.filter((s) => s !== o.stop); out.splice(i, 1) }
       }
-      for (let i = pulling.length - 1; i >= 0; i--) if (pulling[i].p.gone) pulling.splice(i, 1)
-      drawTrolleys()
+      // Kerb recycler trolleys: register as soft slow-obstacles in traffic.stops + knock/scatter physics if clipped!
+      for (let i = pulling.length - 1; i >= 0; i--) {
+        const t = pulling[i]
+        if (t.p.gone) {
+          if (t.stop && traffic?.stops) traffic.stops = traffic.stops.filter((s) => s !== t.stop)
+          pulling.splice(i, 1)
+          continue
+        }
+        const ty = ground(t.x, t.z)
+        // Check clip against player car (only if on same elevation & moving).
+        if (!t.hit && car && v > 2.2 && (!Number.isFinite(car.y) || abs(car.y - ty) < 2.4)) {
+          const dx = t.x - car.x, dz = t.z - car.z, dist = hypot(dx, dz)
+          if (dist < TROLLEY_CLIP_DIST && dist > 1e-4) {
+            t.hit = true
+            const nx = dx / dist, nz = dz / dist
+            const push = min(14, max(4.5, v * 0.65))
+            t.vx = nx * push + ux * push * 0.45
+            t.vz = nz * push + uz * push * 0.45
+            t.spin = (nx * uz - nz * ux >= 0 ? 1 : -1) * (4 + random() * 3)
+            if (Number.isFinite(car.vx) && Number.isFinite(car.vz)) {
+              car.vx *= 0.88
+              car.vz *= 0.88
+            }
+            if (t.p.state === 'up') { t.p.fear = max(t.p.fear ?? 0, 3); t.p.fx = car.x; t.p.fz = car.z; t.p.act = 7 }
+            news.push({
+              kind: 'trolley-hit',
+              road: '',
+              guilt: true,
+              offence: { ...TROLLEY_OFFENCE },
+              shout: RECYCLER_SHOUTS[Math.floor(random() * RECYCLER_SHOUTS.length) % RECYCLER_SHOUTS.length],
+              x: t.x,
+              z: t.z,
+            })
+          }
+        }
+        if (traffic?.stops) {
+          if (!t.stop) traffic.stops.push((t.stop = { id: t.id, x: t.x, y: ty, z: t.z, radius: TROLLEY_RADIUS, soft: true }))
+          t.stop.x = t.x; t.stop.y = ty; t.stop.z = t.z
+        }
+      }
+      drawTrolleys(dt)
       return news
     },
-    clear() { if (env.traffic) env.traffic.stops = env.traffic.stops.filter((s) => !out.some((o) => o.stop === s)); out.length = pulling.length = 0; trolley.count = 0; here = null },
+    clear() {
+      if (env.traffic?.stops) {
+        env.traffic.stops = env.traffic.stops.filter((s) => !out.some((o) => o.stop === s) && !pulling.some((t) => t.stop === s))
+      }
+      out.length = pulling.length = 0; trolley.count = 0; here = null
+    },
     dispose() { scene?.remove(trolley); trolley.geometry.dispose(); trolley.dispose() },
   }
 }

@@ -54,25 +54,36 @@ const VERDICT = {
   service: ['Money teaches you nothing, I see that. Three deliveries for people who cannot drive themselves. When they are done, a good part of this docket goes in the bin.', 'You like to drive? Good. There are old people in this city waiting for a parcel. Three of them, Mr Maseko. By the speed limit.'],
   suspended: ['Suspended for ten days. The next time they bring you in, everything costs double. I will know. I read everything.', 'I am tired, Mr Maseko, and you are why. The sentence hangs over you for ten days. Do not make it fall.'],
 }
-export function hearingScene({ stars, lawyer, plea, verdict, court, room = 4, rating = 'strong', random = Math.random }) {
+export const CARD_LINES = {
+  hero_letters: ['Mr Seabi', 'Three neighbours signed letters, your worship. He stopped a hijacking on their corner last week.'],
+  mokoena_word: ['Magistrate Mthembu', 'I received a quiet note from Marshalltown before nine. Captain Mokoena says you are useful to them.'],
+  missing_evidence: ['Sbu', 'Your worship, half the boxes on their own case board are empty. Where is the evidence?'],
+  bent_prosecutor: ['Prosecutor Mahlangu', 'Ahem. The State seems to have misplaced pages two through six of the docket, your worship.'],
+  immunity: ['Magistrate Mthembu', 'My clerk has just handed me a call from a Minister’s office. The State withdraws every count.'],
+}
+export function hearingScene({ stars, lawyer, plea, verdict, court, room = 4, rating = 'strong', random = Math.random, cards = [], immunity = false }) {
   const sc = sceneOf('court-hearing', { rating })
   if (!sc) return null
   const [rise, seated] = sc.lines
+  const extra = []
+  if (immunity) extra.push(CARD_LINES.immunity)
+  else for (const id of cards) if (CARD_LINES[id]) extra.push(CARD_LINES[id])
   return { ...sc, id: 'free-roll', title: { title: court, sub: 'Courtroom ' + room + ' • 09:00' }, cast: { 'Auntie Palesa': 'gallery1' }, lines: [
     rise, seated,
     ['Prosecutor Mahlangu', STATE.find(([from]) => stars >= from)[1].replace('{n}', max(1, stars))],
     ...(lawyer ? [['Mr Seabi', pick(SEABI, random)]] : ALONE),
+    ...extra,
     PLEA[plea] ?? PLEA.silent,
     ['Magistrate Mthembu', pick(VERDICT[verdict], random)],
   ] }
 }
 
-// Three parcels for the community, each to somebody.
+// Parcels for the community, each with real driving rules (court.js PARCEL_RULES).
 export const PARCELS = [
-  { name: 'Blankets for the clinic', text: 'Twelve blankets, folded by somebody who was in the army. The clinic in {place} closes its door on time.' },
-  { name: 'Library boxes', text: 'Forty school books for {place}. Six of them are overdue since before you were born.' },
-  { name: 'Soup for the old-age home', text: 'Two big pots, tied down with a seat belt. {place} eats at a fixed time. Do not spill it.' },
-  { name: 'Wheelchair, repaired', text: 'Gogo Dlamini in {place} has been sitting in her kitchen for a week. Bring her the wheels.' },
-  { name: 'School shoes', text: 'Thirty pairs, all black, all left where the bakkie broke down. {place} has assembly.' },
-  { name: 'Medicine round', text: 'A cool box for {place}. It has a name on every packet, and none of them is yours.' },
+  { id: 'blankets', name: 'Blankets for the clinic', text: 'Twelve blankets, folded by somebody who was in the army. The clinic in {place} closes its door on time.' },
+  { id: 'books', name: 'Library boxes', text: 'Forty school books for {place}. Six of them are overdue since before you were born. Brake smoothly.' },
+  { id: 'soup', name: 'Soup for the old-age home', text: 'Two big pots, tied down with a seat belt. {place} eats at a fixed time. Do not spill it.' },
+  { id: 'wheelchair', name: 'Wheelchair, repaired', text: 'Gogo Dlamini in {place} has been sitting in her kitchen for a week. Bring her the wheels without a knock.' },
+  { id: 'shoes', name: 'School shoes', text: 'Thirty pairs, all black, all left where the bakkie broke down. {place} has assembly. Keep it under 65 km/h.' },
+  { id: 'medicine', name: 'Medicine round', text: 'A cool box for {place}. Strict timer — it has a name on every packet, and none of them is yours.' },
 ]

@@ -133,6 +133,78 @@ export const TIER_ORDER = ['deputy', 'minister', 'cabinet', 'state']
 // The president's own motorcade is met by chance only by somebody with a docket this thick, this often, and then its
 // dossier is worth what the papers pay, not what the big contract does.
 export const STATE = { docket: 3, share: 0.03, met: 90000 }
+
+// 3-way buyer choices when a player steals a sealed VIP dossier from a disabled motorcade.
+export const DOSSIER_BUYERS = {
+  press: { id: 'press', label: 'Daily Gogga Press Scandal', side: 'hustle' },
+  blackmail: { id: 'blackmail', label: 'Blackmail Minister (Court Immunity)', side: 'chaos' },
+  mokoena: { id: 'mokoena', label: 'Hand to Captain Mokoena', side: 'duty' },
+}
+
+export function dossierPromptOptions({ amount = 12500, title = 'Sealed dossier', tier = 'minister', joined = false } = {}) {
+  const cash = Math.max(0, Math.round(+amount || 0))
+  const hush = Math.round((cash * 0.35) / 50) * 50
+  const rep = tier === 'state' ? 60 : tier === 'cabinet' ? 35 : 20
+  return [
+    {
+      id: 'press',
+      label: DOSSIER_BUYERS.press.label,
+      note: 'R' + cash.toLocaleString('en-ZA') + ' + ' + rep + ' fame',
+      side: 'hustle',
+      can: true,
+      why: '',
+      title,
+    },
+    {
+      id: 'blackmail',
+      label: DOSSIER_BUYERS.blackmail.label,
+      note: '1 court immunity + R' + hush.toLocaleString('en-ZA'),
+      side: 'chaos',
+      can: true,
+      why: '',
+      title,
+    },
+    {
+      id: 'mokoena',
+      label: DOSSIER_BUYERS.mokoena.label,
+      note: 'KSS suspicion −25',
+      side: 'duty',
+      can: !!joined,
+      why: joined ? '' : 'Join KSS Blue Side first',
+      title,
+    },
+  ]
+}
+
+export function resolveDossierChoice(choice, { amount = 12500, title = 'Sealed dossier', tier = 'minister', joined = false } = {}) {
+  const cash = Math.max(0, Math.round(+amount || 0))
+  if (choice === 'mokoena') {
+    if (!joined) return { ok: false, reason: 'not-kss', choice }
+    return {
+      ok: true, choice: 'mokoena', tier,
+      cash: 0, repGain: 0, courtImmunity: 0, suspicion: -25, precinctCool: 15, headline: false,
+      label: 'Minister dossier, handed to Captain Mokoena', source: 'duty',
+      line: 'Mokoena locks the sealed folder in her safe. KSS suspicion −25, local precinct cooled.',
+    }
+  }
+  if (choice === 'blackmail') {
+    const hush = Math.round((cash * 0.35) / 50) * 50
+    return {
+      ok: true, choice: 'blackmail', tier,
+      cash: hush, repGain: 0, courtImmunity: 1, suspicion: 0, precinctCool: 0, headline: false,
+      label: 'Minister hush settlement · ' + title, source: 'contracts',
+      line: 'A quiet phone call from the Minister’s office: your next court case disappears, plus R' + hush.toLocaleString('en-ZA') + '.',
+    }
+  }
+  const repGain = tier === 'state' ? 60 : tier === 'cabinet' ? 35 : 20
+  return {
+    ok: true, choice: 'press', tier,
+    cash, repGain, courtImmunity: 0, suspicion: 0, precinctCool: 0, headline: true,
+    label: 'Frontpage Press scandal · ' + title, source: 'contracts',
+    line: 'The Daily Gogga runs the frontpage scandal: +R' + cash.toLocaleString('en-ZA') + ' and +' + repGain + ' street fame!',
+  }
+}
+
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
 
 // The points and road heights of an edge in the direction of travel from `node` (a node key).
@@ -159,7 +231,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
   // Damage the player has done by ramming, per car (tier.roles order). A car at 1 is broken: the
   // convoy stops around it and leaves once the player does.
   let hurt = tier.roles.map(() => 0)
-  let brokenAge = 0, toldBroken = false, dossierHold = 0, dossierTaken = false
+  let brokenAge = 0, toldBroken = false, dossierHold = 0, dossierTaken = false, pendingDossier = null
   const cars = []
   let runners = [], led = 0, outrun = false
   let met = false // on the road by itself, not called up
@@ -188,6 +260,20 @@ export function createBlueLights(city, { random = Math.random } = {}) {
     get dossier() { return worth() },
     get hurt() { return hurt.slice() },
     get grabbed() { return dossierTaken },
+    get pendingDossier() { return pendingDossier ? { ...pendingDossier } : null },
+    chooseDossier(choice, { joined = false, pay = null, fame = null, court = null, blueside = null, precincts = null, precinctId = null, played = 0 } = {}) {
+      if (!pendingDossier) return { ok: false, reason: 'none' }
+      const d = pendingDossier
+      const res = resolveDossierChoice(choice, { amount: d.amount, title: d.title, tier: d.tier, joined: joined || !!blueside?.joined })
+      if (!res.ok) return res
+      pendingDossier = null
+      if (res.cash > 0) pay?.(res.cash, res.label, res.source)
+      if (res.repGain > 0) fame?.note?.('hot-job', { heat: d.tier === 'state' ? 6 : 4 })
+      if (res.courtImmunity > 0) court?.grantImmunity?.(res.courtImmunity)
+      if (res.suspicion < 0) blueside?.suspect?.('dossier', { played })
+      if (res.precinctCool > 0 && precinctId != null) precincts?.cool?.(precinctId, res.precinctCool)
+      return res
+    },
     get brokenRole() {
       const i = hurt.findIndex((h) => h >= 1)
       return i >= 0 ? tier.roles[i] : null
@@ -213,6 +299,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       toldBroken = false
       dossierHold = 0
       dossierTaken = false
+      pendingDossier = null
       drafted = told = outrun = false
       runners = []
       led = 0
@@ -279,6 +366,7 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       toldBroken = false
       dossierHold = 0
       dossierTaken = false
+      pendingDossier = null
       drafted = told = false
       vip.blockedBy = null
       led = 0
@@ -379,7 +467,8 @@ export function createBlueLights(city, { random = Math.random } = {}) {
           dossierHold += dt
           if (dossierHold >= 3) {
             dossierTaken = true
-            news.push({ name: 'vip-dossier', amount: worth(), tier: tier.id, title: tier.title })
+            pendingDossier = { amount: worth(), tier: tier.id, title: tier.title }
+            news.push({ name: 'vip-dossier', amount: worth(), tier: tier.id, title: tier.title, choices: dossierPromptOptions({ amount: worth(), title: tier.title, tier: tier.id }) })
           }
         } else dossierHold = Math.max(0, dossierHold - dt * 0.5)
       }
@@ -605,7 +694,11 @@ export function createBlueLights(city, { random = Math.random } = {}) {
       if (!toldBroken) { toldBroken = true; news.push({ name: 'vip-broken', role: 'racer', dossier: tier.dossier, tier: tier.id, title: tier.title }) }
       const c = cars[brokenAt], level = !Number.isFinite(car.y) || !Number.isFinite(c.y) || Math.abs(car.y - c.y) <= 3
       dossierHold = level && Math.hypot(car.x - c.x, car.z - c.z) < 20 && Math.abs(car.speed ?? 0) < 12 ? dossierHold + dt : Math.max(0, dossierHold - dt * 0.5)
-      if (dossierHold >= 3 && !dossierTaken) { dossierTaken = true; news.push({ name: 'vip-dossier', amount: tier.dossier, tier: tier.id, title: tier.title }) }
+      if (dossierHold >= 3 && !dossierTaken) {
+        dossierTaken = true
+        pendingDossier = { amount: tier.dossier, tier: tier.id, title: tier.title }
+        news.push({ name: 'vip-dossier', amount: tier.dossier, tier: tier.id, title: tier.title, choices: dossierPromptOptions({ amount: tier.dossier, title: tier.title, tier: tier.id }) })
+      }
     }
     // In front of every one of them, at speed, for long enough: beaten.
     if (best && !outrun) {

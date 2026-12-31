@@ -4,9 +4,10 @@
 //
 //   part.fleet            taxifleet.js          part.open     whether there is a page yet
 //   part.beside(trade)    the page Taxi with its two tabs     part.meet(id)   puts one of them on the road near him now
-import { createFleet, MOST, TAXI_PRICE, LICENCE, DRIVEN, FIRST, ALL, COSTS, SERVICE, RIDE, PERIOD } from './taxifleet.js'
+import { createFleet, MOST, TAXI_PRICE, LICENCE, DRIVEN, FIRST, ALL, COSTS, SERVICE, RIDE, PERIOD, FLEET_UPGRADES, FLEET_SLOGANS, SLOGAN_PRICE, SENIOR_CHECKINS } from './taxifleet.js'
 import { LADDER } from './taxi.js'
 import { ownerOf, ASSOCIATIONS } from './taxiassoc.js'
+import { YARDS } from './court.js'
 import { createKoosTow } from './koostow.js'
 import { beyond } from './jobkit.js'
 import { contacts } from './missionbeats.js'
@@ -26,6 +27,10 @@ export function createFleetLife(h) {
   const wallet = { spend: (n, label) => h.charge(n, label, /service|pound/i.test(label) ? 'repairs' : 'cars'), earn: (n, label) => h.pay(n, label, 'taxi') }
   const step = () => taxi.step, strike = () => work.feud.strike
   const ctx = () => ({ dispatcher: h.fame.owns('dispatcher') })
+  const assocRules = () => work.feud.rule?.() ?? null
+  const hqServiceCut = () => features.get('legacy')?.rules?.hq?.fleetServiceCut ?? 0
+  const serviceCut = () => min(0.6, hqServiceCut() + (assocRules()?.repairCut ?? 0))
+  const servicePrice = () => 10 * round((SERVICE.price * (1 - serviceCut())) / 10)
 
   // ---- lines --------------------------------------------------------------------------------------------------------
   // The ones he has driven himself, most often first: { id, name, from, length, trips, rank, end }.
@@ -47,9 +52,9 @@ export function createFleetLife(h) {
     if (!e || !o || o.can === false || (was && (was.kind !== e.kind || was.taxi.id !== e.taxi.id))) { h.say('That has sorted itself out', 3); return false }
     if (e.kind === 'breakdown' && i === 1 && (h.job || h.travelling || h.chase.heat > 0 || h.borrowed)) { h.say('Not now: finish what you are busy with', 4); return false }
     if (e.kind === 'breakdown' && i === 1 && !towIt(e)) { h.say('No street near enough. Send the mechanic', 4); return false }
-    if (o.cost && !h.charge(o.cost, (e.kind === 'breakdown' ? 'Mechanic for ' : e.kind === 'pound' ? 'The pound, ' : 'For ') + e.driver, e.kind === 'breakdown' ? 'repairs' : e.kind === 'pound' ? 'fines' : 'people')) { h.say('Need ' + money(o.cost) + ' for that', 3); return false }
+    if (o.cost && !h.charge(o.cost, (e.kind === 'breakdown' ? 'Mechanic for ' : e.kind === 'pound' ? 'The pound, ' : 'For ') + e.driver, e.kind === 'breakdown' ? 'repairs' : e.kind === 'pound' || e.kind === 'shakedown' ? 'fines' : 'people')) { h.say('Need ' + money(o.cost) + ' for that', 3); return false }
     const r = fleet.answer(i, ctx())
-    if (r.pay) h.pay(r.pay, 'Under the mat, ' + e.driver, 'taxi')
+    if (r.pay) h.pay(r.pay, (e.kind === 'charter' ? 'Fleet charter, ' : 'Under the mat, ') + e.driver, 'taxi')
     if (r.tension) { const l = lineOf(e.taxi.line.id), id = l && ownerOf(l.rank); if (id) work.feud.assoc.raise(id, r.tension, { rank: l.rank, played: h.played }) }
     if (!r.tow) h.say(e.driver + ': “' + r.said + '”', 5)
     if (r.left) h.deeds.add('driver-gone')
@@ -66,11 +71,14 @@ export function createFleetLife(h) {
   }
 
   // ---- one of them on the road --------------------------------------------------------------------------------------------
-  let out = null, busy = false, wait = 12, blink = 0, follow = 0
+  let out = null, busy = false, wait = 12, blink = 0, follow = 0, spotFollow = 0, poundCut = 0
   const met = new Map()
   function dressed(t) {
-    const m = h.buildCar({ ...h.stock, vehicle: 0, paint: 7, glow: 0 }, { detail: h.low ? 0 : 1 }), l = lineOf(t.line.id), id = l && ownerOf(l.rank)
-    m.userData.signs?.({ front: 'MASEKO', rear: t.line.name.toUpperCase().slice(0, 14), slogan: SLOGANS[(t.id - 1) % SLOGANS.length].toUpperCase(), ...(id && { name: ASSOCIATIONS[id].name, colour: ASSOCIATIONS[id].colour }) })
+    const u = t.upgrades ?? {}
+    const build = { ...h.stock, vehicle: 0, paint: 7, glow: 0, ...(u.durability >= 1 && { roof: 1 }), ...(u.durability >= 2 && { front: 2 }), ...(u.sound >= 2 && { rims: 2 }), ...(u.seats >= 2 && { tint: 1 }) }
+    const m = h.buildCar(build, { detail: h.low ? 0 : 1 }), l = lineOf(t.line.id), id = l && ownerOf(l.rank)
+    const slogan = u.slogan || SLOGANS[(t.id - 1) % SLOGANS.length]
+    m.userData.signs?.({ front: 'MASEKO', rear: t.line.name.toUpperCase().slice(0, 14), slogan: slogan.toUpperCase(), ...(id && { name: ASSOCIATIONS[id].name, colour: ASSOCIATIONS[id].colour }) })
     return m
   }
   // How far he is from the line, as the crow flies.
@@ -124,7 +132,68 @@ export function createFleetLife(h) {
         h.cue('new-best')
         h.showCallout(out.name, FIVE.map((k, i) => k + ' ' + t.driver.shown[i]).join('  ·  '), 'mint', 4)
       }
+    } else if (out.known && d < BEHIND && ahead > 3 && car.speed > 2) {
+      // Ride-Along Spot Check: trail a known dishonest driver for 15s to catch skimming live.
+      const t = fleet.get(out.id)
+      if (t?.driver && t.driver.honesty <= 3) {
+        spotFollow += dt
+        if (spotFollow >= 15) {
+          spotFollow = 0
+          const caught = fleet.spotCheck(out.id, h.played)
+          if (caught) {
+            h.pay(caught.recovered, 'Spot check recovery, ' + caught.driver, 'taxi')
+            h.showCallout('Skim caught!', caught.driver + '  ·  ' + money(caught.recovered) + ' recovered', 'gold', 4)
+            h.prompts?.ask?.({
+              id: 'fleet-skim', who: caught.driver, colour: YELLOW, seconds: 15,
+              text: 'You caught ' + caught.driver + ' skimming ' + money(caught.recovered) + ' on the route. What now?',
+              options: [
+                { label: 'Warn & straighten out', note: 'Honesty +1', side: 'hustle', fn: () => { fleet.resolveSkim(out.id, 'warn'); return '“It won’t happen again, boss.”' } },
+                { label: 'Fire on the spot', note: 'Keys back', side: 'chaos', fn: () => { fleet.resolveSkim(out.id, 'fire'); gone(); return 'Keys left on the dash.' } },
+                { label: 'Let it slide', note: 'Loyalty +1', side: 'heart', fn: () => { fleet.resolveSkim(out.id, 'forgive'); return '“Thank you, boss. I owe you.”' } },
+              ],
+            })
+          }
+        }
+      }
     }
+  }
+  // ---- physical KSS Pound rescue for impounded fleet taxis --------------------------------------------------------------
+  function nearestYard() {
+    if (!h.proj?.world || !YARDS?.length) return null
+    let best = null, near = Infinity
+    for (const y of YARDS) {
+      const [x, z] = h.proj.world(y.at[0], y.at[1]), d = hypot(x - car.x, z - car.z)
+      if (d < near) { near = d; best = { ...y, x, z, d } }
+    }
+    return best
+  }
+  function guidePound() {
+    const y = nearestYard()
+    if (!y) return h.say('No KSS pound on the map right now', 3)
+    h.closePanel?.()
+    h.setGps?.(y.name + ' (Fleet rescue)', y.x, y.z)
+    h.say('Drive to ' + y.name + ' and hold handbrake at the gate to rescue your fleet taxi', 6)
+  }
+  function rescueAtPound(id = null) {
+    const held = fleet.impounded(), t = id ? held.find((x) => x.id === id) : held[0]
+    if (!t || !fleet.rescued(t.id)) return false
+    const blue = !!features.get('kss')?.side?.joined
+    h.deeds.add('fleet-pound-rescue')
+    h.showCallout('Fleet taxi rescued', 'Number ' + t.number + ' is back on ' + t.line.name, 'gold', 4)
+    if (!blue) { h.raiseChase?.(3, 4); h.say('Gate cut! Lose KSS — number ' + t.number + ' is back on the road', 5, { level: 'alarm' }) }
+    else h.say('Blue-side release signed: number ' + t.number + ' rolled straight out of the pound', 5)
+    return true
+  }
+  function poundFrame(dt) {
+    const held = fleet.impounded()
+    if (!held.length || h.job || h.bust || h.chase.heat > 0) { poundCut = 0; return }
+    const y = nearestYard()
+    if (!y || y.d > 22 || car.speed > 1) { poundCut = 0; return }
+    if (h.hand) {
+      poundCut += dt
+      h.goal?.({ title: 'Fleet pound rescue', text: 'Releasing number ' + held[0].number, meta: 'Hold handbrake at the gate', progress: min(1, poundCut / 5) })
+      if (poundCut >= 5) { poundCut = 0; h.goal?.(null); rescueAtPound(held[0].id) }
+    } else if (poundCut > 0) { poundCut = 0; h.goal?.(null) }
   }
   const number = (id) => fleet.get(id)?.number ?? ''
 
@@ -134,12 +203,13 @@ export function createFleetLife(h) {
     const now = step()
     if (now >= FIRST && !told) { told = true; h.cases.text(contacts.marshal.name, 'A Route captain need not drive every load. Buy a Vaya, find a driver, and the money comes to you. Look in the Papers, under Taxi.') }
     if (strike()) return
-    for (const n of fleet.tick(1, { hour: h.hour })) {
+    for (const n of fleet.tick(1, { hour: h.hour, rules: assocRules(), serviceCut: hqServiceCut() })) {
       if (n.type === 'checkin') {
         h.deeds.add('check-in')
         if (n.amount > 0) h.pay(n.amount, 'Check-in, ' + n.rows.length + (n.rows.length === 1 ? ' taxi' : ' taxis'), 'taxi')
-        if (n.service) h.say('A service for ' + round(n.service / SERVICE.price) + ' of your taxis: ' + money(n.service) + ' off the check-in', 4)
+        if (n.service) h.say('A service for your fleet: ' + money(n.service) + ' off the check-in', 4)
       } else if (n.type === 'event') ring(n.event)
+      else if (n.type === 'senior') h.showCallout('Senior driver', n.driver + '  ·  +15% check-ins & fewer breakdowns', 'gold', 4)
       else if (n.type === 'back') h.say(n.driver + ' is back on the road', 4)
       else if (n.type === 'away') { h.pay(n.amount, 'Your taxis, while you were away', 'taxi'); h.say('Your taxis drove on while you were away: ' + money(n.amount), 6) }
     }
@@ -158,18 +228,27 @@ export function createFleetLife(h) {
   function taxiCard(t) {
     const box = el('div', 'fl-taxi' + (t.off ? ' off' : '')), head = el('div', 'fl-head'), acts = el('div', 'fl-acts'), l = lineOf(t.line.id)
     const act = (text, fn, shut = false) => { const b = button(text, fn); b.disabled = shut; acts.append(b) }
-    head.append(el('b', '', t.number), el('strong', '', t.driver?.name ?? 'Nobody drives it'), el('small', '', route(l ?? t.line) + (t.second ? '  ·  second on the line' : '')))
+    const badge = t.driver?.senior ? '  ★ Senior (+15%)' : t.driver ? '  ·  ' + (t.driver.cleanRuns ?? 0) + '/' + SENIOR_CHECKINS + ' clean' : ''
+    head.append(el('b', '', t.number), el('strong', '', (t.driver?.name ?? 'Nobody drives it') + badge), el('small', '', route(l ?? t.line) + (t.second ? '  ·  second on the line' : '')))
     box.append(head)
     if (t.driver) box.append(person(t.driver.shown, t.known))
+    const u = t.upgrades ?? {}
+    const upBits = [u.sound && 'Sound Lv' + u.sound, u.seats && 'Seats Lv' + u.seats, u.durability && 'Service Lv' + u.durability, u.slogan && '“' + u.slogan + '”'].filter(Boolean)
+    if (upBits.length) box.append(el('small', 'fl-state', 'Upgrades: ' + upBits.join('  ·  ')))
     const worn = el('div', 'go-bar'), bar = el('i'), state = max(0, 1 - t.worn / SERVICE.every)
     bar.style.width = max(2, round(state * 100)) + '%'
     worn.append(bar)
-    box.append(el('small', 'fl-state', t.off ? { breakdown: 'Standing at the side of the road', pound: 'In the pound until somebody pays', day: 'Gone home for today' }[t.off.kind] : !t.driver ? 'Waiting at the rank for a driver' : t.tired ? 'Badly wants a service' : 'Brought in ' + money(t.earned) + ' so far'), worn)
-    if (t.off?.kind === 'pound') act('Fetch it  ·  ' + money(COSTS.pound), () => { if (!fleet.fetch(t.id, wallet)) h.say('Need ' + money(COSTS.pound) + ' for that', 3); again() }, h.wallet.cash < COSTS.pound)
+    box.append(el('small', 'fl-state', t.off ? { breakdown: 'Standing at the side of the road', pound: 'In the pound until paid or rescued', day: 'Gone home for today' }[t.off.kind] : !t.driver ? 'Waiting at the rank for a driver' : t.tired ? 'Badly wants a service' : 'Brought in ' + money(t.earned) + ' so far'), worn)
+    if (t.off?.kind === 'pound') {
+      act('Pay pound  ·  ' + money(COSTS.pound), () => { if (!fleet.fetch(t.id, wallet)) h.say('Need ' + money(COSTS.pound) + ' for that', 3); again() }, h.wallet.cash < COSTS.pound)
+      act('Rescue at Pound', () => guidePound())
+    }
     if (!t.driver) act('Find a driver', go({ what: 'hire', id: t.id }))
     else act('Let go', () => { const name = fleet.dismiss(t.id); h.say(name + ' leaves the keys at the rank', 3); again() }, !!t.off)
+    act('Upgrade', go({ what: 'upgrade', id: t.id }), t.off?.kind === 'pound')
     act('Another line', go({ what: 'line', id: t.id }))
-    if (!fleet.auto && t.worn > 600) act('Service  ·  ' + money(SERVICE.price), () => { if (!fleet.service(t.id, wallet)) h.say('Need ' + money(SERVICE.price) + ' for that', 3); again() }, h.wallet.cash < SERVICE.price)
+    const sp = servicePrice()
+    if (!fleet.auto && t.worn > 600) act('Service  ·  ' + money(sp), () => { if (!fleet.service(t.id, wallet, { cut: serviceCut() })) h.say('Need ' + money(sp) + ' for that', 3); again() }, h.wallet.cash < sp)
     act('Sell it', go({ what: 'sell', id: t.id }), t.off?.kind === 'pound')
     box.append(acts)
     return box
@@ -189,6 +268,26 @@ export function createFleetLife(h) {
         list.append(box)
       })
       out_.push(list)
+    } else if (pick.what === 'upgrade') {
+      out_.push(sec_('Upgrade number ' + t.number), note('Fit Signwriter sound, seats, slogans and heavy-duty mechanical service tiers. Reflected on the road when you pass your taxi.'))
+      const upCards = []
+      for (const [kind, label] of [['sound', 'Signwriter sound'], ['seats', 'Comfort seats'], ['durability', 'Mechanical durability']]) {
+        const next = fleet.nextUpgrade(t.id, kind), lvl = t.upgrades?.[kind] ?? 0, total = FLEET_UPGRADES[kind].length
+        upCards.push(card(label + ' (' + lvl + '/' + total + ')', next ? next.name + (next.bonus ? '  ·  +' + round(next.bonus * 100) + '% check-in' : '  ·  fewer breakdowns & slower wear') : 'Maxed out', next ? money(next.price) : 'Done', () => {
+          const r = fleet.upgrade(t.id, kind, wallet)
+          if (!r.ok) h.say(r.reason === 'cash' ? 'Need ' + money(r.price) + ' for that' : 'Already maxed', 3)
+          else { h.stage?.play?.('cash', 0.5, 1); h.say('Fitted ' + r.item.name + ' on number ' + t.number, 4) }
+          again()
+        }, { off: !next || h.wallet.cash < next.price }))
+      }
+      const nextSlogan = FLEET_SLOGANS[(FLEET_SLOGANS.indexOf(t.upgrades?.slogan) + 1) % FLEET_SLOGANS.length]
+      upCards.push(card('Fleet slogan', 'Now: ' + (t.upgrades?.slogan || 'Default') + '  ·  Next: “' + nextSlogan + '” (+2% check-in)', money(SLOGAN_PRICE), () => {
+        const r = fleet.paintSlogan(t.id, nextSlogan, wallet)
+        if (!r.ok) h.say('Need ' + money(SLOGAN_PRICE) + ' for that', 3)
+        else h.say('Painted “' + r.slogan + '” on number ' + t.number, 4)
+        again()
+      }, { off: h.wallet.cash < SLOGAN_PRICE }))
+      out_.push(cards(...upCards))
     } else if (pick.what === 'sell') {
       out_.push(sec_('Sell number ' + t.number + '?'), note('Somebody gives you about half of what it cost, and ' + (t.driver ? t.driver.name + ' looks for another boss.' : 'the space at the rank is free again.')))
       foot.prepend(button('Sell it', () => { const n = fleet.sell(t.id, wallet); if (n) h.say('Sold for ' + money(n), 3); pick = null; again() }, 'rw-main'))
@@ -229,7 +328,7 @@ export function createFleetLife(h) {
   }
 
   return {
-    fleet, meet, answer,
+    fleet, meet, answer, rescueAtPound, guidePound,
     get open() { return step() >= FIRST || fleet.taxis.length > 0 },
     beside(trade) {
       const row = el('div', 'rw-tabs')
@@ -244,6 +343,7 @@ export function createFleetLife(h) {
     },
     frame(dt) {
       road(dt)
+      poundFrame(dt)
       tow.frame(dt)
       if ((sec += dt) >= 1) { sec -= 1; second() }
     },

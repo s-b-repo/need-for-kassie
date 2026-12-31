@@ -74,11 +74,97 @@ export const makeCar = (x = 0, z = 0, h = 0) => ({
   off: 0, wet: false, brake: false, handbrake: false, nx: 0, nz: 0, odo: 0, air: 0, flat: 0,
   y: NaN, vy: 0, deck: 0, landed: 0, wall: null, through: 0, ...MOTION,
 })
-export const street = (s) => ({
+export const street = (s, tune = null) => {
   // Sprint specs are tuned for a closed course. Streets get a calmer, heavier car. Everything else in the
   // spec (armour, glass, casing: model.js protection) goes through unchanged.
-  ...s, top: s.top * 0.86, acc: s.acc * 0.62, grip: s.grip, power: s.power * 0.8, duration: s.duration,
-})
+  const out = {
+    ...s, top: s.top * 0.86, acc: s.acc * 0.62, grip: s.grip, power: s.power * 0.8, duration: s.duration,
+  }
+  return tune ? applyTune(out, tune) : out
+}
+// Apply continuous fine-tuning sliders (tunes.js SLIDERS), Shaya Shaya overboost flash, and specialist Stage-3+
+// perks onto a street spec. Neutral defaults produce zero change so existing specs stay bit-exact.
+export function applyTune(s, tune) {
+  if (!tune || typeof tune !== 'object') return s
+  const raw = tune.sliders && typeof tune.sliders === 'object' ? tune.sliders : tune
+  const fd = clamp(Number.isFinite(+raw.finalDrive) ? +raw.finalDrive : 0, -15, 15)
+  const bb = clamp(Number.isFinite(+raw.brakeBias) ? +raw.brakeBias : 55, 40, 70)
+  const rs = clamp(Number.isFinite(+raw.rideStiff) ? +raw.rideStiff : 50, 0, 100)
+  const dl = clamp(Number.isFinite(+raw.diffLock) ? +raw.diffLock : 50, 0, 100)
+  const bt = clamp(Number.isFinite(+raw.boostTrim) ? +raw.boostTrim : 0, -10, 15)
+  const tp = clamp(Number.isFinite(+raw.tyrePressure) ? +raw.tyrePressure : 34, 26, 42)
+  const overboost = !!(tune.overboost || raw.overboost)
+  const perk = typeof tune.perk === 'string' ? tune.perk : (typeof raw.perk === 'string' ? raw.perk : '')
+  const hasSlider = fd !== 0 || bb !== 55 || rs !== 50 || dl !== 50 || bt !== 0 || tp !== 34
+  if (!hasSlider && !overboost && !perk) return s
+  const out = { ...s }
+  // Final drive: -15% shorter gears (quicker pull, lower top) to +15% taller gears (higher top, slower pull).
+  if (fd !== 0) {
+    const k = 1 + fd * 0.007
+    out.top *= k
+    out.geared = (out.geared ?? 1) * k
+  }
+  // Brake bias: 40%..70% front (55% neutral). Stored on spec for drive() axle split & optimal load transfer.
+  if (bb !== 55) {
+    const bias = (bb - 55) / 15 // -1 rear .. +1 front
+    out.brakeBias = bias
+    // Balanced forward shift around 58..63% improves straight stopping slightly; extreme rear loses straight stop for turn-in.
+    const opt = 1 - ((bb - 60) / 25) ** 2 * 0.05 + 0.015
+    const neutralOpt = 1 - ((55 - 60) / 25) ** 2 * 0.05 + 0.015
+    out.brakes = (out.brakes ?? 1) * (opt / neutralOpt)
+  }
+  // Ride stiffness: 0% soft (verge compliance, softer roll) to 100% stiff (tarmac grip, taut body).
+  if (rs !== 50) {
+    const st = (rs - 50) / 50 // -1..+1
+    out.rideStiff = st
+    out.grip *= 1 + st * (st > 0 ? 0.045 : 0.03)
+    if (st < 0) out.sure = min(1, max(out.sure ?? 0, -st * 0.38))
+  }
+  // Diff lock: 0% open (easier turn-in) to 100% locked (harder corner-exit drive).
+  if (dl !== 50) {
+    const d = (dl - 50) / 50 // -1..+1
+    out.bite = clamp((out.bite ?? AID.traction) + d * (d > 0 ? 0.14 : 0.10), 0.25, 0.72)
+    if (out.couple !== undefined || d !== 0) {
+      const baseC = out.couple ?? 1
+      out.couple = clamp(d > 0 ? baseC + (1 - baseC) * d * 0.6 : baseC * (1 + d * 0.35), 0.2, 1)
+    }
+  }
+  // Boost trim: -10% cooler/longer to +15% hotter/harder power & turbo push.
+  if (bt !== 0) {
+    out.acc *= 1 + bt * 0.0055
+    out.power *= 1 + bt * 0.012
+    out.duration *= clamp(1 - bt * 0.008, 0.78, 1.15)
+    if (out.turbo) out.turbo = max(0, out.turbo * (1 + bt * 0.015))
+    out.heatRate = clamp(1 + (bt > 0 ? bt * 0.05 : bt * 0.015), 0.8, 2)
+  }
+  // Tyre pressure: 26 PSI low (bigger contact patch, more grip, slightly more drag) to 42 PSI high (less drag, slightly less grip).
+  if (tp !== 34) {
+    const p = (tp - 34) / 8 // -1..+1
+    out.tyrePressure = p
+    out.grip *= 1 - p * 0.045
+    out.top *= 1 + p * 0.014
+  }
+  // Shaya Shaya Overboost Flash: +8% power/pull at higher wear & heat.
+  if (overboost) {
+    out.acc *= 1.08
+    out.top *= 1.035
+    out.power *= 1.08
+    out.heatRate = (out.heatRate ?? 1) * 1.6
+  }
+  // Specialist Workshop Stage-3+ exclusive perks.
+  if (perk === 'maseko-blueprint') out.top *= 1.03
+  else if (perk === 'fairland-dogbox') out.acc *= 1.04
+  else if (perk === 'marlboro-carbon') out.brakes = (out.brakes ?? 1) * 1.06
+  else if (perk === 'zone6-angle') out.bite = min(0.75, (out.bite ?? AID.traction) + 0.08)
+  else if (perk === 'mamelodi-antilag') {
+    if (out.turbo) { out.turbo *= 1.05; out.lag = max(0.12, (out.lag ?? 0.4) * 0.7) }
+    else out.power *= 1.05
+  } else if (perk === 'crown-gusset') {
+    out.armour = min(0.75, (out.armour ?? 0) + 0.08)
+    out.sure = min(1, max(out.sure ?? 0, 0.25))
+  }
+  return out
+}
 const BODY = { length: 4.3, width: 1.8, wheelbase: 2.6 }
 // input: { gas 0..1, brake 0..1, dir −1..1 (analog), hand, boost }.
 // env: { dt, grip (weather: 1 dry), assist (0 raw … 1 keyboard aids, the default), corner (0 the plain
@@ -122,7 +208,11 @@ export function drive(c, k, s, env, city, body = BODY) {
   const aid = clamp(env.assist ?? 1, 0, 1) * (driftMode ? 0.55 : 1)
   const arcade = clamp(env.corner ?? 0, 0, 1) * aid, muSide = MU_SIDE * (1 + CORNER.side * arcade)
   const brakeF = AID.brakeF + (CORNER.brakeF - AID.brakeF) * arcade, brakeR = AID.brakeR + (CORNER.brakeR - AID.brakeR) * arcade
-  const lean = LEAN / (1 + CORNER.side * arcade) // stiffer springs for the harder cornering
+  const stiffBody = s.rideStiff ?? 0
+  const lean = (LEAN / (1 + CORNER.side * arcade)) * (1 - stiffBody * 0.35) // stiffer springs for the harder cornering
+  const pitchGain = PITCH * (1 - stiffBody * 0.3)
+  const rollDrag = ROLL * (1 - (s.tyrePressure ?? 0) * 0.3)
+  const brakeBias = s.brakeBias ?? 0
   let letOff = AID.ease + (CORNER.ease - AID.ease) * arcade
   const dead = c.damage >= 1
   const gas = dead ? 0 : clamp(+k.gas || 0, 0, 1), pedal = clamp(+k.brake || 0, 0, 1)
@@ -261,10 +351,10 @@ export function drive(c, k, s, env, city, body = BODY) {
         if (abs(driveF) > capF) { driveR += (driveF - sign(driveF) * capF) * couple; driveF = sign(driveF) * capF }
         else if (abs(driveR) > capR) { driveF += (driveR - sign(driveR) * capR) * couple; driveR = sign(driveR) * capR }
       }
-      // Brakes and engine braking act against each wheel's rolling. The brakes share by axle load.
+      // Brakes and engine braking act against each wheel's rolling. The brakes share by axle load, shifted by brakeBias.
       const rollF = clamp(alongF / 0.3, -1, 1), rollR = clamp(u / 0.3, -1, 1)
-      const askF = driveF - rollF * (stop * BRAKES * capF + hold * front)
-      const askR = driveR - rollR * (stop * BRAKES * capR + hold * (1 - front))
+      const askF = driveF - rollF * (stop * BRAKES * (1 + brakeBias * 0.18) * capF + hold * front)
+      const askR = driveR - rollR * (stop * BRAKES * (1 - brakeBias * 0.18) * capR + hold * (1 - front))
       // The friction circle. With aids, drive and braking give way to a tyre that is cornering hard;
       // raw, they take what they ask for and the tyre keeps only what is left for side force.
       const mostF = 1 - help * (1 - (askF * alongF > 0 ? bite : brakeF)) * slipF * slipF
@@ -314,7 +404,7 @@ export function drive(c, k, s, env, city, body = BODY) {
     } else yaw = 0
     ax += boost - slope
     // Resistances can stop the car but never push it the other way.
-    const resist = air * u * u + (flying ? 0 : ROLL + drag + (u > top ? min(8, 3 * (u - top)) : 0))
+    const resist = air * u * u + (flying ? 0 : rollDrag + drag + (u > top ? min(8, 3 * (u - top)) : 0))
     let u1 = u + ax * h
     if (!thrust && !boost && u * u1 < 0) u1 = 0
     u1 -= sign(u1) * min(abs(u1), resist * h)
@@ -331,7 +421,7 @@ export function drive(c, k, s, env, city, body = BODY) {
     sumY += ay
     c.lt += (gx - c.lt) * settle
     // Sprung body: dives under braking, squats under power, leans out of a turn.
-    c.pv += (SPRING * SPRING * (PITCH * gx - c.pitch) - 2 * DAMP * SPRING * c.pv) * h
+    c.pv += (SPRING * SPRING * (pitchGain * gx - c.pitch) - 2 * DAMP * SPRING * c.pv) * h
     c.pitch += c.pv * h
     c.rv += (SPRING * SPRING * (lean * ay - c.roll) - 2 * DAMP * SPRING * c.rv) * h
     c.roll = clamp(c.roll + c.rv * h, -0.115, 0.115) // the bump stops

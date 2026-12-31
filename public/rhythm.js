@@ -88,6 +88,76 @@ export function school(date) {
 export const festive = (date) => (date.getMonth() === 11 && date.getDate() >= 15) || (date.getMonth() === 0 && date.getDate() <= 6)
 export const monthEnd = (date) => date.getDate() >= 25 || date.getDate() === 1
 
+// Tangible living-city modifiers for Gauteng's notable calendar days: Payday Friday, Public Holidays /
+// Heritage Day, and the December Coast Exodus. Pure logic consumed by climatelife.js, traffic and unrest.
+export function calendarDay(date, hour = 12, { freeway = false } = {}) {
+  const h = ((floor(hour) % 24) + 24) % 24, wd = date.getDay(), off = holiday(date)
+  if (festive(date)) {
+    return {
+      id: 'coast-exodus',
+      name: freeway ? 'December Coast Exodus · Highway Rush' : 'December Coast Exodus · Quiet Suburbs',
+      badge: 'FESTIVE',
+      mood: 'festive',
+      tipBonus: 1.1,
+      hustleBonus: 1.05,
+      taxiBuzz: 0.8,
+      mallTraffic: 0.85,
+      braaiSmoke: 0.2,
+      calmDrivers: 0.2,
+      freewayBoost: 1.22,
+      suburbDrop: 0.65,
+    }
+  }
+  if (off) {
+    const heritage = /Heritage Day/i.test(off)
+    return {
+      id: heritage ? 'heritage-day' : 'public-holiday',
+      name: heritage ? 'Heritage Day · Braai Day' : off,
+      badge: heritage ? 'HERITAGE' : 'HOLIDAY',
+      mood: 'chilled',
+      tipBonus: heritage ? 1.12 : 1.06,
+      hustleBonus: heritage ? 1.08 : 1.0,
+      taxiBuzz: 0.78,
+      mallTraffic: 0.82,
+      braaiSmoke: heritage ? 0.45 : 0.24,
+      calmDrivers: heritage ? 0.35 : 0.28,
+      freewayBoost: 0.9,
+      suburbDrop: 0.8,
+    }
+  }
+  if (monthEnd(date) && (wd === 5 || (wd === 6 && h >= 10 && h <= 22))) {
+    return {
+      id: 'payday-friday',
+      name: wd === 5 ? 'Payday Friday' : 'Payday Weekend',
+      badge: 'PAYDAY',
+      mood: 'buzzing',
+      tipBonus: 1.15,
+      hustleBonus: 1.15,
+      taxiBuzz: 1.28,
+      mallTraffic: 1.22,
+      braaiSmoke: 0.12,
+      calmDrivers: 0,
+      freewayBoost: 1.1,
+      suburbDrop: 1.12,
+    }
+  }
+  return {
+    id: 'ordinary',
+    name: '',
+    badge: '',
+    mood: 'normal',
+    tipBonus: 1,
+    hustleBonus: 1,
+    taxiBuzz: 1,
+    mallTraffic: 1,
+    braaiSmoke: 0,
+    calmDrivers: 0,
+    freewayBoost: 1,
+    suburbDrop: 1,
+  }
+}
+export const calendarModifiers = calendarDay
+
 export function traffic(date, hour, { freeway = false } = {}) {
   const h = ((floor(hour) % 24) + 24) % 24, wd = date.getDay(), off = holiday(date)
   const weekend = wd === 0 || wd === 6
@@ -126,11 +196,13 @@ export function traffic(date, hour, { freeway = false } = {}) {
   const late = h >= 18 || h < 5
   if (late && (h >= 18 ? wd === 5 || wd === 6 : wd === 6 || wd === 0)) impaired *= 2.5
   if (late && (monthEnd(date) || festive(date) || off)) impaired *= 1.6
+  const mods = calendarDay(date, hour, { freeway })
   return {
     density: max(0.05, min(1.25, density)),
     mix: mix.map((x) => x / sum),
     impaired: min(0.12, impaired),
     slow: weekend || off ? 0.1 : 0.07,
     label,
+    mods,
   }
 }

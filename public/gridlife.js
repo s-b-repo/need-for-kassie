@@ -1,10 +1,11 @@
 // Load-shedding on the street (grid.js has the table, gridwork.js the numbers of the work): what the phone and the HUD say
 // about it, the layer on the Tab map, the page in the papers, and the work there is because the lights are out.
 import { BLOCKS, SLOT, SLOTS, clock, trading } from './grid.js'
-import { WORK, substations, nearest, dieselPay, secondsLeft, createDrums, createWatch, createStripping } from './gridwork.js'
+import { WORK, substations, nearest, dieselPay, inverterPay, clinicsFrom, secondsLeft, createDrums, createBatteryPack, createWatch, createStripping } from './gridwork.js'
+import { repairBarsData, drawRepairBars } from './powermap.js'
 import { lead, metres, beyond, createRunaway } from './jobkit.js'
 
-const { hypot, round, floor, ceil, max } = Math
+const { hypot, round, floor, ceil, max, min } = Math
 const DARK = '#ffb02e', SOON = '#7fb2ff'
 const COPPER = 'copper' // networks.js
 const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many)
@@ -12,14 +13,35 @@ const plural = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many)
 export function createGridLife(h) {
   if (h.mission) return null
   const { car, mains, el, money } = h
-  let wait = 0, quiet = 0, first = true, yards = null, serial = 0, work = null, place = null, query = ''
+  let wait = 0, quiet = 0, first = true, yards = null, clinics = null, serial = 0, work = null, place = null, query = '', pingQuiet = -1e9, genCheck = 0, generatorNear = null
   const stay = [] // bakkies that gave up: they stand there until he has driven off
   const name = (b) => 'Block ' + (b + 1)
   const span = (o) => clock(o.from) + ' to ' + clock(o.to)
   const now = () => h.calendar.total
   const yardsNow = () => (yards ??= h.barriers?.powerLines ? substations(h.barriers.powerLines) : null) ?? []
+  const clinicsNow = () => (clinics ??= clinicsFrom(h.manifest?.pois ?? []))
 
   // ---- what is said ------------------------------------------------------------------------------------------------
+  function pingBlackoutWork(block) {
+    if (h.racing() || busy() || h.now < pingQuiet || h.controls.loadShed !== 'auto') return
+    const order = ['inverter', 'diesel', 'guard', 'strip']
+    for (const kind of order) {
+      const at = offer[kind]()
+      if (!at) continue
+      const W = WORK[kind], km = (at.d * 1.3) / 1000
+      const pay = kind === 'diesel' ? dieselPay(km) : kind === 'inverter' ? inverterPay(km) : W.pay
+      pingQuiet = h.now + 90
+      const where = at.name || suburb(at.x, at.z)
+      h.cases?.text?.(
+        'Power Dispatch',
+        name(block) + ' just dropped dark. Urgent run: ' + W.name + ' to ' + where + ' (' + metres(at.d) + ', ' + money(pay) + ').',
+        [{ id: 'take', text: 'Take ' + W.name }, { id: 'skip', text: 'Not now' }],
+        (ans) => { if (ans === 'take') take(kind) },
+      )
+      h.say('Blackout job nearby: ' + W.name + ' · ' + money(pay) + ' (check phone or Jobs)', 5)
+      return
+    }
+  }
   function tell(news) {
     for (const n of news) {
       // Driving along a border between two blocks is not news every time.
@@ -31,6 +53,7 @@ export function createGridLife(h) {
         h.cue('loadshed-dark')
         h.say(n.why === 'cable' ? name(n.block) + ' is dark: a cable is gone. Back at ' + clock(n.to) : (n.moved ? 'You are in ' + name(n.block) + ', and it is off until ' : name(n.block) + ' goes off  ·  until ') + clock(n.to) + (first ? '. Every robot out is a four-way stop, and nobody sees far' : ''), first ? 8 : 5)
         first = false
+        if (!n.moved) pingBlackoutWork(n.block)
       }
       if (n.name === 'on' && !n.same) { h.cue('loadshed-on'); h.say(n.moved ? 'The lights are on in ' + name(n.block) : 'The power is back in ' + name(n.block), 4) }
     }
@@ -53,8 +76,24 @@ export function createGridLife(h) {
     const b = h.blockAt(s.x, s.z)
     return mains.real(b) && !mains.resting(tag + ':' + b)
   } })
+  function clinic() {
+    const W = WORK.inverter
+    const list = clinicsNow()
+    const hit = nearest(list, car.x, car.z, { from: W.near, to: W.far, ok: (p) => {
+      const b = h.blockAt(p.x, p.z)
+      if (!mains.real(b) || mains.resting('inverter:' + p.id)) return false
+      return secondsLeft(mains.outage(b), now()) > W.spare + hypot(p.x - car.x, p.z - car.z) / 11
+    } })
+    if (hit) return hit
+    // Fallback when a synthetic map has no hospital POIs: pick a dark suburb clinic.
+    const fallback = (h.manifest?.places ?? []).map(([nm, , x, y]) => ({ id: nm, name: nm + ' Clinic', kind: 'hospital', x, z: -y }))
+    return nearest(fallback, car.x, car.z, { from: W.near, to: W.far, ok: (p) => {
+      const b = h.blockAt(p.x, p.z)
+      return mains.real(b) && !mains.resting('inverter:' + p.id) && secondsLeft(mains.outage(b), now()) > W.spare
+    } })
+  }
   // What the board offers now. Looked up when it is opened, and again when it is taken.
-  const offer = { diesel: club, guard: () => yard(WORK.guard, 'guard'), strip: () => (mains.resting('strip') ? null : yard(WORK.strip, 'strip')) }
+  const offer = { diesel: club, guard: () => yard(WORK.guard, 'guard'), strip: () => (mains.resting('strip') ? null : yard(WORK.strip, 'strip')), inverter: clinic }
 
   function take(kind) {
     if (busy()) return
@@ -65,8 +104,8 @@ export function createGridLife(h) {
     const b = h.blockAt(at.x, at.z), W = WORK[kind], km = at.d * 1.3 / 1000
     work = { b, at, W }
     // Nobody can switch a yard back on while its fence is open: the block stays off as long as this can take.
-    if (kind !== 'diesel') mains.cut(b, max(mains.outage(b).to - now(), (90 + (W.hold ?? W.work) + at.d / 6) / 150))
-    ;({ diesel, guard, strip })[kind](work, km)
+    if (kind === 'guard' || kind === 'strip') mains.cut(b, max(mains.outage(b).to - now(), (90 + (W.hold ?? W.work) + at.d / 6) / 150))
+    ;({ diesel, guard, strip, inverter })[kind](work, km)
   }
   const begun = (w, def) => h.begin({ id: w.W.id, name: w.W.name, kind: 'grid', pace: 13, from: 'jobs', limit: 1e6, run: (dt, job) => (work === w ? w.run(dt, job) : null), ...def })
   const here = (job, near) => { const s = job.stops[job.step]; return !job.routing && hypot(s[1] - car.x, s[2] - car.z) < near }
@@ -182,6 +221,30 @@ export function createGridLife(h) {
     begun(w, { pay: W.pay, network: COPPER, stops: [['The substation', at.x, at.z]], text: 'A yard in the dark, its alarm dead. The Copper Kings weigh what you bring, and a whole block sits without power for it.' })
   }
 
+  function inverter(w, km) {
+    const { at, W, b } = w, pack = createBatteryPack(), pay = inverterPay(km)
+    w.pay = pay
+    let hurt = car.damage, elapsed = 0
+    const limit = min(W.timer, max(75, secondsLeft(mains.outage(b), now())))
+    const to = [at.name || ('Clinic in ' + suburb(at.x, at.z)), at.x, at.z]
+    w.run = (dt, job) => {
+      elapsed += dt
+      const left = max(0, min(limit - elapsed, secondsLeft(mains.outage(b), now()))), n = lead(h, job)
+      if (pack.bump(car.damage - hurt)) h.say(pack.left ? 'Hard hit cracked a lithium cell  ·  ' + pack.left + '/' + W.cells + ' intact' : 'The inverter pack shorted out!', 4)
+      hurt = car.damage
+      job.pay = round((pay * pack.share) / 10) * 10
+      if (!pack.left) return void h.end(false, 'The inverter pack shorted out on impact')
+      if (left <= 0) return void h.end(false, 'The clinic backup UPS ran dry')
+      if (here(job, 22) && car.speed < 2.2) {
+        mains.rest('inverter:' + at.id, W.rest)
+        h.say('Backup inverter wired in! ' + to[0] + ' stays lit through the cut', 6)
+        return void h.end(true)
+      }
+      return { text: to[0], meta: n.text + '  ·  ' + pack.left + '/' + W.cells + ' cells', left, progress: n.done }
+    }
+    begun(w, { pay, stops: [to], text: 'Emergency lithium inverter pack for ' + to[0] + ' before its backup UPS dies. Drive fast, hit nothing.' })
+  }
+
   function card(kind, button, tags) {
     const at = offer[kind](), W = WORK[kind], b = button('', () => take(kind))
     b.append(el('strong', '', W.name))
@@ -191,11 +254,12 @@ export function createGridLife(h) {
       b.append(el('small', '', o ? 'Nothing for it near here now. ' + name(o.b) + ', ' + metres(o.d) + ' away, goes off ' + clock(o.from) + ' to ' + clock(o.to) + '.' : h.controls.loadShed !== 'auto' ? 'Only there when load-shedding is on auto.' : 'No block near here goes off today.'))
       return b
     }
-    const x = h.blockAt(at.x, at.z), left = mains.outage(x), where = suburb(at.x, at.z)
+    const x = h.blockAt(at.x, at.z), left = mains.outage(x), where = at.name || suburb(at.x, at.z)
     b.append(el('small', '', { diesel: 'The ' + at.kind + ' in ' + where + ' is dark and full of people. Bring five drums of diesel before the power is back. Every crash costs you one.',
       guard: 'The substation in ' + where + ' has no alarm while it is off. Keep the cable thieves away from it for three minutes, and ' + name(x) + ' gets its lights back early.',
-      strip: 'Cut the cable out of the yard in ' + where + ' for the Copper Kings and bring it to a scrapyard. ' + name(x) + ' stays dark two hours longer.' }[kind]),
-      tags([['pay', money(kind === 'diesel' ? dieselPay(at.d * 1.3 / 1000) : W.pay)], ['', metres(at.d)], ['', name(x) + '  ·  off until ' + clock(left.to)], ['', h.clockText(secondsLeft(left, now())) + ' left'], kind === 'strip' && ['risk', '★'.repeat(W.stars)]]))
+      strip: 'Cut the cable out of the yard in ' + where + ' for the Copper Kings and bring it to a scrapyard. ' + name(x) + ' stays dark two hours longer.',
+      inverter: where + ' is running on dying backup batteries. Rush a lithium inverter pack across before the UPS fails.' }[kind]),
+      tags([['pay', money(kind === 'diesel' ? dieselPay(at.d * 1.3 / 1000) : kind === 'inverter' ? inverterPay(at.d * 1.3 / 1000) : W.pay)], ['', metres(at.d)], ['', name(x) + '  ·  off until ' + clock(left.to)], ['', h.clockText(secondsLeft(left, now())) + ' left'], kind === 'strip' && ['risk', '★'.repeat(W.stars)]]))
     return b
   }
   // The next block within reach to go off, when nothing is dark now.
@@ -305,11 +369,28 @@ export function createGridLife(h) {
       g.strokeStyle = colour; g.beginPath(); g.arc(x0 + 5 + i * 72, ky - 4, 4, 0, 7); g.stroke()
       g.fillStyle = '#c3ccd6'; g.fillText(text, x0 + 14 + i * 72, ky)
     }
+    // Substation repair / restoration countdown bars over dark substations.
+    drawRepairBars(g, repairBarsData(mains, yardsNow(), at, h.blockAt), { X, Y })
   }
 
   return {
+    take, offer,
+    inverterCard: (button, tags) => card('inverter', button, tags),
+    get generatorNear() { return generatorNear },
     frame(dt) {
       for (let i = stay.length - 1; i >= 0; i--) if (stay[i].actor.gone || stay[i].dist > 150) { if (!stay[i].actor.gone) stay[i].remove(); stay.splice(i, 1) }
+      // Subtle generator hum cue near venues running backup generators during a blackout.
+      if (h.blackout && (genCheck -= dt) <= 0) {
+        genCheck = 1.5
+        generatorNear = null
+        let bestD = 55
+        for (const p of h.nightOut?.within?.(car.x, car.z, 55) ?? []) {
+          if (trading(p.kind, p.x, p.z, false) !== 'generator') continue
+          const d = hypot(p.x - car.x, p.z - car.z)
+          if (d < bestD) { bestD = d; generatorNear = { kind: p.kind, x: p.x, z: p.z, distance: d } }
+        }
+        if (generatorNear) h.cue('generator-hum', { distance: generatorNear.distance })
+      } else if (!h.blackout) generatorNear = null
       if ((wait -= dt) > 0) return
       wait = 0.5
       const news = mains.tick(h.blockAt(car.x, car.z))
@@ -325,11 +406,33 @@ export function createGridLife(h) {
       h.syncGrid()
     },
     ended() { if (!work) return; work.clear?.(); work = null },
-    jobs({ tags, button }) {
+    offers() {
+      if (h.controls.loadShed !== 'auto' || busy()) return []
+      const out = []
+      for (const kind of ['inverter', 'diesel', 'guard']) {
+        const at = offer[kind]()
+        if (!at) continue
+        const W = WORK[kind], km = (at.d * 1.3) / 1000
+        const pay = kind === 'diesel' ? dieselPay(km) : kind === 'inverter' ? inverterPay(km) : W.pay
+        out.push({
+          from: 'Power Dispatch',
+          title: W.name,
+          pay,
+          text: (at.name || suburb(at.x, at.z)) + ' is in the dark (' + metres(at.d) + '). ' + W.name + ' pays ' + money(pay) + '.',
+          take: () => take(kind),
+          sent() {},
+        })
+        break
+      }
+      return out
+    },
+    jobs({ tags, button, tab, entry }) {
       if (h.controls.loadShed === 'off') return null
       const stage = mains.stage ? '  ·  Stage ' + mains.stage : ''
+      const workRows = [card('diesel', button, tags), card('guard', button, tags)]
+      if (tab !== undefined || entry !== undefined) workRows.push(card('inverter', button, tags))
       return [
-        { tab: 'work', first: h.blackout, title: 'While the lights are out' + stage, rows: [card('diesel', button, tags), card('guard', button, tags)] },
+        { tab: 'work', first: h.blackout, title: 'While the lights are out' + stage, rows: workRows },
         { tab: 'crime', first: h.blackout, title: 'While nobody can see' + stage, rows: [card('strip', button, tags)] },
       ]
     },

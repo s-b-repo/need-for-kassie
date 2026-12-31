@@ -298,6 +298,14 @@ export function createStreetTrade({ scene, city, ground, shops, ranks = [], rand
       }
       return best
     },
+    nearbyCount(x, z, reach = 80, kind = null) {
+      let n = 0
+      for (const p of near) {
+        if (kind && p.kind !== kind) continue
+        if (hypot(p.at.wx - x, p.at.wz - z) <= reach) n++
+      }
+      return n
+    },
     dispose() {
       scene.remove(group)
       for (const mesh of [...boards.values(), posts, stalls, tarps]) {

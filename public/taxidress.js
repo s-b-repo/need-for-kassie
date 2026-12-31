@@ -24,6 +24,15 @@ export const SLOGANS = [
   'Late is also a time', 'Jozi made me do it', 'I know a short cut', 'Trust me, I’m an uncle', 'Cloud nine, row three', 'Windows down, worries out', 'Sharp, sharp and sharp', 'Home before the pap is cold',
   'Kasi first class', 'Don’t follow me home', 'Smile, I can see you', 'Pray, then indicate', 'Today, not tomorrow', 'He who hoots last', 'Sit. Pay. Relax.', 'Nobody walks alone',
 ]
+// Unlockable prestige slogans earned at Line Legend or Association Vice-Chair.
+export const LEGEND_SLOGANS = [
+  'Line legend, no queue', 'King of Bree Street', 'Built at Maseko’s', 'Every rank is home',
+  'Jozi’s finest sixteen', 'Sixteen seats of gold', 'Rank elder coming through', 'Chair of the tarmac',
+]
+export const GEAR = {
+  rack: { id: 'rack', name: 'Roof rack', price: 14000, text: 'Traders load stock up top so they take one seat instead of two.' },
+  bullbar: { id: 'bullbar', name: 'Heavy bullbar', price: 18000, text: 'Shrugs off tight brushes in traffic: halves scrape mood loss.' },
+}
 export const PAINT = 600 // rand for a slogan
 export const HAPPY = 3 // what a slogan does for the mood they get in with
 export const DIRTY = 8 // and what a taxi under a coat of mud takes from it
@@ -49,24 +58,39 @@ export function boardFor(name = '') {
 
 export function createDress(part = {}, { changed = () => {} } = {}) {
   const step = (x, list) => (Number.isFinite(x) ? max(0, min(list.length, floor(x))) : 0)
+  const validSlogan = (s) => SLOGANS.includes(s) || LEGEND_SLOGANS.includes(s)
   // board: null follows the way. last: where the taxi went last, which is what the board still says.
   Object.assign(part, {
-    board: BOARDS.includes(part.board) ? part.board : null, front: FRONTS.includes(part.front) ? part.front : FRONTS[0], slogan: SLOGANS.includes(part.slogan) ? part.slogan : null,
+    board: BOARDS.includes(part.board) ? part.board : null, front: FRONTS.includes(part.front) ? part.front : FRONTS[0], slogan: validSlogan(part.slogan) ? part.slogan : null,
     last: typeof part.last === 'string' ? part.last.slice(0, 18) : BOARDS[0], sound: step(part.sound, SOUND), seats: step(part.seats, COMFORT),
+    rack: part.rack === true, bullbar: part.bullbar === true,
   })
   const LISTS = { sound: SOUND, seats: COMFORT }
   return {
     get board() { return part.board }, get front() { return part.front }, get slogan() { return part.slogan }, get sound() { return part.sound }, get seats() { return part.seats },
+    get rack() { return part.rack }, get bullbar() { return part.bullbar },
+    get traderSeats() { return part.rack ? 1 : 2 },
+    get scrapeMult() { return part.bullbar ? 0.5 : 1 },
     // null: the board follows the way he drives.
     setBoard(name) { part.board = BOARDS.includes(name) ? name : null; changed() },
     setFront(name) { if (FRONTS.includes(name)) { part.front = name; changed() } },
-    paint(slogan) { part.slogan = SLOGANS.includes(slogan) ? slogan : null; changed() },
+    paint(slogan, { legend = false } = {}) {
+      const ok = SLOGANS.includes(slogan) || (legend && LEGEND_SLOGANS.includes(slogan))
+      part.slogan = ok ? slogan : null
+      changed()
+    },
+    fit(what) {
+      if (!GEAR[what] || part[what]) return null
+      part[what] = true
+      changed()
+      return GEAR[what]
+    },
     // The next step of 'sound' or 'seats', or null when he has it all.
     next: (what) => LISTS[what][part[what]] ?? null,
     build(what) { if (!LISTS[what][part[what]]) return null; part[what]++; changed(); return LISTS[what][part[what] - 1] },
     get crowd() { return min(CROWD, 1 + 0.03 * part.sound) },
     get boom() { return MOOD.music + part.sound },
-    start: (dirt = 0) => max(COMFORT[part.seats - 1]?.start ?? 0, MOOD.start + (part.slogan ? HAPPY : 0) - round(DIRTY * max(0, min(1, dirt)))),
+    start: (dirt = 0) => max(COMFORT[part.seats - 1]?.start ?? 0, MOOD.start + (part.slogan ? HAPPY + (LEGEND_SLOGANS.includes(part.slogan) ? 2 : 0) : 0) - round(DIRTY * max(0, min(1, dirt)))),
     // The way starts: the board has it from now on.
     drive(to) { const b = boardFor(to); if (b && b !== part.last) { part.last = b; changed() } },
     rear: () => part.board ?? part.last,

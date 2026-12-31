@@ -98,9 +98,32 @@ const QUIPS = {
     ['New route. Same driver, sadly.', 'clean'],
     ["I've found another way. Please don't find another one of your own.", 'clean'],
   ],
+  blackout: [
+    ['Eish, robots are out ahead. Please treat every junction as a four-way stop.', 'clean'],
+    ['Load-shedding on this block. Dark robots ahead, do keep your wits about you.', 'clean'],
+  ],
+  hail: [
+    ['Highveld hail on the route. Do consider finding a bridge or roof, dear.', 'clean'],
+    ['Hailstones ahead. Your paintwork is looking rather nervous.', 'clean'],
+  ],
+  barricade: [
+    ['Protest barricade on the road ahead. Recalculating a calmer way.', 'clean'],
+    ['Burning tyres blocking the street ahead. Finding a sensible detour.', 'clean'],
+  ],
+  flood: [
+    ['Flooded dip ahead. Keep under forty or the engine will drink it.', 'clean'],
+    ['Standing water across the tar ahead. Easy on the throttle, please.', 'clean'],
+  ],
+  lecture: [
+    ['I did try to warn you about that hooter, dear.', 'clean'],
+    ['Perhaps listen to the lady on the pavement. She sounds sensible.', 'clean'],
+  ],
 }
 // How long each kind of quip keeps quiet after it is said, seconds.
-const REST = { start: 0, off: 14, speed: 40, chase: 60, air: 20, island: 30, crash: 12, idle: 45, red: 30, pothole: 25, hotspot: 120, rerouted: 30 }
+const REST = {
+  start: 0, off: 14, speed: 40, chase: 60, air: 20, island: 30, crash: 12, idle: 45, red: 30, pothole: 25, hotspot: 120, rerouted: 30,
+  blackout: 65, hail: 75, barricade: 45, flood: 55, lecture: 40,
+}
 
 // Every line, with its voice id: the voice script for the recording, and what the tests check.
 export const LINES = (() => {

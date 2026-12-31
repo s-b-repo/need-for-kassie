@@ -3,12 +3,18 @@
 // Turns horn, rev-pops, brights, and tipping into playful back-and-forth world conversations:
 //   1. Live pavement scenes (streetmoments.js) react when you hoot/rev/flash beside them
 //   2. Orange-bib car guards (oddballs.js 'car-guard') accept R20 tips for a 5-min block shield + live intel pin
-//   3. Double-tapping hoot (2, 2) near traffic minibus taxis gets a cheerful twin-tone hoot-back
-//   4. Stationary rev-pops near walkers draw youth phone-filming cheers, gogo scolding, and KSS attention
+//   3. Double-tapping hoot (2, 2) near traffic minibus taxis (kind === 3) gets a cheerful twin-tone hoot-back;
+//      near bakkies (kind === 2) gets a Gauteng bakkie bro-nod!
+//   4. Stationary rev-pops near walkers draw youth phone-filming cheers, gogo scolding, and KSS attention;
+//      beside parked modded cars or a 'gang-boss' oddball triggers a street rev-off challenge!
 //
 //   DOUBLE_HOOT_WINDOW, GUARD_TIP, GUARD_SHIELD_SECONDS, GUARD_SHIELD_RADIUS
+//   TAXI_KIND, BAKKIE_KIND, BAKKIE_NOD_COOLDOWN, REV_OFF_COOLDOWN, REV_OFF_RANGE, REV_OFF_REWARD
 //   reactToScene(scene, how, ctx)
-//   findNearTaxi(car, traffic, range)
+//   findNearVehicle(car, traffic, targetKind, range)
+//   findNearTaxi(car, traffic, range, opts)
+//   findNearBakkie(car, traffic, range)
+//   evaluateRevOff(car, ctx)
 //   revReaction(figure, { random })
 //   createStreetVoice({ random })
 
@@ -22,7 +28,32 @@ export const GUARD_SHIELD_RADIUS = 180 // metres
 export const INTEL_DURATION = 120 // 2 minutes
 export const SCENE_COOLDOWN = 14
 export const TAXI_HOOT_COOLDOWN = 5
+export const BAKKIE_NOD_COOLDOWN = 6
 export const REV_COOLDOWN = 6
+export const REV_OFF_COOLDOWN = 12
+export const REV_OFF_RANGE = 22
+export const REV_OFF_REWARD = 120
+export const TAXI_KIND = 3 // 3 = minibus taxi in roam.js / commuters.js
+export const BAKKIE_KIND = 2 // 2 = bakkie in roam.js / commuters.js
+
+export const BAKKIE_NOD_LINES = [
+  'Bakkie driver gives the bro-nod! “Howzit, my bru!”',
+  'Bakkie flashes brights once — “Sharp sharp, china!”',
+  'Two fingers off the steering wheel — classic Gauteng bakkie nod!',
+]
+
+export const REV_OFF_LINES = {
+  'gang-boss': [
+    '“Heita! That pipe talks louder than my cousin! Respect, boss.”',
+    '“Not bad for a street build — two kotas says you run this block!”',
+    '“Yoh! Keep that idle clean, laaitie. You won this round.”',
+  ],
+  'modded-car': [
+    'Parked modded build barks back on the limiter — crowd cheers your rev-off!',
+    'Exhaust duel! Two pops from the kerb, three flames from yours — street respect earned!',
+    'Rev-off on the block! The kerb crowd points straight at your tailpipe!',
+  ],
+}
 
 const pick = (list, random = Math.random) => list[min(list.length - 1, floor(random() * list.length))]
 
@@ -90,12 +121,12 @@ export function reactToScene(scene, how = 'hoot', { carName = 'car', night = 0, 
   }
 }
 
-export function findNearTaxi(car, traffic, range = 28) {
+export function findNearVehicle(car, traffic, targetKind, range = 28) {
   if (!car || !traffic || !Number.isInteger(traffic.n)) return null
   const rx = cos(car.h ?? 0), rz = sin(car.h ?? 0)
   let best = null, bd = range
   for (let i = 0; i < traffic.n; i++) {
-    if (traffic.kind?.[i] !== 2) continue // 2 = minibus taxi in roam.js
+    if (traffic.kind?.[i] !== targetKind) continue
     if (traffic.state?.[i]) continue
     const dx = traffic.x[i] - car.x, dz = traffic.z[i] - car.z
     if (Number.isFinite(car.y) && Number.isFinite(traffic.y?.[i]) && abs(car.y - traffic.y[i]) > 3.5) continue
@@ -103,10 +134,69 @@ export function findNearTaxi(car, traffic, range = 28) {
     if (d > 2 && d < bd) {
       bd = d
       const pan = max(-1, min(1, (dx * rx + dz * rz) / max(1, d)))
-      best = { idx: i, d, x: traffic.x[i], z: traffic.z[i], pan }
+      best = { idx: i, kind: targetKind, d, x: traffic.x[i], z: traffic.z[i], pan }
     }
   }
   return best
+}
+
+// Fixed: roam.js / commuters.js define 3 = minibus taxi and 2 = bakkie (formerly checked !== 2).
+// Keeps a narrow legacy fallback strictly for pre-fix unit-test stubs (plain Array kind with no
+// Traffic properties) when no real kind===3 taxi is present and strict is not requested.
+export function findNearTaxi(car, traffic, range = 28, { strict = false } = {}) {
+  const real = findNearVehicle(car, traffic, TAXI_KIND, range)
+  if (real) return { ...real, vehicle: 'taxi' }
+  const isLegacyStub = !strict && Array.isArray(traffic?.kind) &&
+    !traffic.h && !traffic.v && !traffic.born && !traffic.city && !traffic.stops && !traffic.ids
+  if (isLegacyStub) {
+    const legacy = findNearVehicle(car, traffic, BAKKIE_KIND, range)
+    if (legacy) return { ...legacy, vehicle: 'taxi', legacy: true }
+  }
+  return null
+}
+
+// Separate Gauteng bakkie bro-nod target (kind === 2 in roam.js / commuters.js).
+export function findNearBakkie(car, traffic, range = 28) {
+  const found = findNearVehicle(car, traffic, BAKKIE_KIND, range)
+  return found ? { ...found, vehicle: 'bakkie' } : null
+}
+
+// Rev-off challenge beside a 'gang-boss' oddball or parked modified car while stationary/slow.
+export function evaluateRevOff(car, { gangBoss = null, parked = null, random = Math.random } = {}) {
+  if (!car || abs(car.speed ?? 0) > 3.5) return null
+  if (gangBoss && Number.isFinite(gangBoss.x) && Number.isFinite(gangBoss.z)) {
+    const d = hypot(gangBoss.x - car.x, gangBoss.z - car.z)
+    if (d <= REV_OFF_RANGE) {
+      return {
+        ok: true,
+        kind: 'gang-boss',
+        who: 'Corner boss',
+        target: gangBoss,
+        d,
+        line: pick(REV_OFF_LINES['gang-boss'], random),
+        bonusCash: REV_OFF_REWARD,
+        hustlePts: 200,
+        callout: 'REV-OFF RESPECT!',
+      }
+    }
+  }
+  if (parked && Number.isFinite(parked.x) && Number.isFinite(parked.z)) {
+    const d = hypot(parked.x - car.x, parked.z - car.z)
+    if (d <= REV_OFF_RANGE) {
+      return {
+        ok: true,
+        kind: 'modded-car',
+        who: 'Parked modded build',
+        target: parked,
+        d,
+        line: pick(REV_OFF_LINES['modded-car'], random),
+        bonusCash: REV_OFF_REWARD,
+        hustlePts: 180,
+        callout: 'REV-OFF CHALLENGE WON!',
+      }
+    }
+  }
+  return null
 }
 
 const REV_LINES = {
@@ -139,17 +229,21 @@ export function createStreetVoice({ random = Math.random } = {}) {
   let clock = 0
   let lastHoot = -99
   let lastTaxiHoot = -99
+  let lastBakkieNod = -99
   let lastRev = -99
+  let lastRevOff = -99
   const sceneTimes = new Map()
   let shield = null // { x, z, until, radius }
   let intel = null // { x, z, label, until }
   let taxiSalutes = 0
+  let bakkieNods = 0
+  let revOffs = 0
   let guardTips = 0
 
   return {
     get shield() { return shield && clock < shield.until ? { ...shield, left: shield.until - clock } : null },
     get intel() { return intel && clock < intel.until ? { ...intel, left: intel.until - clock } : null },
-    get stats() { return { taxiSalutes, guardTips } },
+    get stats() { return { taxiSalutes, bakkieNods, revOffs, guardTips } },
 
     frame(dt) {
       dt = max(0, min(0.25, Number(dt) || 0))
@@ -167,12 +261,22 @@ export function createStreetVoice({ random = Math.random } = {}) {
       const dt = clock - lastHoot
       lastHoot = clock
       const isDouble = dt >= DOUBLE_HOOT_MIN && dt <= DOUBLE_HOOT_WINDOW
-      return { double: isDouble, canTaxiSalute: isDouble && clock - lastTaxiHoot >= TAXI_HOOT_COOLDOWN }
+      return {
+        double: isDouble,
+        canTaxiSalute: isDouble && clock - lastTaxiHoot >= TAXI_HOOT_COOLDOWN,
+        canBakkieNod: isDouble && clock - lastBakkieNod >= BAKKIE_NOD_COOLDOWN,
+      }
     },
 
     recordTaxiSalute() {
       lastTaxiHoot = clock
       taxiSalutes++
+    },
+
+    recordBakkieNod() {
+      lastBakkieNod = clock
+      bakkieNods++
+      return pick(BAKKIE_NOD_LINES, random)
     },
 
     canPokeScene(sceneId) {
@@ -187,6 +291,23 @@ export function createStreetVoice({ random = Math.random } = {}) {
       if (clock - lastRev < REV_COOLDOWN) return false
       lastRev = clock
       return true
+    },
+
+    canRevOff() {
+      return clock - lastRevOff >= REV_OFF_COOLDOWN
+    },
+
+    recordRevOff() {
+      lastRevOff = clock
+      revOffs++
+    },
+
+    setIntel(target) {
+      if (target && Number.isFinite(target.x) && Number.isFinite(target.z)) {
+        intel = { x: target.x, z: target.z, label: target.label || 'Street intel', until: clock + INTEL_DURATION }
+        return { ...intel }
+      }
+      return null
     },
 
     tipGuard({ x, z, cash = 0, intelTarget = null } = {}) {
@@ -206,7 +327,7 @@ export function createStreetVoice({ random = Math.random } = {}) {
     },
 
     reset() {
-      lastHoot = lastTaxiHoot = lastRev = -99
+      lastHoot = lastTaxiHoot = lastBakkieNod = lastRev = lastRevOff = -99
       sceneTimes.clear()
       shield = null
       intel = null

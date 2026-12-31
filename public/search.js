@@ -57,17 +57,28 @@ const PARTS = ['vehicle', 'paint', 'plate']
 export const differs = (a, b) => (a && b ? PARTS.reduce((n, k) => n + (a[k] !== b[k] ? 1 : 0), 0) : 0)
 
 export function createSearch({ random = Math.random } = {}) {
-  let near = 0, away = 0, turn = 0, reach = 0, told = 0, met = false
+  let near = 0, away = 0, turn = 0, reach = 0, told = 0, met = false, ringStalled = 0
   const spot = { x: 0, z: 0 }
   const search = {
     scale: 1, now: null, over: null, state: 'none', known: null, losses: 0, t: 0, rate: 1,
     ring: { x: 0, z: 0, r: 0 }, last: { x: 0, z: 0, h: 0, v: 0 }, same: { vehicle: true, paint: true, plate: true },
     get hunting() { return search.state === 'search' },
     get ghost() { return search.losses === 1 },
+    get ringStalled() { return ringStalled },
+    stallRing(seconds = 18) { ringStalled = max(ringStalled, Number.isFinite(+seconds) ? max(0, +seconds) : 0); return ringStalled },
+    flipPlate(plate, { seen = false } = {}) {
+      if (search.now && typeof plate === 'string') search.now = { ...search.now, plate }
+      compare()
+      if (!seen && search.known && search.state === 'search' && differs(search.known, search.now) >= 2) {
+        search.state = 'cold'
+        return true
+      }
+      return !search.same.plate
+    },
     reset() {
       Object.assign(search, { state: 'none', over: null, known: null, losses: 0, t: 0, rate: 1 })
       search.ring.r = 0
-      near = away = turn = reach = told = 0
+      near = away = turn = reach = told = ringStalled = 0
       met = false
     },
     within(c, dx, dz, d2) {
@@ -99,9 +110,14 @@ export function createSearch({ random = Math.random } = {}) {
         if ((away += dt) >= LOST) lose(chase)
       }
       compare()
+      if (ringStalled > 0) ringStalled = max(0, ringStalled - dt)
+      if (chase?.ringStalled > 0) chase.ringStalled = max(0, chase.ringStalled - dt)
       if (search.state !== 'search') return
-      search.t += dt
-      ring.r = min(RING.most, RING.start + search.t * RING.grow * max(RING.slow, last.v))
+      const stalled = ringStalled > 0 || (chase?.ringStalled ?? 0) > 0
+      if (!stalled) {
+        search.t += dt
+        ring.r = min(RING.most, RING.start + search.t * RING.grow * max(RING.slow, last.v))
+      }
       const dx = player.x - ring.x, dz = player.z - ring.z
       search.rate = dx * dx + dz * dz > ring.r * ring.r ? RING.out : 1
       // They are looking for a car that is not on the road any more.
@@ -171,6 +187,13 @@ export function createDescription(storage) {
     get(hours) { if (s && (hours >= s.until || s.until - hours > DESCRIBED.hours)) wanted.forget(); return s },
     put(car, hours) { s = { vehicle: car.vehicle, paint: car.paint, plate: car.plate, until: hours + DESCRIBED.hours }; save() },
     fits: (car, hours) => !!wanted.get(hours) && differs(s, car) < 2,
+    scrub(mode = 'plate') {
+      if (!s) return false
+      if (mode === 'full') { wanted.forget(); return true }
+      s = { ...s, plate: '' }
+      save()
+      return true
+    },
     forget() { if (s) { s = null; save() } },
   }
   return wanted

@@ -88,6 +88,41 @@ export function period(at) {
 
 export const clock = (h) => String(floor(mod(h + EPS, 24))).padStart(2, '0') + ':' + String(floor(mod(h + EPS, 1) * 60)).padStart(2, '0')
 
+// Arterial importance score for deploying dynamic load-shedding pointsmen to the busiest dark intersections.
+export function arterialScore(node) {
+  if (!node?.signal || !node.edges || node.edges.length < 3) return 0
+  let bestKind = 99, totalWidth = 0, liveArms = 0
+  for (const e of node.edges) {
+    if (e.dead || e.kind > 8) continue
+    liveArms++
+    if (e.kind < bestKind) bestKind = e.kind
+    totalWidth += e.width ?? 7
+  }
+  if (liveArms < 3) return 0
+  const classWeight = bestKind <= 2 ? 40 : bestKind === 3 ? 28 : bestKind === 4 ? 18 : 6
+  return classWeight + totalWidth + liveArms * 3
+}
+
+// Pick up to maxNodes busiest dark signalised arterials for dynamic KSS pointsmen deployment.
+export function selectMajorDarkNodes(nodes, isOff, { maxNodes = 8, from = null, reach = 420 } = {}) {
+  if (!nodes || typeof isOff !== 'function' || maxNodes <= 0) return []
+  const picked = []
+  for (const n of nodes) {
+    if (!n?.signal) continue
+    const score = arterialScore(n)
+    if (score <= 0) continue
+    let dist = 0
+    if (from) {
+      dist = hypot(n.x - from.x, n.z - from.z)
+      if (dist > reach) continue
+    }
+    if (!isOff(n)) continue
+    picked.push({ node: n, score, dist })
+  }
+  picked.sort((a, b) => (b.score - a.score) || (a.dist - b.dist))
+  return picked.slice(0, maxNodes).map((p) => p.node)
+}
+
 export function createGrid(storage, { now = () => 0, date = () => new Date(), mode = () => 'auto', places = [], random = Math.random } = {}) {
   const find = createSuburbs(places)
   let stage = 2, until = period(now())[1], coming = null, cuts = {}, saved = {}, rests = {}, since = {}
@@ -184,6 +219,31 @@ export function createGrid(storage, { now = () => 0, date = () => new Date(), mo
     // Work that was done here and is not there again for so many hours (gridlife.js): hours left, 0 when it is.
     resting: (id) => max(0, (rests[id] ?? 0) - now()),
     rest(id, hours) { drop(); rests[id] = now() + hours; save() },
+    darkBlocks(at = now()) {
+      const out = []
+      for (let b = 0; b < BLOCKS; b++) if (off(b, at)) out.push(b)
+      return out
+    },
+    cutBlocks(at = now()) {
+      const out = []
+      for (let b = 0; b < BLOCKS; b++) if (cuts[b] > at && !(saved[b] > at && at >= (since['s' + b] ?? 0))) out.push(b)
+      return out
+    },
+    // Active repair/restoration countdown progress for powermap.js bars.
+    repairStatus(b, at = now()) {
+      const o = outage(b, at)
+      if (!o) return null
+      const start = o.why === 'cable' && Number.isFinite(since['c' + b]) ? since['c' + b] : o.from
+      const total = max(0.25, o.to - start)
+      const remaining = max(0, o.to - at)
+      const progress = max(0, min(1, 1 - remaining / total))
+      return { active: true, block: b, why: o.why, from: start, to: o.to, remaining, total, progress }
+    },
+    // Busiest dark signalised arterial nodes for dynamic pointsmen deployment during Stage 2-6 or cable cuts.
+    majorDarkNodes(nodes, opts = {}) {
+      if (held() === 0) return []
+      return selectMajorDarkNodes(nodes, (n) => off(n.block ?? grid.blockAt(n.x, n.z)), opts)
+    },
     tick(b) {
       const t = now(), news = []
       let changed = false

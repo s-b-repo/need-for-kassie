@@ -124,6 +124,7 @@ const EFFECT = {
   favour: { standing: 8 },
   refused: { standing: -4 },
   debt: { standing: 5 },
+  'turf-tag': { standing: 3, rival: -1 },
 }
 const byId = Object.fromEntries(NETWORKS.map((n) => [n.id, n]))
 export const rivalsOf = (id) => LINKS.filter((l) => l[2] === 'rivals' && (l[0] === id || l[1] === id)).map((l) => (l[0] === id ? l[1] : l[0]))
@@ -139,9 +140,14 @@ export const PERKS = {
   silk: { name: 'A better counter', text: ['8% more at every fence, and the wash a point cheaper', '15% more at every fence, and the wash two points cheaper'] },
 }
 export const levelOf = (s) => (s >= TRUSTED ? 2 : s >= USEFUL ? 1 : 0)
-// One pair of rivals is at it each week; whoever he helps first holds two suburbs more until Monday.
+// One pair of rivals is at it each week: Best-of-5 Tug-of-War, Monday War Spoils Payout, and 48h Turf Tribute.
 export const WARS = LINKS.filter((l) => l[2] === 'rivals').map(([a, b]) => [a, b])
 export const SPOILS = 2
+export const WAR_TARGET = 5
+export const WAR_SPOILS_BASE = 25000
+export const WAR_TRIBUTE_HOURS = 48
+export const WAR_TRIBUTE_TRADE_BONUS = 0.15
+export const SITDOWN = Object.freeze({ threshold: HOSTILE, baseCost: 15000, perPoint: 450, targetStanding: -15 })
 export const weekOf = (day) => floor((day + 3) / 7) // days since 1970, a Thursday
 export const warOf = (week) => WARS[floor(hash(week, 77) * WARS.length)]
 
@@ -163,9 +169,35 @@ export function createNetworks({ places = [], world = null, storage = memory() }
   const known = new Set(saved.known ?? [])
   const raided = new Map(Object.entries(saved.raided ?? {}))
   const used = Object.fromEntries(Object.entries(saved.used && typeof saved.used === 'object' ? saved.used : {}).filter(([k, v]) => Object.hasOwn(byId, k) && Number.isFinite(v) && v >= 0))
-  let war = Number.isInteger(saved.war?.week) ? { week: saved.war.week, side: warOf(saved.war.week).includes(saved.war.side) ? saved.war.side : null } : { week: null, side: null }
+  function cleanWar(raw) {
+    if (!Number.isInteger(raw?.week)) return { week: null, side: null, score: null, winner: null }
+    const pair = warOf(raw.week), [a, b] = pair
+    const side = pair.includes(raw.side) ? raw.side : null
+    const rawScore = raw.score && typeof raw.score === 'object' && !Array.isArray(raw.score) ? raw.score : null
+    const sa = Number.isInteger(rawScore?.[a]) ? clamp(rawScore[a], 0, WAR_TARGET) : side === a ? 1 : 0
+    const sb = Number.isInteger(rawScore?.[b]) ? clamp(rawScore[b], 0, WAR_TARGET) : side === b ? 1 : 0
+    const winner = pair.includes(raw.winner) ? raw.winner : sa >= WAR_TARGET ? a : sb >= WAR_TARGET ? b : null
+    return { week: raw.week, side, score: { [a]: sa, [b]: sb }, winner }
+  }
+  function cleanTribute(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !Object.hasOwn(byId, raw.network)) return null
+    const until = Number.isFinite(raw.until) && raw.until > 0 ? raw.until : 0
+    const suburbs = Array.isArray(raw.suburbs) ? raw.suburbs.filter((s) => typeof s === 'string').slice(0, 80) : []
+    return { network: raw.network, until, suburbs, tradeBonus: WAR_TRIBUTE_TRADE_BONUS, safePassage: true }
+  }
+  let war = cleanWar(saved.war)
+  let tribute = cleanTribute(saved.tribute)
+  const warLeader = (w = war) => {
+    if (w.week === null) return null
+    if (w.winner) return w.winner
+    const [a, b] = warOf(w.week)
+    const sa = w.score?.[a] ?? 0, sb = w.score?.[b] ?? 0
+    if (sa > sb) return a
+    if (sb > sa) return b
+    return w.side
+  }
   const save = () => {
-    try { storage.setItem(KEY, JSON.stringify({ used, war, standing, influence: Object.fromEntries(Object.entries(influence).map(([k, v]) => [k, round(v * 1000) / 1000])), known: [...known], raided: Object.fromEntries(raided) })) } catch {}
+    try { storage.setItem(KEY, JSON.stringify({ used, war, tribute, standing, influence: Object.fromEntries(Object.entries(influence).map(([k, v]) => [k, round(v * 1000) / 1000])), known: [...known], raided: Object.fromEntries(raided) })) } catch {}
   }
 
   // Anchors and fronts in world metres.
@@ -194,9 +226,10 @@ export function createNetworks({ places = [], world = null, storage = memory() }
       NETWORKS.forEach((n, ni) => { const v = presence[i][ni] * influence[n.id]; if (v >= top) { top = v; best = n.id } })
       return best
     })
-    if (war.side) {
-      const other = warOf(war.week).find((id) => id !== war.side), ni = NETWORKS.findIndex((n) => n.id === war.side)
-      held.map((id, i) => ({ id, i })).filter((o) => o.id !== war.side).sort((a, b) => (b.id === other) - (a.id === other) || presence[b.i][ni] - presence[a.i][ni]).slice(0, SPOILS).forEach((o) => { held[o.i] = war.side })
+    const lead = warLeader()
+    if (lead) {
+      const other = warOf(war.week).find((id) => id !== lead), ni = NETWORKS.findIndex((n) => n.id === lead)
+      held.map((id, i) => ({ id, i })).filter((o) => o.id !== lead).sort((a, b) => (b.id === other) - (a.id === other) || presence[b.i][ni] - presence[a.i][ni]).slice(0, SPOILS).forEach((o) => { held[o.i] = lead })
     }
     return held
   }
@@ -223,11 +256,18 @@ export function createNetworks({ places = [], world = null, storage = memory() }
     const after = titleNow(id)
     if (after !== before) news.push({ type: 'title', network: id, title: after, up: TITLES.findIndex((t) => t[1] === after) > TITLES.findIndex((t) => t[1] === before) })
   }
-  function turfAt(x, z) {
+  function tributeActive(nowHours = 0) {
+    if (!tribute) return null
+    if (Number.isFinite(nowHours) && nowHours > 0 && tribute.until > 0 && nowHours >= tribute.until) { tribute = null; save(); return null }
+    return { ...tribute, suburbs: tribute.suburbs.slice() }
+  }
+  function turfAt(x, z, nowHours = 0) {
     let best = -1, bd = 2500
     places.forEach((p, i) => { const d = hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = i } })
     if (best < 0 || !turf[best]) return null
-    return { network: turf[best], suburb: places[best].name, hostile: standing[turf[best]] <= HOSTILE }
+    const trib = tributeActive(nowHours)
+    const safePassage = !!trib && (trib.network === turf[best] || trib.suburbs.includes(places[best].name))
+    return { network: turf[best], suburb: places[best].name, hostile: safePassage ? false : standing[turf[best]] <= HOSTILE, safePassage }
   }
   // Where a run ends when no front is in reach: a buyer in a suburb about 3 km from the pick-up (three
   // suburbs, in case the street graph cannot reach the first).
@@ -277,23 +317,93 @@ export function createNetworks({ places = [], world = null, storage = memory() }
       save()
       return true
     },
-    // The war of the week: { week, pair, side }. week() says which week it is; help() counts the first work of the week.
-    get war() { return { ...war, pair: war.week === null ? null : warOf(war.week) } },
-    week(n) {
+    // The war of the week: Best-of-5 Tug-of-War { week, pair, side, score, leader, winner, target }.
+    get war() {
+      const pair = war.week === null ? null : warOf(war.week)
+      return { week: war.week, pair, side: war.side, score: war.score ? { ...war.score } : null, leader: warLeader(), winner: war.winner, target: WAR_TARGET }
+    },
+    get tribute() { return tribute ? { ...tribute, suburbs: tribute.suburbs.slice() } : null },
+    tributeActive,
+    tradeBonus(x, z, nowHours = 0) {
+      const trib = tributeActive(nowHours)
+      if (!trib) return 0
+      const at = turfAt(x, z, nowHours)
+      return at && (at.network === trib.network || trib.suburbs.includes(at.suburb)) ? trib.tradeBonus : 0
+    },
+    week(n, { nowHours = null } = {}) {
       if (!Number.isInteger(n) || n === war.week) return []
       const news = [{ type: 'war', pair: warOf(n) }]
-      war = { week: n, side: null }
+      if (war.week !== null) {
+        const champ = warLeader(war)
+        if (champ && war.side === champ) {
+          const pts = war.score?.[champ] ?? 1
+          const payout = WAR_SPOILS_BASE + pts * 5000
+          const captured = places.filter((_, i) => turf[i] === champ).map((p) => p.name)
+          const until = Number.isFinite(nowHours) && nowHours > 0 ? nowHours + WAR_TRIBUTE_HOURS : WAR_TRIBUTE_HOURS
+          tribute = { network: champ, until, suburbs: captured, tradeBonus: WAR_TRIBUTE_TRADE_BONUS, safePassage: true }
+          news.push({ type: 'war-spoils', week: war.week, winner: champ, payout, score: war.score ? { ...war.score } : null, tributeHours: WAR_TRIBUTE_HOURS, tradeBonus: WAR_TRIBUTE_TRADE_BONUS, suburbs: captured })
+        }
+      }
+      const [a, b] = warOf(n)
+      war = { week: n, side: null, score: { [a]: 0, [b]: 0 }, winner: null }
       shift(news)
       save()
       return news
     },
     help(id) {
-      if (war.week === null || war.side || !warOf(war.week).includes(id)) return []
-      const news = [{ type: 'war-side', network: id }]
+      if (war.week === null || !warOf(war.week).includes(id)) return []
+      if (war.side && war.side !== id) return []
+      const [a, b] = warOf(war.week)
+      war.score ??= { [a]: 0, [b]: 0 }
+      const first = !war.side
+      if (!first && war.winner) return []
       war.side = id
+      war.score[id] = min(WAR_TARGET, (war.score[id] ?? 0) + 1)
+      if (war.score[id] >= WAR_TARGET) war.winner = id
+      const news = [first
+        ? { type: 'war-side', network: id, score: { ...war.score }, leader: warLeader(), won: war.winner === id }
+        : { type: 'war-point', network: id, reason: 'job', score: { ...war.score }, leader: warLeader(), won: war.winner === id }]
       shift(news)
       save()
       return news
+    },
+    pushWar(id, points = 1, { reason = 'flashpoint' } = {}) {
+      if (war.week === null || war.winner || !warOf(war.week).includes(id)) return []
+      const [a, b] = warOf(war.week)
+      war.score ??= { [a]: 0, [b]: 0 }
+      const add = max(1, floor(Number(points) || 1))
+      if (!war.side && reason !== 'rival') war.side = id
+      war.score[id] = min(WAR_TARGET, (war.score[id] ?? 0) + add)
+      if (war.score[id] >= WAR_TARGET) war.winner = id
+      const news = [{ type: 'war-point', network: id, reason, score: { ...war.score }, leader: warLeader(), won: war.winner === id }]
+      shift(news)
+      save()
+      return news
+    },
+    sitDownCost(id) {
+      if (!byId[id] || standing[id] > SITDOWN.threshold) return null
+      return round((SITDOWN.baseCost + abs(standing[id] - SITDOWN.threshold) * SITDOWN.perPoint) / 500) * 500
+    },
+    sitDown(id, { mode = 'cash', spend = null, cargoDelivered = false } = {}) {
+      if (!byId[id]) return { ok: false, reason: 'unknown' }
+      if (standing[id] > SITDOWN.threshold) return { ok: false, reason: 'not-hostile' }
+      const cost = api.sitDownCost(id)
+      if (mode === 'cash') {
+        if (typeof spend !== 'function' || spend(cost, 'Sit-Down Tribute • ' + byId[id].name) !== true) {
+          return { ok: false, reason: 'insufficient-funds', cost }
+        }
+      } else if (mode === 'cargo') {
+        if (!cargoDelivered) return { ok: false, reason: 'cargo-not-delivered' }
+      } else {
+        return { ok: false, reason: 'invalid-mode' }
+      }
+      const news = []
+      const delta = SITDOWN.targetStanding - standing[id]
+      adjust(id, delta, 0, news)
+      if (watch?.network === id) watch = null
+      news.push({ type: 'sit-down', network: id, mode, standing: standing[id] })
+      save()
+      return { ok: true, network: id, mode, cost: mode === 'cash' ? cost : 0, standing: standing[id], title: titleNow(id), news }
     },
     drops: (id, all = false) => { const f = fronts.find((q) => q.id === id); return f ? drops(f).filter((o) => all || usable(o.f)) : [] },
     frame(dt, car, random = Math.random) {
@@ -400,7 +510,9 @@ export function createNetworks({ places = [], world = null, storage = memory() }
     reset() {
       for (const n of NETWORKS) { standing[n.id] = 0; influence[n.id] = 1 }
       for (const k of Object.keys(used)) delete used[k]
-      war = { week: war.week, side: null }
+      const pair = war.week === null ? null : warOf(war.week)
+      war = { week: war.week, side: null, score: pair ? { [pair[0]]: 0, [pair[1]]: 0 } : null, winner: null }
+      tribute = null
       known.clear(); raided.clear(); turf = holders(); save()
     },
   }

@@ -22,12 +22,17 @@ export const FULL = 0.06 // off the price for each one sold
 export const EASE = 0.01 / 60 // and back a second of play
 export const FLOOR = 0.4
 export const COST = 2700 // a case of smokes for a friend of The Long Line
+export const TRUSTED_STANDING = 30 // network standing needed for silk's high-tier stock
+export const SHORTAGE_MULT = 1.55 // daily suburb shortage spike multiplier
+export const SHORTAGE_SECONDS = 900 // 15 minutes of play per shortage window
+export const BULK_MIN = 4 // units in one trip for a Bulk Boot Order
+export const BULK_BONUS = 0.3 // +30% smuggler bonus on bulk deliveries
 // What each network's front takes, and what it has too much of.
 export const COUNTERS = {
-  silk: { name: 'Fence counter', buys: ['phones', 'sweetbox', 'cats', 'smokes'], sells: {}, says: 'Everything has a price. Most things have two.' },
-  copper: { name: 'Scale at the yard', buys: ['cable', 'cats'], sells: {}, says: 'On the scale. We don\'t ask where it grew.' },
+  silk: { name: 'Fence counter', buys: ['phones', 'sweetbox', 'cats', 'smokes'], sells: { parcel: 5250, brick: 4450 }, sellsStanding: { parcel: TRUSTED_STANDING, brick: TRUSTED_STANDING }, says: 'Everything has a price. Most things have two.' },
+  copper: { name: 'Scale at the yard', buys: ['cable', 'cats'], sells: { cable: 3450 }, says: 'On the scale. We don\'t ask where it grew.' },
   line: { name: 'Hatch at the depot', buys: ['parcel', 'smokes'], sells: { smokes: 3200 }, says: 'No stamps, no slips, no story.' },
-  ghost: { name: 'Back of the workshop', buys: ['parcel'], sells: { phones: 5250, cats: 5700 }, says: 'Fell off a car. Several cars.' },
+  ghost: { name: 'Back of the workshop', buys: ['parcel', 'cable'], sells: { phones: 5250, cats: 5700 }, says: 'Fell off a car. Several cars.' },
   ledger: { name: 'Side window', buys: ['brick', 'bale', 'crate', 'cash'], sells: { sweetbox: 4500 }, says: 'Count it here. Then count it again.' },
 }
 // What the shops on the street take over the counter, at so much of what a fence gives.
@@ -48,6 +53,12 @@ export function dice(day, name) {
 export const wave = (day, id) => WAVE[0] + (WAVE[1] - WAVE[0]) * dice(day, id)
 const near = (n) => (n < 500 ? round(n / 5) * 5 : round(n / 50) * 50)
 
+function cleanKerb(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const num = (v, most = 1e6) => (Number.isFinite(v) && v >= 0 ? min(most, floor(v)) : 0)
+  return { stamps: num(raw.stamps, 10), totalStops: num(raw.totalStops), freebies: num(raw.freebies), washes: num(raw.washes), orders: num(raw.orders) }
+}
+
 export function createTrade(storage, { day = () => 0, played = () => 0, standing = () => 0, perk = () => 0, cost = () => false } = {}) {
   let s = {}
   try { s = JSON.parse(storage?.getItem(KEY) ?? '{}') ?? {} } catch {}
@@ -56,24 +67,85 @@ export function createTrade(storage, { day = () => 0, played = () => 0, standing
   const boot = {}
   for (const [k, n] of Object.entries(s.boot && typeof s.boot === 'object' ? s.boot : {})) if (Object.hasOwn(ITEMS, k) && ITEMS[k].kind === 'cargo' && n >= 1) boot[k] = min(ITEMS[k].stack, floor(n))
   const looks = Number.isInteger(s.look) && s.look >= 0 ? s.look : 0
+  let kerb = cleanKerb(s.kerb)
+  let activeShortage = null
+  const canBuyFrom = (id, place) => {
+    if (place.shop) return false
+    const c = COUNTERS[place.network]
+    if (!c?.sells?.[id]) return false
+    const req = c.sellsStanding?.[id]
+    return req == null || (standing(place.network) ?? 0) >= req
+  }
   const api = {
     boot, look: looks,
-    save() { try { storage?.setItem(KEY, JSON.stringify({ v: 1, sold: Object.fromEntries(sold), took: Object.fromEntries(took), boot: api.boot, look: api.look })) } catch {} },
+    get kerb() { return kerb ? { ...kerb } : null },
+    setKerb(data) { kerb = cleanKerb(data); api.save() },
+    get activeShortage() { return activeShortage },
+    setShortage(spike) { activeShortage = spike ?? null },
+    save() {
+      try {
+        const doc = { v: 1, sold: Object.fromEntries(sold), took: Object.fromEntries(took), boot: api.boot, look: api.look }
+        if (kerb) doc.kerb = kerb
+        storage?.setItem(KEY, JSON.stringify(doc))
+      } catch {}
+    },
     // How many of them the market still has from him: it forgets a sixth of one a minute.
     left(id, list = sold) { const e = list.get(id); return e ? max(0, e[0] - (max(0, played() - e[1]) * EASE) / FULL) : 0 },
     full: (id) => api.left(id) >= 6,
     share: (id) => max(FLOOR, 1 - FULL * api.left(id)),
     wants(place) { return place.shop ? SHOPS[place.shop]?.ids ?? [] : COUNTERS[place.network]?.buys ?? [] },
-    stock(place) { return Object.keys((!place.shop && COUNTERS[place.network]?.sells) || {}) },
-    price(id, place) {
+    stock(place) {
+      if (place.shop) return []
+      const sells = COUNTERS[place.network]?.sells || {}
+      return Object.keys(sells).filter((id) => canBuyFrom(id, place))
+    },
+    // Deterministic 15-minute Suburb Shortage Spike (1.55x) at 1 named front for 1 cargo item it buys (and does not sell).
+    shortage(places = []) {
+      const pairs = []
+      for (const place of places) {
+        if (!place || place.shop) continue
+        const c = COUNTERS[place.network]
+        if (!c) continue
+        for (const id of c.buys) if (!c.sells?.[id]) pairs.push({ place, id })
+      }
+      if (!pairs.length) return null
+      const now = max(0, played()), bucket = floor(now / SHORTAGE_SECONDS)
+      const pick = pairs[floor(dice(day() * 97 + bucket, 'shortage-spike') * pairs.length) % pairs.length]
+      const until = (bucket + 1) * SHORTAGE_SECONDS
+      return { place: pick.place, id: pick.id, mult: SHORTAGE_MULT, left: max(0, until - now), until, bucket }
+    },
+    price(id, place, opts = null) {
       if (!api.wants(place).includes(id)) return 0
       const own = place.shop ? 1 : 1 + TRUST * clamp((standing(place.network) ?? 0) / 100, [-1, 1]), here = 0.94 + 0.12 * dice(day(), place.id + id)
-      const n = worth(id) * clamp(wave(day(), id) * own * here * (1 + (place.shop ? 0 : perk(id))), CAP) * api.share(id) * (place.shop ? SHOPS[place.shop].share : 1)
+      const base = worth(id) * clamp(wave(day(), id) * own * here * (1 + (place.shop ? 0 : perk(id))), CAP) * api.share(id) * (place.shop ? SHOPS[place.shop].share : 1)
+      const spike = opts?.shortage ?? activeShortage
+      const spiked = !place.shop && spike && spike.id === id && spike.place?.id === place.id
+      const n = spiked ? base * (spike.mult ?? SHORTAGE_MULT) : base
       const mine = api.ask(id, place)
       return near(mine ? min(n, mine * 0.85) : n)
     },
+    bulkQuote(id, place, n = 1, opts = null) {
+      const count = max(0, floor(n))
+      if (!count || !api.wants(place).includes(id)) return { n: 0, base: 0, bonus: 0, total: 0, isBulk: false, searchStake: 0 }
+      const own = place.shop ? 1 : 1 + TRUST * clamp((standing(place.network) ?? 0) / 100, [-1, 1]), here = 0.94 + 0.12 * dice(day(), place.id + id)
+      const unitCore = worth(id) * clamp(wave(day(), id) * own * here * (1 + (place.shop ? 0 : perk(id))), CAP) * (place.shop ? SHOPS[place.shop].share : 1)
+      const spike = opts?.shortage ?? activeShortage
+      const spiked = !place.shop && spike && spike.id === id && spike.place?.id === place.id
+      const mine = api.ask(id, place)
+      const startLeft = api.left(id)
+      let baseSum = 0
+      for (let i = 0; i < count; i++) {
+        const sh = max(FLOOR, 1 - FULL * (startLeft + i))
+        const raw = unitCore * sh * (spiked ? (spike.mult ?? SHORTAGE_MULT) : 1)
+        baseSum += near(mine ? min(raw, mine * 0.85) : raw)
+      }
+      const isBulk = !place.shop && count >= BULK_MIN
+      const bonus = isBulk ? near(baseSum * BULK_BONUS) : 0
+      return { n: count, base: baseSum, bonus, total: baseSum + bonus, isBulk, searchStake: isBulk ? 0.15 : 0 }
+    },
     ask(id, place) {
-      const base = place.shop ? null : COUNTERS[place.network]?.sells[id]
+      if (!canBuyFrom(id, place)) return null
+      const base = COUNTERS[place.network]?.sells[id]
       if (!base) return null
       if (id === 'smokes' && cost()) return COST
       return near(base * (0.96 + 0.08 * dice(day(), 'ask' + id)) * (1 + 0.03 * api.left(id, took)))
@@ -81,9 +153,9 @@ export function createTrade(storage, { day = () => 0, played = () => 0, standing
     trend(id) { const a = wave(day(), id), b = wave(day() - 1, id); return a - b > 0.04 ? 'up' : b - a > 0.04 ? 'down' : 'steady' },
     sold(id, n = 1) { sold.set(id, [min(20, api.left(id) + n), played()]); api.save() },
     bought(id, n = 1) { took.set(id, [min(20, api.left(id, took) + n), played()]); api.save() },
-    best(id, places) {
+    best(id, places, opts = null) {
       let best = null
-      for (const place of places) { const price = api.price(id, place); if (price > (best?.price ?? 0)) best = { place, price } }
+      for (const place of places) { const price = api.price(id, place, opts); if (price > (best?.price ?? 0)) best = { place, price } }
       return best
     },
     keep(list) {

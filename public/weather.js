@@ -394,6 +394,12 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
   hailfall.name = 'weather-hail'
   const stones = particles(HAIL, STONE_BOX, bounceVertex, snowFragment, { uSize: { value: 0.055 }, uTime: { value: 0 }, uGround: { value: 0 } }, 6113)
   stones.name = 'weather-hailstones'
+  // Bergwind blowing dust streaks: attached under sky so direct scene children stay within budget.
+  const dustMax = low ? 320 : 1100
+  const dustfall = particles(dustMax, RAIN_BOX, rainVertex, rainFragment, { uStreak: { value: new THREE.Vector3(0.6, -0.05, 0.4) }, uWidth: { value: low ? 0.032 : 0.024 } }, 8291)
+  dustfall.name = 'weather-dust'
+  dustfall.renderOrder = 905
+  sky.add(dustfall)
   const added = [ambient, sun, sun.target, sky, rain, snowfall, hailfall, stones]
   scene.add(...added)
 
@@ -407,6 +413,8 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     mist = 0,
     haze = 0,
     hail = 0,
+    dust = 0,
+    smoke = 0,
     white = 0,
     night = 0,
     flash = 0,
@@ -459,6 +467,8 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     groundNight: new THREE.Color(0.24, 0.17, 0.105),
     flash: new THREE.Color(0.76, 0.85, 1),
     smoke: new THREE.Color(0.5, 0.37, 0.27),
+    dustTint: new THREE.Color(0.78, 0.54, 0.29), // Highveld Bergwind ochre dust
+    veldSmoke: new THREE.Color(0.47, 0.35, 0.26), // peri-urban veld-fire plume
     white: new THREE.Color(1, 1, 1),
   }
 
@@ -512,6 +522,8 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     mist += (clamp(api.mist, 0, 1) - mist) * ease
     haze += (clamp(api.haze, 0, 1) - haze) * ease
     hail += (clamp(api.hail, 0, 1) - hail) * (1 - Math.exp(-dt / 0.8))
+    dust += (clamp(api.dust, 0, 1) - dust) * ease
+    smoke += (clamp(api.smoke, 0, 1) - smoke) * ease
 
     // Sun, moon and the three blend factors everything else hangs on.
     sunVector(hours, sunDir, api.declination)
@@ -601,22 +613,24 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     skyUniforms.uFlash.value = flash
     skyUniforms.uBolt.value = bolt
 
-    // Wind and cloud drift.
+    // Wind and cloud drift (plus Bergwind / outflow gust overlay).
     const gust = 1 + (cur.wind > 8 ? 0.3 * Math.sin(clock * 0.37) + 0.18 * Math.sin(clock * 1.31) : 0.1 * Math.sin(clock * 0.21))
-    wind.set(0.82 * cur.wind * gust, 0, 0.57 * cur.wind * gust)
+    wind.set(0.82 * cur.wind * gust + (Number(api.gustX) || 0), 0, 0.57 * cur.wind * gust + (Number(api.gustZ) || 0))
     skyUniforms.uScroll.value.x += wind.x * dt * 0.0016
     skyUniforms.uScroll.value.y += wind.z * dt * 0.0016
 
     // Fog and lights.
-    fog.density = cur.fog * (1 + 0.25 * night) + mist * mist * SIGHT + haze * 0.0011
+    fog.density = cur.fog * (1 + 0.25 * night) + mist * mist * SIGHT + haze * 0.0011 + dust * 0.0022 + smoke * 0.0032
     fog.color.copy(c.horizon)
     if (physical > 0 && air.horizon) fog.color.lerp(air.horizon, 0.85 * physical)
     fog.color.lerp(c.cloud, cur.cover * 0.55)
-    // Mist is white by day and grey before it; the smoke of a winter evening is brown.
+    // Mist is white by day and grey before it; winter smoke is brown; Bergwind dust shifts ochre/amber.
     if (mist > 0.01) fog.color.lerp(c.b.copy(palette.overcast).multiplyScalar(mix(0.05, 0.95, daylight)), 0.75 * mist)
     if (haze > 0.01) fog.color.lerp(c.b.copy(palette.smoke).multiplyScalar(mix(0.1, 1, daylight)), 0.5 * haze)
+    if (dust > 0.01) fog.color.lerp(c.b.copy(palette.dustTint).multiplyScalar(mix(0.12, 1, daylight)), 0.62 * dust)
+    if (smoke > 0.01) fog.color.lerp(c.b.copy(palette.veldSmoke).multiplyScalar(mix(0.09, 0.95, daylight)), 0.65 * smoke)
     if (flash) fog.color.lerp(palette.flash, flash * 0.35)
-    skyUniforms.uMist.value = Math.min(1, mist + 0.35 * haze)
+    skyUniforms.uMist.value = Math.min(1, mist + 0.35 * haze + 0.42 * dust + 0.48 * smoke)
     skyUniforms.uFog.value.copy(fog.color)
     ambient.color.copy(palette.skyLightNight).lerp(palette.skyLightDay, daylight).lerp(palette.overcast, grey * daylight * 0.78)
     ambient.groundColor.copy(palette.groundNight).lerp(palette.groundDay, daylight)
@@ -691,6 +705,21 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
       u.uOpacity.value = v.uOpacity.value = 0.95
       v.uGround.value = focus.y
     }
+    const dustCount = dust > 0.02 && rainAmount < 0.35 ? Math.floor(dustMax * dust) : 0
+    dustfall.visible = dustCount > 0
+    dustfall.geometry.instanceCount = dustCount
+    if (dustCount) {
+      const u = dustfall.material.uniforms
+      rainTravel.set(wind.x * 1.15, -0.75, wind.z * 1.15)
+      advance(u.uOffsetA.value, rainTravel, dt, RAIN_BOX)
+      advance(u.uOffsetB.value, rainTravel, dt * 0.72, RAIN_BOX)
+      tmp.copy(rainTravel).addScaledVector(eyeVelocity, -0.45).multiplyScalar(0.065)
+      const len = tmp.length()
+      tmp.multiplyScalar(clamp(len, 0.45, 2.4) / (len || 1))
+      u.uStreak.value.copy(tmp)
+      u.uColor.value.setRGB(0.84, 0.64, 0.38).multiplyScalar(Math.max(0.22, particleLight))
+      u.uOpacity.value = 0.16 + 0.28 * dust
+    }
   }
   function advance(offset, velocity, dt, box) {
     offset.x = (offset.x + velocity.x * dt) % box[0]
@@ -718,11 +747,22 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
     },
     update,
     onThunder: null,
-    /** What the plan of the day adds to the kind (climate.js), 0 to 1 each: the host sets them, they ease in. */
+    /** What the plan of the day adds to the kind (climate.js / bergwind.js), 0 to 1 each: the host sets them, they ease in. */
     brew: 0,
     mist: 0,
     haze: 0,
     hail: 0,
+    dust: 0,
+    smoke: 0,
+    gustX: 0,
+    gustZ: 0,
+    /** Eased Bergwind dust and veld-fire smoke levels, 0..1. */
+    get dustLevel() {
+      return dust
+    },
+    get smokeLevel() {
+      return smoke
+    },
     /** Where the sun stands on this day of the year, in degrees (rhythm.js declination). */
     declination,
     /** Hail that lies on the ground, 0 to 0.55. */
@@ -787,7 +827,8 @@ export function createWeather({ scene, renderer, camera, seed = 20261216, declin
       disposed = true
       scene.remove(...added)
       scene.fog = previous.fog ?? null
-      for (const mesh of [sky, rain, snowfall, hailfall, stones]) {
+      sky.remove(dustfall)
+      for (const mesh of [sky, rain, snowfall, hailfall, stones, dustfall]) {
         mesh.geometry.dispose()
         mesh.material.dispose()
       }

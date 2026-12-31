@@ -74,6 +74,35 @@ export const goods = [
     text: 'An invented make with the serial filed off, and two magazines. Shooting puts you on the docket for good.',
     give: 'pistol',
   },
+  // High-tier Level 4–5 Black Market underworld unlocks.
+  {
+    id: 'prosecutor',
+    name: 'Bent prosecutor’s number',
+    price: 35000,
+    level: 4,
+    text: 'A prosecutor who loses paperwork before court and swings magistrate hearings in your favour.',
+  },
+  {
+    id: 'etag',
+    name: 'Cloned e-Tag',
+    price: 28000,
+    level: 4,
+    text: 'Cloned transponder that spoofs highway gantries and stops automated toll bills and plate alerts.',
+  },
+  {
+    id: 'weapon-mods',
+    name: 'Weapon mods & AP rounds',
+    price: 22000,
+    level: 4,
+    text: 'Suppressor, extended magazine and armour-piercing rounds built to punch through heavy van plating.',
+  },
+  {
+    id: 'spoofer',
+    name: 'Radio spoofer',
+    price: 55000,
+    level: 5,
+    text: 'Feeds a false last-known location onto KSS radio channels, pulling the manhunt search ring off your tail.',
+  },
 ]
 
 const key = 'need-for-kassie:street:1'
@@ -106,6 +135,9 @@ const points = {
   'cup-podium': () => 10,
   // A task of the day, or the one of the week, that somebody saw through (goals.js).
   goal: ({ week }) => (week ? 12 : 2),
+  // High-tier hustle banks & street outrun wins feed small reputation gains.
+  'hustle-bank': (d) => Math.min(12, Math.floor(Math.max(0, +d.total || 0) / 1500)),
+  'outrun-win': (d) => 8 + Math.min(12, Math.max(0, (+d.streak || 1) - 1) * 4),
 }
 
 export function createReputation(storage = memory()) {

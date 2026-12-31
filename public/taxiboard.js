@@ -1,7 +1,8 @@
 // The taxi trade on paper: its part of the job board, its page in Papers and its ranks on the Tab map (features.js jobs,
 // papers and map). It shows what taxiwork.js and taxi.js know, and presses their buttons; it decides nothing itself.
-import { LADDER, PAYS, PERMIT, SEATS, SIGNS, HOME } from './taxi.js'
+import { LADDER, PAYS, PERMIT, SEATS, SIGNS, HOME, expressFare } from './taxi.js'
 import { ASSOCIATIONS, OPEN } from './taxiassoc.js'
+import { DRIVEN } from './taxifleet.js'
 
 const { ceil, floor, max, round } = Math
 const people = (n) => n + (n === 1 ? ' person' : ' people')
@@ -31,6 +32,17 @@ export function createTaxiBoard(h, work) {
     const p = work.party()
     if (taxi.chartered === h.day) return row('Charter', 'One a day is what the trade allows. The next party phones tomorrow.', [['', 'Tomorrow']], () => {}, { off: true })
     return p.open ? row(p.c.name, p.c.text + ' ' + p.c.rule + '.', [['pay', money(p.pay)], ['', 'To ' + p.to], ['', work.km(p.metres)], ['risk', 'Or half']], () => { work.charter() }) : null
+  }
+  function expressRows() {
+    if (!taxi.long || !work.expressFrom) return []
+    const here = work.here(), sur = work.surcharge?.() ?? 0
+    const list = here ? work.expressFrom(here) : work.expressFrom(null).slice(0, 2)
+    return list.map((e) => {
+      const fromRank = work.rankOf(e.from), atFrom = here?.id === e.from, kmEst = round((e.straight * 1.35) / 1000)
+      return row(e.label, 'Inter-city express corridor: higher highway fares, straight run to ' + e.name + '.',
+        [['pay', money(expressFare(e.straight * 1.35, e.fareMult, sur)) + '/seat'], ['', kmEst + ' km'], ['', atFrom ? 'Load now' : 'From ' + (fromRank?.name ?? e.from)]],
+        () => { if (atFrom) { h.closePanel(); work.take(e) } else if (fromRank) work.guide(fromRank) })
+    })
   }
   function permitRow() {
     const left = taxi.permitLeft(h.played), broke = h.wallet.cash < PERMIT.price
@@ -81,7 +93,13 @@ export function createTaxiBoard(h, work) {
     if (!driven.length) lines.append(el('p', 'rw-none', 'None yet. Stop at a rank, pick a line and fill the taxi.'))
     for (const [id, [n, best]] of driven.slice(0, 10)) {
       const [from, to] = id.split('>'), r = work.rankOf(from), l = r && work.linesOf(r).find((x) => x.id === id)
-      lines.append(line((r?.at ?? from) + '  →  ' + (l?.name ?? to), money(best), n + (n === 1 ? ' trip' : ' trips') + (l ? '  ·  ' + SIGNS[l.sign].name : '')))
+      const ready = n >= DRIVEN, shown = Math.min(DRIVEN, n)
+      const rowEl = line((r?.at ?? from) + '  →  ' + (l?.name ?? to), money(best), n + (n === 1 ? ' trip' : ' trips') + '  ·  Fleet ' + shown + '/' + DRIVEN + (ready ? ' ✓' : '') + (l ? '  ·  ' + SIGNS[l.sign].name : ''), ready)
+      const barWrap = el('div', 'go-bar'), barFill = el('i')
+      barFill.style.width = max(4, round((100 * shown) / DRIVEN)) + '%'
+      barWrap.append(barFill)
+      rowEl.append(barWrap)
+      lines.append(rowEl)
     }
     if (driven.length > 10) lines.append(el('p', '', 'And ' + (driven.length - 10) + ' more.'))
     two.append(way, lines)
@@ -95,8 +113,9 @@ export function createTaxiBoard(h, work) {
     jobs({ tab }) {
       const driving = work.driving(), rows = [], mine = tab === 'taxi'
       if (tab === 'all' || mine) {
-        rows.push(where(), ...work.feud.news().map((n) => el('p', 'tx-news', n)))
-        if (driving) rows.push(kerb(), ...work.feud.urgent(row), charterRow(), ...work.nearest(mine ? 5 : 3).map(rankRow))
+        const sur = work.surcharge?.() ?? 0
+        rows.push(where(), ...work.feud.news().map((n) => el('p', 'tx-news', n)), ...(sur ? [el('p', 'tx-news', 'Petrol-hike fare adjustment active: +R' + sur + ' per seat.')] : []))
+        if (driving) rows.push(kerb(), ...work.feud.urgent(row), charterRow(), ...(mine ? expressRows() : []), ...work.nearest(mine ? 5 : 3).map(rankRow))
         else rows.push(el('p', '', 'Take the Vaya 16 for this: ' + SEATS + ' seats, a sliding door and people who know where they are going.'))
         if (mine && driving) rows.push(permitRow(), work.writer.row(row), helperRow(), homeRow(), ...work.feud.rows(row, again))
       }

@@ -12,7 +12,7 @@
 //   room.node(tab)            the element; tab: town, freeway, strips, cups or last
 //   room.draw()               once more, after something in a book changed
 import { MEDALS, medalPay, goals } from './racebook.js'
-import { CUPS, SEASONS, METALS, prizeOf } from './cups.js'
+import { CUPS, SPECIAL_CUPS, SEASONS, METALS, prizeOf } from './cups.js'
 import { DIFFICULTIES, difficulty, nth } from './racepay.js'
 import { raceMode } from './racemodes.js'
 import { raceTime, split, lead, plural } from './raceview.js'
@@ -25,7 +25,7 @@ const KIND = { drift: 'Drift', speed: 'Flat out' }
 // What is raced without choosing how hard.
 const OTHER = { lap: 'Against par', dash: '680 metres, flat out', ministers: 'Against the ministers', cup: 'In a cup', attack: 'Time attack' }
 
-export function createRecordroom({ book, ghosts = null, cups = null, view, money, carName, courses, freeways = () => [], strips = () => [], dash = () => [], race = null, raceLabel = () => 'Race here', doc = document }) {
+export function createRecordroom({ book, ghosts = null, cups = null, outrun = null, spin = null, view, money, carName, courses, freeways = () => [], strips = () => [], dash = () => [], race = null, raceLabel = () => 'Race here', doc = document }) {
   const root = doc.createElement('div')
   root.className = 'rr'
   let tab = 'town', sure = false // sure: the ghost's button was pressed once
@@ -47,7 +47,15 @@ export function createRecordroom({ book, ghosts = null, cups = null, view, money
     for (const [label, value] of list) { const d = el('div'); d.append(el('b', '', value), el('span', '', label)); box.append(d) }
     return box
   }
-  const TABS = [['town', 'City', () => page('town', courses())], ['freeway', 'Freeway', () => page('freeway', freeways())], ['strips', 'Strips', stripsPage], ...(cups ? [['cups', 'Cups', cupsPage]] : []), ['last', 'Last races', lastPage]]
+  const TABS = [
+    ['town', 'City', () => page('town', courses())],
+    ['freeway', 'Freeway', () => page('freeway', freeways())],
+    ['strips', 'Strips', stripsPage],
+    ...(cups ? [['cups', 'Cups', cupsPage]] : []),
+    ...(outrun ? [['outrun', 'Outrun', outrunPage]] : []),
+    ...(spin ? [['spin', 'Spin pitches', spinPage]] : []),
+    ['last', 'Last races', lastPage],
+  ]
 
   // ---- the courses --------------------------------------------------------------------------------
   function page(which, list) {
@@ -174,7 +182,8 @@ export function createRecordroom({ book, ghosts = null, cups = null, view, money
       const stars = el('b', 'stars', '★'.repeat(z.stars) + '☆'.repeat(3 - z.stars))
       stars.setAttribute('role', 'img')
       stars.setAttribute('aria-label', plural(z.stars, 'star') + ' of 3')
-      d.append(el('strong', '', z.name.replace(/ (Drift|Flat-out|Speed)$/i, '')), stars, el('small', '', [KIND[z.kind], z.area].filter(Boolean).join('  ·  ')), el('small', 'num', z.best === null ? 'Not driven yet' : Math.round(z.best) + unit + (next ? ', next star at ' + next : '')))
+      const ghostTag = z.hasGhost ? '  ·  Ghost saved' : ''
+      d.append(el('strong', '', z.name.replace(/ (Drift|Flat-out|Speed)$/i, '')), stars, el('small', '', [KIND[z.kind], z.area].filter(Boolean).join('  ·  ')), el('small', 'num', z.best === null ? 'Not driven yet' : Math.round(z.best) + unit + (next ? ', next star at ' + next : '') + ghostTag))
       grid.append(d)
     }
     return out
@@ -195,7 +204,77 @@ export function createRecordroom({ book, ghosts = null, cups = null, view, money
       box.append(el('small', held ? 'perk held' : 'perk', (held ? 'Yours: ' : 'For the winner: ') + c.perk.text))
       shelf.append(box)
     }
-    return [heading('The shelf', all.length ? plural(all.length, 'cup') + ' of ' + CUPS.length * SEASONS.length : 'Empty so far. Cups are on the job board in free roam: J, then C.'), shelf]
+    const out = [heading('The shelf', all.length ? plural(all.length, 'cup') + ' of ' + CUPS.length * SEASONS.length : 'Empty so far. Cups are on the job board in free roam: J, then C.'), shelf]
+    if (SPECIAL_CUPS.length) {
+      const specGrid = el('div', 'rr-shelf rr-special-cups')
+      for (const c of SPECIAL_CUPS) {
+        const list = cups.trophies(c.id), run = cups.run(c.id), mine = run && cups.table(c.id).find((r) => r.you), held = cups.perk(c.perk.id), box = el('div', 'rr-cup')
+        const medalsRow = el('div', 'board')
+        SEASONS.forEach((s, i) => {
+          const t = list[i], metal = METALS[t?.place] ?? '', d = el('div')
+          const badge = el('span', 'rr-spec-trophy ' + (metal || 'none'), metal ? metal.toUpperCase() : '—')
+          d.append(badge, el('small', '', difficulty(s.difficulty).name))
+          medalsRow.append(d)
+        })
+        box.append(medalsRow, el('strong', '', c.name), el('small', 'state', run ? `Round ${run.rounds.length + 1} of ${c.rounds.length} is next` + (run.rounds.length ? ', you are ' + nth(mine.place) + ' with ' + plural(mine.points, 'point') : '') : list.some(Boolean) ? 'Best: ' + nth(min(...list.filter(Boolean).map((t) => t.place))) + ' place' : 'Not entered yet'))
+        box.append(el('small', held ? 'perk held' : 'perk', (held ? 'Yours: ' : 'For the winner: ') + c.perk.text))
+        specGrid.append(box)
+      }
+      out.push(heading('Specialty series', SPECIAL_CUPS.length + ' series'), specGrid)
+    }
+    return out
+  }
+
+  // ---- outrun blacklist ---------------------------------------------------------------------------
+  function outrunPage() {
+    const bl = typeof outrun === 'function' ? outrun() : outrun
+    if (!bl?.list?.length) return [none('Flash brights (F) behind a midnight runner in free roam to start the Outrun Blacklist.')]
+    const head = heading('Outrun Blacklist', bl.defeated + ' of ' + bl.total + ' beaten' + (bl.crown ? '  ·  Midnight Crown active (+15% night)' : ''))
+    const grid = el('div', 'rr-strips')
+    for (const r of bl.list) {
+      const d = el('div', r.defeated ? 'full' : '')
+      d.append(
+        el('strong', '', (r.defeated ? '✓ ' : '○ ') + r.name),
+        el('b', 'stars', 'Class ' + r.klass),
+        el('small', '', [r.crew, carName(r.vehicle)].filter(Boolean).join('  ·  ')),
+        el('small', 'num', r.defeated ? 'Beaten ' + plural(r.wins, 'time') : 'Undefeated'),
+      )
+      grid.append(d)
+    }
+    const boss = bl.boss
+    if (boss) {
+      const bd = el('div', bl.bossDefeated ? 'full' : '')
+      bd.append(
+        el('strong', '', (bl.bossDefeated ? '★ ' : '⚡ ') + 'BOSS · ' + boss.name),
+        el('b', 'stars', 'Class S'),
+        el('small', '', boss.crew + '  ·  ' + carName(boss.build.vehicle)),
+        el('small', 'num', bl.bossDefeated ? 'Beaten ' + plural(bl.bossWins, 'time') : bl.bossAvailable ? 'Unlocked — flash brights at night' : 'Beat all ' + bl.total + ' runners to unlock'),
+      )
+      grid.append(bd)
+    }
+    const crownLine = el('p', 'rr-line', bl.crown ? 'Midnight Crown held: +15% on night races and outruns.' : 'Beat all ' + bl.total + ' midnight runners to earn the Midnight Crown (+15% night race & outrun purse) and unlock the Boss Outrun.')
+    return [head, crownLine, grid]
+  }
+
+  // ---- spin king pitch records --------------------------------------------------------------------
+  function spinPage() {
+    const list = typeof spin === 'function' ? spin() : spin
+    if (!Array.isArray(list) || !list.length) return [none('Spin donuts at any of Gauteng’s 6 spin pitches in free roam to log pitch records.')]
+    const crowns = list.filter((p) => p.crowned).length
+    const head = heading('Spin King pitch records', crowns + ' of ' + list.length + ' crowns')
+    const grid = el('div', 'rr-strips')
+    for (const p of list) {
+      const d = el('div', p.crowned ? 'full' : '')
+      const stars = el('b', 'stars', p.crowned ? '★ KING' : '★'.repeat(p.stars) + '☆'.repeat(3 - p.stars))
+      d.append(
+        el('strong', '', p.name),
+        stars,
+        el('small', '', p.suburb + '  ·  King: ' + p.king.name),
+        el('small', 'num', p.best === null ? 'No record yet (King: ' + p.king.target + ')' : 'Best ' + p.best + '  ·  King ' + p.king.target),
+      )
+      grid.append(d)
+    }
+    return [head, grid]
   }
 
   // ---- the last races -----------------------------------------------------------------------------

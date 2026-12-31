@@ -18,10 +18,18 @@ const { max, min, hypot, floor, round } = Math
 
 export const PRECINCTS_KEY = 'need-for-kassie:precincts:1'
 export const STEPS = [25, 50, 75, 90]
+export const LOCKDOWN = 100
 export const EARN = 0.5, NEXT = 0.25 // attention a docket point draws, and the share the stations next door hear of
 export const FADE = 4 // an hour of the game
-export const COOL = { crime: 6, job: 10, braai: 15 }
+export const COOL = { crime: 6, job: 10, braai: 15, favour: 25, wipe: 55 }
 export const BRAAI = 2000
+export const WIPE_LOG = { cool: 55, duration: 12, reward: 2500, stars: 3, minAttention: 75 }
+export const FAVOURS = {
+  book: { id: 'book-escort', trait: 'book', title: 'Escort seized docket van', desc: 'Run a clean convoy drop for the commander’s paperwork.', cool: 25, neighbourCool: 8, pay: 1800, cooldownDays: 2 },
+  hungry: { id: 'hungry-catering', trait: 'hungry', title: 'Night-shift kota delivery', desc: 'Fetch hot shift rations for the station before changeover.', cool: 25, neighbourCool: 8, pay: 1600, cooldownDays: 2 },
+  lazy: { id: 'lazy-sweep', trait: 'lazy', title: 'Cover the quiet perimeter', desc: 'Cruise the precinct boundary so the commander stays at the desk.', cool: 25, neighbourCool: 8, pay: 1700, cooldownDays: 2 },
+  hunter: { id: 'hunter-lead', trait: 'hunter', title: 'Trade a street lead', desc: 'Hand over a rival tip so your photo comes off the station wall.', cool: 25, neighbourCool: 8, pay: 2000, cooldownDays: 2 },
+}
 export const NEIGHBOURS = 5, FAR = 9000
 export const TRAITS = {
   book: { name: 'By the book', text: 'Every form in triplicate. A cooldrink costs half as much again here, if it is taken at all.' },
@@ -50,15 +58,16 @@ export function stationsOf(rows = [], suburbAt = () => null) {
 }
 
 export function createPrecincts(storage, stations) {
-  let level = new Map(), at = null, ate = {}, unsaved = 0
+  let level = new Map(), at = null, ate = {}, favours = {}, unsaved = 0
   const known = new Map(stations.map((s) => [s.id, s]))
   try {
     const v = JSON.parse(storage?.getItem(PRECINCTS_KEY) ?? 'null')
     for (const [id, n] of Object.entries(v?.hot ?? {})) if (known.has(+id) && num(n)) level.set(+id, num(n))
     if (typeof v?.at === 'number' && Number.isFinite(v.at)) at = v.at
     for (const [id, d] of Object.entries(v?.ate ?? {})) if (known.has(+id) && Number.isInteger(d)) ate[id] = d
+    for (const [id, d] of Object.entries(v?.favours ?? {})) if (known.has(+id) && Number.isInteger(d)) favours[id] = d
   } catch {}
-  const save = () => { unsaved = 0; try { storage?.setItem(PRECINCTS_KEY, JSON.stringify({ hot: Object.fromEntries([...level].map(([k, v]) => [k, round(v * 10) / 10])), at, ate })) } catch {} }
+  const save = () => { unsaved = 0; try { storage?.setItem(PRECINCTS_KEY, JSON.stringify({ hot: Object.fromEntries([...level].map(([k, v]) => [k, round(v * 10) / 10])), at, ate, favours })) } catch {} }
   const near = new Map(), cells = new Map()
   const around = (id) => {
     if (!near.has(id)) { const s = known.get(id); near.set(id, stations.filter((q) => q !== s && hypot(q.x - s.x, q.z - s.z) < FAR).sort((a, b) => hypot(a.x - s.x, a.z - s.z) - hypot(b.x - s.x, b.z - s.z)).slice(0, NEIGHBOURS).map((q) => q.id)) }
@@ -107,9 +116,38 @@ export function createPrecincts(storage, stations) {
       return true
     },
     ate: (id, day) => ate[id] === day,
+    locked: (id) => of(id) >= LOCKDOWN,
+    lockdowns: () => [...level].filter(([, n]) => n >= LOCKDOWN).map(([id, n]) => ({ ...known.get(id), attention: n })),
+    favourOf(id) {
+      const s = known.get(id)
+      return s ? (FAVOURS[s.trait] ?? FAVOURS.book) : null
+    },
+    canFavour(id, day = 0) {
+      const f = precincts.favourOf(id)
+      if (!f) return false
+      const prev = favours[id]
+      return prev === undefined || day < prev || day - prev >= f.cooldownDays
+    },
+    completeFavour(id, day = 0) {
+      const f = precincts.favourOf(id)
+      if (!f || !precincts.canFavour(id, day)) return { ok: false, reason: f ? 'cooldown' : 'unknown' }
+      favours[id] = day
+      const before = of(id)
+      put(id, before - f.cool)
+      for (const nid of around(id)) put(nid, of(nid) - f.neighbourCool)
+      save()
+      return { ok: true, favour: f, pay: f.pay, dropped: round(before - of(id)), attention: of(id) }
+    },
+    wipeLog(id) {
+      if (!known.has(id)) return { ok: false, reason: 'unknown' }
+      const before = of(id), wasLocked = before >= LOCKDOWN
+      put(id, before - WIPE_LOG.cool)
+      save()
+      return { ok: true, before: round(before), after: round(of(id)), dropped: round(before - of(id)), brokeLockdown: wasLocked && of(id) < LOCKDOWN }
+    },
     effects(id) {
       const n = of(id), l = step(n), t = known.get(id)?.trait
-      return { patrols: l >= 1 ? 1 + (n - 15) / 60 : 1, grace: l >= 2 ? 0.5 : 1, traps: l >= 2 ? 2 : 1, block: l >= 2 ? 0.85 : 1, roadblock: l >= 3, open: l >= 4 ? 1 : 0, bribe: t === 'hungry' ? 0.5 : t === 'book' ? 1.5 : 1, border: t === 'lazy' }
+      return { patrols: l >= 1 ? 1 + (n - 15) / 60 : 1, grace: l >= 2 ? 0.5 : 1, traps: l >= 2 ? 2 : 1, block: l >= 2 ? 0.85 : 1, roadblock: l >= 3, open: l >= 4 ? 1 : 0, bribe: t === 'hungry' ? 0.5 : t === 'book' ? 1.5 : 1, border: t === 'lazy', lockdown: n >= LOCKDOWN }
     },
     hot: () => [...level].sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ ...known.get(id), attention: n })),
     // Everything nearer to this station than to another: a square cut down by the line halfway to each of its neighbours.

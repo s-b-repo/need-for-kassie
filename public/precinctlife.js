@@ -2,7 +2,7 @@
 // the braai, the layer on the Tab map and the page in the Papers. The rules are in precincts.js.
 //
 //   life.here        the station whose ground he is on, or null      life.precincts   the rules
-import { createPrecincts, stationsOf, TRAITS, WORDS, COOL, BRAAI } from './precincts.js'
+import { createPrecincts, stationsOf, TRAITS, WORDS, COOL, BRAAI, LOCKDOWN, WIPE_LOG } from './precincts.js'
 import { createDoors } from './lawdoors.js'
 
 const { PI, abs, max, min, hypot, sin, cos, floor, round } = Math
@@ -22,52 +22,135 @@ export function createPrecinctLife(h) {
   // ---- the standing roadblock ----------------------------------------------------------------------------------------
   let block = null, rest = 30, units = []
   function clear() { for (const u of units) u.remove(); units = []; block = null; rest = BLOCK.rest }
-  function stand() {
+  function stand(lockdown = false) {
     const far = BLOCK.ahead[0] + h.random() * (BLOCK.ahead[1] - BLOCK.ahead[0])
     const r = city.nearestRoad(car.x + sin(car.h) * far, car.z - cos(car.h) * far, 70, (e) => !e.dead && e.kind >= 2 && e.kind <= 5 && !e.lift && e.width >= 6 && e.len > 70 && !(e.flags & (h.F.bridge | h.F.tunnel | h.F.link | h.F.roundabout)))
     if (!r || r.s < 25 || r.e.len - r.s < 25 || precincts.at(r.x, r.z) !== here) { rest = 1.5; return }
-    block = { x: r.x, z: r.z, h: r.h, half: r.e.width / 2, state: 'set', near: 999 }
+    block = { x: r.x, z: r.z, h: r.h, half: r.e.width / 2, state: 'set', near: 999, lockdown }
     for (const side of [-1, 1]) {
       const off = block.half + 0.5, x = r.x + cos(r.h) * off * side + sin(r.h) * 7 * side, z = r.z + sin(r.h) * off * side - cos(r.h) * 7 * side
-      units.push(h.actors.add({ id: 'precinct-' + side, name: 'KSS', vehicle: 5, build: { ...h.stock, vehicle: 5, paint: 7, glow: 0 }, x, z, h: r.h + side * 0.45, siren: true, colour: BLUE }))
+      const veh = lockdown && side > 0 ? 7 : 5
+      units.push(h.actors.add({ id: 'precinct-' + side, name: lockdown ? 'KSS Lockdown' : 'KSS', vehicle: veh, build: { ...h.stock, vehicle: veh, paint: 7, glow: 0 }, x, z, h: r.h + side * 0.45, siren: true, colour: lockdown ? RED : BLUE }))
     }
   }
   function watch(dt) {
     if (!block) {
-      if ((rest = max(0, rest - dt)) || !fx?.roadblock || !h.quiet() || chase.heat > 0 || car.speed < 6 || !(h.hour >= BLOCK.from || h.hour < BLOCK.to)) return
-      return stand()
+      const nightWindow = h.hour >= BLOCK.from || h.hour < BLOCK.to
+      const active = fx?.lockdown || (fx?.roadblock && nightWindow)
+      if ((rest = max(0, rest - dt)) || !active || !h.quiet() || chase.heat > 0 || car.speed < 6) return
+      return stand(!!fx?.lockdown)
     }
     const dx = car.x - block.x, dz = car.z - block.z, d = hypot(dx, dz), along = dx * sin(block.h) - dz * cos(block.h), was = block.along
     block.along = along
     if (d > BLOCK.gone || h.travelling || (chase.heat > 0 && d > 160)) return clear()
     if (block.state !== 'set' || chase.heat > 0) return
-    if (!block.said && d < BLOCK.told) { block.said = true; h.say('Roadblock ahead. ' + here?.name + ' stands here every night. Under 30 km/h', 5, { key: 'block' }) }
+    if (!block.said && d < BLOCK.told) {
+      block.said = true
+      h.say(block.lockdown ? 'LOCKDOWN CHECKPOINT ahead! ' + here?.name + ' is at 100 heat — slow under 30 km/h or break through' : 'Roadblock ahead. ' + here?.name + ' stands here every night. Under 30 km/h', 5, { key: 'block', level: block.lockdown ? 'alarm' : undefined })
+    }
     // Between the two cars: past the line, or standing on it.
     if (abs(dx * cos(block.h) + dz * sin(block.h)) > block.half + 3 || !(abs(along) < 6 || (was !== undefined && was * along < 0 && d < 40))) return
     block.state = 'done'
-    if (car.speed > BLOCK.slow) { h.raiseChase(2, 5); h.filed('evaded-trap'); h.say('You drove through a KSS roadblock', 5, { level: 'alarm' }); return }
+    if (car.speed > BLOCK.slow) { h.raiseChase(block.lockdown ? 3 : 2, 5); h.filed('evaded-trap'); h.say(block.lockdown ? 'You smashed through a 100-heat Lockdown checkpoint!' : 'You drove through a KSS roadblock', 5, { level: 'alarm' }); return }
     h.deeds.add('roadblock-stopped')
-    const r = h.nightOut?.search(0.35)
+    const r = h.nightOut?.search(block.lockdown ? 0.65 : 0.35)
     if (!r?.text) h.say(TORCH[floor(h.random() * TORCH.length)], 5)
+  }
+
+  // ---- commander favours & covert "Wipe the Station Log" job ---------------------------------------------------------
+  function doFavour(stationId) {
+    const s = precincts.get(stationId)
+    if (!s || !precincts.canFavour(s.id, calendar.day)) return false
+    const res = precincts.completeFavour(s.id, calendar.day)
+    if (!res.ok) return false
+    h.pay?.(res.pay, 'Commander favour · ' + s.name, 'duty')
+    h.deeds.add('precinct-favour')
+    h.showCallout?.('Commander Favour', res.favour.title + ' · Attention −' + res.dropped, 'blue', 3.5)
+    return s.commander + ': “' + res.favour.title + ' sorted. I will keep the patrols off your street.” Attention −' + res.dropped + ' · +' + money(res.pay)
+  }
+
+  function startWipeLog(stationId) {
+    const s = precincts.get(stationId)
+    if (!s || h.job || chase.heat > 0) return false
+    const p = doors.get(s.id) ?? { x: s.x, z: s.z }
+    let hold = 0
+    h.begin(
+      { id: 'wipe-station-log', name: 'Wipe the Station Log · ' + s.name, kind: 'run', pace: 12, precinct: s.id },
+      {
+        stops: [[s.name + ' back wall', p.x, p.z]],
+        limit: 90,
+        pay: WIPE_LOG.reward,
+        text: 'Park quietly beside ' + s.name + ' for ' + WIPE_LOG.duration + ' s to splice into the charge-office server and wipe your station log.',
+        run(dt, job) {
+          const d = hypot(p.x - car.x, p.z - car.z)
+          const quietHere = d < 28 && abs(car.speed ?? 0) < 1.5
+          if (quietHere) {
+            hold += dt
+            if (h.patrolNear?.(24) && hold > 3 && h.random() < 0.04 * dt) {
+              h.raiseChase(WIPE_LOG.stars, 5)
+              h.end?.(false, 'Spotted at the station back wall!')
+              return null
+            }
+          } else hold = max(0, hold - dt * 0.5)
+          if (hold >= WIPE_LOG.duration) {
+            const res = precincts.wipeLog(s.id)
+            h.deeds.add('precinct-wiped')
+            h.showCallout?.(res.brokeLockdown ? 'Lockdown Lifted' : 'Log Wiped', s.name + ' attention −' + res.dropped, 'gold', 4)
+            h.say('Station log wiped at ' + s.name + '  ·  attention ' + res.before + ' → ' + res.after + (res.brokeLockdown ? ' (LOCKDOWN BROKEN)' : ''), 6, { level: 'story' })
+            h.end?.(true)
+            return null
+          }
+          return {
+            text: quietHere ? 'Wiping ' + s.name + ' log…' : 'Park beside ' + s.name,
+            meta: quietHere ? 'Stay still · ' + Math.ceil(WIPE_LOG.duration - hold) + ' s left' : Math.round(d) + ' m to station wall',
+            left: max(0, job.limit - job.time),
+            progress: min(1, hold / WIPE_LOG.duration),
+          }
+        },
+      },
+    )
+    h.say('Covert job live: stay parked beside ' + s.name + ' for ' + WIPE_LOG.duration + ' s to wipe the log', 5)
+    return true
   }
 
   // ---- the station ---------------------------------------------------------------------------------------------------
   function atStation(p) {
-    const s = precincts.get(p.id), n = round(precincts.attention(s.id)), t = TRAITS[s.trait]
+    const s = precincts.get(p.id), n = round(precincts.attention(s.id)), t = TRAITS[s.trait], fav = precincts.favourOf(s.id)
     if (chase.heat > 0) return
-    h.prompts.ask({ id: 'station', who: s.commander, colour: BLUE, seconds: 20,
-      text: (n >= 50 ? 'You have some nerve, parking here.' : n >= 25 ? 'I know that car from somewhere.' : (h.hour < 12 ? 'Morning' : h.hour < 18 ? 'Afternoon' : 'Evening') + '. The queue starts at the fern.') + ' There is a braai for the station on Friday, and no meat.',
-      options: [
-        { label: precincts.ate(s.id, calendar.day) ? 'They have eaten today' : 'Pay for the meat', note: money(BRAAI), side: 'hustle', can: () => !precincts.ate(s.id, calendar.day) && h.wallet.cash >= BRAAI, fn: () => {
-          if (!h.charge(BRAAI, 'Braai for ' + s.name, 'bribes')) return
-          precincts.braai(s.id, calendar.day)
-          h.deeds.add('station-braai')
-          return n ? s.name + ' has other things to think about. Attention ' + n + ' to ' + round(precincts.attention(s.id)) : 'They did not even know you. Now they like you'
-        } },
-        (h.cases.inv.state.stage > 0) ? { label: 'Read the file on the seat', note: 'risky', side: 'chaos', fn: () => peek(s) }
-          : { label: 'Ask how things stand', side: 'heart', fn: () => { h.say(s.name + '  ·  ' + t.name.toLowerCase() + '  ·  ' + WORDS[precincts.level(s.id)].toLowerCase(), 6) } },
-        { label: 'Drive on', side: 'duty', fn: () => {} },
-      ] })
+    const opts = [
+      { label: precincts.ate(s.id, calendar.day) ? 'They have eaten today' : 'Pay for the meat', note: money(BRAAI), side: 'hustle', can: () => !precincts.ate(s.id, calendar.day) && h.wallet.cash >= BRAAI, fn: () => {
+        if (!h.charge(BRAAI, 'Braai for ' + s.name, 'bribes')) return
+        precincts.braai(s.id, calendar.day)
+        h.deeds.add('station-braai')
+        return n ? s.name + ' has other things to think about. Attention ' + n + ' to ' + round(precincts.attention(s.id)) : 'They did not even know you. Now they like you'
+      } },
+    ]
+    if (fav) {
+      opts.push({
+        label: precincts.canFavour(s.id, calendar.day) ? 'Commander favour: ' + fav.title : 'Favour done recently',
+        note: '−' + fav.cool + ' heat · +' + money(fav.pay),
+        side: 'heart',
+        can: () => precincts.canFavour(s.id, calendar.day),
+        fn: () => doFavour(s.id),
+      })
+    }
+    if (n >= WIPE_LOG.minAttention) {
+      opts.push({
+        label: 'Covert: Wipe the Station Log',
+        note: n >= LOCKDOWN ? 'breaks lockdown (−55)' : '−55 heat',
+        side: 'chaos',
+        can: () => !h.job,
+        fn: () => { startWipeLog(s.id); return 'Splicing into the station network…' },
+      })
+    }
+    opts.push(
+      (h.cases.inv.state.stage > 0) ? { label: 'Read the file on the seat', note: 'risky', side: 'chaos', fn: () => peek(s) }
+        : { label: 'Ask how things stand', side: 'heart', fn: () => { h.say(s.name + '  ·  ' + t.name.toLowerCase() + '  ·  ' + (n >= LOCKDOWN ? 'FULL LOCKDOWN' : WORDS[precincts.level(s.id)].toLowerCase()), 6) } },
+      { label: 'Drive on', side: 'duty', fn: () => {} },
+    )
+    h.prompts.ask({ id: 'station', who: s.commander, colour: n >= LOCKDOWN ? RED : BLUE, seconds: 22,
+      text: (n >= LOCKDOWN ? 'LOCKDOWN ACTIVE. Every exit in ' + s.suburb + ' has a checkpoint.' : n >= 50 ? 'You have some nerve, parking here.' : n >= 25 ? 'I know that car from somewhere.' : (h.hour < 12 ? 'Morning' : h.hour < 18 ? 'Afternoon' : 'Evening') + '. The queue starts at the fern.') + ' There is a braai for the station on Friday, and no meat.',
+      options: opts })
   }
 
   // A file with his name on it, on the seat of a car with the window down.
@@ -83,7 +166,8 @@ export function createPrecinctLife(h) {
     const n = precincts.level(s.id)
     if (n < 1 || clockLeft(s.id) || h.job?.racers) return
     said.set(s.id, h.now)
-    h.say(s.name + ' is looking for you' + (n > 1 ? '  ·  ' + WORDS[n].toLowerCase() : ''), 5, { key: 'ground' })
+    if (precincts.locked(s.id)) h.say('PRECINCT LOCKDOWN  ·  ' + s.name + ' has 24/7 checkpoints. Wipe the Station Log at the station to lift it', 6, { key: 'ground', level: 'alarm' })
+    else h.say(s.name + ' is looking for you' + (n > 1 ? '  ·  ' + WORDS[n].toLowerCase() : ''), 5, { key: 'ground' })
   }
   const clockLeft = (id) => h.now - (said.get(id) ?? -1e9) < 600
   function apply() {
@@ -122,7 +206,7 @@ export function createPrecinctLife(h) {
   // ---- the page and the map ------------------------------------------------------------------------------------------
   const line = (left, right, small, cls) => { const r = el('div', 'rw-line ' + cls); r.append(el('span', '', left), el('b', '', right), el('small', '', small)); return r }
   const row = (s) => {
-    const n = precincts.attention(s.id), l = precincts.level(s.id), out = [line(s.name, round(n) + ' of 100', s.commander + '  ·  ' + TRAITS[s.trait].name.toLowerCase() + '. ' + TRAITS[s.trait].text + ' ' + (l || n < 1 ? WORDS[l] : 'They have heard of you') + '.', l > 2 ? 'fine order' : 'open')]
+    const n = precincts.attention(s.id), l = precincts.level(s.id), lockTag = precincts.locked(s.id) ? ' · LOCKDOWN' : '', out = [line(s.name, round(n) + ' of 100' + lockTag, s.commander + '  ·  ' + TRAITS[s.trait].name.toLowerCase() + '. ' + TRAITS[s.trait].text + ' ' + (precincts.locked(s.id) ? '100-heat Precinct Lockdown active: 24/7 tactical checkpoints! Wipe the Station Log at the station.' : (l || n < 1 ? WORDS[l] : 'They have heard of you') + '.'), l > 2 ? 'fine order' : 'open')]
     const m = el('div', 'go-bar'), i = el('i')
     i.style.width = round(n) + '%'
     i.style.background = HEAT[l]
@@ -193,14 +277,14 @@ export function createPrecinctLife(h) {
     const rest = known.filter((s) => s.id !== here?.id)
     if (rest.length) out.push(el('h3', 'rw-sec', 'The others'), ...rest.slice(0, 6).flatMap(row))
     if (rest.length > 6) out.push(el('p', '', 'And ' + (rest.length - 6) + ' more. The Tab map shows them all.'))
-    out.push(el('h3', 'rw-sec', 'How it cools'), el('p', '', 'Four points go by themselves every hour of the game, two with a hunter. A street crime you stop takes ' + COOL.crime + ' off, a KSS job done well ' + COOL.job + ', and meat for the station braai ' + COOL.braai + ' for ' + money(BRAAI) + ', once a day at its door.'),
+    out.push(el('h3', 'rw-sec', 'How it cools'), el('p', '', 'Four points go by themselves every hour of the game, two with a hunter. A street crime you stop takes ' + COOL.crime + ' off, a KSS job done well ' + COOL.job + ', meat for the station braai ' + COOL.braai + ' for ' + money(BRAAI) + ', a Commander Favour ' + COOL.favour + ', and the covert Wipe the Station Log job ' + COOL.wipe + ' (breaking 100-heat Lockdowns).'),
       el('p', '', 'What goes on your docket goes on the ground where you did it, and a quarter of it to the stations next door. From 25 there are more patrols, from 50 they read plates twice as fast, from 75 a roadblock stands there from ten at night to four, and from 90 a chase opens a star higher.'))
     if (here) out.push(button('Show me the way to ' + here.name, () => { const p = doors.get(here.id); h.setGps(here.name, p.x, p.z); h.closePanel() }))
     return out
   }
 
   return {
-    precincts,
+    precincts, doFavour, startWipeLog,
     get here() { return here },
     frame(dt) {
       if ((look += dt) >= 0.4) { doors.frame(); const p = h.quiet() ? doors.stood(look) : null; if (p) atStation(p); look = 0 }

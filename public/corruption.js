@@ -26,6 +26,15 @@
 
 // How likely each kind of unit is to take cash. The army does not; Tactical and the armour rarely do.
 export const ODDS = { patrol: 0.85, kestrel: 0.55, tactical: 0.25, rhino: 0.2, military: 0, block: 0.4, trap: 0.9, firm: 0.6 }
+// 3-tier roadside bribe negotiation options.
+export const BRIBE_TIERS = {
+  lowball: { id: 'lowball', label: 'Lowball', priceMult: 0.6, chanceMult: 0.65, stingMult: 1.4, ipid: 6 },
+  fair: { id: 'fair', label: 'Fair Cooldrink', priceMult: 1, chanceMult: 1, stingMult: 1, ipid: 10 },
+  intimidate: { id: 'intimidate', label: 'Intimidate', priceMult: 0.35, chanceMult: 0.55, stingMult: 1.25, ipid: 16 },
+}
+// IPID (Internal Affairs) Watch meter thresholds and undercover sting risk.
+export const IPID = { warn: 40, sting: 70, max: 100, coolPerMin: 2, bribeGain: 10, prosecutorGain: 18, stingBonus: 0.25 }
+export const PROSECUTOR_UNLOCK_PRICE = 22000
 // The level factors from wanted.js, repeated so that this file stands alone.
 const PRICE = [1, 1.25, 1.6, 2, 2.6, 3.4], TRUST = [1, 1, 0.9, 0.75, 0.55, 0.35]
 const round50 = (n) => Math.round(n / 50) * 50
@@ -44,6 +53,20 @@ export function offer({ heat = 1, kind = 'patrol', level = 0, story = false } = 
   const chance = Math.max(0, Math.min(0.95, odds * TRUST[lv(level)] * (heat >= 5 ? 0.65 : 1) * (story ? 0.85 : 1)))
   const sting = Math.min(0.2, 0.05 + 0.02 * lv(level))
   return { can: chance > 0, price, chance, sting, fine, kind, why: chance > 0 ? '' : 'This one will not take it.' }
+}
+
+// 3-tier roadside negotiation (lowball / fair / intimidate) factoring IPID Watch heat, rep, and carrying a gun.
+export function negotiate({ heat = 1, kind = 'patrol', level = 0, story = false, tier = 'fair', ipid = 0, repLevel = 0, armed = false } = {}) {
+  const base = offer({ heat, kind, level, story })
+  const t = BRIBE_TIERS[tier] ?? BRIBE_TIERS.fair
+  if (!base.can) return { ...base, tier: t.id, label: t.label, ipidRisk: 0 }
+  const ipidVal = Math.max(0, Math.min(IPID.max, +ipid || 0))
+  const extraSting = ipidVal >= IPID.sting ? IPID.stingBonus : ipidVal >= IPID.warn ? 0.1 : 0
+  const repBonus = t.id === 'intimidate' ? Math.min(5, Math.max(0, Math.floor(+repLevel || 0))) * 0.06 + (armed ? 0.14 : 0) : 0
+  const price = t.id === 'intimidate' && repLevel >= 4 && armed ? 0 : Math.max(50, round50(base.price * t.priceMult))
+  const chance = Math.max(0.05, Math.min(0.95, base.chance * t.chanceMult + repBonus - (ipidVal >= IPID.sting ? 0.12 : 0)))
+  const sting = Math.min(0.45, base.sting * t.stingMult + extraSting)
+  return { ...base, tier: t.id, label: t.label, price, chance, sting, ipidRisk: t.ipid }
 }
 
 export function attempt(o, random = Math.random) {
@@ -76,6 +99,14 @@ export const contacts = {
     wait: 120,
     price: (heat, level) => round50(800 * Math.max(1, lv(level))),
   },
+  // Level-4 contact for court.js hearings: misplaces key pages from the State's docket.
+  prosecutor: {
+    name: 'The bent prosecutor',
+    level: 4,
+    text: 'A senior prosecutor on a private line. Misplaces key evidence before the magistrate sits (+22 in court, adds IPID Watch).',
+    wait: 480,
+    price: (heat, level) => round50(12000 * Math.max(1, PRICE[lv(level)] * 0.75)),
+  },
 }
 
 const key = 'need-for-kassie:corruption:1'
@@ -87,13 +118,15 @@ function memory() {
 
 export function createCorruption(storage = memory()) {
   const record = { paid: 0, bribes: 0, refused: 0, stings: 0, calls: 0, dockets: 0 }
-  let played = 0
-  const last = { dispatcher: -Infinity, clerk: -Infinity, 'dispatcher-tail': -Infinity }
+  let played = 0, ipid = 0, prosecutorOwned = false
+  const last = { dispatcher: -Infinity, clerk: -Infinity, 'dispatcher-tail': -Infinity, prosecutor: -Infinity }
   try {
     const s = JSON.parse(storage.getItem(key) ?? 'null')
     if (s) {
       for (const k of Object.keys(record)) record[k] = count(s.record?.[k])
       played = Number.isFinite(+s.played) && +s.played >= 0 ? +s.played : 0
+      ipid = Number.isFinite(+s.ipid) ? Math.max(0, Math.min(IPID.max, +s.ipid)) : 0
+      prosecutorOwned = s.prosecutorOwned === true
       for (const k of Object.keys(last)) if (Number.isFinite(+s.last?.[k])) last[k] = Math.min(played, +s.last[k])
     }
   } catch {}
@@ -101,19 +134,57 @@ export function createCorruption(storage = memory()) {
   function save() {
     since = 0
     const l = Object.fromEntries(Object.entries(last).filter(([, v]) => Number.isFinite(v)))
-    try { storage.setItem(key, JSON.stringify({ record, played: Math.round(played), last: l })) } catch {}
+    try { storage.setItem(key, JSON.stringify({ record, played: Math.round(played), ipid: Math.round(ipid * 10) / 10, prosecutorOwned, last: l })) } catch {}
   }
+  const ipidStatusOf = (v) => (v >= IPID.sting ? 'sting-risk' : v >= IPID.warn ? 'watching' : 'clear')
   const bent = {
     get record() { return { ...record } },
+    get ipid() { return Math.round(ipid) },
+    get ipidStatus() { return ipidStatusOf(ipid) },
+    get hasProsecutor() { return prosecutorOwned },
+    stingRisk: () => (ipid >= IPID.sting ? IPID.stingBonus : ipid >= IPID.warn ? 0.1 : 0),
+    addIpid(amount = 0) {
+      ipid = Math.max(0, Math.min(IPID.max, ipid + (+amount || 0)))
+      save()
+      return { ipid: bent.ipid, status: bent.ipidStatus }
+    },
+    coolIpid(amount = 0) {
+      ipid = Math.max(0, ipid - Math.max(0, +amount || 0))
+      save()
+      return { ipid: bent.ipid, status: bent.ipidStatus }
+    },
+    checkUndercoverSting(random = Math.random) {
+      if (ipid < IPID.sting) return { sting: false, ipid: bent.ipid }
+      const chance = Math.min(0.5, 0.18 + (ipid - IPID.sting) * 0.01)
+      if (random() < chance) {
+        record.stings++
+        ipid = Math.max(0, ipid - 30)
+        save()
+        return { sting: true, stars: 3, ipid: bent.ipid }
+      }
+      return { sting: false, ipid: bent.ipid }
+    },
+    buyProsecutor(wallet, repLevel = 4) {
+      if (prosecutorOwned) return { ok: false, reason: 'owned' }
+      if (repLevel < contacts.prosecutor.level) return { ok: false, reason: 'level', need: contacts.prosecutor.level }
+      if (!wallet?.spend?.(PROSECUTOR_UNLOCK_PRICE, 'Contact: The bent prosecutor')) return { ok: false, reason: 'cash', price: PROSECUTOR_UNLOCK_PRICE }
+      prosecutorOwned = true
+      save()
+      return { ok: true, paid: PROSECUTOR_UNLOCK_PRICE }
+    },
+    grantProsecutor() { prosecutorOwned = true; save(); return true },
     tick(dt) {
-      played += Math.max(0, Math.min(0.25, +dt || 0))
+      const step = Math.max(0, Math.min(0.25, +dt || 0))
+      played += step
+      if (ipid > 0 && step > 0) ipid = Math.max(0, ipid - (IPID.coolPerMin / 60) * step)
       if ((since += dt) > 10) save()
     },
     // The outcome of a roadside bribe, for the record. paid: what changed hands.
-    bribed(outcome, paid = 0) {
-      if (outcome === 'accepted') { record.bribes++; record.paid += count(Math.round(paid)) }
-      else if (outcome === 'refused') record.refused++
-      else if (outcome === 'sting') record.stings++
+    bribed(outcome, paid = 0, { tier = 'fair' } = {}) {
+      const gain = BRIBE_TIERS[tier]?.ipid ?? IPID.bribeGain
+      if (outcome === 'accepted') { record.bribes++; record.paid += count(Math.round(paid)); ipid = Math.min(IPID.max, ipid + gain) }
+      else if (outcome === 'refused') { record.refused++; ipid = Math.min(IPID.max, ipid + Math.round(gain * 0.5)) }
+      else if (outcome === 'sting') { record.stings++; ipid = Math.max(0, ipid - 20) }
       save()
     },
     quote(id, { heat = 0, level = 0, marked = 0 } = {}) {
@@ -138,9 +209,11 @@ export function createCorruption(storage = memory()) {
       record.paid += q.price
       if (id === 'clerk') record.dockets++
       else record.calls++
+      if (id === 'prosecutor') ipid = Math.min(IPID.max, ipid + IPID.prosecutorGain)
       save()
       if (id === 'dispatcher') return { ok: true, price: q.price, stars: Math.min(2, Math.max(0, Math.floor(heat) - 1)), blind: 10 }
       if (id === 'dispatcher-tail') return { ok: true, price: q.price, tail: tipoff?.tail ?? null, line: tipoff?.line ?? 'Nothing on the board with your plates. Today.' }
+      if (id === 'prosecutor') return { ok: true, price: q.price, courtBonus: 22, ipidGain: IPID.prosecutorGain, ipid: bent.ipid }
       return { ok: true, price: q.price }
     },
     save,
@@ -169,17 +242,17 @@ const MAIN = 4 // road kinds up to this one are main roads (motorway, trunk, pri
 
 export function createTraps({ random = Math.random } = {}) {
   let wait = TRAP.every[0] + random() * (TRAP.every[1] - TRAP.every[0])
-  let state = 'none', unit = null, flagged = 0, over = 0, limit = 0, ticket = null, idle = 0
+  let state = 'none', unit = null, flagged = 0, over = 0, limit = 0, ticket = null, idle = 0, scanned = false
   const traps = {
     often: 1, // times as many of them (precinctlife.js)
     get state() { return state },
     get unit() { return unit },
     get ticket() { return ticket },
     clear() {
-      state = 'none'; unit = null; ticket = null
+      state = 'none'; unit = null; ticket = null; scanned = false
       wait = TRAP.every[0] + random() * (TRAP.every[1] - TRAP.every[0])
     },
-    frame(dt, car, road, heat = 0, place = () => null) {
+    frame(dt, car, road, heat = 0, place = () => null, opts = null) {
       const news = []
       dt = Math.max(0, Math.min(0.25, +dt || 0))
       const d = unit ? Math.hypot(car.x - unit.x, car.z - unit.z) : Infinity
@@ -192,11 +265,16 @@ export function createTraps({ random = Math.random } = {}) {
         limit = road.e.speed
         state = 'set'
         idle = 0
+        scanned = false
         news.push({ name: 'trap-set' })
       } else if (state === 'set') {
         // A chase or a long time out of range ends it. Passing it slowly leaves it set for the next car.
         if (heat > 0 || (idle += dt) > 120 || d > 900) { traps.clear(); return news }
-        if (d < TRAP.range) {
+        if (opts?.scanner && !scanned && d < 220 && d > TRAP.range) {
+          scanned = true
+          news.push({ name: 'trap-scanner', distance: Math.round(d) })
+        }
+        if (d < TRAP.range && !opts?.spoofed) {
           const lim = limit > 0 ? limit : road?.e?.speed
           if (car.speed > lim * TRAP.over + TRAP.slack) {
             state = 'flagged'
@@ -224,21 +302,43 @@ export function createTraps({ random = Math.random } = {}) {
       }
       return news
     },
-    // The driver's answer once stopped. A cooldrink is cheap and usually taken; refused, the fine doubles.
-    // Pass optional opts ({ cash, pay, defer }) so the host can confirm cash spend before clearing the trap.
+    // The driver's answer once stopped. Supports 'fine', 'bribe', 'lowball', 'intimidate', and 'bluff-plate'.
+    // Pass optional opts ({ cash, pay, defer, ipid, repLevel, armed, cleanPlates, spoofed }) for negotiation & confirmation.
     settle(choice, random2 = random, opts = null) {
       if (state !== 'stopped' || !ticket) return null
       const t = ticket
-      if (choice === 'bribe' && opts?.cash !== undefined && opts.cash < t.bribe) return null
       const commit = () => { if (ticket === t) traps.clear() }
       const finish = (res) => {
         if (opts?.defer) return { ...res, commit }
         commit()
         return res
       }
+      if (choice === 'bluff-plate') {
+        if (!opts?.cleanPlates && !opts?.spoofed) return finish({ outcome: 'refused', paid: t.fine * 2 })
+        return finish({ outcome: 'bluffed', paid: 0 })
+      }
+      if (choice === 'lowball' || choice === 'intimidate') {
+        const tier = BRIBE_TIERS[choice]
+        const price = choice === 'intimidate' && (opts?.repLevel ?? 0) >= 4 && opts?.armed ? 0 : Math.max(50, round50(t.bribe * tier.priceMult))
+        if (price > 0 && opts?.cash !== undefined && opts.cash < price) return null
+        const ipidVal = Math.max(0, Math.min(IPID.max, +(opts?.ipid ?? 0) || 0))
+        const extraSting = ipidVal >= IPID.sting ? IPID.stingBonus : ipidVal >= IPID.warn ? 0.1 : 0
+        const repBoost = choice === 'intimidate' ? Math.min(5, Math.max(0, +(opts?.repLevel ?? 0))) * 0.06 + (opts?.armed ? 0.14 : 0) : 0
+        const o = { can: true, price, chance: Math.max(0.05, Math.min(0.95, ODDS.trap * tier.chanceMult + repBoost)), sting: Math.min(0.45, 0.04 * tier.stingMult + extraSting) }
+        const outcome = attempt(o, random2)
+        if (outcome === 'accepted') {
+          if (price > 0 && typeof opts?.pay === 'function' && !opts.pay(price)) return { outcome: 'unpaid', paid: 0 }
+          return finish({ outcome: 'bribed', paid: price, tier: choice, ipidRisk: tier.ipid })
+        }
+        if (outcome === 'sting') return finish({ outcome: 'sting', paid: 0, tier: choice })
+        return finish({ outcome: 'refused', paid: t.fine * 2, tier: choice })
+      }
+      if (choice === 'bribe' && opts?.cash !== undefined && opts.cash < t.bribe) return null
       if (choice !== 'bribe') return finish({ outcome: 'paid', paid: t.fine })
       const bribe = t.bribe
-      const o = { can: true, price: bribe, chance: ODDS.trap, sting: 0.04 }
+      const ipidVal = Math.max(0, Math.min(IPID.max, +(opts?.ipid ?? 0) || 0))
+      const extraSting = ipidVal >= IPID.sting ? IPID.stingBonus : ipidVal >= IPID.warn ? 0.1 : 0
+      const o = { can: true, price: bribe, chance: ODDS.trap, sting: 0.04 + extraSting }
       const outcome = attempt(o, random2)
       if (outcome === 'accepted') {
         if (typeof opts?.pay === 'function' && !opts.pay(bribe)) return { outcome: 'unpaid', paid: 0 }

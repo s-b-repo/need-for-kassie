@@ -50,6 +50,10 @@ export function createWorldClock(storage, { hour: own = null, today = () => new 
     get total() { return day * 24 + hour },
     get date() { const d = today(); d.setDate(d.getDate() + day - started); return d },
     get weekday() { return time.date.getDay() },
+    get isWeekend() { const wd = time.weekday; return wd === 0 || wd === 6 },
+    get isPayday() { const d = time.date; return d.getDate() >= 25 || d.getDate() === 1 },
+    get clockText() { return String(floor(hour)).padStart(2, '0') + ':' + String(floor((hour % 1) * 60)).padStart(2, '0') },
+    get dayStamp() { const d = time.date; return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') },
     get label() { return DAYS[time.weekday] + ', day ' + (day + 1) },
     until: (h) => (((h - hour) % 24) + 24) % 24,
     tick(seconds) {

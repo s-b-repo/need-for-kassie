@@ -9,17 +9,23 @@
 //   set(a)                the round is about to start: the car has the damage it brought from the last one
 //   result(r)             it is over; what cups.js says of it, with the prize paid
 //   over(a, news)         the panel after a round, or after the last one
-import { CUPS, SEASONS, CLEAN, POINTS, createCups, cupOf, prizeOf, quickestOf } from './cups.js'
+import { CUPS, SPECIAL_CUPS, ALL_CUPS, SEASONS, CLEAN, POINTS, createCups, cupOf, canEnterCup, prizeOf, quickestOf } from './cups.js'
 import { difficulty, nth } from './racepay.js'
 import { raceMode } from './racemodes.js'
 import { enters, letterOf } from './raceclass.js'
 import { dark } from './ministers.js'
 import { raceTime, plural, listed } from './raceview.js'
 
-const { round, max } = Math
+const { round, max, min } = Math
 const KEEP = 0.75 // of the damage is left when the Kasi Cup's mechanic has been at it
 const upper = (s) => s[0].toUpperCase() + s.slice(1)
-export const classesOf = (cup) => (!cup.classes ? 'any car' : cup.classes.includes('S') ? 'class ' + cup.classes[0] + ' and up' : 'class ' + cup.classes.join(' and '))
+export const classesOf = (cup) => (Array.isArray(cup.vehicles) ? 'bakkies & SUVs only' : !cup.classes ? 'any car' : cup.classes.includes('S') ? 'class ' + cup.classes[0] + ' and up' : 'class ' + cup.classes.join(' and '))
+export function pitStopCost(damage = 0, { discount = 0 } = {}) {
+  const d = max(0, min(1, Number(damage) || 0))
+  if (d < 0.03) return 0
+  const base = max(350, round((350 + d * 2400) / 50) * 50)
+  return max(250, round((base * (1 - max(0, min(0.5, discount)))) / 50) * 50)
+}
 
 export function createCupday({ h, view, listOf, open, seed, levelOf, starter, records }) {
   const { el, button, tags, panel, money, car } = h
@@ -43,29 +49,33 @@ export function createCupday({ h, view, listOf, open, seed, levelOf, starter, re
     for (const id of live) if (cups.run(id)?.vehicle === h.build.vehicle) cups.hurt(id, car.damage)
   }
 
+  const allowed = (cup) => canEnterCup(h.build, cup, enters)
+
   // ---- the list -----------------------------------------------------------------------------------
   function row() {
-    const b = button('', () => board()), on = cups.running, done = CUPS.filter((c) => cups.trophies(c.id).some((t) => t && t.place <= 3)).length
+    const b = button('', () => board()), on = cups.running, done = ALL_CUPS.filter((c) => cups.trophies(c.id).some((t) => t && t.place <= 3)).length
     b.dataset.key = 'C'
-    b.append(el('strong', '', 'C  Cups'), el('small', '', on.length ? on.map((id) => { const n = cups.next(id); return `${cupOf(id).name}: round ${n.index + 1} is next${n.index ? ', you are ' + standing(id) : ''}` }).join('. ') + '.' : 'Five series of three or four races against the same field: points, a table, a prize and a trophy.'),
+    b.append(el('strong', '', 'C  Cups'), el('small', '', on.length ? on.map((id) => { const n = cups.next(id); return `${cupOf(id).name}: round ${n.index + 1} is next${n.index ? ', you are ' + standing(id) : ''}` }).join('. ') + '.' : 'Eight series of three or four races against the same field: points, a table, a prize and a trophy.'),
       tags([['pay', money(prizeOf(CUPS[0], 0, 1)) + ' to ' + money(prizeOf(CUPS.at(-1), SEASONS.length - 1, 1))], done ? ['medal', plural(done, 'cup') + ' on your shelf'] : on.length ? null : ['', 'The first one is free']]))
     return b
   }
   function board() {
     if (busy()) return h.jobBoard()
-    const rows = CUPS.map((cup, i) => {
+    const cardOf = (cup, i) => {
       const b = button('', () => page(cup.id), 'rc-cupcard'), text = el('span'), run = cups.run(cup.id), best = trophyOf(cup.id), n = cups.next(cup.id)
       b.dataset.key = String(i + 1)
       text.append(el('strong', '', i + 1 + '  ' + cup.name), el('small', '', cup.line), tags([
-        ['pay', money(prizeOf(cup, run?.season ?? season(cup.id), 1))], ['', cup.fee ? 'Entry ' + money(cup.fee) : 'Free to enter'], [enters(h.build, cup) ? '' : 'risk', upper(classesOf(cup))],
+        ['pay', money(prizeOf(cup, run?.season ?? season(cup.id), 1))], ['', cup.fee ? 'Entry ' + money(cup.fee) : 'Free to enter'], [allowed(cup) ? '' : 'risk', upper(classesOf(cup))],
         run ? ['medal', `Round ${n.index + 1} of ${cup.rounds.length} next` + (n.index ? ', ' + standing(cup.id) : '')] : ['', plural(cup.rounds.length, 'round')],
       ]))
       b.append(view.trophy(best?.metal, best?.text), text)
       return b
-    })
+    }
+    const rows = CUPS.map((cup, i) => cardOf(cup, i))
+    const specRows = SPECIAL_CUPS.map((cup, i) => cardOf(cup, CUPS.length + i))
     const foot = el('div', 'rc-foot')
     foot.append(button('Back', () => h.jobBoard()), button('Trophies', () => records('cups')), button('Close', h.closePanel, 'rw-main'))
-    panel('Cups', [...rows, el('p', '', 'Ten points for a win, then seven, five, three, two and one. One more for the quickest driving from gate to gate, and one for coming home without a knock. The damage of one round is still there in the next. You can stop after any round and carry on another day.'), foot])
+    panel('Cups', [...rows, el('h3', 'rw-sec', 'Specialty series'), ...specRows, el('p', '', 'Ten points for a win, then seven, five, three, two and one. One more for the quickest driving from gate to gate, and one for coming home without a knock. The damage of one round is still there in the next. You can stop after any round and carry on another day.'), foot])
     h.board = 'cups'
   }
   // The highest season with a trophy: { metal, text } or null.
@@ -88,20 +98,44 @@ export function createCupday({ h, view, listOf, open, seed, levelOf, starter, re
     })
     return box
   }
-  // One patch between two visits to a workshop (workshop.js).
+  // One patch between two visits to a workshop (workshop.js), plus a full mid-cup Workshop Pit Stop Repair.
   const fixable = () => h.wallet.cash >= h.fixCost() && !h.features.get('workshop').why({ still: true })
   function fix() {
     if (h.features.get('workshop').patch({ still: true })) save()
   }
+  const pitCost = () => pitStopCost(car.damage, { discount: cups.perk('bakkie-rally') ? 0.2 : 0 })
+  const pitStopable = () => car.damage >= 0.03 && h.wallet.cash >= pitCost() && !busy()
+  function pitStop() {
+    const cost = pitCost()
+    if (!(cost > 0) || !pitStopable()) return false
+    if (!h.charge(cost, 'Workshop pit stop repair', 'repairs')) return false
+    car.damage = 0
+    h.wear?.repair?.(1)
+    const ws = h.features.get('workshop')
+    if (ws) {
+      if (ws.put && ws.state) {
+        ws.put({ ...ws.state, damage: 0, engine: 0, tank: 0, suspension: 0, wheels: [0, 0, 0, 0], doors: { left: 0, right: 0 }, windows: { left: false, right: false }, patched: false })
+      } else if ('patched' in ws) {
+        ws.patched = false
+      }
+      ws.save?.()
+    }
+    h.cue?.('repair')
+    save()
+    return true
+  }
   // again: draws the page this line is on once more, after the fix.
   function carLine(cup, again) {
-    const box = el('div', 'rc-carline'), letter = letterOf(h.build), ok = enters(h.build, cup), hurt = round(car.damage * 100)
+    const box = el('div', 'rc-carline'), letter = letterOf(h.build), ok = allowed(cup), hurt = round(car.damage * 100)
     box.append(el('p', ok ? '' : 'no', ok ? `You drive the ${carName(h.build.vehicle)}, class ${letter}${hurt ? ', ' + hurt + '% damaged' : ', without a scratch'}.` : `The ${carName(h.build.vehicle)} is class ${letter}. This cup takes ${classesOf(cup)}: fetch another car from the garage.`))
     if (hurt >= 3) {
       const cost = h.fixCost(), b = button(`Back-street fix  ${money(cost)}`, () => { fix(); again() }, 'rc-fix')
       b.dataset.key = 'F'
       b.disabled = !fixable()
-      box.append(b)
+      const pCost = pitCost(), pb = button(`Workshop pit stop (100% repair)  ${money(pCost)}`, () => { if (pitStop()) again() }, 'rc-fix rc-pitstop')
+      pb.dataset.key = 'P'
+      pb.disabled = !pitStopable()
+      box.append(b, pb)
     }
     return box
   }
@@ -116,8 +150,8 @@ export function createCupday({ h, view, listOf, open, seed, levelOf, starter, re
     if (run) {
       const n = cups.next(id)
       right.append(el('h3', 'rw-sec', 'The table'), view.cupTable(cups.table(id), cup.rounds.length, { fresh: n.index - 1 }), el('p', 'rc-note', gap(id)))
-      start.textContent = enters(h.build, cup) ? 'Round ' + (n.index + 1) : 'Wrong class'
-      start.disabled = !enters(h.build, cup)
+      start.textContent = allowed(cup) ? 'Round ' + (n.index + 1) : 'Wrong class'
+      start.disabled = !allowed(cup)
       start.onclick = () => next(id)
       const out = button('Leave the cup', () => sure(id))
       foot.append(button('Back', board), out, start)
@@ -135,7 +169,7 @@ export function createCupday({ h, view, listOf, open, seed, levelOf, starter, re
       right.append(el('h3', 'rw-sec', 'Which season'), chips, el('h3', 'rw-sec', 'What it pays'), pays,
         el('p', 'rc-note', (cups.trophies(id)[s] ? 'A prize is paid once: a better place than last time pays the difference. ' : '') + 'Every round pays its purse as well, on ' + d.name + '.'),
         el('h3', 'rw-sec', 'For the winner, for good'), el('p', 'rc-note' + (cups.perk(cup.perk.id) ? ' have' : ''), cup.perk.text + (cups.perk(cup.perk.id) ? ' You have it.' : '')))
-      const why = missing ? 'Not on this map' : !enters(h.build, cup) ? 'Wrong class' : cup.fee > h.wallet.cash ? 'You need ' + money(cup.fee) : ''
+      const why = missing ? 'Not on this map' : !allowed(cup) ? 'Wrong class' : cup.fee > h.wallet.cash ? 'You need ' + money(cup.fee) : ''
       start.textContent = why || (cup.fee ? 'Enter for ' + money(cup.fee) : 'Enter')
       start.disabled = !!why
       start.onclick = () => enter(cup, s)
@@ -169,7 +203,7 @@ export function createCupday({ h, view, listOf, open, seed, levelOf, starter, re
   // ---- a round ------------------------------------------------------------------------------------
   function ask(id) {
     const cup = cupOf(id), run = cups.run(id), n = cups.next(id), course = n && courseOf(cup, n.index)
-    if (!course || !enters(h.build, cup)) return null
+    if (!course || !allowed(cup)) return null
     return { id, cup, course, index: n.index, last: n.last, mode: n.mode, difficulty: SEASONS[run.season].difficulty, level: run.level, grid: cups.grid(id), title: `${cup.name}  ·  Round ${n.index + 1} of ${cup.rounds.length}` }
   }
   function next(id) {
@@ -258,5 +292,5 @@ export function createCupday({ h, view, listOf, open, seed, levelOf, starter, re
     h.wear.repair(off)
     return off
   }
-  return { cups, row, board, page, ask, next, strip, fix, fixable, set, result, brief, over, save, offers, mend }
+  return { cups, row, board, page, ask, next, strip, fix, fixable, pitStop, pitStopable, pitCost, set, result, brief, over, save, offers, mend }
 }

@@ -170,6 +170,119 @@ export const temper = (p) => TEMPERS[floor((p.seed * 997) % TEMPERS.length)]
 export const stageOf = (n) => (n <= 1 ? 0 : n <= 3 ? 1 : n <= 5 ? 2 : n <= 7 ? 3 : 4)
 const POSE = ['talk', 'talk', 'fold', 'point', 'point']
 
+// Clean handler metadata for every pedestrian endgame emitted by bother.frame() — including the
+// 3 previously dropped endgames ('dance', 'lecture', 'bless') so world.js can wire all 7 cleanly.
+const LECTURE_TOASTS = [
+  'Gauteng auntie gave you a full lecture on patience and indicators.',
+  '“In my day we greeted people, we did not PAARP at them!”',
+  'The whole pavement nodded while you got scolded for your hooter.',
+]
+export const ENDGAME_HANDLERS = {
+  dance: {
+    kind: 'dance',
+    pose: 'dance',
+    duration: 6,
+    hustleEvent: 'street-dance',
+    hustlePts: 250,
+    cash: 60,
+    callout: 'PAVEMENT JAM!',
+    tone: 'purple',
+    toast: 'They turned your hooter into an Amapiano groove! (+250 Hustle · +R60)',
+  },
+  lecture: {
+    kind: 'lecture',
+    pose: 'point',
+    duration: 5,
+    mood: 'angry',
+    mavisEvent: 'lecture',
+    callout: 'STREET LECTURE!',
+    tone: 'gold',
+    toast: LECTURE_TOASTS[0],
+  },
+  bless: {
+    kind: 'bless',
+    pose: 'shock',
+    duration: 5,
+    repair: 0.08,
+    boostAdd: 0.15,
+    luckSeconds: 120,
+    callout: 'HAMBA KAHLE!',
+    tone: 'mint',
+    toast: '“Hamba kahle, my child.” Street blessing (+8% patch · +15% boost)',
+  },
+  kick: {
+    kind: 'kick',
+    pose: 'point',
+    bump: 3,
+    sfx: 'body-thud',
+    toast: 'They kicked your car. Fair enough',
+  },
+  bill: {
+    kind: 'bill',
+    pose: 'talk',
+    cost: 20,
+    toast: 'Listening fee: R20',
+  },
+  film: {
+    kind: 'film',
+    pose: 'film',
+    cash: 40,
+    toast: 'You are in their video (+R40)',
+  },
+  flee: {
+    kind: 'flee',
+    pose: 'none',
+    toast: 'They had enough and bolted down the block.',
+  },
+}
+
+export function resolveEndgame(kind, { random = Math.random } = {}) {
+  const base = ENDGAME_HANDLERS[kind]
+  if (!base) return null
+  if (kind === 'lecture') {
+    const toast = LECTURE_TOASTS[floor(random() * LECTURE_TOASTS.length) % LECTURE_TOASTS.length]
+    return { ...base, toast }
+  }
+  return { ...base }
+}
+
+// One-call host helper so world.js:5681 handles dance, lecture, and bless in 1 line.
+export function applyEndgame(event, h = {}) {
+  const meta = event?.meta ?? resolveEndgame(event?.kind)
+  if (!meta) return null
+  if (meta.kind === 'dance') {
+    h.hustleOnly?.(meta.hustleEvent, { pts: meta.hustlePts })
+    if (meta.cash) h.pay?.(meta.cash, 'Pavement hooter jam', 'street')
+    h.showCallout?.(meta.callout, '+250 Hustle · Street groove', meta.tone, 2.2)
+    h.say?.(meta.toast, 3.5)
+    h.deeds?.add?.('ped-dance')
+  } else if (meta.kind === 'lecture') {
+    h.showCallout?.(meta.callout, 'Manners on the street!', meta.tone, 2.2)
+    h.say?.(meta.toast, 4)
+    if (h.satnav && h.gpsSay) h.gpsSay(h.satnav.event('lecture'))
+    h.deeds?.add?.('ped-lecture')
+  } else if (meta.kind === 'bless') {
+    if (h.car) {
+      if (meta.repair) h.car.damage = Math.max(0, (h.car.damage ?? 0) - meta.repair)
+      if (meta.boostAdd) h.car.tank = Math.min(1, (h.car.tank ?? 0) + meta.boostAdd)
+    }
+    h.wear?.repair?.(meta.repair)
+    h.showCallout?.(meta.callout, 'Road luck · +8% patch & boost', meta.tone, 2.4)
+    h.say?.(meta.toast, 4)
+    h.deeds?.add?.('ped-bless')
+  } else if (meta.kind === 'kick') {
+    h.stage?.play?.(meta.sfx, 1)
+    h.bump?.(meta.bump)
+    h.say?.(meta.toast, 3)
+  } else if (meta.kind === 'bill') {
+    const r = h.wallet?.spend?.(meta.cost, 'Listening fee')
+    h.say?.(r === false || r?.ok === false ? 'They want R20 for listening. You don’t have it' : meta.toast, 3)
+  } else if (meta.kind === 'film') {
+    h.pay?.(meta.cash, 'You are in their video')
+  }
+  return meta
+}
+
 export function createReactions({ walkers, bubbles, random = Math.random } = {}) {
   const minds = new Map(), told = [], news = []
   let last = null
@@ -238,7 +351,7 @@ export function createReactions({ walkers, bubbles, random = Math.random } = {})
         if (act === 'flee') { p.wait = 0; p.fear = 7; p.delay = 0; p.think = 0; p.fx = car.x; p.fz = car.z; p.act = 0 }
         // Only a car that has stopped gets walked up to.
         else if ((act === 'kick' || act === 'bill' || act === 'lecture') && !p.pin && hypot(car.vx ?? 0, car.vz ?? 0) < 2) { m.going = { act, t: 0, there: false }; approach(p, m, car) }
-        else { stop(p, car, act === 'film' ? 'film' : act === 'dance' ? 'dance' : act === 'bless' ? 'shock' : 'point', 6); news.push({ kind: act === 'kick' || act === 'bill' ? 'lecture' : act, p }) }
+        else { const kind = act === 'kick' || act === 'bill' ? 'lecture' : act; stop(p, car, act === 'film' ? 'film' : act === 'dance' ? 'dance' : act === 'bless' ? 'shock' : 'point', 6); news.push({ kind, p, meta: resolveEndgame(kind, { random }) }) }
         return { p, n: FULL, stage: 4, temper: mood, text, act }
       }
       // Now and then who they are, or what is going on, speaks instead of the temper.
@@ -268,7 +381,7 @@ export function createReactions({ walkers, bubbles, random = Math.random } = {})
           if (!g.there && near) {
             g.there = true; g.left = 2.6
             p.path = [{ x: p.x, z: p.z, go: () => false }]; p.leg = 0; p.act = ACT[g.act === 'bill' ? 'talk' : 'point']
-            out.push({ kind: g.act, p })
+            out.push({ kind: g.act, p, meta: resolveEndgame(g.act, { random }) })
           }
           if (g.there) { p.face = heading(p, car); if ((g.left -= dt) <= 0) release(p, m) }
         } else if (m.n === 0 && m.rest <= 0 && m.calm > COOL) minds.delete(p)

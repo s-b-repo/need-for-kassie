@@ -305,6 +305,7 @@ export const sprints = {
     ahead: [['Sbu', 'Nobody in the mirror. Is that right? Is that allowed?']], behind: [['Sbu', 'Come on, old lady. You carried sixteen people yesterday. Carry one.']],
     passing: [['Sbu', 'Excuse me! Sorry! Passenger service!']], passed: [['Sbu', 'No, no, no. Bread. Think about the bread.']],
     hurt: [['Sbu', 'One piece. She said ONE piece.']], police: [['KSS control', 'Two units on a minibus taxi. Yes. A minibus taxi.']],
+    bonus: { label: 'Clean sweep: 0 crashes', pay: 1500, keep: (r) => (r.hits ?? 0) === 0 },
     fail: { time: ['Auntie Palesa', 'You came second? So you came home. Good. There’s tea. Try again tomorrow.'], bust: ['Auntie Palesa', 'I said bring bread. I didn’t say bring the KSS.'] },
   },
   sponsor: {
@@ -314,6 +315,7 @@ export const sprints = {
     ahead: [['Lerato', 'Clean. Very clean. Don’t get creative.']], behind: [['Lerato', 'My test driver was faster here, and he’s on crutches.']],
     passing: [['Lerato', 'There! That’s a line!']], passed: [['Sbu', 'He brakes late. Fine. I’ll brake once.']],
     hurt: [['Lerato', 'That’s coming out of the purse.']],
+    bonus: { label: 'Lead every split past halfway with 0 hits', pay: 12000, keep: (r) => (r.hits ?? 0) === 0 && (r.halfLead ?? 0) >= 0 },
     fail: { time: ['Lerato', 'The workshop is still empty. So is the line above the door. Again.'] },
   },
   heat: {
@@ -323,6 +325,7 @@ export const sprints = {
     ahead: [['Lerato', 'You’re first. Now stay out of handcuffs.']], behind: [['Lerato', 'Only the FIRST car goes through, Sbu.']],
     passing: [['Sbu', 'He was busy with his mirrors. I don’t have time for mirrors.']], passed: [['Sbu', 'Let him go first. Let him meet the roadblock.']],
     hurt: [['Lerato', 'Shake it off. Shake it off!']], police: [['KSS control', 'I’m alongside. He just… waved at me.'], ['Sbu', 'Evening, officer. Can’t stop.']],
+    bonus: { label: 'Untouched through five units: 0 crashes', pay: 25000, keep: (r) => (r.hits ?? 0) === 0 },
     fail: { time: ['Lerato', 'The clock says no. The clock is an idiot. Go again.'], bust: ['KSS control', 'Got him. Tell the lieutenant to bring her camera.'] },
   },
   final: {
@@ -332,6 +335,7 @@ export const sprints = {
     ahead: [['Bra Zakes', 'There goes our mechanic! That’s our mechanic!']], behind: [['Bra Zakes', 'Nobody’s sitting down, Sbu. They think you can still do it. So do I.']],
     passing: [[null, 'The noise from the pavements comes through the windscreen like weather.']], passed: [['Sbu', 'Not here. Not on my own street.']],
     hurt: [['Auntie Palesa', 'What was that? Zakes, what was that?']],
+    bonus: { label: 'Grandstand finish: lead at half and 0 crashes', pay: 80000, keep: (r) => (r.hits ?? 0) === 0 && (r.halfLead ?? 0) >= 0 },
     fail: { time: ['Auntie Palesa', 'They’re still clapping, listen. Second, and they’re still clapping. Go and give them a reason.'] },
   },
   season: {
@@ -341,6 +345,7 @@ export const sprints = {
     ahead: [['Zee Dube', 'Enjoy it. I’m letting you. I’m not letting you.']], behind: [['Zee Dube', 'Is that you back there? I thought it was a bus.']],
     passing: [['Zee Dube', 'Hey! That was MY corner!']], passed: [['Zee Dube', 'Tembisa says good evening!']],
     hurt: [['Zee Dube', 'Careful, champ. Those cost money.']],
+    bonus: { label: 'Clean lines against Zee: 0 crashes', pay: 30000, keep: (r) => (r.hits ?? 0) === 0 },
     fail: { time: ['Zee Dube', 'I’ll tell Tembisa you were polite about it. Same time tomorrow?'] },
   },
   nest: {
@@ -350,6 +355,7 @@ export const sprints = {
     ahead: [['Captain Thandi Mokoena', 'He is racing AND running. Who does both?']], behind: [['Zee Dube', 'Forget them! There’s a race here as well!']],
     passing: [['Sbu', 'Thank you, Captain. You moved him over for me.']], passed: [['Sbu', 'Six behind me, one in front. Start with the one.']],
     hurt: [['Zee Dube', 'Still going? Still going! He’s still going!']], police: [['KSS control', 'Kestrel two, on his door.'], ['Captain Thandi Mokoena', 'Hold him there. Hold him…']],
+    bonus: { label: 'Outrun six Kestrels with 0 crashes', pay: 50000, keep: (r) => (r.hits ?? 0) === 0 },
     fail: { time: ['Zee Dube', 'You got away from six Kestrels and lost to a man named Trevor. We don’t tell anyone.'], bust: ['Captain Thandi Mokoena', 'Engine off. Smile, Maseko. This one won’t be blurry.'] },
   },
   midnight: {
@@ -359,6 +365,7 @@ export const sprints = {
     ahead: [['Bra Zakes', 'Tembisa has gone very quiet over here.']], behind: [['Bra Zakes', 'I have money on this, my boy. I’m telling you as a friend.']],
     passing: [['Zee Dube', 'There’s no road there! How is there road there?']], passed: [['Zee Dube', 'I practised that one. All week!']],
     hurt: [['Zee Dube', 'Hey! You all right? …Good. Then I’m not slowing down.']],
+    bonus: { label: 'Home turf mastery: lead every split past half', pay: 90000, keep: (r) => (r.halfLead ?? 0) >= 0 && (r.minLead ?? 0) >= -10 },
     fail: { time: ['Zee Dube', 'On your own street! I’m going to need a bigger mouth to laugh with. Best of three?'] },
   },
   homecoming: {
@@ -368,6 +375,7 @@ export const sprints = {
     ahead: [['Captain Thandi Mokoena', 'He is going round my units like they are parked.']], behind: [['Captain Thandi Mokoena', 'Clean, I said. I did not say slow.']],
     passing: [['Zee Dube', 'Go. Go! I mean, no. Come back!']], passed: [['Zee Dube', 'Don’t get sentimental, I said!']],
     hurt: [['Captain Thandi Mokoena', 'That counts as touching, Maseko.']], police: [['Captain Thandi Mokoena', 'Give him room. It’s a race, not a warrant.']],
+    bonus: { label: 'Win it spotless for the Captain: 0 hits', pay: 150000, keep: (r) => (r.hits ?? 0) === 0 },
     fail: { time: ['Captain Thandi Mokoena', 'The offer stands. I don’t know why. Line up again.'], bust: ['Captain Thandi Mokoena', 'I said clean. That was not clean. Once more, Maseko.'] },
   },
   benefit: {
@@ -377,6 +385,7 @@ export const sprints = {
     ahead: [['Steel', 'Enjoy the front. I like to see where I’m aiming.']], behind: [['Lerato', 'That purse is leaving with him, Sbu.']],
     passing: [['Sbu', 'That was for the lifts.']], passed: [['Steel', 'Too soft, mechanic.']],
     hurt: [['Steel', 'Oops.']],
+    bonus: { label: 'Fourteen salaries: lead at half with at most 1 bump', pay: 85000, keep: (r) => (r.halfLead ?? 0) >= 0 && (r.hits ?? 0) <= 1 },
     fail: { time: ['Lerato', 'He took the purse. The donors have put in again. Every one of them. Don’t ask me how.'] },
   },
   lights: {
@@ -386,6 +395,7 @@ export const sprints = {
     ahead: [['Chrome', 'A hundred thousand. Two hundred! Slow down and name it!']], behind: [['Bra Zakes', 'Don’t chase him, Sbu. Drive your own streets. He doesn’t know them.']],
     passing: [['Chrome', 'No. No! I OWN this road!']], passed: [['Chrome', 'Nobody turns down a sure thing, remember?']],
     hurt: [['Chrome', 'Still a mechanic. Go and fix that.']],
+    bonus: { label: 'Flawless run in the dark: 0 crashes', pay: 250000, keep: (r) => (r.hits ?? 0) === 0 },
     fail: { time: ['Bra Zakes', 'The ranks haven’t handed over anything yet, my boy. They say they didn’t see the finish. Very dark, you know. Race him again.'] },
   },
 }
@@ -399,6 +409,8 @@ export const foes = {
     attack: ['Fuse swings the padlock chain', 'Fuse rushes you off the workbench', 'Fuse throws a wild right'],
     guard: ['Fuse backs up against the lift', 'Fuse hides behind his elbows', 'Fuse waits for you to come'],
     open: ['Fuse slips on the oil', 'Fuse looks at the door', 'Fuse has dropped his hands'],
+    signature: { id: 'double-attack', name: 'Fast double-attack', desc: 'Swings twice in quick succession — stay ready to block the second swing' },
+    bonus: { label: 'Flawless showdown: 0 hits taken', pay: 4000, keep: (r) => (r.hitsTaken ?? 1) === 0 },
     start: ['Fuse', 'I don’t even like this part of the job.'], half: ['Fuse', 'Why won’t you just PAY, like everybody else?'], low: ['Fuse', 'Wait, wait, wait. Let’s talk.'],
     hit: ['Auntie Palesa', 'Sbu? What’s falling over in there?'], down: ['Auntie Palesa', 'Sbu! Your food is getting cold!'],
     fail: ['Fuse', 'Half, he said. I’ll be back tomorrow. Put ice on that.'],
@@ -407,6 +419,8 @@ export const foes = {
     attack: ['Chrome swings a wheel spanner', 'Chrome kicks the tool trolley at you', 'Chrome comes over the desk'],
     guard: ['Chrome circles, smiling', 'Chrome lifts the briefcase', 'Chrome keeps the car between you'],
     open: ['Chrome straightens his cuffs', 'Chrome looks for his men', 'Chrome is out of breath'],
+    signature: { id: 'bribe-feint', name: 'Bribe-feint trap', desc: 'Flashes a cash envelope to bait a greedy strike — hold back until he drops his guard' },
+    bonus: { label: 'Refuse the bait: never bite on Chrome’s bribe feint', pay: 30000, keep: (r) => !r.baited && (r.hitsTaken ?? 1) <= 1 },
     start: ['Chrome', 'I haven’t done this myself in ten years. I’ve missed it.'], half: ['Chrome', 'Fuse! FUSE! Are you just going to stand there?'], low: ['Chrome', 'Two hundred thousand. Last offer. Look at me when I pay you!'],
     hit: ['Chrome', 'That one was for the rank.'], down: ['Sbu', 'My aunt keeps her shop. Get up. My aunt keeps her shop.'],
     fail: ['Chrome', 'Leave him on the pavement. He’ll think about my offer.'],
@@ -415,6 +429,8 @@ export const foes = {
     attack: ['Koos drops the truck into low range and charges', 'Koos swings the tow hook', 'Koos reverses at you, hooter blaring'],
     guard: ['Koos parks across the gate', 'Koos drops the steel bumper', 'Koos sits behind the armour, revving'],
     open: ['The big truck slides in the mud', 'Koos can’t find reverse', 'The hook is caught in the fence'],
+    signature: { id: 'armour-charge', name: 'Armoured double-block stagger', desc: 'Heavy armoured charge needs two consecutive blocks to stagger open' },
+    bonus: { label: 'Iron nerve: stagger Koos without going down', pay: 45000, keep: (r) => !r.floored && (r.staggers ?? 0) >= 1 },
     start: ['Koos Venter', 'Four tons, laaitie! You brought a spanner!'], half: ['Koos Venter', 'That’s my good side! That’s the side I SHOW people!'], low: ['Koos Venter', 'She’s tipping. No, no, no. She’s TIPPING!', { strong: 'She’s tipping. Hier kom kak. She’s TIPPING!' }],
     hit: ['Koos Venter', 'I charge extra for that!'], down: ['Auntie Palesa', 'Leave the taxi, Sbu! It’s only a taxi!'],
     fail: ['Koos Venter', 'That’s fifty thousand for the taxi and another ten for the gate.'],
@@ -423,11 +439,16 @@ export const foes = {
     attack: ['Steel swings a length of cable', 'Steel comes through the drums at you', 'Steel throws a crowbar, then himself'],
     guard: ['Steel stands still, hands up, watching', 'Steel lets the grinder run between you', 'Steel shows you nothing'],
     open: ['Steel steps in the cutting oil', 'The floodlight catches Steel in the eyes', 'Steel’s helmet has slipped'],
+    signature: { id: 'oil-window', name: 'Cutting-oil open window', desc: 'Slips in the cutting oil for a sudden brief window where a strike hits for double' },
+    bonus: { label: 'Flawless yard: 0 hits taken against Steel', pay: 75000, keep: (r) => (r.hitsTaken ?? 1) === 0 },
     start: ['Steel', 'No crowd here. No candles. Just us.'], half: ['Steel', 'You hit like a man with something to lose.'], low: ['Steel', 'He said you were only a mechanic.'],
     hit: ['Steel', 'That’s what the workshop felt like.'], down: ['Sbu', 'Fourteen salaries. Gogo’s oxygen. Up. UP.'],
     fail: ['Steel', 'Put him outside the gate. The front one. He likes the front.'],
   },
 }
+export const sprintBonus = (id) => sprints[id]?.bonus ?? null
+export const showdownBonus = (foe) => foes[foe]?.bonus ?? null
+export const bossSignature = (foe) => foes[foe]?.signature ?? null
 // How long the player has to answer, in ms: it shortens as the foe weakens.
 export const answerTime = (hits, left) => {
   const [slow, fast] = hits > 3 ? [1120, 900] : [1500, 1250]

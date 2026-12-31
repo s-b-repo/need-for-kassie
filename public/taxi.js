@@ -191,8 +191,32 @@ export function anybody(random, hour = 12, weekday = 3) {
 
 // ---- fares and change --------------------------------------------------------------------------------------------
 export const FARE = { flag: 24, km: 4 }
-export const fareFor = (metres) => max(26, 2 * round((FARE.flag + (FARE.km * metres) / 1000) / 2))
+export const FUEL_BASE = 21.6
+// Temporary petrol-hike fare adjustment (+R2 from R23/L, +R4 from R25/L) when fuel prices climb.
+export const fuelSurcharge = (price = FUEL_BASE) => (!Number.isFinite(price) || price < 23 ? 0 : price >= 25 ? 4 : 2)
+export const fareFor = (metres, opts = null) => max(26, 2 * round((FARE.flag + (FARE.km * metres) / 1000) / 2)) + (opts && typeof opts === 'object' ? max(0, round(opts.surcharge || 0)) : 0)
 export const CHANGE = { seconds: 9, little: -6, silent: -4, row: 5, prize: 50, slow: 40 / 3.6, gap: 13 }
+
+// Inter-city express corridors: longer high-fare runs between major hubs (never alters routesOf()).
+export const EXPRESS_CORRIDORS = [
+  { id: 'express:bree-bosman', from: 'bree-street', to: 'bosman', name: 'Bree ↔ Bosman Express', fareMult: 1.45 },
+  { id: 'express:soweto-sandton', from: 'soweto', to: 'sandton', name: 'Soweto ↔ Sandton Express', fareMult: 1.4 },
+  { id: 'express:bara-noord', from: 'bara', to: 'noord', name: 'Bara ↔ Noord Express', fareMult: 1.35 },
+  { id: 'express:mamelodi-bosman', from: 'mamelodi', to: 'bosman', name: 'Mamelodi ↔ Bosman Express', fareMult: 1.35 },
+]
+export function expressRoutes(ranks = []) {
+  const byId = new Map(ranks.map((r) => [r.id, r]))
+  const out = []
+  for (const c of EXPRESS_CORRIDORS) {
+    const a = byId.get(c.from), b = byId.get(c.to)
+    if (!a || !b) continue
+    const straight = round(hypot(b.x - a.x, b.z - a.z))
+    out.push({ id: c.id, from: a.id, to: b.id, fromName: a.at, name: b.at, label: c.name, length: 'long', express: true, fareMult: c.fareMult, x: b.x, z: b.z, sign: 'up', straight })
+    out.push({ id: c.id + ':rev', from: b.id, to: a.id, fromName: b.at, name: a.at, label: c.name, length: 'long', express: true, fareMult: c.fareMult, x: a.x, z: a.z, sign: 'up', straight })
+  }
+  return out
+}
+export const expressFare = (metres, mult = 1.4, surcharge = 0) => 2 * round((fareFor(metres, { surcharge }) * mult) / 2)
 
 // A note comes forward for a few people: how much goes back? Three answers, all different, exactly one of them right;
 // the wrong ones are the slips people make: one person too many or too few, or ten rand out.
@@ -222,13 +246,14 @@ const CLEAN = 1.2, HELP = 0.9
 // standing. times: what a seat costs against an ordinary day, cut: the driver's share of the load (taxiassoc.js has both).
 // kerb: a load from the side of the road, not from a rank. fixed: a charter, paid with one sum: everybody rides
 // to the end, and nobody has a fare or needs change.
-export function createTrip({ metres, random = Math.random, hour = 12, weekday = 3, kerb = false, start = MOOD.start, boom = MOOD.music, rate = 1, helper = false, times = 1, cut = 1, fixed = 0 } = {}) {
+export function createTrip({ metres, random = Math.random, hour = 12, weekday = 3, kerb = false, start = MOOD.start, boom = MOOD.music, rate = 1, helper = false, times = 1, cut = 1, fixed = 0, surcharge = 0, roofRack = false, bullbar = false, stops = 0 } = {}) {
   let serial = 0, done = 0, mood = clamp(start, 0, 100), carried = 0, fares = 0, tips = 0, wrong = 0, lifted = 0, sung = 0
   let owed = 0, asked = 0, clock = 0, askedAt = -1e9, quiet = 0, jolt = 0, lean = 0, sore = 0, away = false, dirty = false, closed = false
   const riders = [], why = {}, tally = { jolts: 0, fast: 0, hits: 0, holes: 0, blue: 0, clock: 0 } // what a charter is judged by
   // People who live near each other get out together: a few places along the way, not one for every head.
   const places = []
-  for (let k = 0, n = clamp(floor(metres / 850), 1, 6); k < n; k++) places.push(metres * (0.4 + (0.5 * (k + 0.2 + 0.6 * random())) / n))
+  const stopCount = stops > 0 ? stops : clamp(floor(metres / 850), 1, 6)
+  for (let k = 0; k < stopCount; k++) places.push(metres * (0.4 + (0.5 * (k + 0.2 + 0.6 * random())) / stopCount))
   const taken = () => riders.reduce((n, r) => n + r.seats, 0)
   function feel(n, what) {
     const was = mood
@@ -239,11 +264,12 @@ export function createTrip({ metres, random = Math.random, hour = 12, weekday = 
 
   // Somebody gets in; null when there is no seat for them. Past SEATS only while squeeze says so.
   function board(type = anybody(random, hour, weekday), { squeeze = false } = {}) {
-    const t = TYPES[type] ?? TYPES.plain, seats = t.seats ?? 1
+    const t = TYPES[type] ?? TYPES.plain, seats = type === 'trader' && roofRack ? 1 : (t.seats ?? 1)
     if (closed || taken() + seats > (squeeze ? MOST : SEATS)) return null
     const later = places.filter((p) => p > done + max(450, (metres - done) * 0.25))
-    const to = fixed || random() < 0.6 || !later.length ? metres : later[floor(random() * later.length)]
-    const fare = fixed ? 0 : 2 * round((fareFor(to - done) * (t.pays ?? 1) * times) / 2)
+    const multiCharter = fixed && stops > 0 && later.length && random() < 0.65
+    const to = (fixed && !multiCharter) || (!fixed && (random() < 0.6 || !later.length)) ? metres : later[floor(random() * later.length)]
+    const fare = fixed ? 0 : 2 * round((fareFor(to - done, { surcharge }) * (t.pays ?? 1) * times) / 2)
     const r = { id: ++serial, type, seats, from: done, to, fare, asleep: type === 'sleeper' }
     riders.push(r)
     fares += fare
@@ -307,7 +333,8 @@ export function createTrip({ metres, random = Math.random, hour = 12, weekday = 
     if (!riders.length || MOOD[kind] === undefined) return 0
     if (kind === 'pothole') tally.holes++
     else if (kind !== 'bumped') { dirty = true; tally.hits++ }
-    return feel(MOOD[kind], { crash: 'crashes', scrape: 'scrapes', pothole: 'potholes', bumped: 'other drivers' }[kind])
+    const delta = kind === 'scrape' && bullbar ? round(MOOD.scrape * 0.5) : MOOD[kind]
+    return feel(delta, { crash: 'crashes', scrape: 'scrapes', pothole: 'potholes', bumped: 'other drivers' }[kind])
   }
   // The car stands off metres from where they asked to get out.
   function stop(off, who = next()?.who ?? []) {
@@ -350,7 +377,7 @@ export function createTrip({ metres, random = Math.random, hour = 12, weekday = 
     owed--
     asked++
     askedAt = clock
-    return changeQuestion(random, 2 * round((fareFor(metres) * times) / 2))
+    return changeQuestion(random, 2 * round((fareFor(metres, { surcharge }) * times) / 2))
   }
   // given: the rand handed back, or null when nobody answered.
   function answer(q, given) {
@@ -413,21 +440,45 @@ export function createTrip({ metres, random = Math.random, hour = 12, weekday = 
 // wrong(tally, metres): what went wrong, in words, or null while it goes well. now(tally, metres): how it stands.
 const seconds = (metres) => round(metres / 9 + 45)
 export const CHARTERS = [
-  { id: 'wedding', name: 'A wedding party', text: 'Fourteen hats, and a cake with three floors on somebody’s lap.', rule: 'One jolt and no more: hard braking or a hard corner', wrong: (t) => (t.jolts > 1 ? 'The cake is on the floor' : null), now: (t) => (t.jolts ? 'One jolt already' : 'The cake stands') },
-  { id: 'cup', name: 'Supporters with vuvuzelas', text: 'Kick-off does not wait, and neither do they.', rule: 'Be there before kick-off', wrong: (t, m) => (t.clock > seconds(m) ? 'They have kicked off' : null), now: (t, m) => 'Kick-off in ' + max(0, round(seconds(m) - t.clock)) + ' s' },
-  { id: 'choir', name: 'The choir, on its way to a competition', text: 'They rehearse on the way, and they pray when you hurry.', rule: 'Never 10 km/h over the limit for more than five seconds', wrong: (t) => (t.fast > 5 ? 'They have lost their voices, and their nerves' : null), now: (t) => (t.fast > 0.5 ? 'Too fast for ' + round(t.fast) + ' s of 5' : 'They sing') },
-  { id: 'stokvel', name: 'The stokvel and its plates', text: 'Two hundred plates, a hundred glasses and one three-legged pot.', rule: 'Not one scratch on the taxi', wrong: (t) => (t.hits ? 'That was a hundred plates' : null), now: () => 'Not a plate broken' },
-  { id: 'bakery', name: 'The night shift of a bakery', text: 'They sleep before the door is shut.', rule: 'Two potholes at the most', wrong: (t) => (t.holes > 2 ? 'They are all awake now' : null), now: (t) => (t.holes ? t.holes + (t.holes === 1 ? ' pothole' : ' potholes') + ' of 2' : 'Fast asleep') },
-  { id: 'court', name: 'Witnesses for the court', text: 'They have seen enough blue lights for one lifetime.', rule: 'No blue lights behind you', wrong: (t) => (t.blue > 1 ? 'They have seen blue lights again' : null), now: () => 'Quiet behind you' },
+  { id: 'wedding', name: 'A wedding party', passengers: ['gogo', 'plain', 'plain'], text: 'Fourteen hats, and a cake with three floors on somebody’s lap.', rule: 'One jolt and no more: hard braking or a hard corner', wrong: (t) => (t.jolts > 1 ? 'The cake is on the floor' : null), now: (t) => (t.jolts ? 'One jolt already' : 'The cake stands') },
+  { id: 'cup', name: 'Supporters with vuvuzelas', passengers: ['late', 'plain'], text: 'Kick-off does not wait, and neither do they.', rule: 'Be there before kick-off', wrong: (t, m) => (t.clock > seconds(m) ? 'They have kicked off' : null), now: (t, m) => 'Kick-off in ' + max(0, round(seconds(m) - t.clock)) + ' s' },
+  { id: 'choir', name: 'The choir, on its way to a competition', passengers: ['choir'], text: 'They rehearse on the way, and they pray when you hurry.', rule: 'Never 10 km/h over the limit for more than five seconds', wrong: (t) => (t.fast > 5 ? 'They have lost their voices, and their nerves' : null), now: (t) => (t.fast > 0.5 ? 'Too fast for ' + round(t.fast) + ' s of 5' : 'They sing') },
+  { id: 'stokvel', name: 'The stokvel and its plates', passengers: ['gogo'], text: 'Two hundred plates, a hundred glasses and one three-legged pot.', rule: 'Not one scratch on the taxi', wrong: (t) => (t.hits ? 'That was a hundred plates' : null), now: () => 'Not a plate broken' },
+  { id: 'bakery', name: 'The night shift of a bakery', passengers: ['sleeper'], text: 'They sleep before the door is shut.', rule: 'Two potholes at the most', wrong: (t) => (t.holes > 2 ? 'They are all awake now' : null), now: (t) => (t.holes ? t.holes + (t.holes === 1 ? ' pothole' : ' potholes') + ' of 2' : 'Fast asleep') },
+  { id: 'court', name: 'Witnesses for the court', passengers: ['plain', 'uncle'], text: 'They have seen enough blue lights for one lifetime.', rule: 'No blue lights behind you', wrong: (t) => (t.blue > 1 ? 'They have seen blue lights again' : null), now: () => 'Quiet behind you' },
+  { id: 'campus', name: 'Morning campus run', passengers: ['student'], stops: 3, text: 'Fourteen students and two lecturers with papers at eight, and three stops along the way.', rule: 'Arrive before the lecture bell', wrong: (t, m) => (t.clock > round(seconds(m) * 1.15) ? 'The exam hall doors are shut' : null), now: (t, m) => 'Bell in ' + max(0, round(seconds(m) * 1.15 - t.clock)) + ' s' },
+  { id: 'clinic', name: 'Hospital clinic shuttle', passengers: ['gogo', 'plain'], text: 'Nurses and outpatients heading to Bara for the early round.', rule: 'No hard braking and at most one pothole', wrong: (t) => (t.jolts > 0 ? 'Somebody dropped the clinic cooler' : t.holes > 1 ? 'Too rough for the clinic round' : null), now: (t) => (t.holes ? '1 pothole of 1' : 'Smooth and steady') },
+  { id: 'airport', name: 'Airport express', passengers: ['late'], text: 'Suitcases stacked high and a boarding gate that closes without waiting.', rule: 'Beat the boarding clock with not a single hit', wrong: (t, m) => (t.hits ? 'A suitcase split open on the floor' : t.clock > round(seconds(m) * 0.88) ? 'The boarding gate has closed' : null), now: (t, m) => 'Boarding closes in ' + max(0, round(seconds(m) * 0.88 - t.clock)) + ' s' },
+  { id: 'funeral', name: 'Funeral convoy', passengers: ['choir', 'gogo'], text: 'Dressed in black, white ribbons on the mirrors, keeping a dignified pace.', rule: 'No scrapes and never over the speed limit for more than two seconds', wrong: (t) => (t.hits ? 'The ribbon came off the mirror' : t.fast > 2 ? 'Too fast for a convoy' : null), now: (t) => (t.fast > 0.5 ? 'Ease back: ' + round(t.fast) + ' s of 2' : 'Keeping convoy pace') },
 ]
-export const charterOf = (day) => CHARTERS[((floor(day) * 5 + 2) % CHARTERS.length + CHARTERS.length) % CHARTERS.length]
+export const charterOf = (day) => CHARTERS[((floor(day) * 7 + 2) % CHARTERS.length + CHARTERS.length) % CHARTERS.length]
 export const charterPay = (metres) => 10 * round(clamp(1500 + (230 * metres) / 1000, 2500, 4000) / 10)
+export const charterRiderType = (charter, i = 0) => {
+  const list = charter?.passengers
+  return Array.isArray(list) && list.length ? list[i % list.length] : 'plain'
+}
 
-// ---- KSS counts heads --------------------------------------------------------------------------------------------
+// ---- KSS counts heads & roadworthiness ---------------------------------------------------------------------------
+export const ROADWORTHY_FINE = 750
+export const KSS_BRIBE = { price: 450, risk: 0.2 }
+// Checks carwear.js parts (or explicit lights/tyres/brakes metrics) for roadworthiness defects.
+export function roadworthiness(wear = null) {
+  if (!wear || typeof wear !== 'object') return { ok: true, defects: [], fine: 0 }
+  const defects = []
+  const wheels = Array.isArray(wear.wheels) ? wear.wheels : []
+  if (wheels.some((w) => w >= 0.45) || (Number.isFinite(wear.tyres) && wear.tyres <= 0.25)) defects.push('worn tyres')
+  if ((wear.lights === false || (Number.isFinite(wear.lights) && wear.lights <= 0.3)) || wear.windows?.left || wear.windows?.right) defects.push('broken lights or glass')
+  if ((Number.isFinite(wear.brakes) && wear.brakes <= 0.3) || (Number.isFinite(wear.pads) && wear.pads <= 0.25) || (Number.isFinite(wear.suspension) && wear.suspension >= 0.55)) defects.push('worn brakes')
+  if (Number.isFinite(wear.engine) && wear.engine >= 0.6) defects.push('smoking engine')
+  const fine = min(ROADWORTHY_FINE * 2, defects.length * ROADWORTHY_FINE)
+  return { ok: defects.length === 0, defects, fine }
+}
 // What it comes to at the side of the road. The first time without a permit is a warning.
-export function headcount({ taken = 0, permit = true, warned = false } = {}) {
+export function headcount({ taken = 0, permit = true, warned = false, wear = null } = {}) {
   const over = max(0, taken - SEATS), squeeze = over ? FINES.squeeze : 0, paper = permit || !warned ? 0 : FINES.permit
-  return { over, squeeze, paper, fine: squeeze + paper, warning: !permit && !warned }
+  if (!wear) return { over, squeeze, paper, fine: squeeze + paper, warning: !permit && !warned }
+  const rw = roadworthiness(wear)
+  return { over, squeeze, paper, defects: rw.defects, wearFine: rw.fine, fine: squeeze + paper + rw.fine, warning: !permit && !warned }
 }
 
 // ---- the driver --------------------------------------------------------------------------------------------------

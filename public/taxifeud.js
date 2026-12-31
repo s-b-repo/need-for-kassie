@@ -11,7 +11,7 @@ import { planLeg } from './navigation.js'
 import { TILE } from './roam.js'
 import { HOOTS } from './taxi.js'
 import { kerbAt, pavement, planWay, ruler, stroll } from './taxiway.js'
-import { ASSOCIATIONS, IDS, JOIN, TENSION, MEETING, RULES, STAY, STANDING, MEDIATOR, createAssociations, ownerOf, areaOf, stayAway, stayNow, stayFare, blockadeChance, dayOf, monthOf, mediatorRanks, boxPrice, theyCome } from './taxiassoc.js'
+import { ASSOCIATIONS, IDS, JOIN, TENSION, MEETING, RULES, ALL_RULES, FLASHPOINT, CHAIR_UPGRADE, STAY, STANDING, MEDIATOR, createAssociations, ownerOf, areaOf, stayAway, stayNow, stayFare, blockadeChance, dayOf, monthOf, mediatorRanks, boxPrice, theyCome } from './taxiassoc.js'
 
 const { abs, ceil, cos, hypot, max, min, round, sin, sqrt, PI } = Math
 const RED = '#ff5d4d'
@@ -401,23 +401,62 @@ export function createFeud(h, work) {
     loud('Back to work: the taxis are on the road again' + (title ? '. ' + nameOf(assoc.side) + ' calls you ' + small(title) : ''), 7)
   }
 
+  // ---- NPC turf flashpoint (pre-strike emergency surge & mini-mediator) -------------------------------------------------
+  const activeFlash = () => (strike() ? null : assoc.flashpoint(at.day))
+  const flashAt = (rank) => { const f = activeFlash(); return !!f && !!rank && f.rankIds.includes(rank.id) }
+  async function miniMediate() {
+    const f = activeFlash()
+    if (!f || !work.ready()) return
+    const pairRanks = f.rankIds.map((id) => ranks.find((r) => r.id === id)).filter(Boolean)
+    if (pairRanks.length < 2) return
+    const [a, b] = pairRanks, line = (r) => ({ name: r.name, x: r.x, z: r.z, to: r.id, sign: 'up', length: 'middle' })
+    const l = work.begin({ kind: 'mini-mediator', phase: 'riding', rank: null, line: line(b), clock: 0, talk: 0, party: { pay: FLASHPOINT.pay, c: {
+      rule: 'Five minutes, no scratches', fatal: true,
+      wrong: (t) => (t.hits ? 'A scratch. The elders walk away' : l.clock > FLASHPOINT.seconds ? 'Five minutes are up' : null),
+      now: () => clockText(max(0, FLASHPOINT.seconds - l.clock)) + ' left',
+    } } }, 'Flashpoint peace run', a.at + ' to ' + b.at)
+    people.fetch({ type: 'plain' }, { far: 3.5 })
+    const ok = await work.lay(l, [b.name, b.x, b.z])
+    if (ok === false) return work.lose('No way to ' + b.name + ' today')
+    if (!ok || work.load() !== l) return
+    l.trip.board('plain')
+    l.trip.leave()
+    tell('flashpoint', { to: b.at, name: 'Rank marshal', must: true })
+    loud('Mini-mediator run: ' + nameOf(f.a) + ' and ' + nameOf(f.b) + ' at ' + b.name + '  ·  five minutes, no scratches', 7)
+  }
+  function settledFlash() {
+    const r = assoc.calmFlashpoint(at.day)
+    if (!r) return
+    taxi.save()
+    h.cards.honour('Turf flashpoint calmed', nameOf(r.a) + ' and ' + nameOf(r.b) + ' step back from a strike', 'mint', 6)
+    loud('Flashpoint settled: ' + nameOf(r.a) + ' and ' + nameOf(r.b) + ' drop their pickets' + (r.title ? '. ' + nameOf(assoc.side) + ' calls you ' + small(r.title) : ''), 7)
+  }
+
   // ---- for the board and for Papers -------------------------------------------------------------------------------------
   function news() {
     const out = [], today = h.hour < STAY.from ? 'today' : 'tomorrow'
     if (at.stay === 'tomorrow') out.push('Stay-away ' + today + ' from 05:00 to 20:00. The taxis want ' + at.about + '. Long queues and dear seats for whoever drives anyway.')
     if (strike()) out.push('Stay-away until 20:00. The taxis want ' + at.about + '. Queues are twice as long, a seat pays ×' + at.fare + ', and there are taxis across the road here and there.')
+    const f = activeFlash()
+    if (f) out.push('Turf flashpoint: ' + nameOf(f.a) + ' and ' + nameOf(f.b) + ' clash in town. Emergency ×' + f.surge + ' surge fares at contested CBD ranks, or run a Mini-Mediator peace trip.')
     for (const a of assoc.list()) if (a.tension >= TENSION.warn) out.push(a.name + ': tension ' + round(a.tension) + ' of 100. ' + (a.tension >= TENSION.box ? 'They box you in at their ranks.' : a.tension >= TENSION.talk ? a.chair + ' wants to talk.' : 'They know your number plate.'))
     const rule = assoc.rule(at.month)
     if (rule) out.push(nameOf(assoc.side) + ' this month: ' + small(rule.name) + '. ' + rule.text + '.')
     return out
   }
-  // What cannot wait, for the top of the board: the mediator, and whoever wants to talk.
+  // What cannot wait, for the top of the board: the mediator, flashpoint mini-mediator, and whoever wants to talk.
   function urgent(row) {
     const out = [], here = work.here()
     if (strike()) {
       const [a, b, c] = mediator().ranks, open = assoc.mayDrive(at.day)
       out.push(row('Drive the mediator', open ? 'He talks at three ranks while everybody else sits in a hall: ' + [a, b, c].map((r) => r.at).join(', ') + '. Eight minutes, and he gets out at the first scratch.' : 'The mediator takes the train from here.',
         [['pay', money(MEDIATOR.pay)], ['', '8 min'], ['risk', 'One scratch'], ['', here === a ? 'He is here' : 'Waits at ' + a.name + ', ' + km(far(a))]], () => { if (here === a) mediate(); else work.guide(a) }, { off: !open }))
+    } else {
+      const f = activeFlash(), first = f && ranks.find((r) => r.id === f.rankIds[0])
+      if (f && first) {
+        out.push(row('Mini-mediator: ' + nameOf(f.a) + ' & ' + nameOf(f.b), 'Settle the CBD turf flashpoint before it turns into a stay-away. Five minutes, not a scratch.',
+          [['pay', money(FLASHPOINT.pay)], ['', '5 min'], ['risk', 'One scratch'], ['', here === first ? 'Start here' : 'Start at ' + first.name + ', ' + km(far(first))]], () => { if (here === first) miniMediate(); else work.guide(first) }))
+      }
     }
     for (const a of angry()) {
       const t = tableOf(a.id)
@@ -441,11 +480,11 @@ export function createFeud(h, work) {
           again()
         }, { off: !may.ok || broke }))
     } else if (!assoc.side) out.push(row('Join an association', 'Five of them share the ranks. One that you drive for loads you faster and leaves you in peace. Ask at one of its ranks.', [['', money(JOIN.fee)], ['', money(JOIN.levy) + ' a load'], taxi.carried < JOIN.people && ['risk', 'From ' + JOIN.people + ' people carried']], () => {}, { off: true }))
-    if (assoc.mayVote(at.month)) for (const [r, o] of Object.entries(RULES)) out.push(row('Vote: ' + small(o.name), nameOf(assoc.side) + ' decides for a month. ' + o.text + '.', [['', 'This month']], () => { assoc.vote(r, at.month); taxi.save(); again() }))
+    if (assoc.mayVote(at.month)) for (const [r, o] of Object.entries(ALL_RULES)) out.push(row('Vote: ' + small(o.name), nameOf(assoc.side) + ' decides for a month. ' + o.text + '.', [['', 'This month']], () => { assoc.vote(r, at.month); taxi.save(); again() }))
     return out
   }
   // Where he stands with the one he drives for.
-  const mine = () => 'You drive for ' + nameOf(assoc.side) + ': ' + small(assoc.title) + ', ' + assoc.standing + (assoc.standing === 1 ? ' point' : ' points') + ' of standing. ' + (assoc.levy(at.month) ? money(assoc.levy(at.month)) + ' a load.' : 'No levy.') + (nextStep() ?? '')
+  const mine = () => 'You drive for ' + nameOf(assoc.side) + ': ' + small(assoc.chairTitle) + ', ' + assoc.standing + (assoc.standing === 1 ? ' point' : ' points') + ' of standing. ' + (assoc.levy(at.month) ? money(assoc.levy(at.month)) + ' a load.' : 'No levy.') + (assoc.isChair ? ' Chair bonus +5% at home ranks.' : '') + (nextStep() ?? '')
   function pages() {
     const out = [el('h3', 'rw-sec', 'The associations')], { side } = assoc
     out.push(el('p', '', side ? mine()
@@ -471,15 +510,19 @@ export function createFeud(h, work) {
   }
 
   return {
-    assoc, plan, arrived, news, urgent, rows, pages, mine, mediate, waits, barricade, laid, build,
-    sworn, get strike() { return strike() }, get fare() { return at.fare }, get day() { return at }, get gang() { return gang }, get grill() { return grill }, get block() { return block }, get trio() { return trio },
+    assoc, plan, arrived, news, urgent, rows, pages, mine, mediate, miniMediate, waits, barricade, laid, build, activeFlash, flashAt,
+    sworn, get strike() { return strike() }, get fare() { return at.fare }, fareAt: (r) => (strike() ? at.fare : flashAt(r) ? FLASHPOINT.surge : 1),
+    get day() { return at }, get gang() { return gang }, get grill() { return grill }, get block() { return block }, get trio() { return trio },
     // A rank of theirs, for the board, the queue and the marshal.
-    boost: (r) => assoc.faster(r, at.month),
+    boost: (r) => assoc.faster(r, at.month) * (flashAt(r) ? 1.4 : 1),
     hour: (r) => (h.hour >= 21 && assoc.late(r, at.month) ? 18 : h.hour),
-    hoots: (r) => HOOTS + (assoc.known && ownerOf(r) === assoc.side ? 2 : 0),
-    cut: (r) => (r ? assoc.cut(r) : 1),
+    hoots: (r) => HOOTS + (assoc.known && ownerOf(r) === assoc.side ? 2 : 0) + (assoc.isChair && ownerOf(r) === assoc.side ? CHAIR_UPGRADE.extraHoots : 0),
+    cut: (r) => (r ? assoc.cut(r) * (assoc.isChair && ownerOf(r) === assoc.side ? assoc.chairBonus : 1) : 1),
     closed: (r) => assoc.closedFor(r, h.played),
-    say(r) { const id = ownerOf(r), n = id ? round(assoc.tension(id)) : 0; return !id ? '' : id === assoc.side ? nameOf(id) + ', yours' : nameOf(id) + (n >= 20 ? ', tension ' + n : '') },
+    rule: () => assoc.rule(at.month),
+    fuelCut: () => assoc.fuelCut(at.month),
+    repairCut: () => assoc.repairCut(at.month),
+    say(r) { const id = ownerOf(r), n = id ? round(assoc.tension(id)) : 0; return !id ? '' : (id === assoc.side ? nameOf(id) + ', yours' : nameOf(id) + (n >= 20 ? ', tension ' + n : '')) + (flashAt(r) ? ' · Flashpoint ×' + FLASHPOINT.surge : '') },
     // At a rank that is closed to him: whoever can open it again, and the next one that is not.
     refused(r) {
       const id = ownerOf(r), { chair, colour } = ASSOCIATIONS[id], next = work.nearest(16).find(({ r: x }) => x !== r && assoc.tension(ownerOf(x)) < TENSION.box)
@@ -519,6 +562,7 @@ export function createFeud(h, work) {
     // A load was driven to its end.
     finished(l) {
       if (l.kind === 'mediator') return settled()
+      if (l.kind === 'mini-mediator') return settledFlash()
       if (!l.rank) return
       if (assoc.cut(l.rank) < 1) { const n = assoc.shared(l.rank); if (!n) h.say(nameOf(ownerOf(l.rank)) + ' has had its share. Your loads there are yours again', 6) }
       const title = ownerOf(l.rank) === assoc.side && assoc.side ? assoc.earn(1) : null
@@ -549,7 +593,7 @@ export function createFeud(h, work) {
       if (gang) boxing(dt)
       if (block) blockade(dt)
       const l = work.load()
-      if (l?.kind === 'mediator' && l.trip) l.clock += dt
+      if ((l?.kind === 'mediator' || l?.kind === 'mini-mediator') && l.trip) l.clock += dt
     },
     landed() { gone(); fresh = true; lookIn = 0; if (block) { for (const a of block.cars) a.remove(); block.cars = []; block.spots = [] } if (grill) { grill = null; view.grill(null); prompts.close('taxi-meeting') } },
     dispose() { gone(); unblock() },

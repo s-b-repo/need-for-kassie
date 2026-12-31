@@ -74,6 +74,48 @@ function createPower() {
 }
 export const power = createPower()
 
+// Build active substation / dark-block repair countdown bar records for the Tab Power Map.
+export function repairBarsData(mains, yards = [], at = 0, blockAt = null) {
+  if (!mains || typeof mains.repairStatus !== 'function') return []
+  const getBlock = blockAt ?? mains.blockAt
+  const bars = [], seenBlock = new Set()
+  for (const y of yards ?? []) {
+    const b = getBlock(y.x, y.z)
+    if (seenBlock.has(b)) continue
+    const st = mains.repairStatus(b, at)
+    if (!st) continue
+    seenBlock.add(b)
+    bars.push({
+      id: y.id ?? ('b' + b),
+      block: b,
+      x: y.x,
+      z: y.z,
+      progress: st.progress,
+      leftMin: Math.max(1, Math.ceil(st.remaining * 60)),
+      why: st.why,
+    })
+  }
+  return bars
+}
+
+// Draw crisp substation repair / restoration countdown bars on the Tab Power Map (zero shadowBlur).
+export function drawRepairBars(g, bars, { X, Y } = {}) {
+  if (!g || !bars?.length || typeof X !== 'function' || typeof Y !== 'function') return
+  const bw = 28, bh = 4
+  g.font = '600 9px Space, sans-serif'
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i]
+    const px = X(b.x), py = Y(-b.z)
+    const x0 = px - bw * 0.5, y0 = py - 12
+    g.fillStyle = 'rgba(6,12,22,0.88)'
+    g.fillRect(x0 - 1, y0 - 1, bw + 2, bh + 2)
+    g.fillStyle = b.why === 'cable' ? '#ff6448' : '#ffb02e'
+    g.fillRect(x0, y0, Math.max(2, Math.round(bw * Math.max(0, Math.min(1, b.progress)))), bh)
+    g.fillStyle = '#e7edf4'
+    g.fillText(b.leftMin + 'm', x0 + bw + 3, y0 + bh)
+  }
+}
+
 export function lampPower(material) {
   material.onBeforeCompile = (s) => {
     Object.assign(s.uniforms, power.uniforms)

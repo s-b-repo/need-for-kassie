@@ -123,6 +123,8 @@ function shapes() {
     rack: new THREE.BoxGeometry(0.42, 0.5, 0.02),
     box: new THREE.BoxGeometry(0.08, 0.1, 0.03),
     flag: new THREE.PlaneGeometry(0.42, 0.28),
+    canopy: new THREE.ConeGeometry(0.42, 0.14, 8),
+    tree: new THREE.ConeGeometry(0.075, 0.16, 4),
   }
   return geo
 }
@@ -236,6 +238,8 @@ export function createCornerPerson({ kind = 'asker', sign = '', item = '', seed 
     else if (/rose/.test(item)) for (let i = 0; i < 6; i++) { const r = add(prop, G.ball, 0xb3121e, (i % 3 - 1) * 0.05, 0.18 + (i % 2) * 0.04, (i % 2) * 0.03); r.scale.setScalar(0.8); add(prop, G.stick, 0x2f6b2a, (i % 3 - 1) * 0.04, -0.02, 0).scale.set(0.6, 0.45, 0.6) }
     else if (/flag/.test(item)) { add(prop, G.stick, 0xd8d8d8, 0, 0.15, 0); const f = add(prop, G.flag, mat(0x1d7a46, { side: THREE.DoubleSide }), 0.21, 0.28, 0); f.rotation.y = PI / 2 }
     else if (/drink/.test(item)) add(prop, G.bottle, mat(0x9a1b1b, { roughness: 0.3 }), 0, 0, 0)
+    else if (/umbrella/.test(item)) { add(prop, G.stick, 0x2a2d31, 0, 0.18, 0); add(prop, G.canopy, mat(0x1e5aa8, { side: THREE.DoubleSide }), 0, 0.42, 0) }
+    else if (/freshener/.test(item)) { add(prop, G.tree, 0x26994c, 0, 0.04, 0.04); add(prop, G.tree, 0xf2c929, 0.09, 0.02, 0.04) }
     else {
       // A rack of small goods held up to the window: chargers, glasses, holders, hangers, a visor.
       const r = add(prop, G.rack, 0x2a2a2a, 0, 0.1, 0.03)
@@ -252,7 +256,7 @@ export function createCornerPerson({ kind = 'asker', sign = '', item = '', seed 
     leg[1].rotation.x = -step
     hips.position.y = 0.88 + Math.abs(cos(t * 7.5 + phase)) * 0.02 * walk
     chest.rotation.z = sin(t * 0.9 + phase) * 0.025 * (1 - walk)
-    head.rotation.y = sin(t * 0.6 + phase) * 0.35 * (state === 'kerb' ? 1 : 0.2)
+    head.rotation.y = state === 'warn' ? sin(t * 9 + phase) * 0.42 : sin(t * 0.6 + phase) * 0.35 * (state === 'kerb' ? 1 : 0.2)
     const at = state === 'window'
     if (kind === 'asker') {
       // Both hands on the sign; held a little higher at the window.
@@ -260,15 +264,17 @@ export function createCornerPerson({ kind = 'asker', sign = '', item = '', seed 
       for (const a of arm) { a.rotation.x = real ? (at ? -0.62 : -0.38) : at ? -1.15 : -0.85; a.rotation.z = (a.position.x > 0 ? 1 : -1) * (real ? 0.17 : -0.18) }
       if (prop) { prop.position.y = (at ? 0.3 : 0.2) + (real ? 0.06 : 0); prop.position.z = at ? 0.38 : 0.32 }
       if (state === 'thanks') { arm[1].rotation.x = -2.6; arm[1].rotation.z = 0.2 * sin(t * 9) }
+      else if (state === 'warn') { arm[1].rotation.x = -1.9 + 0.35 * sin(t * 11); arm[1].rotation.z = 0.3 * cos(t * 11) }
     } else {
       // The right arm works (scrubbing the windscreen, holding goods out); the left swings or waves.
       // A plain figure (kind 'plain': nothing in the hands) reaches for the door handle at the window.
-      const work = kind === 'washer' ? (at ? -1.25 + 0.25 * sin(t * 6) : -0.25) : kind === 'plain' ? (at ? -0.95 : -0.05) : at ? -1.3 : -0.55
+      const work = kind === 'washer' ? (at ? -1.25 + 0.25 * sin(t * 6) : state === 'thanks' ? -1.55 + 0.35 * sin(t * 10) : -0.25) : kind === 'plain' ? (at ? -0.95 : -0.05) : at ? -1.3 : -0.55
       arm[0].rotation.x = moving ? -0.3 - step * 0.4 : work
-      arm[0].rotation.z = kind === 'washer' && at ? 0.25 * sin(t * 6 + 1) : 0
+      arm[0].rotation.z = kind === 'washer' && (at || state === 'thanks') ? 0.28 * sin(t * 7 + 1) : 0
       arm[1].rotation.x = moving ? step * 0.6 : -0.1
       arm[1].rotation.z = 0
       if (state === 'thanks') { arm[1].rotation.x = -2.6; arm[1].rotation.z = 0.25 * sin(t * 9) }
+      else if (state === 'warn') { arm[1].rotation.x = -2.0 + 0.35 * sin(t * 11); arm[1].rotation.z = 0.3 * cos(t * 11) }
     }
   }
   group.userData.dispose = () => { gone = true; if (texture) { prop?.material?.dispose(); dropSign(sign) } }
