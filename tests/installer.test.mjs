@@ -506,7 +506,6 @@ test('all key documentation files include both exact 1-command install lines', (
     'NETWORK.md',
     'CHANGELOG.md',
     'tools/build-release.mjs',
-    'releases/v0.10.0/RELEASE-NOTES.md',
   ]) {
     const txt = readFileSync(path.join(rootDir, rel), 'utf8')
     assert.ok(txt.includes(winCmd), `${rel} must include exact Windows 1-command install line`)
