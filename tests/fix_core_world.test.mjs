@@ -230,7 +230,8 @@ test('#62 & #72 workshop.js skips duplicate tow on chaseWrecked, eases wrecked c
 
   // #72a workshop.js tuneTab re-verifies stillAble and total <= h.wallet.cash before buying loop.
   const tuneTabSrc = sliceFn(workshopSrc, 'function tuneTab(box)')
-  assert.match(tuneTabSrc, /const stillAble = !!near\(\)/)
+  assert.match(tuneTabSrc, /const stillPlace = near\(\)/)
+  assert.match(tuneTabSrc, /const stillAble = !!stillPlace && !h\.job/)
   assert.match(tuneTabSrc, /const total = changed\.reduce\(/)
   assert.match(tuneTabSrc, /if \(total > h\.wallet\.cash\) return/)
 })

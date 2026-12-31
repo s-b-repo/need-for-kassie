@@ -110,5 +110,6 @@ test('a runner is robbed without a shot: boxed in, three goods at most, and KSS 
   assert.equal(job.stage, 'done')
   assert.ok(news.some((n) => n.type === 'holdup-alarm' && n.heat === 3))
   assert.ok(job.take.items[0].n <= 3 && ITEMS[job.take.items[0].id].kind === 'cargo')
-  assert.match(readFileSync(new URL('../public/gunwork.js', import.meta.url), 'utf8'), /createHoldup\('crew'/, 'and somebody starts them')
+  assert.match(readFileSync(new URL('../public/gunwork.js', import.meta.url), 'utf8'), /const holdupKind = crew \? 'crew'/, 'and somebody starts them')
+  assert.match(readFileSync(new URL('../public/gunwork.js', import.meta.url), 'utf8'), /job = createHoldup\(holdupKind, \{ random, network: crew\?\.network/, 'with the crew network')
 })

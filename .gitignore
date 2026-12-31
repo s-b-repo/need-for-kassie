@@ -31,6 +31,9 @@ __pycache__/
 # Cloudflare wrangler cache (tools/ads-worker)
 .wrangler/
 
+# Personal TikTok downloads / generated clips kept next to the project; not game code (263 MB of video).
+/tiktoks/
+
 # Ad-network SDKs (Playgama/Anzu, Gadsme, Adverty, Frameplay): vendor code & app keys, installed by hand (public/adnetwork.js)
 public/vendor/anzu/
 public/vendor/gadsme/

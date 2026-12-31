@@ -2,6 +2,38 @@
 
 What changed in Need for Kassie, newest first. The changelog starts here; for anything older, see the git history.
 
+## 0.11.0 (31 December 2026)
+
+Everything changed since version 0.10.0: the multiplayer/P2P overlay release and the Bergwind/world-events flesh-out.
+
+### Added
+
+**Multiplayer & living world online**
+
+- **Online hub, driver roster and rooms** (`mpLobby.js`, `mpSocial.js`, `mpSocialLife.js`, `mpArenaLife.js`): meet other drivers, see who is around, join rooms and chat with quick or custom messages.
+- **Kasi Crown, street races, convoy and flash-to-duel** (`mpCrown.js`, `mpRace.js`, `mpConvoy.js`, `mpDuel.js`): crown battles, races against real players, driving in convoy, and duels started by flashing your lights — with car-to-car shunts (`mpFx.js`) and 12-bit vivid car FX sync so you see other players' lights, flames and effects as they see yours.
+- **Live keepalive RTT** (`mpTransport.js`, `netplay.js`): ping shown from real keepalives, so a laggy connection is visible before it ruins a race.
+
+**P2P overlay — play without a central server**
+
+- **LAN auto-discovery** (`net/lan.mjs`): nearby players on the same Wi-Fi/LAN find each other over UDP with no setup.
+- **Onion relay, 1–3 hops** (`net/onion.mjs`): X25519 + ChaCha20-Poly1305 encrypted relaying, so peers do not have to see your real address.
+- **NetDB gossip & Universal Invite Tickets** (`net/netdb.mjs`): signed peer records gossip between players, and `nfk1:` invite tickets let a friend join you directly.
+- **Native cloudflared Quick Tunnel** (`net/capnp.mjs`, `net/cfnative.mjs`, `net/tunnel.mjs`, `net/bridge.mjs`): a pure zero-dependency Node.js implementation of the Cloudflare tunnel handshake as automatic failover — no `cloudflared` binary to install.
+- **Full bidirectional I2P transport** (`net/i2p.mjs`): SAM v3 peer discovery and transport over I2P, loopback-only.
+- Same-version matching still applies (`net/bridge.mjs` `compatOf`): online play only meets players on this version and map pack. Details in `NETWORK.md`.
+
+**Bergwind, dust devils, veld fires and world events**
+
+- **Highveld Bergwind** (`bergwind.js`): deterministic seasonal dry-season NW/W winds (peaking August–October) with dust gusts, brief dust devils and peri-urban veld-fire smoke corridors (N14, R21, Midrand, the southern ridge, Centurion/Irene), plus dirt build-up and a warning when it hits.
+- **World events** (`worldevents.js`, `worldeventslife.js`) and fleshed-out living systems across the city: blue-light work (`bluework.js`, `blueside.js`), a career path (`career.js`), the grid (`grid.js`, `gridlife.js`, `gridwork.js`), mastery (`mastery.js`, `masterylife.js`), corruption, courts, contracts, networks, precincts, the ladder, outrun, drag, kerb services, oddballs and reactions all gained their life-side behaviour (`*life.js` companions) and fixes. Climate (`climate.js`, `climatelife.js`), car wear (`carwear.js`), handling (`handling.js`), bench (`bench.js`) and road wear (`roadwear.js`) were fleshed out too.
+
+### Changed
+
+- **Installer & server hardening:** fail-closed SHA-256 and HTTPS allowlist checks in `install.sh`/`install.ps1`, security headers plus `ETag`/`304` and gzip caching in `play.mjs`, the Electron window locked down with `sandbox: true` (`desktop/main.cjs`), and DOM XSS sanitisation in the UI.
+- **Performance:** hot-loop, early-Z, occlusion and SwiftShader rendering optimisations across the 3D world (`look.js`, `cars3d.js`, `meshcars.js`, `skidmarks.js`, `smokeFx.js`, walkers and commuters) — the SwiftShader path runs about 2.5× faster.
+- **Tests:** the multiplayer, transport, LAN, onion, NetDB, I2P, native-tunnel and installer suites plus four new `flesh_*` suites (garage/tune, law/crime, racing/stunts, taxi/story) covering the Bergwind and world-event systems.
+
 ## 0.10.0 (28 December 2026)
 
 Everything changed since version 0.9.0.
